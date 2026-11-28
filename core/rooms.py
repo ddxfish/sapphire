@@ -103,6 +103,10 @@ CUE_IMAGES = 6                  # the newest pictures a cue carries (the rest ar
 # @Name shown in the seat's colour while it is on). Off, @Name is just words.
 RULES = {'human_every': 1, 'pause_s': 0.0, 'max_rounds': 0, 'bots_enabled': True, 'shuffle': False,
          'blind': False, 'mention_max': 3, 'mentions': True}
+# The room's own look: accent, scene, motion. Plain chat settings on the room
+# chat's row, written by the Appearance modal through the chat-settings route
+# like any chat's; describe() carries them so the room paints in one fetch.
+LOOK = ('trim_color', 'background', 'motion')
 from core.idle import PERSON_SOURCES       # inbox sources that are the person speaking (one list: core/idle.py)
 
 _lock = threading.RLock()
@@ -303,7 +307,8 @@ def describe(chat):
         guests.append({'speaker': sp, 'name': _label(r, names)})
     return {'chat': chat, 'purpose': room['purpose'], 'seats': [_public(x) for x in room['seats']],
             'person': names[USER], 'guests': guests, **{k: room[k] for k in RULES},
-            'private': bool(s.get('private_chat')), 'state': state(chat)}
+            'private': bool(s.get('private_chat')), 'state': state(chat),
+            **{k: str(s.get(k) or '') for k in LOOK}}
 
 
 def update_room(chat, patch):

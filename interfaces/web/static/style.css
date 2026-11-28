@@ -4937,6 +4937,15 @@ span[data-image-gone] {
     list-style-position: outside;
 }
 
+/* The number hangs in the gutter: one digit fits the 1.5em above, and the
+   parser states how many digits the widest number has (ui-parsing.js
+   parseList) so a list reaching 10, or one starting at 2026, stays inside
+   the bubble instead of being cut off at its left edge. */
+.message-content ol {
+    --ol-digits: 1;            /* each list its own: a nested list never inherits its parent's width */
+    padding-left: calc(1.5em + (var(--ol-digits) - 1) * 1ch);
+}
+
 .message-content ul ul,
 .message-content ul ol,
 .message-content ol ul,

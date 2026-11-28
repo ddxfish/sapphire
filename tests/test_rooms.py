@@ -464,6 +464,25 @@ def test_mcp_header_and_text_travel_apart_with_who():
     assert inbox._compose(c, [it]) == f"{kw['header_line']}\nhi there"
 
 
+# ── the look ─────────────────────────────────────────────────────────────────
+
+def test_describe_carries_the_rooms_look(world):
+    """A room's accent, scene and motion are plain chat settings on the room
+    chat's row (the Appearance modal writes them through the chat-settings
+    route): describe() hands them to the room view, '' while unset, and a
+    write of the room record leaves them alone."""
+    chat, _, _ = _salon()
+    d = rooms.describe(chat)
+    assert (d['trim_color'], d['background'], d['motion']) == ('', '', '')
+    sm = world.llm_chat.session_manager
+    assert sm.set_named_chat_settings(chat, {'trim_color': '#aa33ff', 'background': 'boat', 'motion': 'snow'})
+    d = rooms.describe(chat)
+    assert (d['trim_color'], d['background'], d['motion']) == ('#aa33ff', 'boat', 'snow')
+    rooms.update_room(chat, {'purpose': 'A new purpose.'})
+    d = rooms.describe(chat)
+    assert (d['purpose'], d['background'], d['trim_color']) == ('A new purpose.', 'boat', '#aa33ff')
+
+
 # ── the rules ────────────────────────────────────────────────────────────────
 
 def test_rules_round_trip_and_describe(world):

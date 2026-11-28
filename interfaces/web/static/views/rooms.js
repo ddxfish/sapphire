@@ -13,8 +13,15 @@
 // cadence block tops the sidebar (Krem's sketch, 2026-10-13): a heading with
 // the gear (purpose, round cap, pause), then one row: turns per round, the
 // speaking order, the play button. Record: tmp/chat-room-plan.md.
+// The room has a look of its own (accent, scene, motion: the same three chat
+// settings, on the room chat's row): painted while the room holds the rail,
+// edited in the shared Appearance modal, and the look the rail wore before
+// goes back on when the room lets go.
 import { renderSurface } from '../surface/surface.js';
-import { claimOrgans, releaseOrgans } from '../surface/organs.js';
+import { claimOrgans, releaseOrgans, organHolder } from '../surface/organs.js';
+import { applyLook, currentLook } from '../features/chat-settings.js';
+import { getViewedChat } from '../core/bound-chat.js';
+import { openAppearance } from '../shared/appearance-modal.js';
 import { coreSections } from '../surface/sections/core-sections.js';
 import { accordionHtml, initAccordions } from '../shared/accordion.js';
 import { showModal, showConfirm, showPrompt, escapeHtml as esc } from '../shared/modal.js';
@@ -41,6 +48,7 @@ const ECHO_MS = 1500;           // a room_changed this soon after our own save i
 const INVITE_MS = 330000;       // an invitation waits on her lobby turn over there (the server gives up at 300 s)
 const DEVICE = 'device:';       // the Add bot list: a Sapphire device's option value is this + its id
 const AT_DOOR = 'door:';        // ...and a persona seated AT the MCP door (answered by whoever holds its key) is this + its name
+const LOOK = ['trim_color', 'background', 'motion'];   // the room's look, as describe() carries it (core/rooms.py LOOK)
 
 let root = null;
 let R = null;                   // the open room: {chat, info, placeholder, mute}
@@ -97,6 +105,7 @@ function skeleton() {
         formArea: `<div class="rm-composer-slot" id="rm-composer-slot"></div>`,
         sidebarHeader: `
             <div class="sb-chat-header">
+                <button type="button" id="rm-appearance" class="sb-accent-circle sb-appearance-btn" title="Appearance &#8212; this room's accent color, scene, motion">&#x1F3A8;</button>
                 <div class="sb-chat-picker" id="rm-picker">
                     <button class="sb-chat-picker-btn" id="rm-picker-btn">
                         <span id="rm-picker-name">Chat Room</span>
@@ -170,6 +179,11 @@ function skeleton() {
     $('#chat-sidebar-expand').onclick = toggleSb;
 
     $('#rm-settings').onclick = () => { if (R) openSettings(); };
+    // only while the room holds the rail: the modal paints its picks onto what is on screen
+    $('#rm-appearance').onclick = () => {
+        if (R && organHolder() === OWNER) openAppearance({
+            chat: () => R?.chat, noun: 'room', onChange: (patch) => { if (R) Object.assign(R.info, patch); } });
+    };
     $('#rm-new').onclick = newRoom;
     $('#rm-delete').onclick = () => { if (R) deleteRoom(); };
     $('#rm-clear').onclick = () => { if (R) clearRoom(); };
@@ -253,6 +267,8 @@ function claim() {
         return;
     }
     $('#rm-empty').style.display = 'none';
+    if (!R.lookWas) R.lookWas = currentLook();              // what the rail wore when it came: it goes back on in leave()
+    paintLook();
     bindComposer();
     watchMentions();
     Promise.allSettled([refresh(false), updateScene(), populateChatDropdown()]).catch(() => {});
@@ -268,7 +284,9 @@ function leave() {
     clearInterval(voiceTimer);
     voiceTimer = null;
     unbindComposer();
+    const held = organHolder() === OWNER;                  // a newer holder took the rail from us: its look is not ours to undo
     releaseOrgans(OWNER);
+    if (held && R.lookWas) applyLook(getViewedChat(), R.lookWas);   // the rail is home: the look it wore before the room
     R = null;
 }
 
@@ -459,11 +477,28 @@ function onChanged(d) {
     reload();
 }
 
+// The room's look changed somewhere else (another tab's Appearance modal): the
+// settings route publishes the patch nested, a tool would publish it flat.
+function onLook(d) {
+    if (!R || d?.chat !== R.chat) return;
+    const s = { ...d, ...(d.settings && typeof d.settings === 'object' ? d.settings : {}) };
+    const keys = LOOK.filter(k => typeof s[k] === 'string');
+    if (!keys.length) return;
+    keys.forEach(k => { R.info[k] = s[k]; });
+    paintLook();
+}
+
+// Lands only while the room holds the rail (applyLook's rule: the rail shows this chat).
+function paintLook() {
+    if (R) applyLook(R.chat, R.info);
+}
+
 function bindBus() {
     if (bound) return;
     bound = true;
     eventBus.on('room_state', onState);
     eventBus.on('room_changed', onChanged);
+    eventBus.on(eventBus.Events.CHAT_SETTINGS_CHANGED, onLook);
     eventBus.on('voice_turn_end', onTurnEnd);
     eventBus.on('tts_user_stop', hush);           // the mic's stop, the chat's Stop: the room's reading goes quiet too
 }
@@ -473,6 +508,7 @@ function unbindBus() {
     bound = false;
     eventBus.off('room_state', onState);
     eventBus.off('room_changed', onChanged);
+    eventBus.off(eventBus.Events.CHAT_SETTINGS_CHANGED, onLook);
     eventBus.off('voice_turn_end', onTurnEnd);
     eventBus.off('tts_user_stop', hush);
 }
@@ -495,6 +531,7 @@ function paintAll() {
     fillPersonas();
     paintMentions();
     paintBadge();
+    paintLook();
 }
 
 // The badge under Send is the seats' brains while the room holds the composer: one

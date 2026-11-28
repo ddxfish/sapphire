@@ -1,4 +1,29 @@
-// features/chat-settings.js - Trim color utility
+// features/chat-settings.js - a chat's look: accent (trim), scene, motion
+import { getViewedChat } from '../core/bound-chat.js';
+import { setChatMotion, chatMotionId } from '../core/motions.js';
+
+let _trim = '';   // the accent painted now ('' = the theme's)
+
+// The look a chat wears, as one thing. A chat's look lands only on the rail
+// that SHOWS that chat (core/bound-chat.js): the Chat view's sidebar repaints
+// on every chat-list refresh, and a rail lent to a chat room by name must keep
+// the room's look, not take the look of the chat the Chat view left behind.
+// Returns whether it painted.
+export function applyLook(chat, settings) {
+    if (chat !== getViewedChat()) return false;
+    const s = settings || {};
+    applyTrimColor(s.trim_color || '');
+    applyBackground(s.background || '');
+    setChatMotion(s.motion || '');
+    return true;
+}
+
+// What is painted now, in chat-settings keys ('' = riding the default).
+export function currentLook() {
+    return { trim_color: _trim,
+             background: document.getElementById('chatbg')?.dataset.scene || '',
+             motion: chatMotionId() };
+}
 
 export function applyTrimColor(color) {
     const root = document.documentElement;
@@ -6,6 +31,7 @@ export function applyTrimColor(color) {
     if (!color || !color.match(/^#[0-9a-f]{6}$/i)) {
         color = '';
     }
+    _trim = color;
 
     if (color && color.match(/^#[0-9a-f]{6}$/i)) {
         root.style.setProperty('--trim', color);

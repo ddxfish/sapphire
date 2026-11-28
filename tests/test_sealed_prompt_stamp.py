@@ -202,7 +202,7 @@ class TestSidebarPerKeySave:
         assert "Object.assign(pendingPatch, pickSettings(container, keys));" in deb
         assert "saveSettings(container, n, patch);" in deb
         assert "if (!keys.length) return;" in deb
-        flush = _between(src, "export async function flushPendingSave() {", "function openAppearanceModal")
+        flush = _between(src, "export async function flushPendingSave() {", "async function saveSettings(")
         assert "const patch = pendingPatch;" in flush and "saveSettings(container, chatName, patch);" in flush
         cancel = _between(src, "export function cancelPendingSave() {", "/** Flush any pending")
         assert "pendingPatch = {};" in cancel

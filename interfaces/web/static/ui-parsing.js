@@ -359,7 +359,8 @@ const parseList = (items) => {
         // Preserve source numbering — a list fragmented by upstream splitting
         // must not restart at 1
         const startNum = isOrdered ? parseInt(items[startIdx].marker) : 1;
-        let html = startNum > 1 ? `<ol start="${startNum}">` : `<${tag}>`;
+        let html = '';
+        let count = 0;                 // this list's own items
         let i = startIdx;
         
         while (i < items.length) {
@@ -371,8 +372,9 @@ const parseList = (items) => {
             // Item at same level = sibling
             if (item.level === level) {
                 html += `<li>${processInlineMarkdown(escapeHtml(item.content))}`;
+                count++;
                 i++;
-                
+
                 // Check for nested items
                 if (i < items.length && items[i].level > level) {
                     const nested = buildList(i, items[i].level);
@@ -388,10 +390,18 @@ const parseList = (items) => {
             }
         }
         
-        html += `</${tag}>`;
-        return { html, endIdx: i };
+        // A number hangs in the list's left gutter, and the gutter is sized
+        // for one digit (style.css). A list that reaches 10, or a reply that
+        // opens "2026. That was the year" (to Markdown: a list starting at
+        // 2026), hung its number out past the bubble's edge with the first
+        // digit cut off. --ol-digits widens the gutter to the widest number.
+        const first = startNum > 1 ? startNum : 1;
+        const digits = isOrdered ? Math.min(10, String(first + Math.max(count, 1) - 1).length) : 1;
+        const open = !isOrdered ? '<ul>'
+            : `<ol${startNum > 1 ? ` start="${startNum}"` : ''}${digits > 1 ? ` style="--ol-digits:${digits}"` : ''}>`;
+        return { html: `${open}${html}</${tag}>`, endIdx: i };
     };
-    
+
     return buildList(0, 0).html;
 };
 

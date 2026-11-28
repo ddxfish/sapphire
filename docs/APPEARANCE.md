@@ -55,6 +55,8 @@ The 🎨 button in the chat sidebar opens the per-chat **Appearance** modal — 
 - **Scene** — the same scene picker; a pick here overrides the global underlay for this chat.
 - **Motion** — **Default** follows your global pick; anything else overrides it for this chat, and a per-chat pick runs even under OS reduced-motion.
 
+A chat room has the same 🎨 button in its own sidebar: a room is a chat, so it keeps an accent, scene and motion of its own, shown while the room is open. The bots seated in a room cannot change them.
+
 Per-chat values live in the chat's settings, so they follow the chat to any device — unlike the browser-side global picks. Personas can carry an accent of their own, applied the same per-chat way.
 
 **Resolution:** per-chat beats global everywhere it exists — chat scene > global underlay; chat motion > global pick > theme bundle; chat accent > theme accent.

@@ -4,7 +4,7 @@ import * as ui from '../ui.js';
 import * as eventBus from '../core/event-bus.js';
 import { getElements, getIsProc, refresh } from '../core/state.js';
 import { updateScene, updateSendButtonLLM, setProviderMeta } from '../features/scene.js';
-import { applyTrimColor, applyBackground } from '../features/chat-settings.js';
+import { applyBackground, applyLook } from '../features/chat-settings.js';
 import { handleNewChat, handleDeleteChat, handleChatChange } from '../features/chat-manager.js';
 import { getInitData, refreshInitData, getInitDataSync } from '../shared/init-data.js';
 import { updateSettingsBatch } from '../shared/settings-api.js';
@@ -13,9 +13,10 @@ import { loadPersona, createFromChat, avatarImg, avatarFallback, avatarUrl } fro
 import { initAgentStatus } from '../features/agent-status.js';
 import { initDocBar, refreshDocBar } from '../features/doc-bar.js';
 import { initGhostLast } from '../features/ghost-last.js';
-import { mountScenePicker } from '../shared/scene-picker.js';
-import { setupModalClose, escapeHtml as quoteSafe } from '../shared/modal.js';
-import { getMotions, setChatMotion, chatMotionId } from '../core/motions.js';
+import { openAppearance } from '../shared/appearance-modal.js';
+import { escapeHtml as quoteSafe } from '../shared/modal.js';
+import { setChatMotion } from '../core/motions.js';
+import { getViewedChat } from '../core/bound-chat.js';
 import { initAccordions } from '../shared/accordion.js';
 import {
     renderScopeDropdowns,
@@ -36,7 +37,6 @@ let llmProviders = [];
 let llmMetadata = {};
 let personasList = [];
 let defaultPersonaName = '';
-let _trimColor = '';   // active chat's own accent ('' = riding the global default); seeds the Appearance modal
 let _docClickHandler = null;
 let _personaHandler = null;
 
@@ -173,7 +173,10 @@ export default {
                 : (typeof s.background === 'string' ? s.background : null);
             const motion = typeof data.motion === 'string' ? data.motion
                 : (typeof s.motion === 'string' ? s.motion : null);
-            if (!foreign) {
+            // A rail lent to a chat room wears the ROOM's look (views/rooms.js
+            // paints it): this view's chat keeps its hands off until it is home.
+            const lent = !!cur && getViewedChat() !== cur;
+            if (!foreign && !lent) {
                 if (bg !== null) applyBackground(bg);
                 if (motion !== null) setChatMotion(motion);
             }
@@ -411,7 +414,8 @@ export default {
         const appearanceBtn = container.querySelector('#sb-appearance-btn');
         if (appearanceBtn && !appearanceBtn.dataset.bound) {
             appearanceBtn.dataset.bound = '1';
-            appearanceBtn.addEventListener('click', openAppearanceModal);
+            appearanceBtn.addEventListener('click', () => openAppearance({
+                chat: () => document.getElementById('chat-select')?.value }));
         }
 
         // "Go to Mind" buttons are now wired by the shared/scope-dropdowns.js renderer
@@ -810,15 +814,11 @@ async function loadSidebar(overrideSettings = null, overrideChat = null) {
             `Spice \u00b7 ${settings.spice_turns || 3}`);
         setToggle(container, '#sb-datetime-toggle', settings.inject_datetime === true);
 
-        // Trim color — edited in the Appearance modal, persisted from there
-        _trimColor = settings.trim_color || '';
-        applyTrimColor(_trimColor);
-
-        // Scene background (resolved server-side: chat override > persona default > none)
-        applyBackground(settings.background || '');
-
-        // Per-chat motion (resolution in core/motions.js: chat > global pick > theme)
-        setChatMotion(settings.motion || '');
+        // The look: accent, scene (chat override > persona default > none,
+        // resolved server-side), motion (core/motions.js: chat > global pick >
+        // theme). Edited in the Appearance modal, saved from there. Refused
+        // while the rail is lent to a chat room: it wears the room's look.
+        applyLook(chatName, settings);
 
         // Update labels
         const pitchLabel = container.querySelector('#sb-pitch-val');
@@ -945,98 +945,6 @@ export async function flushPendingSave() {
         try { await saveSettings(container, chatName, patch); }
         catch (e) { console.warn('Flush-pending save failed:', e); }
     }
-}
-
-function openAppearanceModal() {
-    const current = document.getElementById('chatbg')?.dataset.scene || '';
-    const globalTrim = localStorage.getItem('sapphire-trim') || '#4a9eff';
-    const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay';
-    overlay.innerHTML = `
-        <div class="modal-base">
-            <div class="modal-header"><h3>Appearance</h3><button class="close-btn modal-x" type="button">&times;</button></div>
-            <div class="modal-body">
-                <div class="appearance-accent-row">
-                    <input type="color" id="appearance-trim" value="${escapeHtml(_trimColor || globalTrim)}" title="Accent color">
-                    <button class="btn btn-secondary btn-sm" id="appearance-trim-reset" type="button">Reset</button>
-                    <span class="appearance-accent-help" id="appearance-trim-help"></span>
-                </div>
-                <div id="scene-picker-mount"></div>
-                <div class="scene-motion-sect">
-                    <h4>Motion</h4>
-                    <div id="scene-motion-row" class="motion-row"></div>
-                    <div class="scene-motion-help">A per-chat animation. Default follows your pick in Settings &gt; Visual; a chat pick runs even when your system prefers reduced motion.</div>
-                </div>
-            </div>
-            <div class="modal-footer"><button class="btn btn-secondary modal-close" type="button">Done</button></div>
-        </div>`;
-    document.body.appendChild(overlay);
-    requestAnimationFrame(() => overlay.classList.add('active'));  // .modal-overlay is display:none until .active
-    const close = () => { overlay.classList.remove('active'); setTimeout(() => overlay.remove(), 300); };
-    overlay.querySelector('.modal-x')?.addEventListener('click', close);
-    overlay.querySelector('.modal-close')?.addEventListener('click', close);
-    setupModalClose(overlay, close);
-
-    // Accent: live-apply on every input tick, persist on change (a color
-    // picker drag fires dozens of 'input' events — one PUT per commit).
-    // Same direct-PUT path as scene/motion below; trim_color left the
-    // sidebar's collectSettings, so ordinary sidebar saves can't clobber it.
-    const trimInput = overlay.querySelector('#appearance-trim');
-    const trimHelp = overlay.querySelector('#appearance-trim-help');
-    const paintHelp = () => { trimHelp.textContent = _trimColor ? 'This chat\'s accent' : 'Default accent'; };
-    const persistTrim = (color) => {
-        _trimColor = color;
-        applyTrimColor(color);
-        paintHelp();
-        const chatName = document.getElementById('chat-select')?.value;
-        if (chatName) api.updateChatSettings(chatName, { trim_color: color })
-            .catch(() => ui.showToast('Accent shown but not saved — the chat refused the write', 'error', 4000));
-    };
-    paintHelp();
-    trimInput.addEventListener('input', () => applyTrimColor(trimInput.value));
-    trimInput.addEventListener('change', () => persistTrim(trimInput.value));
-    overlay.querySelector('#appearance-trim-reset').addEventListener('click', () => {
-        trimInput.value = globalTrim;
-        persistTrim('');
-    });
-
-    mountScenePicker(overlay.querySelector('#scene-picker-mount'), {
-        current,
-        onSelect: (name) => {
-            // Apply live (instant preview behind the modal) + persist as a per-chat override.
-            applyBackground(name);
-            const chatName = document.getElementById('chat-select')?.value;
-            // Optimistic apply, but never a SILENT persist failure — a vault
-            // refusal here left the user seeing a scene that reverts on the
-            // next chat load.
-            if (chatName) api.updateChatSettings(chatName, { background: name })
-                .catch(() => ui.showToast('Scene shown but not saved — the chat refused the write', 'error', 4000));
-        }
-    });
-    _renderModalMotionRow(overlay);
-}
-
-// Per-chat motion cards in the scene modal. 'Default' clears the override
-// (falls through to the global Settings > Visual pick / theme default).
-// Registry is already loaded — main.js runs initMotions() at boot.
-function _renderModalMotionRow(overlay) {
-    const row = overlay.querySelector('#scene-motion-row');
-    if (!row) return;
-    const chatPick = chatMotionId();
-    const cards = [{ id: '', name: 'Default' }, ...getMotions()].map(mo => {
-        const active = (mo.id || '') === chatPick;
-        return `<div class="motion-card${active ? ' active' : ''}" data-motion="${escapeHtml(mo.id)}" title="${escapeHtml(mo.description || '')}">${escapeHtml(mo.name)}</div>`;
-    }).join('');
-    row.innerHTML = cards;
-    row.querySelectorAll('.motion-card').forEach(c => c.addEventListener('click', () => {
-        const id = c.dataset.motion || '';
-        // Apply live (visible behind the modal) + persist on the chat row.
-        setChatMotion(id);
-        const chatName = document.getElementById('chat-select')?.value;
-        if (chatName) api.updateChatSettings(chatName, { motion: id })
-            .catch(() => ui.showToast('Motion shown but not saved — the chat refused the write', 'error', 4000));
-        _renderModalMotionRow(overlay);
-    }));
 }
 
 async function saveSettings(container, chatNameOverride = null, patch = null) {

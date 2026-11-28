@@ -12,6 +12,7 @@ A room is a chat with several speakers. Every line in it is one finished message
 
 | Button | What it does |
 |---|---|
+| 🎨 **Appearance** | This room's accent color, scene and motion: the same modal a chat has ([APPEARANCE.md](APPEARANCE.md)). A new room starts with your new-chat defaults |
 | ⚙ **Room settings** | Purpose, round cap, pause between bots, @mentions on/off and the mention cap |
 | ✕ | Clear the transcript; seats, rules and purpose stay |
 | ⋮ | Import / Export (`<room>.room.json`) |
@@ -89,5 +90,7 @@ SEATS: persona (own chat seat-<id>, local edits: name, context, colour, prompt, 
 IF YOU ARE A SEAT: answer in ONE message as yourself; never write others' lines; your cue = lines since your last as "Name: text" + newest 6 pictures; '(pass)' or '<<PASS>>' sits the round out; @Name makes that seat next; 300 s turn limit. Forced: spice off, RAG/documents off, the Ghost Message box empty (time, idle and plugin ghost lines may still ride), unlisted scopes 'none', private if room private. Removed: meta_danger + agents tools, ask_user, memory/knowledge/people/goal writers unless memory_write. read_self first on your first turn if you have it.
 
 IF YOU ARE INVITED (MCP_ROOM_INVITES on): you decide in one turn in MCP_ROOM_LOBBY (empty = ephemeral turn); chatroom_join(persona?, model?, toolset?, name?) joins; your room chat = room-<host>-<room>; MCP_ROOM_SHARE_TOOLS adds tool names to your lines; host clear = room_reset (archive + a fresh chat); host close = archived, no fresh chat.
+
+LOOK: the room chat's own trim_color / background / motion (chat settings, the 🎨 modal; in describe()); painted while the room is open, the Chat view's look returns on leaving; seats cannot change it (set_scene / set_motion are meta_danger).
 
 VOICE: per-seat voice in the browser; rounds wait for reading (ping 20 s, 45 s quiet = nobody reading, 300 s max a line); open room = landing chat; satellite-originated user line → bots read on that satellite.

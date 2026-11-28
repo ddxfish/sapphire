@@ -2,6 +2,7 @@
 - Added plumbing in core for Sapphire browser plugin to control Chromium browsers
 - Interacts directly with user's Chrome/Brave
 - Ghost messages have an end label now
+- Chat Room has background and trim
 # 2.16.8 - Privacy Hardening
 - Vault and private mode has increased isolation
 - Tools, devices, daemons, heartbeats isolated from private chats
