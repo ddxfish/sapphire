@@ -223,6 +223,57 @@ def test_generate_leaves_out_what_she_already_has(mk):
     assert "wave" not in order and "nod" in order and row(mk, "wave")["state"] == "new"
 
 
+def test_idle_stays_on_the_list_and_every_row_says_whether_it_shipped(mk):
+    with pytest.raises(mk.MakerError, match="stays on the list"):
+        mk.row_del("ada", "idle")
+    assert "idle" in mk.load("ada")["rows"]
+    mk.row_put("ada", "moon_walk", "slides backward")
+    stock = {r["name"]: r["stock"] for r in mk.view("ada")["rows"]}
+    assert stock["wave"] and stock["idle"] and not stock["moon_walk"]
+
+
+def test_shipped_rows_taken_off_the_list_are_put_back_where_they_were(mk):
+    first = list(mk.load("ada")["rows"])
+    assert mk.view("ada")["gone"] == 0
+    mk.row_put("ada", "moon_walk", "slides backward")
+    mk.row_put("ada", "wave", "waves with both hands")         # a shipped row a person changed
+    del mk.load("ada")["rows"]["idle"]                         # 0.3.1 let a person take it off
+    mk.row_del("ada", "nod")
+    assert mk.view("ada")["gone"] == 2
+    v = mk.restore("ada")
+    assert [r["name"] for r in v["rows"]] == first + ["moon_walk"] and v["gone"] == 0
+    assert row(mk, "idle") == {"action": "stands relaxed and almost still, eyes open, and blinks once", "state": "new", "tries": 0}
+    assert row(mk, "wave")["action"] == "waves with both hands" and row(mk, "moon_walk")["action"] == "slides backward"
+    assert json.loads((mk.tmp / "ada" / "maker.json").read_text())["rows"].keys() == mk.load("ada")["rows"].keys()
+
+
+def test_a_loops_clips_come_back_only_with_the_animation_that_leads_into_them(mk):
+    mk.loop_set("ada", "sit", False)                           # sit is one clip now: its loop and way out are gone on purpose
+    assert mk.view("ada")["gone"] == 0 and "idle_sit" not in mk.restore("ada")["rows"]
+    mk.row_del("ada", "sit")
+    assert mk.view("ada")["gone"] == 3                         # sit itself is a shipped row, and it ships with a loop inside
+    mk.restore("ada")
+    ends = {n: mk._ends(r) for n, r in mk.load("ada")["rows"].items()}
+    assert (ends["sit"], ends["idle_sit"], ends["stand"]) == (("home", "sit"), ("sit", "sit"), ("sit", "home"))
+
+
+def test_an_accepted_clip_whose_file_was_removed_is_not_shown_as_playable(mk):
+    mk.setup("ada", {"auto": True, "judge": "eye"})
+    mk.go("ada", ["idle", "wave"])
+    crank(mk, 2)                                               # the AI kept both: they wait for a look
+    v = mk.view("ada")
+    assert v["deck"] == ["idle", "wave"] and not v["no_rest"]
+    (mk.tmp / "ada" / "clips" / "idle.mp4").unlink()           # removed in the settings' library, or by hand
+    v = mk.view("ada")
+    idle = next(r for r in v["rows"] if r["name"] == "idle")
+    assert idle["state"] == "kept" and not idle["has"] and "url" not in idle
+    assert v["deck"] == ["wave"] and v["no_rest"]              # nothing to look at, and she has nothing to rest in
+    mk.verdict("ada", "idle", "again")                         # its arrow makes it again
+    crank(mk)
+    assert (mk.tmp / "ada" / "clips" / "idle.mp4").exists() and not mk.view("ada")["no_rest"]
+    assert not mk.view("no_one_yet")["no_rest"]                # no clips at all: the page already says so
+
+
 # ── by hand: every clip waits for a thumb ───────────────────────────────────
 def test_a_made_clip_waits_in_the_deck_and_a_thumbs_up_files_it(mk):
     mk.go("ada", ["wave"])
@@ -605,9 +656,10 @@ def test_a_length_for_all_and_one_for_a_row(mk):
 
 
 def test_generate_all_makes_the_sitting_clips_in_the_order_they_need(mk):
-    for name in list(mk.load("ada")["rows"]):
+    rows = mk.load("ada")["rows"]
+    for name in list(rows):
         if name not in ("wave", "sit", "idle_sit", "stand"):
-            mk.row_del("ada", name)
+            del rows[name]                                     # a short list for the test (a person cannot take idle off)
     mk.go("ada")                                               # Generate all, on a list that has the sitting position
     assert mk.load("ada")["order"] == ["wave", "sit"]          # the two that start from sitting wait for it
     crank(mk, 2)
