@@ -125,3 +125,29 @@ def test_users_own_extra_body_value_is_never_unlearned(monkeypatch):
     with pytest.raises(_Refused):
         p._create(kw)                       # their value — refused loudly, not stripped
     assert create.call_count == 1 and not p._refused_switches
+
+
+def test_a_refusal_that_blames_something_else_is_tried_once_without_the_thinking_switch(monkeypatch):
+    """Fireworks' GLM-5.3 is thinking-only. Asked with a picture and reasoning_effort 'none', it answers
+    'Invalid image or video input' (2026-11-30): the describer failed on every picture for days."""
+    monkeypatch.setattr(oc, '_notify', lambda *a, **k: None)
+    p = _prov(model='accounts/fireworks/models/glm-5p3-flash', base='https://api.fireworks.ai/inference/v1', disable_thinking=False)
+    create = _wired(p, _Refused("Invalid image or video input"), 'ok', 'ok2')
+    kw = {'model': 'm', 'messages': [], 'reasoning_effort': 'medium'}
+    p._inject_thinking_control(kw, want_disable=True)
+    assert p._create(kw) == 'ok'
+    assert 'reasoning_effort' not in create.call_args_list[1].kwargs and p._refused_switches == {'reasoning_effort'}
+    kw2 = {'model': 'm', 'messages': [], 'reasoning_effort': 'medium'}
+    p._inject_thinking_control(kw2, want_disable=True)    # learned: the next side job asks once
+    assert p._create(kw2) == 'ok2' and create.call_count == 3
+
+
+def test_a_request_that_is_wrong_without_the_switch_too_is_refused_and_nothing_is_learned(monkeypatch):
+    monkeypatch.setattr(oc, '_notify', lambda *a, **k: None)
+    p = _prov(model='accounts/fireworks/models/glm-5p3-flash', base='https://api.fireworks.ai/inference/v1', disable_thinking=False)
+    _wired(p, _Refused("Invalid image or video input"), _Refused("Invalid image or video input"))
+    kw = {'model': 'm', 'messages': []}
+    p._inject_thinking_control(kw, want_disable=True)
+    with pytest.raises(_Refused):
+        p._create(kw)
+    assert not p._refused_switches

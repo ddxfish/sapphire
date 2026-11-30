@@ -452,6 +452,8 @@ def _extract_thinking_from_content(content: str) -> tuple:
 def _reconstruct_thinking_content(content: str, thinking: str) -> str:
     """Content with its thinking put back as a think block, for UI display."""
     from core import think
+    if think.has(content):      # a task row saved before 2026-11-30 carries it inline too
+        return content
     return think.wrap(thinking, content)
 
 
@@ -692,8 +694,9 @@ class ConversationHistory:
                             text_parts.append(block)
                     content = ' '.join(text_parts).strip()
                 
-                # Backward compat: extract thinking from old messages with embedded tags
-                if not msg.get("thinking") and content and '<' in content:
+                # Thinking never replays: old messages with embedded tags, and task
+                # rows saved before 2026-11-30 that had it inline AND in `thinking`
+                if content and '<' in content:
                     content, _ = _extract_thinking_from_content(content)
                 
                 llm_msg = {"role": "assistant", "content": content}

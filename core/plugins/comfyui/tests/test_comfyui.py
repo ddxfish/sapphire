@@ -2019,3 +2019,31 @@ def test_cannot_tell_puts_a_private_clip_away(comfy, monkeypatch):
     monkeypatch.setattr(prompt_vault, 'vault_status', broken)
     assert cf.put_away(f'clip-20261126-120000-abcd1234{cf.PRIVATE_MARK}.mp4') is True
     assert cf.put_away('clip-20261126-120000-abcd1234.mp4') is False
+
+
+# -- the doors another plugin uses: a file as it is, what ComfyUI has, where, and its memory --------
+
+def test_a_file_goes_in_under_its_own_name_and_the_models_are_listed(server):
+    c = cf.Comfy('http://127.0.0.1:8188')
+    assert c.put(b'RIFF....', 'song_part.wav', 'audio/wav') == 'song_part.wav' and server.uploads == ['song_part.wav']
+    real = server.get
+
+    def get(url, **kw):
+        path = server._path(url)
+        if path == '/models/vae':
+            return Reply(body=['a.safetensors', 'sub/b.safetensors', 7])
+        if path == '/internal/folder_paths':
+            return Reply(body={'vae': ['/comfy/models/vae', '/more/vae'], 'loras': [['/comfy/models/loras'], ['.safetensors']], 'odd': 3})
+        return real(url, **kw)
+    server.get = get
+    assert c.has('vae') == ['a.safetensors', 'sub/b.safetensors'] and c.has('nothing_here') == []
+    assert c.folders() == {'vae': ['/comfy/models/vae', '/more/vae'], 'loras': ['/comfy/models/loras'], 'odd': []}
+    assert c.free() is True and ('POST', '/free', {'unload_models': True, 'free_memory': True}) in server.calls
+
+
+def test_an_older_comfy_that_names_no_folders_is_an_empty_answer_and_free_never_raises(server):
+    import requests
+    c = cf.Comfy('http://127.0.0.1:8188')
+    assert c.folders() == {}
+    server.down = requests.exceptions.ConnectionError('gone')
+    assert c.folders() == {} and c.free() is False

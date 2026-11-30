@@ -1404,6 +1404,48 @@ class Comfy:
         png, size = as_png(raw)
         return self.send(png), size
 
+    def put(self, data, name, mime='application/octet-stream'):
+        """Any input file as it is (a sound for a LoadAudio node, a picture nobody should re-encode)
+        into ComfyUI's input folder, under the name given. Returns the name its loaders take."""
+        r = self._call('post', '/upload/image', files={'image': (name, data, mime)},
+                       data={'overwrite': 'true'}, timeout=300)
+        j = self._json(r) if r.status_code == 200 else None
+        if not isinstance(j, dict) or not isinstance(j.get('name'), str) or not j['name']:
+            raise ComfyError(f"ComfyUI wouldn't take the input file {_clip(name, 60)} (HTTP {r.status_code}).")
+        return (f"{j['subfolder']}/" if isinstance(j.get('subfolder'), str) and j['subfolder'] else '') + j['name']
+
+    def has(self, folder):
+        """The files ComfyUI lists in one of its models folders ('vae', 'diffusion_models' ...).
+        A folder it does not know is an empty list."""
+        r = self._call('get', f'/models/{folder}', timeout=30)
+        j = self._json(r) if r.status_code == 200 else None
+        return [f for f in j if isinstance(f, str)] if isinstance(j, list) else []
+
+    def folders(self):
+        """{models folder: [its places on ComfyUI's own disk]}, as ComfyUI says. Empty when this
+        ComfyUI does not say (an older one). The paths mean something only on ComfyUI's machine."""
+        try:
+            r = self._call('get', '/internal/folder_paths', timeout=15)
+        except ComfyError:
+            return {}
+        j = self._json(r) if r.status_code == 200 else None
+        out = {}
+        for k, v in j.items() if isinstance(j, dict) else ():
+            # a plain list of paths, or [[paths], [extensions]]
+            paths = v[0] if isinstance(v, list) and v and isinstance(v[0], list) else v
+            out[str(k)] = [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
+        return out
+
+    def free(self):
+        """Ask ComfyUI to let go of the video memory (it loads its models again by itself).
+        For a caller about to load a large model of its own. Never raises."""
+        try:
+            self.http.post(self.url + '/free', json={'unload_models': True, 'free_memory': True}, timeout=30)
+            return True
+        except Exception as e:
+            logger.warning(f"[COMFY] couldn't ask ComfyUI to free its memory: {type(e).__name__}")
+            return False
+
     def queue(self, graph):
         r = self._call('post', '/prompt', json={'prompt': graph, 'client_id': self.cid}, timeout=60)
         j = self._json(r)

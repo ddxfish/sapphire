@@ -696,11 +696,14 @@ class ExecutionContext:
             _visible = '' if _reasoning_only else visible_answer(response_msg.content or '')
 
             if response_msg.has_tool_calls:
-                filtered = filter_to_thinking_only(response_msg.content or "")
-                tool_calls = response_msg.get_tool_calls_as_dicts()[:max_parallel]
                 # Carry `thinking` for DeepSeek-reasoner round-trip on next
                 # iteration; harmless for other providers. 2026-05-14.
                 _thinking = getattr(response_msg, "thinking", None)
+                # Reasoning that rides in `thinking` stays out of content (the web
+                # lane's row shape): inline too, the UI drew it twice and history
+                # replayed it to the model every later turn (2026-11-30).
+                filtered = '' if _thinking else filter_to_thinking_only(response_msg.content or "")
+                tool_calls = response_msg.get_tool_calls_as_dicts()[:max_parallel]
                 messages.append(self._with_meta({
                     "role": "assistant", "content": filtered,
                     "tool_calls": tool_calls,

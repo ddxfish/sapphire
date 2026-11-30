@@ -616,6 +616,27 @@ class OpenAICompatProvider(BaseProvider):
                     # a refusal that names no field: Ollama's 'model "x" does
                     # not support thinking' for a model that never thinks
                     sw = [n for n in sorted(switches) if n in THINKING_SWITCHES]
+                thinking = [n for n in sorted(switches) if n in THINKING_SWITCHES]
+                named = [k for k in list(request_kwargs) + list(request_kwargs.get('extra_body') or {})
+                         if k not in ('model', 'messages') and k.lower() in text]
+                if not (bad or sw or named) and http_status(e) == 400 and thinking and attempt < 2:
+                    # A refusal that names nothing while we sent a thinking switch: some servers
+                    # blame something else. Fireworks' GLM-5.3 is thinking-only, and with a picture
+                    # in the request it answers 'Invalid image or video input' to reasoning_effort
+                    # 'none' (Krem's describer, 2026-11-30). Try once without the switch; only a
+                    # success makes it stick, a second refusal is the request's own fault.
+                    trial = dict(request_kwargs)
+                    for n in thinking:
+                        self._drop_switch(trial, n)
+                    try:
+                        out = retry_on_rate_limit(self._client.chat.completions.create, **trial)
+                    except Exception:
+                        out = None
+                    if out is not None:
+                        self._refused_switches.update(thinking)
+                        logger.info(f"[OPENAI-COMPAT] {where} ({self.model}) refused the request with "
+                                    f"{', '.join(thinking)} and took it without: not sent again (until restart)")
+                        return out
                 if not (bad or sw) or attempt == 2:
                     from core.socks_proxy import maybe_llm_proxy_hint
                     maybe_llm_proxy_hint(where, str(e))
