@@ -115,7 +115,8 @@ def mv(monkeypatch, tmp_path):
     conf = {}
     monkeypatch.setattr(lib, "settings", lambda: conf)
     c = Comfy(tmp_path); c.nodes = list(setup.NODES)
-    c.models = {"diffusion_models": ["qwen_image_2.1_int8_convrot.safetensors"], "text_encoders": ["qwen3vl_8b_int8_convrot.safetensors"], "vae": ["qwen_image_2.1_vae_bf16.safetensors"]}
+    c.models = {"diffusion_models": ["qwen_image_2.1_int8_convrot.safetensors", shoot.ROLES["unet"][1][0]], "text_encoders": ["qwen3vl_8b_int8_convrot.safetensors", shoot.ROLES["clip"][1][0]],
+                "vae": ["qwen_image_2.1_vae_bf16.safetensors", shoot.ROLES["vvae"][1][0], shoot.ROLES["avae"][1][0]], "latent_upscale_models": [shoot.ROLES["up"][1][0]]}
     monkeypatch.setattr(comfy, "client", lambda: (c, {}))
     monkeypatch.setattr(shoot, "W", 64); monkeypatch.setattr(shoot, "H", 36)
 
@@ -409,6 +410,7 @@ def test_the_model_is_shown_what_its_file_needs_and_an_unfinished_one_is_kept(mv
 def test_the_checklist_says_what_is_missing_and_where_it_would_go(mv, tmp_path):
     for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models"): (tmp_path / "comfy" / folder).mkdir(parents=True)
     mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models")}
+    mv.c.models = {k: [m for m in v if "ltx" not in m] for k, v in mv.c.models.items()}
     c = mv.setup.check()
     assert c["comfy"]["ok"] and c["nodes"]["ok"] and c["stills"]["ok"] and not c["video"]["ok"] and c["video"]["can_download"] and c["video"]["gb"] == 39.8
     assert not c["ready"] and not c["song"]["ok"] and "not built" in c["song"]["words"] and c["pictures"] == ["her"]
@@ -503,7 +505,7 @@ def test_a_whole_part_file_is_kept_when_the_server_has_nothing_more_to_send(mv, 
 def test_a_second_download_is_refused_while_the_first_is_being_checked(mv, monkeypatch):
     seen = []
 
-    def slow(what):
+    def slow(what, c=None):
         seen.append(mv.setup._dl["running"])
         with pytest.raises(mv.lib.Wrong, match="running already"): mv.setup.download("ears")
         raise mv.lib.Wrong("nothing is missing")
@@ -586,8 +588,9 @@ def test_the_image_describer_reads_the_stills_in_numbered_grids_for_quality(mv, 
     monkeypatch.setattr(image_describe, "ask", lambda key, img, prompt, private, max_tokens: (asked.append((key, prompt)), ("1: a woman, waist up; no quality problems seen.\nWorst: none", "GLM", ""))[1])
     name = new(mv); run(mv, name, "stills")
     words = describe.stills(name)
-    assert words.startswith("What the image describer (glm) saw") and len(asked) == 2 and all(k == "glm" for k, _ in asked)      # 12 pictures: two grids
-    assert "QUALITY only" in asked[0][1] and "1 = cast card for her (full figure), draft 1" in asked[0][1] and "Pictures 9-12" in words
+    assert words.startswith("What the image describer (glm) saw") and len(asked) == 1 and asked[0][0] == "glm"      # the draft in use of 2 cards and 4 stills: one grid
+    assert "QUALITY only" in asked[0][1] and "1 = cast card for her (full figure)" in asked[0][1] and "one or two sentences" in asked[0][1]
+    assert describe.stills(name) == words and len(asked) == 1                  # asked again (her wake-up, then video_look): from what was kept
     monkeypatch.setattr(image_describe, "engine", lambda: "clip"); mv.conf["judge"] = ""
     assert describe.stills(name) == ""
 
@@ -602,7 +605,7 @@ def test_a_describer_that_refuses_pictures_hands_over_to_the_judge(mv, monkeypat
         return ("", key, "failed (400 Invalid image)") if key == "blind" else ("1: fine. Worst: none", "Eyes", "")
     monkeypatch.setattr(image_describe, "ask", ask)
     name = new(mv); run(mv, name, "stills"); words = describe.stills(name)
-    assert asked == ["blind", "eyes", "eyes"] and "describer (eyes) saw (blind (failed (400 Invalid image)) could not read" in words and "could not read pictures 1" not in words
+    assert asked == ["blind", "eyes"] and "describer (eyes) saw (blind (failed (400 Invalid image)) could not read" in words and "could not read pictures 1" not in words
 
 
 def test_a_song_in_english_and_spanish_is_timed_by_both_hearings(mv):
@@ -635,3 +638,162 @@ def test_a_still_of_one_person_drawn_from_her_two_cards_says_there_is_one_of_her
     prompts = [g["enc"]["inputs"]["prompt"] for g in mv.c.runs if "enc" in g]
     verse = next(p for p in prompts if p.startswith("A medium shot"))
     assert "exactly one woman in the picture" in verse and not any("exactly one" in p for p in prompts if "No people" in p)
+
+
+# -- models a person already has, Get everything, damaged downloads ----------------------------------------------------
+
+def test_a_model_the_person_has_under_another_name_or_in_a_subfolder_is_used_and_never_fetched(mv, tmp_path):
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models")}
+    mv.c.models["diffusion_models"] = ["qwen_image_2.1_int8_convrot.safetensors", "LTX\\ltx-2.5-22b-distilled-transformer-nvfp4.safetensors"]    # Windows names, in a subfolder, the other build
+    mv.c.models["text_encoders"] = ["qwen/qwen3vl_8b_bf16.safetensors", "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"]
+    from plugins.musicvideo.engine import shoot, stills
+    c = mv.setup.check()
+    assert c["video"]["ok"] and c["stills"]["ok"] and not c["video"]["can_download"] and not c["stills"]["can_download"]
+    assert next(f for f in c["video"]["files"] if f["folder"] == "diffusion_models")["as"] == "LTX\\ltx-2.5-22b-distilled-transformer-nvfp4.safetensors"
+    assert shoot.models()["unet"] == "LTX\\ltx-2.5-22b-distilled-transformer-nvfp4.safetensors" and stills.files()["clip"] == "qwen/qwen3vl_8b_bf16.safetensors"
+    assert all(t["what"] not in ("video", "stills") for t in c["todo"])
+    with pytest.raises(mv.lib.Wrong, match="Nothing is missing"): mv.setup.download("video")
+
+
+def test_get_everything_fetches_what_is_missing_in_order_and_one_failure_does_not_stop_the_rest(mv, tmp_path, monkeypatch):
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models")}
+    mv.c.models = {k: [m for m in v if "ltx" not in m] for k, v in mv.c.models.items()}
+    monkeypatch.setattr(mv.setup, "_build_env", lambda c: "")
+    done, threads = [], []
+    monkeypatch.setattr(mv.setup, "_one", lambda what, todo, stopped=None: done.append((what, len(todo))))
+    monkeypatch.setattr(mv.setup.threading, "Thread", lambda target, args=(), **kw: type("T", (), {"start": lambda self: threads.append(lambda: target(*args)), "join": lambda self, *a: None})())
+    mv.setup.download("all")
+    assert mv.setup._dl["plan"] == ["ears", "song", "video"]               # the pictures model is there already
+    threads.pop()()                                                       # the thread's work, here
+    assert done == [("ears", 0), ("song", 0)] and "Hugging Face account" in mv.setup._dl["error"] and not mv.setup._dl["running"]
+    mv.conf["hf_token"] = "hf_x"; done.clear(); mv.setup.download("all"); threads.pop()()
+    assert done == [("ears", 0), ("song", 0), ("video", 5)] and mv.setup._dl["error"] == ""
+
+
+def test_a_reload_keeps_the_plan_and_the_plugin_start_takes_it_up_a_stop_drops_it(mv, monkeypatch):
+    monkeypatch.setattr(mv.setup, "_build_env", lambda c: "")
+    done, threads = [], []
+
+    def one(what, todo, stopped=None):
+        done.append(what)
+        if what == "ears": mv.setup.stop_download(keep=True); raise mv.lib.Stopped()      # the reload came in the middle of it
+    monkeypatch.setattr(mv.setup, "_one", one)
+    monkeypatch.setattr(mv.setup.threading, "Thread", lambda target, args=(), **kw: type("T", (), {"start": lambda self: threads.append(lambda: target(*args)), "join": lambda self, *a: None})())
+    mv.setup.download("all"); threads.pop()()
+    assert done == ["ears"] and mv.lib.shared().plan == ["ears", "song"] and not mv.setup._dl["running"]
+    monkeypatch.setattr(mv.setup, "_one", lambda what, todo, stopped=None: done.append(what))
+    mv.setup.resume(); threads.pop()()
+    assert done == ["ears", "ears", "song"] and mv.lib.shared().plan == []
+    mv.lib.shared().plan = ["song"]; mv.setup.stop_download(); mv.setup.resume()
+    assert not threads                                                    # a person's Stop: nothing is taken up
+
+
+def test_a_download_that_does_not_match_its_sha256_is_thrown_away(mv, tmp_path, monkeypatch):
+    import hashlib
+    from core import net
+    body = b"model bytes" * 100
+
+    class R:
+        def __init__(self, sha): self.status_code, self.headers, self.history = 200, {"Content-Length": str(len(body)), "X-Linked-Etag": f'"{sha}"'}, []
+        def iter_content(self, n): yield body
+    f = {"to": str(tmp_path), "name": "m.safetensors", "url": "https://huggingface.co/x/resolve/main/m.safetensors"}
+    monkeypatch.setattr(net, "get", lambda url, **kw: R("0" * 64))
+    with pytest.raises(RuntimeError, match="damaged"): mv.setup._fetch(f, lambda d, t: None)
+    assert not (tmp_path / "m.safetensors").exists() and not (tmp_path / "m.safetensors.part").exists()
+    monkeypatch.setattr(net, "get", lambda url, **kw: R(hashlib.sha256(body).hexdigest()))
+    mv.setup._fetch(f, lambda d, t: None)
+    assert (tmp_path / "m.safetensors").read_bytes() == body
+
+
+# -- import and export -------------------------------------------------------------------------------------------------
+
+def test_a_bundle_carries_the_file_its_pictures_and_song_and_imports_without_writing_over_anything(mv):
+    import io, zipfile
+    name = new(mv); mv.jobs.song_put(name, "mine.mp3", b"ID3 fake song")
+    fname, data, mime = mv.jobs.export(name, whole=True)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert fname == f"{name}.zip" and set(z.namelist()) == {"video.yaml", "pictures/her.png", "song.mp3"}
+    assert mv.jobs.export(name)[1].decode() == mv.jobs.read(name)[0]
+    first = mv.jobs.import_file(fname, data)                               # here already, the same picture: used as it is
+    assert first != name and mv.jobs.picture_names() == ["her"] and "Test Song (2)" in mv.jobs.read(first)[0]
+    assert (mv.lib.video_dir(first) / "song.mp3").read_bytes() == b"ID3 fake song"
+    mv.jobs.picture_put("her", png((10, 20, 30), (80, 160)))                # someone else's "her": not the same picture
+    mine = mv.lib.picture("her").read_bytes()
+    second = mv.jobs.import_file(fname, data)
+    assert mv.lib.picture("her").read_bytes() == mine and "her_2" in mv.jobs.picture_names()
+    assert "ref: her_2" in mv.jobs.read(second)[0] and "Test Song (3)" in mv.jobs.read(second)[0]
+
+
+def test_an_import_refuses_what_is_not_a_video(mv):
+    import io, zipfile
+    with pytest.raises(mv.lib.Wrong, match="not a video"): mv.jobs.import_file("x.yaml", b"\xff\xfe\x00bad")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z: z.writestr("../evil.yaml", "title: x"); z.writestr("pictures/../../a.png", b"x")
+    with pytest.raises(mv.lib.Wrong, match="no video.yaml"): mv.jobs.import_file("x.zip", buf.getvalue())
+    name = mv.jobs.import_file("plain.yaml", FILE.encode())
+    assert mv.jobs.read(name)[0] == FILE
+
+
+# -- found by the second hunt -----------------------------------------------------------------------------------------
+
+def test_a_title_with_an_emoji_and_a_quote_is_kept_whole(mv):
+    name = mv.jobs.create("Don't Stop 🎶")
+    assert mv.jobs.view(name)["data"]["title"] == "Don't Stop 🎶" and mv.jobs.listing()[0]["title"] in ("Don't Stop 🎶", "Test Song")
+    json.dumps(mv.jobs.view(name), ensure_ascii=False).encode("utf-8")     # what the page is sent can be sent
+    for t in ("*NSYNC tribute", "yes", "- Untitled -", "@midnight"):
+        assert mv.jobs.view(mv.jobs.create(t))["data"]["title"] == t
+
+
+def test_a_file_with_aliases_or_poison_values_is_refused_or_cleaned(mv):
+    with pytest.raises(mv.lib.Wrong, match="anchors or aliases"):
+        mv.jobs.create("Bomb", "title: x\na: &a [x, x]\nb: [*a, *a]\nsong: {style: pop, lyrics: la}\nshots: []\n")
+    name = mv.jobs.create("Odd", "title: Odd\nsong: {style: pop, lyrics: \"la \\ud83c\\udfb6\"}\nshots:\n  - {name: a, at: Intro, frame: x, cutaway: .nan, still: !!binary /w==}\n")
+    v = mv.jobs.view(name)
+    json.dumps(v, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    assert v["data"]["song"]["lyrics"] == "la 🎶" and v["data"]["shots"][0].get("cutaway") is None
+
+
+def test_a_long_picture_name_that_clashes_gets_a_name_of_its_own_and_never_loops(mv):
+    import io, zipfile
+    long = "p" * 60
+    mv.jobs.picture_put(long, png((1, 2, 3), (40, 40)))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("video.yaml", FILE.replace("ref: her", f"ref: {long}")); z.writestr(f"pictures/{long}.png", png((9, 9, 9), (40, 40)))
+        z.writestr("pictures/unused.png", png((5, 5, 5), (10, 10)))
+    name = mv.jobs.import_file("x.zip", buf.getvalue())
+    ref = next(c["ref"] for c in mv.jobs.view(name)["data"]["cast"].values())
+    assert ref != long and len(ref) <= 60 and mv.lib.picture(ref).stem == ref and "unused" not in mv.jobs.picture_names()
+    again = mv.jobs.import_file("x.zip", buf.getvalue())                  # the same bundle again: the picture is found by its pixels, not copied a third time
+    assert next(c["ref"] for c in mv.jobs.view(again)["data"]["cast"].values()) == ref and len(mv.jobs.picture_names()) == 3
+
+
+def test_an_eps_behind_a_png_name_is_not_opened(mv):
+    with pytest.raises(mv.lib.Wrong, match="not a picture"): mv.jobs.picture_put("x", b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n")
+
+
+def test_crlf_files_are_kept_with_single_line_ends(mv):
+    name = mv.jobs.import_file("w.yaml", FILE.replace("\n", "\r\n").encode())
+    assert "\r" not in mv.jobs.read(name)[0]
+
+
+def test_a_form_save_keeps_fields_it_does_not_know_and_the_page_is_told_about_comments(mv):
+    text = "# my notes\n" + FILE.replace("film: Plain test look", "film: Plain test look\nmood: wistful")
+    name = mv.jobs.create("Kept", text)
+    assert "comments" in mv.jobs.view(name)["form_loses"]
+    mv.jobs.save(name, data=mv.jobs.view(name)["data"])
+    assert "mood: wistful" in mv.jobs.read(name)[0] and mv.jobs.view(name)["form_loses"] == ""
+
+
+def test_video_shot_takes_fields_as_text_and_refuses_a_change_of_nothing(mv):
+    name = new(mv)
+    r = mv.jobs.shot(name, "verse", '{"action": "She laughs.", "mute": "true"}')
+    assert r["shot"]["action"] == "She laughs." and r["shot"]["mute"] is True
+    with pytest.raises(mv.lib.Wrong, match="Nothing to change"): mv.jobs.shot(name, "verse", {})
+
+
+def test_reserved_windows_names_never_become_a_folder(mv):
+    assert mv.lib.slug("Con") == "con_" and mv.lib.slug(mv.lib.slug("Con")) == "con_" and mv.lib.slug("console") == "console"
+    assert mv.lib.slug("a" * 59 + "_b") == "a" * 59 and mv.lib.slug("x" * 59 + "_") == "x" * 59

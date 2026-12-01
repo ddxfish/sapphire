@@ -102,8 +102,8 @@ def _stop(proc):
             pass
 
 
-def _run(job, xet_off, handle, stall, hosts):
-    """One path, start to end. ('ok', path) | ('stalled', seconds) | ('error', words) | ('fatal', words)."""
+def _run(job, xet_off, handle, stall, hosts, cancel=None):
+    """One path, start to end. ('ok', path) | ('stalled', seconds) | ('error', words) | ('fatal', words) | ('cancelled', '')."""
     env = dict(os.environ, PYTHONUNBUFFERED='1', HF_HUB_DISABLE_XET=xet_off)
     with _open_log() as log:
         proc = subprocess.Popen([sys.executable, str(WORKER), json.dumps(job)], stdin=subprocess.PIPE,
@@ -114,6 +114,8 @@ def _run(job, xet_off, handle, stall, hosts):
     last, wait = time.monotonic(), START_S
     try:
         while True:
+            if cancel is not None and cancel():
+                return 'cancelled', ''
             try:
                 msg = inbox.get(timeout=0.5)
             except queue.Empty:
@@ -143,9 +145,15 @@ def _stalled(handle, words):
         notify.tick(handle.id, phase='stalled', text=words)
 
 
-def fetch(repo, files=(), patterns=(), revision=None, handle=None, stall=STALL_S):
+class Cancelled(FetchError):
+    """The caller's cancel() said stop. What came down is kept for next time."""
+
+
+def fetch(repo, files=(), patterns=(), revision=None, handle=None, stall=STALL_S, cancel=None):
     """Download from a Hugging Face repo. patterns: a snapshot of what matches,
     returns its folder. files: those files, returns their paths in order.
+    cancel: a callable checked every half second; when it returns true the
+    download process is ended and Cancelled is raised.
     Raises FetchError with the reason in words."""
     handle = handle or _Quiet()
     # clean: where the xet path exists, a partial file may be its work, and the classic
@@ -157,7 +165,9 @@ def fetch(repo, files=(), patterns=(), revision=None, handle=None, stall=STALL_S
     with lock:
         hosts, said, routes = {HUB}, '', _routes()
         for i, (name, xet_off) in enumerate(routes):
-            how, what = _run(job, xet_off, handle, stall, hosts)
+            how, what = _run(job, xet_off, handle, stall, hosts, cancel)
+            if how == 'cancelled':
+                raise Cancelled("stopped")
             if how == 'ok':
                 if i:
                     logger.info(f"[FETCH] {repo} arrived by the {name} path")

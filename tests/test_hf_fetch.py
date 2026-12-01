@@ -2,6 +2,7 @@
 worker is swapped for a script that plays a part named by the repo, per path
 (HF_HUB_DISABLE_XET: '1' = classic, '0' = xet). Run with: pytest tests/test_hf_fetch.py -v"""
 import sys
+import time
 import textwrap
 
 import pytest
@@ -195,3 +196,10 @@ def test_the_real_worker_is_a_script_this_python_can_start():
         proc.stdin.close(), proc.stdout.close()
     assert lines[0] == {'hello': True} and {'file': 'model.bin'} in lines
     assert 'error' in lines[-1] and lines[-1]['fatal'] is False
+
+
+def test_a_cancel_ends_the_download_at_once_and_tries_no_other_path(door):
+    t = time.monotonic(); calls = []
+    with pytest.raises(door.Cancelled):
+        door.fetch('classic=hang,xet=ok', patterns=['model.bin'], stall=30, cancel=lambda: (calls.append(1), len(calls) > 2)[1])
+    assert time.monotonic() - t < 10 and door.asked == []
