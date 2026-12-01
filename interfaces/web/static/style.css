@@ -70,7 +70,7 @@ body {
 /* =============================================================================
    APPS PAGE
    ============================================================================= */
-.apps-page { padding: 24px; width: 100%; }
+.apps-page { padding: 24px; width: 100%; flex: 1; min-height: 0; overflow-y: auto; }
 .apps-header h2 { margin: 0 0 20px; }
 .apps-grid {
     display: grid;

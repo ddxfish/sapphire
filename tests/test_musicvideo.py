@@ -168,7 +168,7 @@ def test_a_bare_on_is_read_as_at_and_what_is_wrong_is_said_by_shot(mv):
     with pytest.raises(mv.lib.Wrong) as e:
         spec.parse("title: T\nsong:\n  style: pop\n  lyrics: la\ncast:\n  a:\n    ref: nobody\nshots:\n  - name: one\n    frame: '{b} stands'\n    shot: huge\n    hold: 99\n", "t")
     words = str(e.value)
-    for part in ("no picture named 'nobody'", "cast.a.look", "shot 'one': 'at:' is missing", "{b} is not in cast or places", "'huge' is not one of", "hold: 3 to 60"):
+    for part in ("no picture named 'nobody'", "{b} is not in cast or places", "'huge' is not one of", "hold: 3 to 60"):      # a missing look or at: is filled in, not refused
         assert part in words
     with pytest.raises(mv.lib.Wrong, match="not valid YAML"): spec.raw("title: [unclosed")
     with pytest.raises(mv.lib.Wrong, match="no song has been brought"): spec.parse(FILE, "nothing_here")
@@ -179,11 +179,49 @@ def test_a_bare_on_is_read_as_at_and_what_is_wrong_is_said_by_shot(mv):
     assert spec.seconds(float("nan")) is None and spec.seconds("inf") is None and spec.seconds("1:06") == 66
 
 
+LYRICS = FILE.split("lyrics: |\n")[1].split("film:")[0]
+
+
+def test_a_file_of_only_words_still_makes_a_video_and_says_what_was_filled_in(mv):
+    from plugins.musicvideo.engine import plan, spec
+    sp = spec.parse("song:\n  lyrics: |\n" + LYRICS, "bare")
+    assert sp["title"] == "Bare" and sp["cast"]["singer"]["look"] == spec.LOOK and "female lead vocal" in sp["song"]["style"]
+    assert [s["name"] for s in sp["shots"]] == ["part_1", "part_2", "part_3"] and all(s["frame"] for s in sp["shots"])
+    assert any("song.style" in f for f in sp["filled"]) and any("shots: none written" in f for f in sp["filled"])
+    p = plan.build(sp, WORDS, 20.0)
+    assert [round(t["start"]) for t in p["takes"] if t["alt"] == 0] == [0, 4, 12] and not p["moved"]       # one shot for each section, in turn
+
+
+def test_a_shot_with_no_room_or_no_place_is_moved_or_left_out_and_said(mv):
+    from plugins.musicvideo.engine import plan, spec
+    shots = """shots:
+  - name: roof_wide
+    at: 0
+    frame: "A roof. No people."
+  - name: her_wide
+    at: 0
+    frame: "{her} on the roof."
+  - name: typo
+    at: Chrous
+    frame: "{her} sings."
+  - name: late
+    at: 19.5
+    frame: "{her} waves."
+"""
+    sp = spec.parse(FILE.split("shots:")[0].replace("  file: true\n", "  style: pop\n") + shots, "teri")
+    p = plan.build(sp, WORDS, 20.0); by = {m["shot"]: m for m in p["moved"]}
+    assert by["her_wide"]["at"] == 5.0 and by["typo"]["lost"] == "Chrous" and "dropped" in by["late"]
+    starts = {t["shot"]: t["start"] for t in p["takes"] if t["alt"] == 0}
+    assert starts["roof_wide"] == 0 and starts["her_wide"] == 5.0 and starts["typo"] >= 7 and "late" not in starts
+    assert "MOVED" in plan.table(p) and "LEFT OUT" in plan.table(p)
+
+
 def test_a_reprise_takes_its_picture_and_its_people_from_the_shot_it_names(mv):
     from plugins.musicvideo.engine import spec
     name = new(mv, FILE + "  - name: again\n    at: Stay with me\n    still: chorus\n    action: She smiles.\n")
     sp = spec.load(name); again = sp["shots"][-1]
     assert again["still"] == "chorus" and again["who"] == ["her"] and "close-up" in again["frame"]
+    assert again["kind"] == next(s for s in sp["shots"] if s["name"] == "chorus")["kind"] != "scene"     # framed as its picture is, not as a scene
     with pytest.raises(mv.lib.Wrong, match="not the name of another shot"): spec.parse(FILE + "  - name: z\n    at: 18\n    still: nope\n", name)
 
 
@@ -271,10 +309,10 @@ def test_only_the_shot_asked_for_is_filmed_again_and_a_pick_refilms_its_takes(mv
     with pytest.raises(mv.lib.Wrong, match="not a shot of this video"): mv.jobs.queue(name, shots_again=["nope"])
 
 
-def test_a_file_that_needs_fixing_is_refused_when_asked_not_an_hour_later(mv):
+def test_a_file_that_needs_fixing_is_refused_when_asked_and_an_anchor_found_nowhere_is_placed_and_said(mv):
     name = new(mv); mv.jobs.save(name, FILE.replace("at: Chorus", "at: Bridge"))
-    st = run(mv, name)                                                  # the anchor is only known to be wrong once the song is heard
-    assert st["status"] == "failed" and "Bridge" in st["error"]
+    st = run(mv, name)                                                  # the anchor is only known to be wrong once the song is heard: some video, never none
+    assert st["status"] == "done" and "'Bridge' is no section" in (mv.lib.work_dir(name) / "plan.txt").read_text()
     mv.jobs.save(name, "title: T\nshots: []\n")
     with pytest.raises(mv.lib.Wrong, match="needs fixing"): mv.jobs.queue(name)
     assert mv.jobs._queue() == []
@@ -512,6 +550,19 @@ def test_a_second_download_is_refused_while_the_first_is_being_checked(mv, monke
     monkeypatch.setattr(mv.setup, "_ready", slow)
     with pytest.raises(mv.lib.Wrong, match="nothing is missing"): mv.setup.download("stills")
     assert seen == [True] and mv.setup._dl["running"] is False
+
+
+def test_the_shipped_test_video_is_made_at_once_refused_until_set_up_and_deleted_like_any(mv, monkeypatch):
+    from plugins.musicvideo.engine import spec
+    monkeypatch.setattr(mv.setup, "missing_words", lambda upto="video", name=None: "Music videos are not set up yet (the song model).")
+    with pytest.raises(mv.lib.Wrong, match="not set up"): mv.jobs.test_video()
+    assert not mv.jobs.names()
+    monkeypatch.setattr(mv.setup, "missing_words", lambda upto="video", name=None: "")
+    name = mv.jobs.test_video(); sp = spec.load(name)
+    assert mv.jobs._queue()[0]["video"] == name and mv.jobs._queue()[0]["upto"] == "video"
+    assert {s["kind"] for s in sp["shots"]} >= {"scene", "medium", "close"} and any(s["cutaway"] for s in sp["shots"]) and any(s["still"] for s in sp["shots"])
+    assert mv.jobs.test_video() != name                                   # a second one is a second video, never the first written over
+    mv.jobs._save_queue([]); mv.jobs.delete(name); assert name not in mv.jobs.names()
 
 
 def test_what_a_job_needs_depends_on_how_far_it_goes(mv, monkeypatch):
@@ -797,3 +848,24 @@ def test_video_shot_takes_fields_as_text_and_refuses_a_change_of_nothing(mv):
 def test_reserved_windows_names_never_become_a_folder(mv):
     assert mv.lib.slug("Con") == "con_" and mv.lib.slug(mv.lib.slug("Con")) == "con_" and mv.lib.slug("console") == "console"
     assert mv.lib.slug("a" * 59 + "_b") == "a" * 59 and mv.lib.slug("x" * 59 + "_") == "x" * 59
+
+
+def test_a_song_model_left_running_is_found_by_its_script_and_ended_and_nothing_else_is(mv, monkeypatch):
+    import sys, time
+    from plugins.musicvideo.engine import song
+    nap = [sys.executable, "-c", "import time; time.sleep(60)"]
+    left = subprocess.Popen(nap + [str(song.HERE / "yue2_takes.py"), "job.json"])        # the cmdline names our script, as a real one does
+    other = subprocess.Popen(nap + ["somebody_elses.py"])
+    ours = subprocess.Popen(nap + [str(song.HERE / "hear.py")]); monkeypatch.setattr(song, "_child", [ours])   # the running job's own: never swept
+    try:
+        time.sleep(0.5)
+        assert [p.pid for p in song.leftovers()] == [left.pid]
+        assert song.sweep() == 1 and left.wait(10) is not None
+        assert other.poll() is None and ours.poll() is None and song.sweep() == 0
+        mv.jobs._now[0] = {"video": "x"}
+        with pytest.raises(mv.lib.Wrong, match="Stop"): mv.jobs.free_card()
+        mv.jobs._now[0] = None
+        assert "No song model was left running" in mv.jobs.free_card()["words"]
+    finally:
+        mv.jobs._now[0] = None
+        for p in (left, other, ours): p.kill()
