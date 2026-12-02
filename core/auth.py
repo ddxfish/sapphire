@@ -159,10 +159,14 @@ def _real_token(request) -> bool:
 
 
 async def require_browser(request: Request, _=Depends(require_login)):
-    """require_login, minus API tokens. For the few routes with no place for an
-    integration: the workspace runner takes a raw shell command, and a restore
-    replaces all the data. (require_login rides as a dependency so a test's
-    override of it still applies.)"""
+    """require_login, minus API tokens. For the routes with no place for an
+    integration: ones that run code the caller supplies, change who can get in,
+    or remove the way back (a restore, a backup's deletion, the vault, a
+    wholesale wipe). The exact list is pinned in tests/test_require_browser.py;
+    a plugin route asks for the same with `"browser": true` in its manifest.
+    Everything else a token may do stays open until tokens get scopes.
+    (require_login rides as a dependency so a test's override of it still
+    applies.)"""
     if token_caller(request):
         raise HTTPException(status_code=403,
                             detail="This needs a signed-in browser, not an API token.")

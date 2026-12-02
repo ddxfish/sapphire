@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 
 import config
 from core.http_words import server_error
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core.api_fastapi import get_system, _apply_chat_settings
 from core.event_bus import publish, Events
 from core import prompts
@@ -169,7 +169,7 @@ async def reload_settings(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/settings/reset")
-async def reset_settings(request: Request, _=Depends(require_login)):
+async def reset_settings(request: Request, _=Depends(require_browser)):
     """Reset all settings to defaults and re-init providers."""
     from core.settings_manager import settings
     if settings.reset_to_defaults():

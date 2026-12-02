@@ -367,7 +367,8 @@
       {
         "method": "DELETE",
         "path": "scopes/{name}",
-        "handler": "routes/scopes.py:delete_scope"
+        "handler": "routes/scopes.py:delete_scope",
+        "browser": true
       },
       {
         "method": "GET",

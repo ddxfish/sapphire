@@ -181,7 +181,7 @@ async def create_backup(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/backup/delete/{filename}")
-async def delete_backup(filename: str, request: Request, _=Depends(require_login)):
+async def delete_backup(filename: str, request: Request, _=Depends(require_browser)):
     """Delete a backup."""
     from core.backup import backup_manager
     if backup_manager.delete_backup(filename):
@@ -202,7 +202,7 @@ async def download_backup(filename: str, request: Request, _=Depends(require_log
 
 
 @router.put("/api/backup/password")
-async def set_backup_password(request: Request, _=Depends(require_login)):
+async def set_backup_password(request: Request, _=Depends(require_browser)):
     """Set (or clear with '') THE backup password — one password for encrypted
     local backups, device/path targets and the Remembrance vault. Stored
     scrambled in ~/.config/sapphire (machine-bound), never inside user/.
@@ -862,7 +862,7 @@ async def check_for_update(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/system/update")
-async def do_update(request: Request, _=Depends(require_login)):
+async def do_update(request: Request, _=Depends(require_browser)):
     """Schedule a deferred update. Pre-flights everything; refuses with a
     specific reason if anything's weird. On success, writes a pending-update
     marker and requests restart — main.py runs the pull + pip install before
@@ -1214,7 +1214,7 @@ async def list_api_tokens(_=Depends(require_login)):
 
 
 @router.post("/api/system/api-tokens")
-async def create_api_token(request: Request, _=Depends(require_login)):
+async def create_api_token(request: Request, _=Depends(require_browser)):
     """Mint a new API token. Returns the FULL token in the response body —
     this is the ONLY moment it's exposed. The frontend must show-and-copy
     it to the user; subsequent list_safe() calls only return last4."""
@@ -1249,7 +1249,7 @@ async def create_api_token(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/system/api-tokens/{token_id}")
-async def revoke_api_token(token_id: str, _=Depends(require_login)):
+async def revoke_api_token(token_id: str, _=Depends(require_browser)):
     """Revoke a token by ID."""
     from core.api_tokens import api_tokens
     if api_tokens.revoke(token_id):
@@ -1258,7 +1258,7 @@ async def revoke_api_token(token_id: str, _=Depends(require_login)):
 
 
 @router.post("/api/system/password")
-async def change_password(request: Request, _=Depends(require_login)):
+async def change_password(request: Request, _=Depends(require_browser)):
     """Change the login password (Settings › System › Login Password).
 
     Body {"current", "new"}. The current password is verified against the
@@ -1308,7 +1308,7 @@ async def system_integrity(_=Depends(require_login)):
 
 
 @router.post("/api/system/integrity/repair")
-async def system_integrity_repair(_=Depends(require_login)):
+async def system_integrity_repair(_=Depends(require_browser)):
     """Restore files that don't match the manifest (git installs), with per-file status."""
     from core.integrity import repair
     return repair()

@@ -33,10 +33,10 @@ def loader(tmp_path):
 
 def test_media_option_registers_and_defaults_off(loader):
     handler, params, opts = loader.get_route_handler(NAME, 'GET', 'video/abc')
-    assert params == {'vid': 'abc'} and opts == {'media': True, 'live': False}
+    assert params == {'vid': 'abc'} and opts == {'media': True, 'live': False, 'browser': False}
     assert handler(vid='abc') == {'vid': 'abc'}
     _h, _p, opts = loader.get_route_handler(NAME, 'GET', 'list')
-    assert opts == {'media': False, 'live': False}
+    assert opts == {'media': False, 'live': False, 'browser': False}
     assert loader.get_route_handler(NAME, 'GET', 'nope') is None
 
 
@@ -73,5 +73,5 @@ def test_a_live_feed_or_its_poll_skips_the_meter(client, loader, monkeypatch):
     monkeypatch.setattr(pr, '_check_plugin_bearer', lambda *a, **k: True)
     monkeypatch.setattr(auth, 'check_endpoint_rate', lambda req, ep, **kw: metered.append(ep))
     _h, _p, opts = loader.get_route_handler(NAME, 'GET', 'status')
-    assert opts == {'media': False, 'live': True}
+    assert opts == {'media': False, 'live': True, 'browser': False}
     assert c.get(f'/api/plugin/{NAME}/status').status_code == 200 and metered == []

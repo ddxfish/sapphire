@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException, UploadFile, File
 from fastapi.responses import JSONResponse
 
 import config
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core.text_extract import decode_text
 from core.api_fastapi import get_system
 
@@ -121,7 +121,7 @@ async def create_memory_scope(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/memory/scopes/{scope_name}")
-async def delete_memory_scope(scope_name: str, request: Request, _=Depends(require_login)):
+async def delete_memory_scope(scope_name: str, request: Request, _=Depends(require_browser)):
     """Delete a memory scope and ALL its memories. Requires confirmation token."""
     from plugins.memory.tools import memory_tools as memory
     data = await request.json()
@@ -165,7 +165,7 @@ async def create_goal_scope(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/goals/scopes/{scope_name}")
-async def remove_goal_scope(scope_name: str, request: Request, _=Depends(require_login)):
+async def remove_goal_scope(scope_name: str, request: Request, _=Depends(require_browser)):
     from plugins.memory.tools import goals_tools as goals
     data = await request.json()
     if data.get('confirm') != 'DELETE':
@@ -283,7 +283,7 @@ async def create_knowledge_scope(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/knowledge/scopes/{scope_name}")
-async def delete_knowledge_scope(scope_name: str, request: Request, _=Depends(require_login)):
+async def delete_knowledge_scope(scope_name: str, request: Request, _=Depends(require_browser)):
     """Delete a knowledge scope, ALL its tabs, and ALL entries. Requires confirmation token."""
     from plugins.memory.tools import knowledge_tools as knowledge
     data = await request.json()
@@ -323,7 +323,7 @@ async def create_people_scope(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/knowledge/people/scopes/{scope_name}")
-async def remove_people_scope(scope_name: str, request: Request, _=Depends(require_login)):
+async def remove_people_scope(scope_name: str, request: Request, _=Depends(require_browser)):
     from plugins.memory.tools import knowledge_tools as knowledge
     data = await request.json()
     if data.get('confirm') != 'DELETE':

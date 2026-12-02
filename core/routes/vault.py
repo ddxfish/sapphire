@@ -14,7 +14,7 @@ import logging
 
 from fastapi import APIRouter, Request, Depends, HTTPException
 
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core import prompt_vault
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def _managed_guard():
 
 
 @router.post("/api/vault/setup")
-async def vault_setup(request: Request, _=Depends(require_login)):
+async def vault_setup(request: Request, _=Depends(require_browser)):
     """Create the vault and unlock it. 409 if one already exists."""
     _managed_guard()
     data = await request.json()
@@ -69,7 +69,7 @@ async def vault_unlock(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/vault/rekey")
-async def vault_rekey(request: Request, _=Depends(require_login)):
+async def vault_rekey(request: Request, _=Depends(require_browser)):
     """Change the vault passphrase. Requires the CURRENT passphrase even
     while unlocked (an open session is not proof of key knowledge). Lock
     state is preserved. Same failure posture as unlock: 403 never 401,
@@ -96,7 +96,7 @@ async def vault_rekey(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/vault/move")
-async def vault_move(request: Request, _=Depends(require_login)):
+async def vault_move(request: Request, _=Depends(require_browser)):
     """v1.1 store toggle: move a prompt or piece between the vault and the
     regular store. direction 'in' = encrypt, 'out' = plaintext (the client
     confirms 'out' — it writes decrypted content to disk)."""
@@ -125,7 +125,7 @@ async def vault_move(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/vault/move-batch")
-async def vault_move_batch(request: Request, _=Depends(require_login)):
+async def vault_move_batch(request: Request, _=Depends(require_browser)):
     """Bulk store toggle: {direction, items:[{kind:'piece',comp_type,key} |
     {kind:'prompt',name}]} → per-item receipts, ONE change event at the end.
     Runs in the threadpool — a 150-item batch rewrites the vault per item
@@ -149,7 +149,7 @@ async def vault_move_batch(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/vault/delete")
-async def vault_delete(request: Request, _=Depends(require_login)):
+async def vault_delete(request: Request, _=Depends(require_browser)):
     """Delete the vault AND every private chat it encrypts — the forgotten-
     passphrase exit. The client asks twice; the body must carry the typed
     words too, so no stray POST can do this."""

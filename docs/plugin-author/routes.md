@@ -31,6 +31,7 @@ For the example above, in a plugin named `my-plugin`: `POST /api/plugin/my-plugi
 | `handler` | string | Yes | `file:function` reference (default function: `handle`) |
 | `media` | bool | No | `true` for a door that serves file bytes to a `<video>`, `<audio>` or `<img>` (a `FileResponse`). Its GETs skip the per-plugin rate meter: a seeking player fires Range requests in bursts and a thumbnail grid is one GET per tile. Other verbs on the route stay metered |
 | `live` | bool | No | `true` for a viewer's live feed or the status a panel polls every few seconds (a face stream, its status). Its GETs skip the per-plugin rate meter like `media`: two panels and a Watch burst past 60 a minute. Other verbs stay metered |
+| `browser` | bool | No | `true` for a route only a signed-in browser may call. An API token and the plugin's own bearer key both get 403. For a route that runs code the caller supplies, changes who can get in, or removes the way back (a restore, deleting backups, wiping a whole store) |
 
 ## Handler Signature
 
@@ -253,6 +254,7 @@ and the extension's `pipe.js`.
 - Returns: `dict` → JSON 200; `(dict, int)` 2-tuple → JSON with that status code; `Response` object → passed through; anything else → FastAPI default serialization.
 - Sync handlers run in a threadpool; async handlers are awaited directly.
 - Enforced, not disableable: session auth (`require_login`), CSRF on POST/PUT/DELETE from browser sessions, rate limit 60 GET and 30 per other method per minute per plugin (GETs on `media: true` or `live: true` routes exempt — serve the file with a `FileResponse`, which does HTTP Range).
+- `browser: true` on a route: a signed-in browser only; an API token or the plugin's bearer key gets 403.
 - Bearer opt-in: `user/plugin_state/{plugin}_mcp_key.json` = `{"key": "..."}` lets a matching `Authorization: Bearer` header bypass session login (rate-bucketed by token hash). Additive only — session CSRF can't be weakened.
 - Routes register on load, drop on unload, re-register on hot reload.
 - Route, hook and socket files are exec'd, one namespace per file and per capability (handlers in the same file share it; a file used as both hook and route runs twice with separate state): not importable, no relative imports, no module state shared across files. Share state via a named module in `sys.modules` (the webcam plugin: `_sapphire_webcam_state`). Tool files are installed in sys.modules as `plugins.<name>.tools.<file>`.

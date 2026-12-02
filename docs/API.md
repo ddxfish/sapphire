@@ -10,14 +10,16 @@ Routes are split across modules under `core/routes/`, plus a few app-level route
 Log in at `/login` with your password. Sessions last 30 days. A password change logs out every other session.
 
 ### Named API Tokens (Programmatic Access)
-For scripts, external tools, and integrations, mint a named token at **Settings > System > API Keys** (or `POST /api/system/api-tokens`) and send it as a Bearer header:
+For scripts, external tools, and integrations, mint a named token at **Settings > System > API Keys** and send it as a Bearer header:
 
 ```bash
 curl -k https://localhost:8073/api/status \
   -H "Authorization: Bearer $SAPPHIRE_TOKEN"
 ```
 
-The full token value is shown **once** at creation — copy it then. Listing shows only the last 4 characters; each token is individually revocable (`DELETE /api/system/api-tokens/{token_id}`).
+The full token value is shown **once** at creation — copy it then. Listing shows only the last 4 characters; each token is individually revocable there. Minting and revoking need a signed-in browser: a token cannot make or remove tokens.
+
+**What a token cannot do.** A token is for everyday work: chats, memory, settings, tasks. The routes that run code you supply, change who can get in, or remove the way back answer **403** to a token and need a signed-in browser: installing, uninstalling or purging a plugin; applying an update or a repair; making or revoking tokens; the login password; the backup password, deleting a backup and any restore; creating, rekeying, deleting or moving into the vault; resetting all settings; deleting a whole memory, goal, knowledge or people scope; the workspace runner and its files. Each is marked in its table below. A plugin's own routes can ask for the same (`"browser": true` in its manifest); Remembrance's password, restore and delete routes do. Private chats are closed to tokens as well.
 
 **Persona keys.** A token made with a `persona` works at `/mcp` only. Anywhere else it counts as no key (401 on an `/api/*` route), so a persona key can never act as a full admin key. See [MCP.md](MCP.md).
 
@@ -219,7 +221,7 @@ A room is a chat with several speakers. Not a room → 404 (except `stop` and `s
 | DELETE | `/api/settings/{key}` | Reset a setting to default |
 | PUT | `/api/settings/batch` | Batch update multiple settings. `wake_providers: true` lets a provider switch first install and turn on what the provider needs (a core engine's package set, or a plugin that is off) |
 | POST | `/api/settings/reload` | Force reload from disk |
-| POST | `/api/settings/reset` | Reset all settings to defaults |
+| POST | `/api/settings/reset` | Reset all settings to defaults. Browser session only: an API token gets 403 |
 | GET | `/api/settings/help` | Get setting descriptions |
 | GET | `/api/settings/help/{key}` | Get help for a specific setting |
 | GET | `/api/settings/tiers` | Get hot vs restart-required status |
@@ -284,13 +286,13 @@ Vault state (`{exists, unlocked}`) rides the top-level `vault` key on `GET /api/
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| POST | `/api/vault/setup` | Create the vault and unlock it (409 if one exists) |
+| POST | `/api/vault/setup` | Create the vault and unlock it (409 if one exists). Browser session only: an API token gets 403 |
 | POST | `/api/vault/unlock` | Unlock with the passphrase (idempotent) |
 | POST | `/api/vault/lock` | Lock now — synchronous; evicts a private active chat first |
-| POST | `/api/vault/rekey` | Change the passphrase (needs the current one; lock state preserved) |
-| POST | `/api/vault/move` | Move a prompt or piece in/out of the vault |
-| POST | `/api/vault/move-batch` | Move many at once (`{direction, items:[{kind:'prompt',name}|{kind:'piece',comp_type,key}]}`) — one request, per-item receipts, one change event; 409 if the vault is locked |
-| POST | `/api/vault/delete` | `{confirm: "I UNDERSTAND"}`: delete the vault AND every private chat it encrypts (the forgotten-passphrase exit); 400 without the words, 404 no vault, 409 a private chat still answering; 403 in managed mode |
+| POST | `/api/vault/rekey` | Change the passphrase (needs the current one; lock state preserved). Browser session only: an API token gets 403 |
+| POST | `/api/vault/move` | Move a prompt or piece in/out of the vault. Browser session only: an API token gets 403 |
+| POST | `/api/vault/move-batch` | Move many at once (`{direction, items:[{kind:'prompt',name}|{kind:'piece',comp_type,key}]}`) — one request, per-item receipts, one change event; 409 if the vault is locked. Browser session only: an API token gets 403 |
+| POST | `/api/vault/delete` | `{confirm: "I UNDERSTAND"}`: delete the vault AND every private chat it encrypts (the forgotten-passphrase exit); 400 without the words, 404 no vault, 409 a private chat still answering; 403 in managed mode. Browser session only: an API token gets 403 |
 
 Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. Membership changes need the vault unlocked (403 otherwise); while sealed, private chats answer as nonexistent on every by-name route.
 
@@ -397,7 +399,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 |--------|----------|---------|
 | GET | `/api/memory/scopes` | List memory scopes |
 | POST | `/api/memory/scopes` | Create scope |
-| DELETE | `/api/memory/scopes/{name}` | Delete scope |
+| DELETE | `/api/memory/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
 | GET | `/api/memory/list` | List memories (grouped by label) |
 | PUT | `/api/memory/{id}` | Update memory |
 | DELETE | `/api/memory/{id}` | Delete memory |
@@ -411,7 +413,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 |--------|----------|---------|
 | GET | `/api/knowledge/scopes` | List knowledge scopes |
 | POST | `/api/knowledge/scopes` | Create scope |
-| DELETE | `/api/knowledge/scopes/{name}` | Delete scope |
+| DELETE | `/api/knowledge/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
 | GET | `/api/knowledge/tabs` | List knowledge tabs (in scope) |
 | POST | `/api/knowledge/tabs` | Create tab |
 | GET | `/api/knowledge/tabs/{id}` | Get tab with entries |
@@ -433,7 +435,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 |--------|----------|---------|
 | GET | `/api/knowledge/people/scopes` | List people scopes |
 | POST | `/api/knowledge/people/scopes` | Create scope |
-| DELETE | `/api/knowledge/people/scopes/{name}` | Delete scope |
+| DELETE | `/api/knowledge/people/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
 | GET | `/api/knowledge/people` | List people (in scope) |
 | POST | `/api/knowledge/people` | Create/update person |
 | DELETE | `/api/knowledge/people/{id}` | Delete person |
@@ -447,7 +449,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 |--------|----------|---------|
 | GET | `/api/goals/scopes` | List goal scopes |
 | POST | `/api/goals/scopes` | Create scope |
-| DELETE | `/api/goals/scopes/{name}` | Delete scope |
+| DELETE | `/api/goals/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
 | GET | `/api/goals` | List goals (filtered by scope/status) |
 | GET | `/api/goals/{id}` | Get a single goal |
 | POST | `/api/goals` | Create goal |
@@ -509,7 +511,7 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 |--------|----------|---------|
 | GET | `/api/backup/list` | List backups |
 | POST | `/api/backup/create` | Create backup |
-| DELETE | `/api/backup/delete/{name}` | Delete backup |
+| DELETE | `/api/backup/delete/{name}` | Delete backup. Browser session only: an API token gets 403 |
 | GET | `/api/backup/download/{name}` | Download backup archive (tar.gz) |
 | GET | `/api/backup/health` | Backup trust at a glance: scheduler liveness, newest backup age, sentinel halt |
 | POST | `/api/backup/estimate` | Estimate backup size with the given exclude patterns (per-folder breakdown) |
@@ -518,7 +520,7 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 | GET | `/api/backup/restore-result` | Outcome of the last restore, for the post-reboot banner |
 | DELETE | `/api/backup/restore-result` | Dismiss the restore-result banner |
 | POST | `/api/backup/send` | `{filename?}` (newest by default): send one backup, sealed, to every device that holds backups → `{status:"sending", filename, targets}`; 409 already sending. `/api/backup/health` says when it landed |
-| PUT | `/api/backup/password` | `{password}` (`''` clears): THE backup password (encrypted backups, device/path targets, Remembrance). Stored machine-bound, outside `user/` → `{ok, status}` |
+| PUT | `/api/backup/password` | `{password}` (`''` clears): THE backup password (encrypted backups, device/path targets, Remembrance). Stored machine-bound, outside `user/` → `{ok, status}`. Browser session only: an API token gets 403 |
 
 ### Agents
 
@@ -564,11 +566,11 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| POST | `/api/plugins/install` | Install plugin from GitHub URL or zip upload |
-| DELETE | `/api/plugins/{name}/uninstall` | Uninstall user plugin (unload + delete) |
+| POST | `/api/plugins/install` | Install plugin from GitHub URL or zip upload. Browser session only: an API token gets 403 |
+| DELETE | `/api/plugins/{name}/uninstall` | Uninstall user plugin (unload + delete). Browser session only: an API token gets 403 |
 | GET | `/api/plugins/{name}/check-update` | Check for updates from install source |
 | POST | `/api/plugins/{name}/revert` | Swap a plugin back to the version retained by its last update |
-| POST | `/api/plugins/{name}/purge` | Delete everything the plugin stores about you (its state files + its per-chat data rows); it stays installed and configured. Sealed chats' rows are skipped and counted |
+| POST | `/api/plugins/{name}/purge` | Delete everything the plugin stores about you (its state files + its per-chat data rows); it stays installed and configured. Sealed chats' rows are skipped and counted. Browser session only: an API token gets 403 |
 
 ### Plugin Routes & Sockets
 
@@ -874,11 +876,11 @@ The wizard itself is the `#setup` view: it hosts the real Settings tabs, so prov
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/system/update-check` | Check for Sapphire updates |
-| POST | `/api/system/update` | Apply update |
+| POST | `/api/system/update` | Apply update. Browser session only: an API token gets 403 |
 | DELETE | `/api/system/update` | Cancel a scheduled update that hasn't applied yet |
 | GET | `/api/system/last-update-result` | Result of the most recent deferred update attempt (read-once, then cleared) |
 | GET | `/api/system/integrity` | Verify the core install against the shipped manifest (SHA256) |
-| POST | `/api/system/integrity/repair` | Restore files that don't match the manifest (git installs), per-file status |
+| POST | `/api/system/integrity/repair` | Restore files that don't match the manifest (git installs), per-file status. Browser session only: an API token gets 403 |
 | GET | `/api/system/gpu` | Whether torch can use the NVIDIA card: the boot probe's verdict, the `install` plan, `pending`, `last_install`, `whisper`. `?refresh=1` re-probes in the background |
 | POST | `/api/system/gpu/install` | Queue the GPU torch install and restart (pip runs before Sapphire loads). 400 nothing to install, 503 no restart in this run mode |
 | POST | `/api/system/restart` | Restart Sapphire |
@@ -889,9 +891,9 @@ The wizard itself is the `#setup` view: it hosts the real Settings tabs, so prov
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/system/api-tokens` | List programmatic API tokens |
-| POST | `/api/system/api-tokens` | Create a named API token. Optional `persona`: the persona it speaks as at the MCP door (400 when there is no such persona) |
-| DELETE | `/api/system/api-tokens/{token_id}` | Revoke an API token |
-| POST | `/api/system/password` | Change the login password (`{current, new}`; verifies the current one, 5/min, 10+ chars and ≤72 bytes). The calling tab stays logged in; **every other session is logged out**. Named bearer tokens are unaffected |
+| POST | `/api/system/api-tokens` | Create a named API token. Optional `persona`: the persona it speaks as at the MCP door (400 when there is no such persona). Browser session only: an API token gets 403 |
+| DELETE | `/api/system/api-tokens/{token_id}` | Revoke an API token. Browser session only: an API token gets 403 |
+| POST | `/api/system/password` | Change the login password (`{current, new}`; verifies the current one, 5/min, 10+ chars and ≤72 bytes). The calling tab stays logged in; **every other session is logged out**. Named bearer tokens are unaffected. Browser session only: an API token gets 403 |
 
 ### Media (Tool-Generated Images)
 
@@ -929,7 +931,8 @@ Sapphire API reference for programmatic access. Single FastAPI server, `https://
 
 AUTH:
 - Browser: session cookie via /login (30-day sessions). Mutations (POST/PUT/PATCH/DELETE) need header `X-CSRF-Token` = the session token stamped into the page; wrong/missing = 403
-- Programmatic: `Authorization: Bearer <token>` — named API tokens minted at Settings > System > API Keys or POST /api/system/api-tokens (full value shown ONCE at creation; list shows last-4; revoke via DELETE /api/system/api-tokens/{token_id})
+- Programmatic: `Authorization: Bearer <token>` — named API tokens minted at Settings > System > API Keys (full value shown ONCE at creation; list shows last-4; minting and revoking need a browser session)
+- Browser session only (a token gets 403): plugin install/uninstall/purge; system update and integrity repair; api-tokens POST/DELETE; system password; backup password, delete, restore, restore-upload; vault setup/rekey/move/move-batch/delete; settings reset; DELETE of a memory/goals/knowledge/people scope; workspace run and /workspace files; plugin routes declared `"browser": true` (remembrance password/restore/backup delete, mindpalace scope delete)
 - Bearer auth needs no CSRF token
 - Persona key (token made with `persona`): works ONLY at /mcp; on any other route it counts as no key (401 on /api/*)
 - Open (no login): GET /api/health; /api/events/webhook/{path} (the task's own secret, when it has one: a webhook with none is open); /login, /setup (form CSRF, 5/60s per IP); /favicon.ico; static mounts /static /user-assets /user-fonts /core-widgets; the 12 device doors /api/devices/{id}/{wake,voice,room,text (POST+GET),press,ask,chats,chat,face/shown,history,events} (device key as Bearer)

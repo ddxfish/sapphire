@@ -1,3 +1,6 @@
+# 2.17.1 - v3 API keys
+- Removed key capability for stuff in core
+- Keys can't mess with plugins, updates, or backups
 # 2.17.0 - Prep for v3
 - Test guard, test suite
 - 14 fixes to core and backups

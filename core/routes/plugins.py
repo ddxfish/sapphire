@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, check_endpoint_rate
+from core.auth import require_login, require_browser, token_caller, check_endpoint_rate
 from core.api_fastapi import get_system
 from core.fs_utils import replace_with_retry
 from core.settings_manager import _fsync_file, _fsync_dir
@@ -1075,7 +1075,7 @@ def install_plugin(
     source: Optional[str] = Form(None),
     store_slug: Optional[str] = Form(None),
     expected_name: Optional[str] = Form(None),
-    _=Depends(require_login),
+    _=Depends(require_browser),
 ):
     """Install a plugin from GitHub URL or zip upload.
 
@@ -1421,7 +1421,7 @@ def install_plugin(
 
 
 @router.delete("/api/plugins/{plugin_name}/uninstall")
-def uninstall_plugin_endpoint(plugin_name: str, _=Depends(require_login)):
+def uninstall_plugin_endpoint(plugin_name: str, _=Depends(require_browser)):
     # Plain def — rmtree + unload in threadpool, off the event loop (C3/N8 2026-08-31).
     """Uninstall a user plugin — remove all files, settings, and state."""
     from core.plugin_loader import plugin_loader
@@ -1443,7 +1443,7 @@ def uninstall_plugin_endpoint(plugin_name: str, _=Depends(require_login)):
 
 
 @router.post("/api/plugins/{plugin_name}/purge")
-def purge_plugin_data_endpoint(plugin_name: str, _=Depends(require_login)):
+def purge_plugin_data_endpoint(plugin_name: str, _=Depends(require_browser)):
     """Delete everything a plugin stores about the user — plugin_state file
     + siblings + its plugin_chat_data rows — leaving it installed and
     configured. Any band: system plugins (game-room) hold user data too.
@@ -2692,6 +2692,8 @@ async def plugin_route_dispatch(plugin_name: str, path: str, request: Request):
         raise HTTPException(status_code=404, detail="Route not found")
 
     handler, path_params, opts = result
+    if opts.get('browser') and token_caller(request):      # an API token, or the plugin's own bearer key
+        raise HTTPException(status_code=403, detail="This needs a signed-in browser, not an API token.")
 
     # Verb-split rate limits — read-only GETs get more headroom for live
     # polling UIs (Trinity pane viewer, Status dashboard, etc.) while

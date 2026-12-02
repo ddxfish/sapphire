@@ -2894,7 +2894,12 @@ class PluginLoader:
             # `live` (2026-11-11): a viewer's feed or the status it polls (a face
             # stream, a panel's few-second poll): two panels and a Watch burst
             # past the GET meter and showed "status unavailable".
-            opts = {'media': bool(route_def.get('media')), 'live': bool(route_def.get('live'))}
+            # `browser` (2026-12-01): a signed-in browser only, never an API token
+            # or the plugin's own bearer key. For a route that runs supplied code,
+            # changes who can get in, or removes the way back (a restore, a
+            # backup's deletion, a whole memory scope).
+            opts = {'media': bool(route_def.get('media')), 'live': bool(route_def.get('live')),
+                    'browser': bool(route_def.get('browser'))}
             registered.append((method, compiled, param_names, handler_func, opts))
             logger.debug(f"[PLUGINS] Registered route: {method} /api/plugin/{name}/{path}"
                          f"{' (media)' if opts['media'] else ''}{' (live)' if opts['live'] else ''}")
@@ -3006,7 +3011,7 @@ class PluginLoader:
 
     def get_route_handler(self, plugin_name: str, method: str, path: str) -> Optional[Tuple[Callable, dict, dict]]:
         """Find a matching route handler. Returns (handler_func, path_params,
-        opts) or None; opts = the manifest's route options ({'media': bool, 'live': bool})."""
+        opts) or None; opts = the manifest's route options ({'media': bool, 'live': bool, 'browser': bool})."""
         with self._lock:
             routes = self._routes.get(plugin_name)
         if not routes:
