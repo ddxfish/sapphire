@@ -191,7 +191,7 @@ class ApiTokensManager:
 
         Side effect: on a successful verify, updates last_used_at and persists.
         Atomic write, ~few ms — fine for typical auth rate. If you need to
-        verify without the side-effect, use _verify_silent."""
+        verify without the side-effect, use known()."""
         if not candidate_token:
             return None
 
@@ -210,6 +210,18 @@ class ApiTokensManager:
             matched['last_used_at'] = _now_iso()
             self._save()  # ignore return; auth is the primary concern
             return matched
+
+    def known(self, candidate_token: str) -> Optional[dict]:
+        """The record for a real token, or None. Same constant-time match as
+        verify(), with no last_used write: for a caller that only asks whether
+        the token exists, ahead of the route's own verify()."""
+        if not candidate_token:
+            return None
+        with self._lock:
+            for t in self._tokens:
+                if secrets.compare_digest(candidate_token, t.get('token', '')):
+                    return t
+        return None
 
     def persona_of(self, candidate_token: str) -> Optional[str]:
         """The persona a token speaks as, or None (no such token, or a plain

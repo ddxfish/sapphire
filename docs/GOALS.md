@@ -29,6 +29,8 @@ She creates goals with `create_goal` and logs progress with `update_goal(progres
 
 Goals ride the chat's memory scope (see [Scopes](MEMORY.md#scopes)). There's no separate goal scope.
 
+A goal you put in the `global` scope shows in every chat, and is yours alone to change: she sees it, marked "global, read-only", and can't complete, edit, annotate or delete it. Change it in Mind > Goals.
+
 ## Daemons and heartbeats
 
 A heartbeat or scheduled task can work through goals unattended: its prompt asks her to `list_goals`, pick one, and journal what she did. See [CONTINUITY.md](CONTINUITY.md).
@@ -45,3 +47,4 @@ TOOLS:
 - update_goal(goal_id, title?, description?, instructions?, priority?, status?, due?, progress_note?) — '' clears instructions/due; progress_note appends a timestamped journal line.
 - delete_goal(goal_id) — always removes subtasks + journal; prefer status='abandoned' to keep history.
 - Permanent goals: you may only add progress notes; never complete, retitle or delete.
+- Global goals (listed as "global, read-only"): the user's. You see them from every scope; update_goal and delete_goal refuse. Don't retry: tell the user, who changes them in the Mind tab.

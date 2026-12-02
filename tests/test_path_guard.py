@@ -1,0 +1,239 @@
+"""The path guard (top of the root conftest.py) watches the PLACES tests must
+never write: the real user/, the backup and restore folders, the OS config dir.
+These canaries prove it is installed and sees what it should, without ever
+touching those places (v3 rung 1, 2026-12-01).
+"""
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+REAL = ROOT / 'user'
+
+
+@pytest.fixture
+def guard(request):
+    """The root conftest as a module. The run's own report is put back afterwards."""
+    mod = next(p for p in request.config.pluginmanager.get_plugins()
+               if getattr(p, '__file__', None) and Path(p.__file__).resolve() == ROOT / 'conftest.py')
+    seen = {k: list(v) for k, v in mod._GUARD_TOUCHES.items()}
+    yield mod
+    mod._GUARD_TOUCHES.clear()
+    mod._GUARD_TOUCHES.update(seen)
+
+
+@contextmanager
+def watching(guard):
+    """What the guard saw inside the block, as (what, file name). The entries are
+    taken back out before the test body ends: the guard fails a test at the end
+    of its body, and a canary must not fail itself."""
+    del guard._guard_live[:]
+    box = []
+    try:
+        yield box
+    finally:
+        box.extend((what, Path(path).name) for what, path in guard._guard_live)
+        box.append(list(guard._guard_live))          # last item: the raw hits
+        del guard._guard_live[:]
+
+
+def test_the_hook_is_really_installed_in_this_interpreter(guard):
+    """A real open() for writing, on a path under the real user/ whose folder
+    does not exist: the audit event fires before the system call fails, so the
+    guard sees it and nothing is created."""
+    ghost = REAL / 'no-such-folder-path-guard-canary' / 'x.txt'
+    with watching(guard) as saw:
+        with pytest.raises(FileNotFoundError):
+            open(ghost, 'w')
+    assert ('write', 'x.txt') in saw
+    assert not ghost.parent.exists()
+
+
+def test_reads_are_not_its_business(guard):
+    with watching(guard) as saw:
+        guard._guard_hook('open', (str(REAL / 'settings.json'), 'r', 0))
+        guard._guard_hook('open', (str(REAL / 'settings.json'), None, os.O_RDONLY))
+        guard._guard_hook('sqlite3.connect', (f"file:{REAL / 'memory' / 'mind.db'}?mode=ro",))
+        guard._guard_hook('shutil.copyfile', (str(REAL / 'a'), '/tmp/elsewhere'))
+    assert saw == [[]]
+
+
+def test_every_kind_of_write_is_seen(guard):
+    g = guard._guard_hook
+    with watching(guard) as saw:
+        g('open', (str(REAL / 'a.json'), 'a', 0))
+        g('open', (str(REAL / 'b.json'), None, os.O_WRONLY | os.O_CREAT))
+        g('sqlite3.connect', (str(REAL / 'memory' / 'mind.db'),))
+        g('os.rename', (str(REAL / 'c.tmp'), str(REAL / 'c.json')))
+        g('os.remove', (str(REAL / 'd.json'),))
+        g('shutil.rmtree', (str(REAL / 'history'),))
+        g('os.mkdir', (str(REAL / 'not-there-yet'),))
+    assert saw[:-1] == [('write', 'a.json'), ('write', 'b.json'),
+                        ('database opened for writing', 'mind.db'),
+                        ('os.rename from', 'c.tmp'), ('os.rename to', 'c.json'),
+                        ('os.remove', 'd.json'), ('shutil.rmtree', 'history'),
+                        ('mkdir', 'not-there-yet')]
+
+
+def test_making_a_folder_that_is_already_there_changes_nothing(guard):
+    with watching(guard) as saw:
+        guard._guard_hook('os.mkdir', (str(REAL),))
+    assert saw == [[]]
+
+
+def test_the_other_guarded_places(guard):
+    from core.setup import get_config_dir
+    with watching(guard) as saw:
+        for place in (ROOT / 'user_backups' / 'x.tar.gz', ROOT / 'user_restore' / 'pending.tar.gz',
+                      Path(get_config_dir()) / 'credentials.json'):
+            guard._guard_hook('open', (str(place), 'w', 0))
+    assert [n for _w, n in saw[:-1]] == ['x.tar.gz', 'pending.tar.gz', 'credentials.json']
+
+
+def test_a_relative_path_is_resolved_like_the_app_would(guard, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    with watching(guard) as saw:
+        guard._guard_hook('open', ('user/history/x.db', 'w', 0))
+    assert saw[:-1] == [('write', 'x.db')]
+
+
+def test_a_tmp_path_and_the_repo_itself_are_free(guard, tmp_path):
+    with watching(guard) as saw:
+        (tmp_path / 'user').mkdir()
+        (tmp_path / 'user' / 'settings.json').write_text('{}', encoding='utf-8')
+        sqlite3.connect(tmp_path / 'x.db').close()
+        guard._guard_hook('open', (str(ROOT / 'core' / 'x.py'), 'w', 0))
+    assert saw == [[]]
+
+
+def test_the_import_systems_bytecode_cache_is_not_data(guard):
+    """A user plugin whose source changed is recompiled when a test imports it."""
+    with watching(guard) as saw:
+        guard._guard_hook('os.mkdir', (str(REAL / 'plugins' / 'someplugin' / '__pycache__'),))
+        guard._guard_hook('open', (str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.cpython-311.pyc.123'), 'wb', 0))
+        guard._guard_hook('os.rename', (str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.pyc.123'),
+                                        str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.pyc')))
+    assert saw == [[]]
+
+
+def test_the_known_list_is_short_and_says_why(guard):
+    """Every entry is a debt with a reason. It only ever shrinks. (One debt
+    today: what core/metrics.py does when it is imported.)"""
+    assert len(set(guard._GUARD_KNOWN.values())) <= 1
+    assert all(len(why) > 40 for why in guard._GUARD_KNOWN.values())
+
+
+def test_a_write_fails_the_test_that_made_it(guard):
+    """What the report hook reads. The known list excuses a write made outside
+    any test (an import) and nothing else: the same write from inside a test
+    fails it."""
+    with watching(guard) as saw:
+        guard._guard_hook('open', (str(REAL / 'settings.json'), 'w', 0))
+        guard._guard_hook('sqlite3.connect', (str(REAL / 'metrics' / 'token_usage.db'),))     # known, at import
+    assert guard._guard_unknown(saw[-1], at_import=True) == ['write: user/settings.json']
+    assert guard._guard_unknown(saw[-1]) == ['database opened for writing: user/metrics/token_usage.db',
+                                             'write: user/settings.json']
+
+
+class _Report:
+    def __init__(self, when, passed=True):
+        self.when, self.passed, self.outcome, self.longrepr = when, passed, 'passed' if passed else 'failed', None
+
+
+def _through_the_report_hook(guard, rep, hits):
+    """Run the real report hook over a report, with `hits` recorded as the phase's writes."""
+    del guard._guard_live[:]
+    gen = guard.pytest_runtest_makereport(None, None)
+    next(gen)
+    guard._guard_live.extend(hits)
+    try:
+        gen.send(type('Outcome', (), {'get_result': lambda self: rep})())
+    except StopIteration:
+        pass
+    if rep.when != 'setup':
+        assert guard._guard_live == [], "the next phase starts from nothing"
+    return rep
+
+
+def test_the_report_hook_charges_the_body_and_the_teardown(guard):
+    """A fixture's code after `yield` runs with the real paths already put
+    back. A write there used to be listed at the end and fail nothing."""
+    hit = [('write', str(REAL / 'settings.json'))]
+    for when in ('call', 'teardown'):
+        rep = _through_the_report_hook(guard, _Report(when), hit)
+        assert rep.outcome == 'failed' and 'user/settings.json' in rep.longrepr, when
+    assert 'teardown' in rep.longrepr
+    assert _through_the_report_hook(guard, _Report('call'), []).outcome == 'passed'
+    assert _through_the_report_hook(guard, _Report('setup'), hit).outcome == 'passed', "setup's writes are charged with the body"
+    del guard._guard_live[:]
+
+
+def test_the_real_events_have_the_shape_the_hook_reads(guard, tmp_path):
+    """Every other canary hands the hook a tuple written by hand. These are the
+    real calls, each on a path under the real user/ whose folder does not
+    exist: the audit event fires, then the system call fails, so nothing is
+    made or changed."""
+    import shutil
+    gone = REAL / 'no-such-folder-path-guard-canary'
+    here = tmp_path / 'mine.txt'
+    here.write_text('x', encoding='utf-8')
+    calls = {
+        'database opened for writing': lambda: sqlite3.connect(str(gone / 'x.db')),
+        'os.rename from': lambda: os.rename(gone / 'a', tmp_path / 'b'),
+        'os.rename to': lambda: os.rename(tmp_path / 'never', gone / 'b'),
+        'os.remove': lambda: os.remove(gone / 'x'),
+        'os.rmdir': lambda: os.rmdir(gone / 'd'),
+        'mkdir': lambda: os.mkdir(gone / 'd'),
+        'os.truncate': lambda: os.truncate(gone / 'x', 0),
+        'os.chmod': lambda: os.chmod(gone / 'x', 0o600),
+        'os.utime': lambda: os.utime(gone / 'x'),
+        'shutil.rmtree': lambda: shutil.rmtree(gone / 'tree'),
+        'shutil.move from': lambda: shutil.move(str(gone / 'x'), str(tmp_path / 'y')),
+        'shutil.copyfile to': lambda: shutil.copyfile(here, gone / 'copy.txt'),
+        'os.link to': lambda: os.link(here, gone / 'hard'),
+        'os.symlink to': lambda: os.symlink(here, gone / 'soft'),
+    }
+    for what, call in calls.items():
+        with watching(guard) as saw:
+            with pytest.raises((OSError, sqlite3.Error)):
+                call()
+        assert what in [w for w, _ in saw[:-1]], f"{what}: the guard saw {saw[:-1]}"
+    assert not gone.exists() and here.read_text(encoding='utf-8') == 'x'
+
+
+def test_a_temp_tree_with_a_folder_named_user_is_not_the_real_one(guard, tmp_path, monkeypatch):
+    """shutil.rmtree removes a tree's children by bare name, relative to an
+    open directory. Read as relative to the cwd, the child `user` of a temp
+    tree was `./user`: the real one, from the repo root. (Every restore and
+    every move of the data folder in a test builds exactly such a tree.)"""
+    import shutil
+    monkeypatch.chdir(ROOT)
+    tree = tmp_path / 'install'
+    for name in ('user', 'user.old', 'user.new', 'user_backups'):
+        (tree / name / 'history').mkdir(parents=True)
+        (tree / name / 'settings.json').write_text('{}', encoding='utf-8')
+    with watching(guard) as saw:
+        shutil.rmtree(tree)
+    assert saw == [[]], f"the guard took a temp tree for the real install: {saw[:-1]}"
+    assert not tree.exists() and REAL.is_dir()
+
+
+def test_the_stores_that_open_by_themselves_are_pinned_for_the_whole_run(guard):
+    """Between tests a per-test redirect is gone. A thread that outlives its
+    test, or a plugin's own tests, then found the real file."""
+    import core.metrics as m
+    assert not str(m.DB_PATH).startswith(str(REAL))
+    from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
+    for mod in (knowledge_tools, memory_tools, goals_tools):
+        assert mod._db_path is not None and not str(mod._db_path).startswith(str(REAL))
+
+
+def test_the_classic_stores_never_point_at_the_real_install():
+    """core/documents.py keeps chat attachments in the classic knowledge store:
+    a chat delete in a test was a delete in the real user/knowledge.db."""
+    from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
+    for mod in (knowledge_tools, memory_tools, goals_tools):
+        assert REAL not in Path(mod._get_db_path()).resolve().parents

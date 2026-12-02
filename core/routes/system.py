@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 
 import config
 from core.http_words import server_error
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core.api_fastapi import get_system
 
 logger = logging.getLogger(__name__)
@@ -330,7 +330,7 @@ def _stage_restore_inner(source_path, password: str, source_label: str, trusted:
 
 
 @router.post("/api/backup/restore")
-async def restore_backup(request: Request, _=Depends(require_login)):
+async def restore_backup(request: Request, _=Depends(require_browser)):
     """Restore one of the existing backups over user/. Validates + decrypts (if
     encrypted), stages it, and restarts — main.py swaps user/ before sapphire
     re-spawns (the current user/ is kept as user.old for rollback)."""
@@ -350,7 +350,7 @@ async def restore_backup(request: Request, _=Depends(require_login)):
 
 @router.post("/api/backup/restore-upload")
 async def restore_backup_upload(request: Request, file: UploadFile = File(...),
-                                password: str = Form(""), _=Depends(require_login)):
+                                password: str = Form(""), _=Depends(require_browser)):
     """Restore from an uploaded .tar.gz / .sapphirebak of a user/ folder."""
     import uuid
     from core import restore as restore_mod
@@ -1011,6 +1011,12 @@ async def webhook_endpoint(path: str, request: Request, system=Depends(get_syste
     # Verify secret if task has one configured
     trigger_config = task.get("trigger_config", {})
     webhook_secret = trigger_config.get("secret")
+    if trigger_config.get("chat_from_payload") and not webhook_secret:
+        # The caller names the chat that answers, and that chat's persona, tools,
+        # model and memory scope come with it. Without a secret, anyone who knows
+        # the path chooses the most powerful chat (2026-12-01).
+        raise HTTPException(status_code=403, detail="This webhook lets the caller pick the chat, "
+                            "so it needs a secret. Add one to the task.")
     if webhook_secret:
         import hashlib, hmac
         auth_header = request.headers.get("x-webhook-secret", "")

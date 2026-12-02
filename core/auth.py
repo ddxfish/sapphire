@@ -121,14 +121,82 @@ _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/
 TOKEN_PRIVATE_MSG = "A private chat is open, and API tokens can't read or use private chats."
 
 
-def token_caller(request) -> bool:
-    """Is this request an API token's (no logged-in browser session)?"""
+def _live_session(request) -> bool:
+    """A logged-in cookie minted under the CURRENT password (require_login's
+    own test). A cookie from before a password change is not a browser: it
+    belonged to a device that change was meant to put out."""
     try:
-        if request.session.get('logged_in'):
+        if not request.session.get('logged_in'):
             return False
+        from core.setup import get_password_hash
+        stored = get_password_hash() or ''
+        return bool(stored) and request.session.get('pw') == stored[:29]
     except Exception:
-        pass
+        return False
+
+
+def token_caller(request) -> bool:
+    """Is this request an API token's (no logged-in browser session)?
+    Asked BEFORE require_login in two places (token_gate below, and the vault
+    reader in core/prompt_vault.py), so the session is checked here, not
+    assumed: a stale cookie sent beside a real token passed as "the person at
+    the screen" and read private chats."""
+    if _live_session(request):
+        return False
     return (request.headers.get('Authorization') or '').startswith('Bearer ')
+
+
+def _real_token(request) -> bool:
+    """Does the Bearer header carry a token this install issued? (Off /mcp a
+    persona key is not one, the same as in require_login.)"""
+    try:
+        from core.api_tokens import api_tokens
+        candidate = (request.headers.get('Authorization') or '').split(' ', 1)[1].strip()
+        record = api_tokens.known(candidate)
+        return record is not None and not record.get('persona')
+    except Exception:
+        return False
+
+
+async def require_browser(request: Request, _=Depends(require_login)):
+    """require_login, minus API tokens. For the few routes with no place for an
+    integration: the workspace runner takes a raw shell command, and a restore
+    replaces all the data. (require_login rides as a dependency so a test's
+    override of it still applies.)"""
+    if token_caller(request):
+        raise HTTPException(status_code=403,
+                            detail="This needs a signed-in browser, not an API token.")
+    return True
+
+
+def token_may_see(event) -> bool:
+    """The same wall for a token's EVENT STREAM, which the gate below only sees
+    open: no event that names a private chat, and none at all while the open
+    chat is private (an event with no chat name is about the open one, and
+    "cannot tell = refused"). Spoken-turn chunks and settings changes carried a
+    private chat's text and name to any token listening while the vault was
+    open. Keepalives always pass."""
+    if not isinstance(event, dict) or event.get('type') == 'keepalive':
+        return True
+    try:
+        from core.api_fastapi import get_system
+        sm = get_system().llm_chat.session_manager
+    except Exception:
+        return True                           # no chat store yet (setup, boot): nothing private to carry
+    try:
+        data = event.get('data')
+        if isinstance(data, dict):
+            for key in ('chat', 'chat_name', 'scope'):
+                name = data.get(key)
+                if key == 'scope':            # a chat's documents: '__rag__:<chat>'
+                    name = name[8:] if isinstance(name, str) and name.startswith('__rag__:') else None
+                if isinstance(name, str) and name:
+                    s = sm.get_settings_for(name)
+                    if s is not None and s.get('private_chat'):
+                        return False
+        return not (sm.get_chat_settings() or {}).get('private_chat')
+    except Exception:
+        return False
 
 
 async def token_gate(request: HTTPConnection):
@@ -142,6 +210,12 @@ async def token_gate(request: HTTPConnection):
     if request.scope.get('type') != 'http':
         return
     if not token_caller(request) or request.url.path == '/mcp':      # the MCP door has its own rules (core/mcp_server.py)
+        return
+    # This runs before the route's require_login. A header that is not a real
+    # token gets nothing said here: it used to be told 404 for a private chat's
+    # name and 403 while a private chat was open, where anyone else gets 401,
+    # so a made-up "Bearer x" could ask which private chats exist.
+    if not _real_token(request):
         return
     request.state.api_token = True
     try:

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse, Response
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, check_endpoint_rate
+from core.auth import require_login, check_endpoint_rate, token_caller, token_may_see
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT
 from core.event_bus import publish, Events
 from core.request_context import session_origin
@@ -689,10 +689,28 @@ async def event_stream(request: Request, replay: str = 'false', _=Depends(requir
     from core.event_bus import get_event_bus
 
     do_replay = replay.lower() == 'true'
+    # The login check runs once, when the stream opens. A session left open on
+    # another device kept receiving every event (chat text, tool results) for as
+    # long as its connection lived, after a password change that was meant to
+    # end it. The stream carries the stamp its cookie was minted under and ends
+    # when the password no longer matches. It asks at most every 5 s and at
+    # least at every keepalive (15 s), so the stream outlives the change by
+    # about 20 s at the longest. A token's stream has no stamp; it gets the
+    # private-chat wall instead (core/auth.token_may_see).
+    token = token_caller(request)
+    stamp = None if token else request.session.get('pw')
 
     async def generate():
+        from core.setup import get_password_hash
         bus = get_event_bus()
+        checked = time.monotonic()
         async for event in bus.async_subscribe(replay=do_replay):
+            if stamp and time.monotonic() - checked >= 5:
+                checked = time.monotonic()
+                if (get_password_hash() or '')[:29] != stamp:
+                    return
+            if token and not token_may_see(event):
+                continue
             # default=str: one publisher passing a datetime/Path/set must
             # not tear down the SSE channel (and re-kill every replay
             # subscriber from the ring) — hunt 2026-09-04 S2-03.

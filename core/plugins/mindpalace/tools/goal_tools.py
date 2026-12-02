@@ -228,13 +228,25 @@ def _gate():
 
 def _get_goal(cursor, gid, scope):
     row = cursor.execute(
-        "SELECT id, content, meta, created, updated FROM chunks "
+        "SELECT id, content, meta, created, updated, scope FROM chunks "
         "WHERE id = ? AND layer = 'goals' AND scope IN (?, 'global')" + _gate(),
         (int(gid), scope)).fetchone()
     if not row:
         return None
     return {'id': row[0], 'title': row[1], 'meta': _meta_of(row[2]),
-            'created': row[3], 'updated': row[4]}
+            'created': row[3], 'updated': row[4], 'scope': row[5]}
+
+
+def _global_for_her(g, scope):
+    """She sees global goals from every scope (the overlay) but may not change
+    them: `execute` only refused when the CHAT's scope was global, so from any
+    other scope she could complete, edit or delete one, and a delete took the
+    notes other scopes had hung on it (2026-12-01)."""
+    return g.get('scope') == 'global' and scope != 'global'
+
+
+GLOBAL_GOAL_MSG = ("Goal [{}] is a global goal: read-only for the AI. "
+                   "Only the user can change it, in the Mind tab.")
 
 
 def _write_meta(cursor, pt, gid, meta, importance='keep'):
@@ -272,7 +284,7 @@ def _notes_of(cursor, gid, scope, limit=None):
 
 def _top_level(cursor, scope, status=None):
     rows = cursor.execute(
-        "SELECT id, content, meta, created, updated FROM chunks "
+        "SELECT id, content, meta, created, updated, scope FROM chunks "
         "WHERE layer = 'goals' AND scope IN (?, 'global') " + _gate() +
         " ORDER BY updated DESC", (scope,)).fetchall()
     out = []
@@ -283,18 +295,30 @@ def _top_level(cursor, scope, status=None):
         if status and status != 'all' and not _status_match(status, _status_of(meta)):
             continue
         out.append({'id': r[0], 'title': r[1], 'meta': meta,
-                    'created': r[3], 'updated': r[4]})
+                    'created': r[3], 'updated': r[4], 'scope': r[5]})
     return _prio_sort(out)
 
 
 def delete_goal_cascade(cursor, gid):
     """Hard delete: goal + its subtasks + all progress notes + their edges.
-    (Soft path is update_goal(status='abandoned') — history kept.)"""
+    (Soft path is update_goal(status='abandoned') — history kept.)
+
+    What hangs on a goal lives in the goal's own scope; only a GLOBAL goal can
+    carry subtasks other scopes hung on it through the overlay. So the sweep
+    stays in the goal's scope unless the goal is global. It used to take every
+    row that named this id from any scope: a row that pointed here by accident
+    (an import that kept another install's ids) went with it, global rows too."""
     ids = [gid]
-    ids += [r[0] for r in cursor.execute(
-        "SELECT id FROM chunks WHERE layer = 'goals' AND ("
-        "json_extract(meta, '$.parent_goal') = ? OR "
-        "json_extract(meta, '$.progress_of') = ?)", (gid, gid)).fetchall()]
+    own = cursor.execute("SELECT scope FROM chunks WHERE id = ?", (gid,)).fetchone()
+    scope = own[0] if own else None
+    sql = ("SELECT id FROM chunks WHERE layer = 'goals' AND ("
+           "json_extract(meta, '$.parent_goal') = ? OR "
+           "json_extract(meta, '$.progress_of') = ?)")
+    args = [gid, gid]
+    if scope != 'global':
+        sql += " AND scope IS ?"
+        args.append(scope)
+    ids += [r[0] for r in cursor.execute(sql, args).fetchall()]
     ph = ','.join('?' * len(ids))
     # Imported goals, subtasks and notes never come back through the Import
     # tab once deleted here (tombstones, like every other delete).
@@ -328,6 +352,8 @@ def _fmt_goal(cursor, g, scope, full=False):
         bits.append(st.replace('_', ' '))
     if meta.get('due'):
         bits.append(f"due {meta['due']}")
+    if _global_for_her(g, scope):
+        bits.append('global, read-only')      # told with the goal, not after she tries to change it
     subs = _subtasks_of(cursor, g['id'], scope)
     if subs:
         done = sum(1 for s in subs if _status_of(s['meta']) == 'completed')
@@ -497,6 +523,8 @@ def _update(scope, goal_id, title=None, description=None, priority=None,
         meta = g['meta']
         if meta.get('progress_of'):
             return f"[{goal_id}] is a progress note, not a goal.", False
+        if ai and _global_for_her(g, scope):
+            return GLOBAL_GOAL_MSG.format(goal_id), False
         # Permanent guard: the AI may only add notes (UI has full control).
         if ai and meta.get('permanent') and any(
                 v is not None for v in (title, description, priority, status,
@@ -597,6 +625,8 @@ def _delete(scope, goal_id):
         g = _get_goal(cursor, goal_id, scope)
         if not g:
             return f"Goal [{goal_id}] not found.", False
+        if _global_for_her(g, scope):
+            return GLOBAL_GOAL_MSG.format(goal_id), False
         if g['meta'].get('permanent'):
             return f"Goal [{goal_id}] is permanent and cannot be deleted.", False
         if pt.cloud_turn() and cursor.execute(

@@ -242,9 +242,9 @@ Webhooks let external services trigger Sapphire via HTTP. Any service that can s
 - **Path** — the URL path (e.g. `deploy` → `/api/events/webhook/deploy`)
 - **Method** — GET, POST, or PUT
 
-**Webhook specifies chat name.** With this box ticked on a webhook task, the request's JSON body picks the chat: `{"chat_target": "work", ...}` lands in the chat `work`, which answers with its own persona, tools and memory (the task's own AI settings are not used). Anyone who can call the webhook can then write into any chat they can name, so keep a secret on it.
+**Webhook specifies chat name.** With this box ticked on a webhook task, the request's JSON body picks the chat: `{"chat_target": "work", ...}` lands in the chat `work`, which answers with its own persona, tools and memory (the task's own AI settings are not used). Anyone who can call the webhook can then write into any chat they can name, so this box needs a secret: with the secret field empty, the webhook answers 403 until you add one.
 
-**Webhook security:** A new webhook task gets an auto-generated secret. While a secret is set, callers must include it in the `x-webhook-secret` header, or use GitHub-style HMAC signatures (`x-hub-signature-256`); a call without it is refused. The secret is shown in the task's trigger config after creation. **The secret is optional: clear the field in the editor and the webhook answers anyone who knows its path.** Keep one set unless the path itself is private. For additional security, use unique/random paths (e.g. `github-abc123` instead of `github`).
+**Webhook security:** A new webhook task gets an auto-generated secret. While a secret is set, callers must include it in the `x-webhook-secret` header, or use GitHub-style HMAC signatures (`x-hub-signature-256`); a call without it is refused. The secret is shown in the task's trigger config after creation. **The secret is optional (except with "Webhook specifies chat name", above): clear the field in the editor and the webhook answers anyone who knows its path.** Keep one set unless the path itself is private. For additional security, use unique/random paths (e.g. `github-abc123` instead of `github`).
 
 ### Payload Handling
 
@@ -398,7 +398,7 @@ Event-driven triggers. UI: **Triggers** nav group — the Daemons, Realtime, and
 
 TYPES:
 - daemon: plugin event listener (Discord/email/Telegram). trigger_config: source, account, filter (JSON object), plus plugin-declared task fields (auto_reply, reply_format, ...)
-- webhook: HTTP trigger at /api/events/webhook/{path}. trigger_config: path, method (GET/POST/PUT), secret (auto-generated on create; optional, and an empty secret = no auth at all on that path)
+- webhook: HTTP trigger at /api/events/webhook/{path}. trigger_config: path, method (GET/POST/PUT), secret (auto-generated on create; optional, and an empty secret = no auth at all on that path; required with chat_from_payload, 403 without)
 - realtime: a daemon task whose event source declares realtime:true (e.g. Twilio incoming_call). It GATES a live inbound session instead of firing a one-shot task — enabling the rule lets the daemon answer; per-rule config (endpoint/account, caller allowlist, saved vs ephemeral per-caller chat, greeting, phone context, public-line rails, toolset-elevation passphrase) lives on the rule. Rule selection is most-specific-wins (matching filter beats catch-all; no match = decline). Shown in the Realtime view, not Daemons. See PHONE-CALLS.md.
 
 FILTERS (trigger_config.filter):

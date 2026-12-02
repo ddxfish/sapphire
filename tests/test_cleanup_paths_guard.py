@@ -41,6 +41,10 @@ def isolated_user_root(tmp_path, monkeypatch):
     monkeypatch.setattr(pl, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(pl, "USER_PLUGINS_DIR", tmp_path / "user" / "plugins")
     monkeypatch.setattr(pl, "PLUGIN_STATE_DIR", tmp_path / "user" / "plugin_state")
+    # an uninstall rewrites the enabled list: without this it rewrote the dev box's real one
+    monkeypatch.setattr(pl, "USER_PLUGINS_JSON", tmp_path / "user" / "webui" / "plugins.json")
+    # and removes the kept previous copy: the real user/plugin_prev/<name>, had one been there
+    monkeypatch.setattr(pl, "PLUGIN_PREV_DIR", tmp_path / "user" / "plugin_prev")
     return tmp_path
 
 

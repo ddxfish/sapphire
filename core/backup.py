@@ -1,4 +1,5 @@
 import os
+import re
 import fnmatch
 import shutil
 import tarfile
@@ -70,10 +71,17 @@ def select_doomed(names, keep):
 #    bearer tokens) — plaintext live credentials; backups land on RAID + offsite,
 #    and these are re-issuable in the plugin/MCP admin UI. Witch-hunt findings
 #    C5 (2026-04-21) + MCP C1 (2026-05-07).
+_TEMP_NAME = re.compile(r'\.tmp(\.[0-9a-f]+)*$')      # x.tmp, x.json.tmp.<pid>, x.tmp.<pid>.<hex>
+_QUARANTINE_NAME = re.compile(r'\.bad-[0-9T-]+$')      # x.bad-<timestamp>
+
+
 def _privacy_excluded(rel: str) -> bool:
-    if '.bad-' in rel:
-        return True
-    if rel.endswith('.tmp') or '.tmp.' in rel:
+    # By the file's own NAME, and only the shapes the writers really make. The
+    # old test was "'.tmp.' or '.bad-' anywhere in the path", which silently left
+    # out a person's plan.tmp.txt, the.bad-guys.md, and everything under a
+    # folder named like either (2026-12-01).
+    base = rel.rsplit('/', 1)[-1]
+    if _QUARANTINE_NAME.search(base) or _TEMP_NAME.search(base):
         return True
     if rel.endswith('_mcp_key.json') or rel.endswith('mcp_client.json'):
         return True

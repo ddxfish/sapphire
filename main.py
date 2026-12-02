@@ -6,7 +6,8 @@
 #   0  = Clean shutdown
 #   42 = Restart requested
 #   43 = Another Sapphire is running (instance lock or web port held) - not restarted
-#   44 = Configuration error (web host, port or certificate) - not restarted
+#   44 = Configuration error (web host, port or certificate), or a data folder a
+#        newer version moved (core/layout.py) - not restarted
 #   *  = Crash/error
 #
 # Signal exit codes (treated as clean shutdown):
@@ -205,6 +206,18 @@ def main():
     
     log("Sapphire Runner starting", GREEN)
 
+    # A folder a newer Sapphire moved to a layout this version cannot read:
+    # refuse HERE, before anything below looks at user/. The update window's
+    # first import builds the settings object (which writes an example file and
+    # can rewrite settings.json), a pending restore would swap the whole folder,
+    # and taking the lock removes an old lock file. sapphire.py asks again for a
+    # bare run. core.layout is standard library only and only reads.
+    from core.layout import moved_to as _moved_to, refusal as _refusal
+    _moved = _moved_to(Path(__file__).parent / "user")
+    if _moved:
+        log(_refusal(_moved), RED)
+        sys.exit(44)
+
     # One Sapphire per user/. The second runner stops HERE, before the update
     # window and before any core import touches settings; the lock dies with
     # this process and the child is told the runner holds it (2026-10-16).
@@ -242,7 +255,8 @@ def main():
         if exit_code in (EXIT_ANOTHER_INSTANCE, EXIT_CONFIG):
             log("Not restarting: " + ("another Sapphire holds the instance lock or the web port"
                                       if exit_code == EXIT_ANOTHER_INSTANCE else
-                                      "configuration error (web host, port or certificate), see the lines above"), RED)
+                                      "configuration error (web host, port or certificate), or a data folder "
+                                      "a newer version moved: see the lines above"), RED)
             sys.exit(exit_code)
 
         # Restart requested

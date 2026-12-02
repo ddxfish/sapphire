@@ -869,3 +869,52 @@ def test_a_song_model_left_running_is_found_by_its_script_and_ended_and_nothing_
     finally:
         mv.jobs._now[0] = None
         for p in (left, other, ours): p.kill()
+
+
+def test_fp8_takes_go_by_a_name_of_their_own_and_full_keeps_the_old_one(mv):
+    import json as j, zlib
+    from plugins.musicvideo.engine import song
+    s = {"style": "pop", "lyrics": "la"}
+    old = f"{zlib.crc32(j.dumps(['pop', 'la']).encode()):08x}"
+    assert song.precision() == "full" and song.key(s) == old
+    mv.conf["song_precision"] = "fp8"
+    assert song.precision() == "fp8" and song.key(s) != old
+
+
+def test_the_song_waits_until_comfyui_has_really_let_go_of_the_card(mv, monkeypatch):
+    held = [6, 3, 0.2]
+    def stats(): return {"system": {}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": (14 - held[0]) * 2 ** 30, "torch_vram_total": held[0] * 2 ** 30}]}
+    def stats_then(): v = stats(); held.pop(0) if len(held) > 1 else None; return v
+    monkeypatch.setattr(mv.c, "stats", stats_then); monkeypatch.setattr("time.sleep", lambda s: None)
+    said = []
+    got = mv.comfy.let_go(said.append)
+    assert got[0] < 1 and len(held) == 1 and "free" in said[-1]
+
+
+def test_a_song_model_out_of_memory_is_told_as_what_to_do(mv, monkeypatch, tmp_path):
+    from plugins.musicvideo.engine import song
+    class P:
+        returncode = 1; stdout = iter(()); stderr = iter(["torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.53 GiB"])
+        def wait(self): pass
+        def poll(self): return 1
+    monkeypatch.setattr(song.subprocess, "Popen", lambda *a, **k: P()); monkeypatch.setattr(song.lib, "env_python", lambda: "py")
+    with pytest.raises(mv.lib.Wrong, match="Free the card"): song.sing(tmp_path / "job.json", [tmp_path / "x.flac"], print)
+
+
+def test_a_smaller_card_or_computer_films_shorter_stretches_and_the_plan_splits_by_it(mv):
+    from plugins.musicvideo.engine import plan, shoot
+    L = shoot.span
+    assert L(32, 123) == 12 and L(24, 32) == 12 and L(16, 64) == 12 and L(16, 32) == 5 and L(12, 64) == 8 and L(12, 32) == 5 and L(0, 0) == 12
+    assert plan.stretches(60, 0.0) == [30, 30] and max(plan.stretches(60, 0.0, 15)) <= 15 and sum(plan.stretches(60, 0.0, 15)) == 60
+    words = mv.setup.card(16, "Card", 32)["words"]
+    assert "5 seconds at a time" in words
+
+
+def test_takes_and_drafts_not_written_are_fewer_on_a_small_slow_card(mv, monkeypatch):
+    from plugins.musicvideo.engine import spec
+    sp = spec.parse("song:\n  lyrics: |\n" + LYRICS, "bare")
+    assert sp["song"]["takes"] is None and sp["drafts"] is None
+    assert mv.comfy.counts() == (4, 2)                                    # the stand-in ComfyUI has a 32 GB card
+    monkeypatch.setattr(mv.c, "stats", lambda: {"system": {}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": 15 * 2 ** 30}]})
+    assert mv.comfy.counts() == (2, 1)
+    assert spec.parse("drafts: 3\nsong:\n  takes: 5\n  lyrics: |\n" + LYRICS, "bare")["drafts"] == 3

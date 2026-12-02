@@ -264,3 +264,69 @@ def test_import_sanitizes_legacy_section_names(palace):
             "json_extract(meta,'$.superseded_at') FROM chunks WHERE "
             "scope='dst2' AND content='old projects list'").fetchone()
     assert sec == 'growing' and sup is not None          # aliased, history
+
+
+# ─── goals: a subtask and a note stay on their own goal (hunt, 2026-12-01) ───
+
+def _goal_rows(scope):
+    with pt._get_connection() as conn:
+        return {r[1]: (r[0], json.loads(r[2] or '{}')) for r in conn.execute(
+            "SELECT id, content, meta FROM chunks WHERE layer = 'goals' AND scope = ?", (scope,))}
+
+
+def test_goals_roundtrip_ties_subtasks_and_notes_to_the_new_rows(palace):
+    """They name their goal by row id, which is this install's alone. The file
+    carries each one's goal as a place in the file; the import re-makes the
+    link with the ids it just minted."""
+    from plugins.mindpalace.tools import goal_tools as gt
+    gt._create('home', "a goal that is only in the way")            # so ids differ between the two scopes
+    msg, ok = gt._create('home', "Plant the garden", subtasks=["buy seeds"])
+    assert ok, msg
+    gid = int(msg.split('[')[1].split(']')[0])
+    out, ok = gt._update('home', gid, progress_note="beds are dug", ai=False)
+    assert ok, out
+
+    data = json.loads(json.dumps(_export('home', 'goals')))          # as it would travel in a file
+    res = _import('away', data, expect='goals')
+    assert res.get('success') and res['imported'] == 4, res
+
+    home, away = _goal_rows('home'), _goal_rows('away')
+    new_goal = away["Plant the garden"][0]
+    assert new_goal != gid
+    assert away["buy seeds"][1]['parent_goal'] == new_goal
+    assert away["beds are dug"][1]['progress_of'] == new_goal
+    assert home["buy seeds"][1]['parent_goal'] == gid, "the source rows are untouched"
+    with pt._get_connection() as conn:
+        cur = conn.cursor()
+        assert [s['title'] for s in gt._subtasks_of(cur, gid, 'home')] == ["buy seeds"], "and nothing new hangs on the old goal"
+        assert [s['title'] for s in gt._subtasks_of(cur, new_goal, 'away')] == ["buy seeds"]
+        kinds = {r[0] for r in cur.execute(
+            "SELECT kind FROM edges WHERE dst_type = 'chunk' AND dst_id = ?", (new_goal,))}
+    assert {'subtask_of', 'progress_of'} <= kinds
+
+    again = _import('away', data, expect='goals')
+    assert again['imported'] == 0, "and a second import of the same file adds nothing"
+
+
+def test_a_goals_file_carrying_another_installs_ids_attaches_to_nothing(palace):
+    """A file from before the link travelled by place (or from another install)
+    has only the foreign row id. It used to be kept: the subtask attached itself
+    to whichever local goal held that number, in any scope, and went when that
+    goal was deleted."""
+    from plugins.mindpalace.tools import goal_tools as gt
+    msg, ok = gt._create('home', "My own goal, nothing to do with the file")
+    local = int(msg.split('[')[1].split(']')[0])
+    data = {'format': transfer.FORMAT, 'version': transfer.VERSION, 'layer': 'goals', 'scope': 'elsewhere',
+            'entities': [], 'chunks': [
+                {'content': "a goal from elsewhere", 'created': '2026-01-01T00:00:00', 'meta': {'goal_status': 'active'}},
+                {'content': "its subtask", 'created': '2026-01-01T00:00:01',
+                 'meta': {'goal_status': 'active', 'parent_goal': local}},
+                {'content': "its note", 'created': '2026-01-01T00:00:02', 'meta': {'progress_of': local}}]}
+    res = _import('global', data, expect='goals')
+    assert res.get('success') and res['imported'] == 3, res
+    rows = _goal_rows('global')
+    assert 'parent_goal' not in rows["its subtask"][1] and 'progress_of' not in rows["its note"][1]
+    with pt._get_connection() as conn:
+        assert gt._subtasks_of(conn.cursor(), local, 'home') == []
+    out, ok = gt._delete('home', local)
+    assert ok and len(_goal_rows('global')) == 3, "deleting the local goal takes none of the imported rows"

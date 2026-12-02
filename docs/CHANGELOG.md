@@ -1,3 +1,6 @@
+# 2.17.0 - Prep for v3
+- Test guard, test suite
+- 14 fixes to core and backups
 # 2.16.9 - Browser Plugin
 - Added plumbing in core for Sapphire browser plugin to control Chromium browsers
 - Interacts directly with user's Chrome/Brave

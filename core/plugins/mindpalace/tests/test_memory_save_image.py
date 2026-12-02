@@ -120,3 +120,18 @@ def test_tool_execute_routes_to_save_image(monkeypatch, tmp_path):
     monkeypatch.setattr(pt, '_get_current_scope', lambda: None)
     text, ok = lt.execute('memory_save_image', {'source': str(p), 'topic': 'Zed'}, {})
     assert not ok and 'unavailable' in text
+
+
+
+def test_she_cannot_save_an_image_into_the_global_scope(tmp_path, monkeypatch):
+    """Her one library write. Global is read-only for her, as it is for
+    save_memory and the goal tools (v3 rung 1, 2026-12-01)."""
+    from plugins.mindpalace.tools import palace_tools as pt
+    monkeypatch.setattr(pt, '_get_current_scope', lambda: 'global')
+    called = []
+    monkeypatch.setattr(lib, 'save_image', lambda *a, **k: called.append(a) or ("saved", True))
+    out, ok = lt.execute('memory_save_image', {'source': 'x.png', 'topic': 'boats'}, None)
+    assert not ok and 'read-only' in out and called == []
+    monkeypatch.setattr(pt, '_get_current_scope', lambda: 'default')
+    out, ok = lt.execute('memory_save_image', {'source': 'x.png', 'topic': 'boats'}, None)
+    assert ok and len(called) == 1

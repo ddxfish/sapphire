@@ -688,6 +688,8 @@ async function confirmAndInstall(slug, btn) {
             const res = await installFromStore({
                 githubUrl: item.github_url,
                 storeSlug: item.slug,
+                force: isUpdate,
+                expectedName: isUpdate ? (item.local_name || null) : null,
             });
             ui.showToast(`${item.name} ${isUpdate ? 'updated' : 'installed'}.`, 'success');
             // Trigger frontend main.js load for the new plugin. Without this,

@@ -96,6 +96,7 @@ def export_data(query=None, **_):
                     'wr_private, origin_name, origin FROM entities '
                     'WHERE scope = ? ORDER BY name COLLATE NOCASE', (scope,)).fetchall()]
 
+    idx_of = {r[0]: i for i, r in enumerate(rows)}       # row id -> its place in this file
     chunks = []
     for r in rows:
         (cid, content, tier, label, favorite, importance,
@@ -130,6 +131,13 @@ def export_data(query=None, **_):
             c['retells'] = retells.get(cid, [])     # present even when empty: "linked to nothing" is an answer
         if cid in derived:
             c['derived_from_idx'] = derived[cid]
+        if layer == 'goals' and m:
+            # A subtask or a note names its goal by THIS install's row id,
+            # which means nothing anywhere else. Its goal's place in this file
+            # travels beside it, and the import re-makes the link from that.
+            for key in ('parent_goal', 'progress_of'):
+                if m.get(key) in idx_of:
+                    c[key + '_idx'] = idx_of[m[key]]
         chunks.append(c)
 
     return {'format': FORMAT, 'version': VERSION, 'layer': layer,
@@ -236,9 +244,10 @@ def import_data(body=None, **_):
         # look in both layers or a re-import would duplicate them.
         lay_set = ('self', 'events') if layer == 'self' else (layer,)
         lph = ','.join('?' * len(lay_set))
-        existing = {(r[0], r[1]) for r in cur.execute(
-            f'SELECT content, created FROM chunks WHERE scope = ? '
+        existing = {(r[0], r[1]): r[2] for r in cur.execute(
+            f'SELECT content, created, id FROM chunks WHERE scope = ? '
             f'AND layer IN ({lph})', (scope, *lay_set)).fetchall()}
+        local_of = {}       # place in the file -> this install's row, rows already here included
         sections_taken = set()
         if layer == 'self':
             from plugins.mindpalace.tools import self_tools as st
@@ -249,9 +258,11 @@ def import_data(body=None, **_):
             content = (c.get('content') or '').strip()
             created = c.get('created') or now
             if not content or (content, created) in existing:
+                if content:
+                    local_of[i] = existing[(content, created)]
                 skipped += 1
                 continue
-            existing.add((content, created))
+            existing[(content, created)] = None          # a second copy later in this file is a duplicate too
             raw_meta = c.get('meta') or {}
             meta = dict(raw_meta) if isinstance(raw_meta, dict) else {}
             # Librarian verdict stamps are per-install: carried in, they
@@ -278,6 +289,14 @@ def import_data(body=None, **_):
             # library_migrated points at a Library doc this file doesn't carry.
             meta.pop('import_key', None)
             meta.pop('library_migrated', None)
+            # A goal's subtasks and notes name it by the source install's row
+            # id, the same class as derived_from above: carried in, a subtask
+            # attached itself to whichever local goal held that number (in any
+            # scope), and deleting that goal deleted it. The link travels as
+            # parent_goal_idx / progress_of_idx and is re-made below with LOCAL
+            # ids. A file from before those existed brings its rows in unlinked.
+            meta.pop('parent_goal', None)
+            meta.pop('progress_of', None)
             meta['import_src'] = data.get('scope')
             # Section names pass through the sanitizer so a pre-rename
             # export ('projects') lands under its living alias ('growing')
@@ -319,6 +338,7 @@ def import_data(body=None, **_):
             pt._stamp_writer(cur, new_id, imported=True)
             pt._apply_writer(cur, new_id, c.get('writer'), public=(row_layer == 'self'))
             id_by_index[i] = new_id
+            local_of[i] = existing[(content, created)] = new_id
             imported += 1
             names = [n for n in (c.get('mentions') or []) if isinstance(n, str)]
             eids = [eid for eid in (entity_id_of(n) for n in names) if eid]
@@ -335,6 +355,19 @@ def import_data(body=None, **_):
                         "INSERT INTO edges (src_type, src_id, dst_type, dst_id, kind, weight, created) "
                         "VALUES ('chunk', ?, 'chunk', ?, 'derived_from', 1.0, ?)",
                         (id_by_index[i], id_by_index[j], now))
+        # Goals: a subtask or note is tied to its goal's row in THIS install.
+        if layer == 'goals':
+            from plugins.mindpalace.tools import goal_tools as gt
+            for i, c in enumerate(chunks):
+                if i not in id_by_index:
+                    continue
+                for key, kind in (('parent_goal', 'subtask_of'), ('progress_of', 'progress_of')):
+                    j = c.get(key + '_idx')
+                    goal = local_of.get(j) if isinstance(j, int) and not isinstance(j, bool) else None
+                    if goal and goal != id_by_index[i]:
+                        cur.execute("UPDATE chunks SET meta = json_set(COALESCE(meta, '{}'), ?, ?) "
+                                    "WHERE id = ?", ('$.' + key, goal, id_by_index[i]))
+                        gt._link(cur, id_by_index[i], goal, kind, now)
         if imported or ents_upserted:
             pt._ledger(scope, 'import', 'imported', layer=layer, cursor=cur,
                        summary=(f"imported {imported} {layer} chunks from a file"

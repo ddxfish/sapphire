@@ -857,3 +857,19 @@ def test_list_entities_brief_then_kind_card(palace):
     assert not ok and "Unknown kind" in bad
     assert "list_entities" in palace.AVAILABLE_FUNCTIONS
     assert any(t['function']['name'] == 'list_entities' for t in palace.TOOLS)
+
+
+def test_a_global_memory_she_was_shown_is_called_read_only_not_missing(palace):
+    """Recall shows her global rows beside her own. An edit or delete of one
+    answered "not found in current memory slot" for a row she had just seen."""
+    gmsg, ok = palace._save_memory("the spare key hangs behind the clock", scope="global")
+    assert ok, gmsg
+    with palace._get_connection() as conn:
+        gid = conn.execute("SELECT id FROM chunks WHERE scope = 'global'").fetchone()[0]
+        before = conn.execute("SELECT content, updated FROM chunks WHERE id = ?", (gid,)).fetchone()
+    for out, ok in (palace._update_memory(gid, "a", content="changed"), palace._delete_memory(gid, "a")):
+        assert ok is False and "global memory" in out and "read-only" in out, out
+    with palace._get_connection() as conn:
+        assert conn.execute("SELECT content, updated FROM chunks WHERE id = ?", (gid,)).fetchone() == before
+    out, ok = palace._delete_memory(gid + 999, "a")
+    assert ok is False and "not found" in out and "global" not in out, "a number that is nowhere is still just not found"

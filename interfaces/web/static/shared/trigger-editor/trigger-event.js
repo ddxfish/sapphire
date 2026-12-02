@@ -47,14 +47,14 @@ export function renderEventTrigger(t, opts = {}) {
                 </select>
             </div>
             <div class="sched-field">
-                <label>Secret <span class="help-tip" data-tip="Optional. If set, incoming requests must include X-Webhook-Secret header or X-Hub-Signature-256 (GitHub-style HMAC). Leave empty for no auth.">?</span></label>
+                <label>Secret <span class="help-tip" data-tip="Optional. If set, incoming requests must include X-Webhook-Secret header or X-Hub-Signature-256 (GitHub-style HMAC). Leave empty for no auth, unless the caller picks the chat (below): that needs a secret.">?</span></label>
                 <div style="display:flex;align-items:center;gap:4px">
                     <input type="password" id="ed-webhook-secret" value="${_esc(secret)}" placeholder="Optional secret" style="flex:1">
                     <button type="button" id="ed-wh-gen-secret" title="Generate a random 32-char key" style="padding:2px 8px;cursor:pointer">🔑</button>
                 </div>
             </div>
             <div class="sched-checkbox">
-                <label><input type="checkbox" id="ed-wh-from-payload" ${triggerConfig.chat_from_payload ? 'checked' : ''}> Webhook specifies chat name <span class="help-tip" data-tip="The POST body names the chat to reply in (JSON field chat_target), and THAT chat answers with its own persona, tools, and memory. The AI and Chat settings below are then ignored. Use for round-trips where the caller picks the chat (e.g. Nova).">?</span></label>
+                <label><input type="checkbox" id="ed-wh-from-payload" ${triggerConfig.chat_from_payload ? 'checked' : ''}> Webhook specifies chat name <span class="help-tip" data-tip="The POST body names the chat to reply in (JSON field chat_target), and THAT chat answers with its own persona, tools, and memory. The AI and Chat settings below are then ignored. Use for round-trips where the caller picks the chat (e.g. Nova). Needs a secret (above): without one the webhook answers 403.">?</span></label>
             </div>
             <details class="sched-accordion" style="margin-top:8px">
                 <summary class="sched-acc-header">Filter <span class="sched-preview" id="ed-wh-filter-preview"></span></summary>

@@ -8,6 +8,7 @@ import { showExportDialog, showImportDialog } from '../shared/import-export.js';
 import * as ui from '../ui.js';
 import { updateScene } from '../features/scene.js';
 import { snapScroll } from '../shared/dom-guard.js';
+import { escapeHtml as quoteSafe } from '../shared/modal.js';
 
 const DEFAULT_ICONS = {
     work: '\u{1F4BC}', smarthome: '\u{1F3E0}', personality: '\u{1F3AD}',
@@ -108,7 +109,7 @@ function render() {
                 items: toolsets,
                 selectedId: selectedName,
                 idKey: 'name',
-                renderItem: t => `<span class="ts-item-name">${getEmoji(t) ? getEmoji(t) + ' ' : ''}${t.name}</span><span class="ts-item-count">${t.function_count}</span>`,
+                renderItem: t => `<span class="ts-item-name">${getEmoji(t) ? escapeHtml(getEmoji(t)) + ' ' : ''}${escapeHtml(t.name)}</span><span class="ts-item-count">${t.function_count}</span>`,
                 addTitle: 'Save current as new',
                 extraHeader: '<button class="btn-sm" id="ts-import" title="Import toolset">\u2B07</button>',
                 showDelete: true,
@@ -120,11 +121,11 @@ function render() {
                     <div class="ts-header-left">
                         ${canEditEmoji ? `
                             <div class="ts-emoji-wrap" id="ts-emoji-wrap">
-                                <span class="ts-emoji-display${hasEmoji ? '' : ' empty'}" id="ts-emoji-btn" title="Click to pick emoji">${hasEmoji ? emoji : '\u{2795}'}</span>
+                                <span class="ts-emoji-display${hasEmoji ? '' : ' empty'}" id="ts-emoji-btn" title="Click to pick emoji">${hasEmoji ? escapeHtml(emoji) : '\u{2795}'}</span>
                             </div>
-                        ` : (hasEmoji ? `<span class="ts-emoji-display">${emoji}</span>` : '')}
+                        ` : (hasEmoji ? `<span class="ts-emoji-display">${escapeHtml(emoji)}</span>` : '')}
                         <div class="ts-header-text">
-                            <h2>${selected?.name || 'None'}</h2>
+                            <h2>${escapeHtml(selected?.name || 'None')}</h2>
                             <span class="view-subtitle">${selected?.function_count || 0} functions${canEditEmoji ? ' \u00B7 <a href="#" id="ts-emoji-edit" class="ts-emoji-link">' + (hasEmoji ? 'change emoji' : 'add emoji') + '</a>' : ''}</span>
                         </div>
                     </div>
@@ -234,22 +235,22 @@ function renderFunctions(selected, isEditable) {
 
         return `
             <div class="ts-module${isCollapsed ? ' collapsed' : ''}">
-                <div class="ts-module-header" data-collapse="${modName}">
+                <div class="ts-module-header" data-collapse="${escapeHtml(modName)}">
                     <span class="ts-collapse-chevron">\u25B6</span>
                     <label class="ts-module-toggle">
-                        <input type="checkbox" data-action="toggle-module" data-module="${modName}"
+                        <input type="checkbox" data-action="toggle-module" data-module="${escapeHtml(modName)}"
                             ${allChecked ? 'checked' : ''} ${someChecked ? 'data-indeterminate="true"' : ''}
                             ${!isEditable ? 'disabled' : ''}>
-                        <span class="ts-module-name">${mod.emoji || '\u{1F527}'} ${modName}</span>
+                        <span class="ts-module-name">${escapeHtml(mod.emoji || '\u{1F527}')} ${escapeHtml(modName)}</span>
                         <span class="ts-module-count">(${enabledCount}/${funcs.length})</span>
                     </label>
                 </div>
                 <div class="ts-func-list">
                     ${funcs.map(f => `
                         <label class="ts-func-item">
-                            <input type="checkbox" data-action="toggle-func" data-func="${f.name}"
+                            <input type="checkbox" data-action="toggle-func" data-func="${escapeHtml(f.name)}"
                                 ${enabledSet.has(f.name) ? 'checked' : ''} ${!isEditable ? 'disabled' : ''}>
-                            <span class="ts-func-name">${f.name}</span>
+                            <span class="ts-func-name">${escapeHtml(f.name)}</span>
                             ${f.description ? `<span class="ts-func-desc">${escapeHtml(f.description)}</span>` : ''}
                         </label>
                     `).join('')}
@@ -504,7 +505,5 @@ function debouncedSave() {
 }
 
 function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
+    return quoteSafe(String(str ?? ''));     // quote-safe: names land inside attributes too
 }

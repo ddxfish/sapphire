@@ -8,6 +8,20 @@ import subprocess
 import errno
 from pathlib import Path
 
+# A newer Sapphire may have moved user/ into a layout this version cannot read.
+# Asked FIRST, before the lock (taking it removes an old lock file from user/)
+# and before the first import that creates a folder (the logging import below
+# makes twelve): refuse and leave it exactly as it is. It only reads. Exit 44 =
+# the runner does not restart on it. main.py asks the same thing before its own
+# first core import; this one is for a bare `python sapphire.py` and for a
+# runner older than the check.
+if __name__ == "__main__":
+    from core import layout as _layout
+    _moved = _layout.moved_to(Path(__file__).parent / "user")
+    if _moved:
+        print(_layout.refusal(_moved), file=sys.stderr, flush=True)
+        sys.exit(44)
+
 # One Sapphire per user/ (2026-10-16): a bare `python sapphire.py` takes the
 # instance lock itself; under main.py the runner already holds it and says so
 # ("v2:<pid>"). A runner from before the lock moved (a bare pid) holds only the

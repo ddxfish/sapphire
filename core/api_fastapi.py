@@ -19,7 +19,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import config
 from core.auth import (
-    require_login, require_setup, check_rate_limit,
+    require_login, require_browser, require_setup, check_rate_limit,
     generate_csrf_token, validate_csrf, get_client_ip
 )
 from core.setup import get_password_hash, save_password_hash, verify_password, is_setup_complete
@@ -408,8 +408,11 @@ async def serve_avatar_asset(filename: str, _=Depends(require_login)):
 
 # Workspace file serving — Claude Code project outputs
 @app.get("/workspace/{project}/{path:path}")
-async def serve_workspace(project: str, path: str, _=Depends(require_login)):
-    """Serve files from Claude Code workspace directories."""
+async def serve_workspace(project: str, path: str, _=Depends(require_browser)):
+    """Serve files from Claude Code workspace directories.
+    A signed-in browser only: the folder is a plugin setting an API token can
+    change, so a token could point it anywhere and read any file the app can
+    (the cookie-signing secret among them)."""
     try:
         from core.plugin_loader import plugin_loader
         settings = plugin_loader.get_plugin_settings("claude-code") or {}
@@ -714,6 +717,11 @@ async def setup_submit(request: Request):
     if password != confirm:
         return RedirectResponse(url="/setup?error=mismatch", status_code=302)
 
+    # Asked again, with nothing awaited between here and the write: a second
+    # request that passed the check at the top while this one was reading its
+    # form must not overwrite the password the first one just set.
+    if is_setup_complete():
+        return RedirectResponse(url="/login", status_code=302)
     if save_password_hash(password):
         logger.info("Password setup complete")
         return RedirectResponse(url="/login", status_code=302)

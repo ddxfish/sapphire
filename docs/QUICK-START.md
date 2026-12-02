@@ -157,7 +157,7 @@ Set scopes in the chat sidebar's **Mind** accordion (or they come bundled with a
 
 | Scope | What it isolates | Sees global? |
 |-------|-----------------|-------------|
-| **Memory** | Mind Palace: memories, Library documents, goals | Yes — own + global |
+| **Memory** | Mind Palace: memories, Library documents, goals | Yes — own + global (Library documents: own only) |
 | **Contacts** | Mind Palace people / entities | Yes |
 | **Email** | Email account | No |
 | **Bitcoin** | Wallet | No |
@@ -345,7 +345,7 @@ PERSONA CREATION:
 - Set as Default: star (applies to new chats)
 
 SCOPES:
-- memory, people (UI label "contacts"): Mind Palace, the default memory engine (user/memory/mind.db); global overlay (sees own + read-only global). Goals and the Library live in the memory scope; there is no goal or knowledge scope
+- memory, people (UI label "contacts"): Mind Palace, the default memory engine (user/memory/mind.db); global overlay (sees own + read-only global). Goals and the Library live in the memory scope; there is no goal or knowledge scope. The Library has no global overlay (own scope only)
 - email, bitcoin, gcal, telegram, discord, github, social, twilio, wordpress: no overlay (strict per-scope)
 - rag: strict per-chat isolation
 - plugins can register additional scopes

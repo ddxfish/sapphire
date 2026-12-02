@@ -281,6 +281,29 @@ def test_vector_search_respects_filters_and_privacy(palace):
     assert a in [h[0] for h in hits]
 
 
+def test_vector_search_reaches_the_global_overlay(palace):
+    """A global memory with no word in common with the query is found by
+    meaning from another scope, as both text passes already find global rows.
+    Another scope's own rows stay out (v3 rung 1, 2026-12-01)."""
+    text = 'the tide table is pinned inside the boathouse door'
+    g = _save(text, scope='global')
+    other = _save(text, scope='workshop')
+    mine = _save('coffee mug on the workbench')
+    hits = [h[0] for h in pt._vector_search(text, 'default', [], 5)]
+    assert g in hits and other not in hits
+    assert pt._vector_search(text, 'default', [], 5)[0][0] == g
+    assert mine in [h[0] for h in pt._vector_search('coffee mug on the workbench', 'default', [], 5)]
+    # from global itself: only global rows, as before
+    assert [h[0] for h in pt._vector_search(text, 'global', [], 5)] == [g]
+
+
+def test_a_new_global_memory_reaches_a_scope_whose_matrix_is_already_cached(palace):
+    _save('coffee mug on the workbench')
+    assert pt._vector_search('anything at all', 'default', [], 5) is not None     # matrix built and cached
+    g = _save('the spare key hangs behind the clock', scope='global')
+    assert g in [h[0] for h in pt._vector_search('the spare key hangs behind the clock', 'default', [], 5)]
+
+
 def test_mem_matrix_skips_corrupt_blob(palace):
     good = _save('the lighthouse keeper waved')
     with pt._get_connection() as conn:

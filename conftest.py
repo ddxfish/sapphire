@@ -3,10 +3,140 @@
 # covers tests/; a plugin's own tests were writing real rows into the dev
 # box's user/notifications.json the first time the full suite ran after the
 # notification center landed (2026-10-20).
+import atexit
+import os
+import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+
+# ── The path guard (v3 rung 1, 2026-12-01) ──
+# The guards further down each protect ONE object (a class method, a module
+# constant). They are installed inside try/except, compare hand-built paths,
+# and go blind the day a store is renamed or reached another way. This one
+# watches the PLACES instead: any write, by any code, under the real user/,
+# the backup and restore folders, or the OS config dir. It is an audit hook,
+# installed before the first core import, so import-time writers are seen too.
+#
+# It never blocks the write (an import-time writer that raised would break
+# collection). It RECORDS it, and a test that wrote anything not on the known
+# list below FAILS, named, with the path. Writes outside any test (an import,
+# collection) are listed at the end and turn the run's exit status red.
+# Reads are not its business.
+_GUARD_ROOT = Path(__file__).parent.resolve()
+
+
+def _guard_roots():
+    roots = [_GUARD_ROOT / n for n in ('user', 'user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new')]
+    try:
+        from core.setup import get_config_dir       # standard library only
+        roots.append(Path(get_config_dir()))
+    except Exception:
+        pass
+    out = set()
+    for r in roots:
+        out.add(str(r))
+        try:
+            out.add(str(r.resolve()))
+        except OSError:
+            pass
+    return tuple(sorted(out))
+
+
+_GUARD_ROOTS = _guard_roots()
+_GUARD_TOUCHES = {}          # (what, absolute path) -> the tests that did it (the first 25)
+_guard_live = []             # what the test now running has written
+# The shrinking list. Each entry: (what, path as the report prints it) -> why it is still here.
+# It excuses a write made OUTSIDE any test (an import) and nothing else: the same
+# write from inside a test fails that test.
+_METRICS_AT_IMPORT = ("core/metrics.py builds its singleton, and makes its folder and opens the file, when the "
+                      "module is imported. Goes when the store registry (v3 rung 2) resolves the path at first use.")
+_GUARD_KNOWN = {
+    ('database opened for writing', 'user/metrics/token_usage.db'): _METRICS_AT_IMPORT,
+    ('mkdir', 'user/metrics'): _METRICS_AT_IMPORT,       # a machine that has never run the app
+    ('mkdir', 'user'): _METRICS_AT_IMPORT,
+}
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+_GUARD_EVENTS = {'open', 'sqlite3.connect', 'os.mkdir', 'os.rename', 'os.remove', 'os.rmdir',
+                 'os.truncate', 'os.chmod', 'os.utime', 'os.link', 'os.symlink', 'shutil.rmtree',
+                 'shutil.move', 'shutil.copyfile'}
+# Where each event carries its dir_fd arguments (CPython's audit event table).
+_GUARD_DIR_FD = {'os.remove': (1,), 'os.rmdir': (1,), 'os.mkdir': (2,), 'os.chmod': (2,), 'os.utime': (3,),
+                 'os.rename': (2, 3), 'os.link': (2, 3), 'os.symlink': (2,)}
+
+
+def _guard_inside(p):
+    """The absolute path when p is under a guarded place, else None."""
+    try:
+        if isinstance(p, int):
+            return None                              # an fd: its open was already seen
+        s = os.fsdecode(p)
+        if s.startswith('file:'):                    # a sqlite URI
+            s = s[5:].split('?', 1)[0]
+        s = os.path.abspath(s)
+    except Exception:
+        return None
+    if os.sep + '__pycache__' in s:
+        return None                                  # the import system's bytecode cache, not data:
+                                                     # a user plugin whose source changed is recompiled on import
+    for root in _GUARD_ROOTS:
+        if s == root or s.startswith(root + os.sep):
+            return s
+    return None
+
+
+def _guard_note(what, path):
+    who = os.environ.get('PYTEST_CURRENT_TEST', 'collection, an import, or a stray thread').split(' (')[0]
+    seen = _GUARD_TOUCHES.setdefault((what, path), [])
+    if who not in seen and len(seen) < 25:
+        seen.append(who)
+    _guard_live.append((what, path))
+
+
+def _guard_hook(event, args):
+    if event not in _GUARD_EVENTS:
+        return
+    try:
+        # A name given relative to an open directory (dir_fd), the way
+        # shutil.rmtree removes a tree's children, is not relative to the cwd.
+        # Read as if it were, a temp tree's child named `user` was taken for
+        # the real one. The call that started it carries the whole path.
+        if any(isinstance(args[i], int) and args[i] >= 0 for i in _GUARD_DIR_FD.get(event, ()) if len(args) > i):
+            return
+        if event == 'open':
+            path, mode, flags = (args + (None, None, None))[:3]
+            writes = (isinstance(mode, str) and any(c in mode for c in 'wax+')) or \
+                     (mode is None and isinstance(flags, int) and flags & _WRITE_FLAGS)
+            if writes:
+                hit = _guard_inside(path)
+                if hit:
+                    _guard_note('write', hit)
+        elif event == 'sqlite3.connect':
+            raw = os.fsdecode(args[0]) if args else ''
+            if 'mode=ro' not in raw and 'immutable=1' not in raw:
+                hit = _guard_inside(raw)
+                if hit:
+                    _guard_note('database opened for writing', hit)
+        elif event == 'os.mkdir':
+            hit = _guard_inside(args[0])
+            if hit and not os.path.isdir(hit):       # makedirs(exist_ok=True) on a folder that is there changes nothing
+                _guard_note('mkdir', hit)
+        elif event in ('os.rename', 'shutil.move', 'shutil.copyfile', 'os.link', 'os.symlink'):
+            for i, side in ((0, 'from'), (1, 'to')):
+                hit = _guard_inside(args[i]) if len(args) > i else None
+                if hit and not (event == 'shutil.copyfile' and side == 'from'):   # copying OUT is a read
+                    _guard_note(f'{event} {side}', hit)
+        else:                                        # remove, rmdir, truncate, chmod, utime, rmtree
+            hit = _guard_inside(args[0]) if args else None
+            if hit:
+                _guard_note(event, hit)
+    except Exception:
+        pass                                         # a guard must never break the code it watches
+
+
+sys.addaudithook(_guard_hook)
 
 # The store path for the WHOLE test process, pinned at IMPORT time: a test
 # module that imports core.api_fastapi at collection runs notify.init() before
@@ -21,6 +151,21 @@ try:
     _notify_mod.STORE = Path(tempfile.mkdtemp(prefix='sapphire-test-notify-')) / 'notifications.json'
     _notify_mod._boot_results_live = _notify_mod._boot_results
     _notify_mod._boot_results = lambda: None
+except Exception:
+    pass
+
+# The same for the token metrics database and the three classic stores: one
+# place for the WHOLE process, so a thread that outlives its test, a finalizer
+# with a wider scope, or a plugin's own tests (tests/conftest.py does not reach
+# them) never fall back to the real file. core.metrics opens the real file once,
+# when it is imported right here: that one open is the entry on the known list,
+# and it is the only real one left. Per-test fixtures layer fresh files on top.
+_SESSION_TMP = Path(tempfile.mkdtemp(prefix='sapphire-test-stores-'))
+atexit.register(shutil.rmtree, str(_SESSION_TMP), True)
+try:
+    import core.metrics as _metrics_mod
+    (_SESSION_TMP / 'metrics').mkdir()
+    _metrics_mod.DB_PATH = _SESSION_TMP / 'metrics' / 'token_usage.db'
 except Exception:
     pass
 
@@ -158,11 +303,111 @@ def _real_personas_hold_no_scope(monkeypatch):
         pass
 
 
+def _guard_rel(path):
+    """The path as the report prints it, with forward slashes on every OS (the
+    known list is keyed by it)."""
+    for root in _GUARD_ROOTS:
+        if path == root or path.startswith(root + os.sep):
+            base = os.path.dirname(root)
+            rel = os.path.relpath(path, base) if base.startswith(str(_GUARD_ROOT)) else 'CONFIG/' + os.path.relpath(path, root)
+            return rel.replace(os.sep, '/')
+    return path
+
+
+def _guard_unknown(hits, at_import=False):
+    """The writes nothing excuses. The known list excuses only what happened
+    outside any test (at_import)."""
+    return sorted({f"{what}: {_guard_rel(path)}" for what, path in hits
+                   if not (at_import and (what, _guard_rel(path)) in _GUARD_KNOWN)})
+
+
+def pytest_runtest_setup(item):
+    del _guard_live[:]
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    # Charged twice: at the end of the test's body (its setup included), and
+    # again after its teardown, where a fixture's code after `yield` runs with
+    # the real paths already put back. A teardown write used to fail nothing.
+    if rep.when in ('call', 'teardown'):
+        bad = _guard_unknown(_guard_live)
+        del _guard_live[:]
+        if bad and rep.passed:
+            rep.outcome = 'failed'
+            rep.longrepr = (("This test's teardown" if rep.when == 'teardown' else "This test")
+                            + " (or a thread an earlier test left running) wrote to the REAL install:\n  "
+                            + "\n  ".join(bad) + "\nPoint it at tmp_path. (The path guard, top of the root conftest.py.)")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    # Red for anything not excused, whoever did it: a write from a test that
+    # failed for another reason, was skipped or was expected to fail is charged
+    # to no report above, and neither is one made outside any test.
+    rows = list(_GUARD_TOUCHES.items())
+    outside = [k for k, tests in rows if all(t.startswith('collection') for t in tests)]
+    inside = [k for k, tests in rows if not all(t.startswith('collection') for t in tests)]
+    if (_guard_unknown(outside, at_import=True) or _guard_unknown(inside)) and session.exitstatus == 0:
+        session.exitstatus = 1
+    """SAPPHIRE_GUARD_REPORT=<file>: the path guard's list as JSON, for a runner
+    that keeps only pytest's last line (the health script does)."""
+    dest = os.environ.get('SAPPHIRE_GUARD_REPORT')
+    if dest:
+        import json
+        rows = [{'what': what, 'path': _guard_rel(path), 'tests': tests,
+                 'known': (what, _guard_rel(path)) in _GUARD_KNOWN and all(t.startswith('collection') for t in tests)}
+                for (what, path), tests in sorted(rows, key=lambda kv: (kv[0][1], kv[0][0]))]
+        with open(dest, 'w', encoding='utf-8') as f:
+            json.dump(rows, f, indent=1)
+
+
 def pytest_terminal_summary(terminalreporter):
     if _LEAKS:
         terminalreporter.section("REAL INSTALL REACHED BY TESTS (refused)")
         for line in dict.fromkeys(_LEAKS):
             terminalreporter.write_line(line)
+    if _GUARD_TOUCHES:
+        terminalreporter.section(f"REAL INSTALL WRITTEN DURING THE RUN ({len(_GUARD_TOUCHES)} places, path guard)")
+        for (what, path), tests in sorted(list(_GUARD_TOUCHES.items()), key=lambda kv: (kv[0][1], kv[0][0])):
+            terminalreporter.write_line(f"{what}: {_guard_rel(path)}")
+            for t in tests:
+                terminalreporter.write_line(f"    {t}")
+
+
+_classic_n = [0]
+try:
+    # Pinned for the whole process too (see the metrics pin above): between tests
+    # these went back to None, which means the real file.
+    from plugins.memory.tools import knowledge_tools as _ck, memory_tools as _cm, goals_tools as _cg
+    for _mod, _name in ((_ck, 'knowledge.db'), (_cm, 'memory.db'), (_cg, 'goals.db')):
+        _mod._db_path = _SESSION_TMP / 'classic' / '0' / _name
+except Exception:
+    pass
+
+
+@pytest.fixture(autouse=True)
+def _no_real_classic_stores(monkeypatch):
+    """The three classic stores (core/plugins/memory) find their file once and keep
+    it in a module global. core/documents.py keeps every chat's attached documents
+    in the classic knowledge store, so ANY test that deleted or renamed a chat was
+    deleting or renaming that chat's documents in the dev box's real
+    user/knowledge.db (the path guard found more than 25 such tests, 2026-12-01).
+    Every test gets its own empty files; a test that sets the path itself still wins."""
+    try:
+        from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
+    except Exception:
+        return
+    # A folder of its own, outside the test's tmp_path (a test that lists its
+    # tmp_path must not find ours), and not created until a store opens.
+    _classic_n[0] += 1
+    here = _SESSION_TMP / 'classic' / str(_classic_n[0])
+    for mod, name in ((knowledge_tools, 'knowledge.db'), (memory_tools, 'memory.db'), (goals_tools, 'goals.db')):
+        monkeypatch.setattr(mod, '_db_path', here / name)
+        monkeypatch.setattr(mod, '_db_initialized', False)
+        if hasattr(mod, '_backfill_done'):
+            monkeypatch.setattr(mod, '_backfill_done', False)
 
 
 @pytest.fixture(autouse=True)

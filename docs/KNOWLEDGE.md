@@ -36,7 +36,7 @@ Open a document for the reader. **⬇ original** downloads the file byte-for-byt
 
 ## Scopes
 
-The Library rides the chat's **memory scope**, like the rest of the Mind (see [Scopes](MEMORY.md#scopes)). There's no separate knowledge scope. A chat on scope `work` sees `work`'s library plus the read-only `global` scope.
+The Library rides the chat's **memory scope**, like the rest of the Mind (see [Scopes](MEMORY.md#scopes)). There's no separate knowledge scope. A chat on scope `work` sees `work`'s library. Unlike memories and goals, the Library has no `global` overlay yet: a document filed under `global` is seen only by chats on the `global` scope.
 
 ## Files attached to one chat
 
@@ -46,7 +46,7 @@ A file you attach in a chat (the **+** by the message box) belongs to that chat 
 
 ## Reference for AI
 
-LIBRARY = Mind Palace knowledge layer (Mind → Knowledge). Category → Topic → documents (notes, files, books, watched folders, images). Same memory_scope as memories; 'global' overlay read-only for you.
+LIBRARY = Mind Palace knowledge layer (Mind → Knowledge). Category → Topic → documents (notes, files, books, watched folders, images). Same memory_scope as memories. NO 'global' overlay for the Library: you see this scope's documents only (memories and goals do get the read-only global overlay).
 
 TOOLS:
 - library() — the catalog: every category, topic and document.

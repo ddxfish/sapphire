@@ -10,7 +10,7 @@ _IS_WINDOWS = sys.platform == 'win32'
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core.api_fastapi import get_system
 
 logger = logging.getLogger(__name__)
@@ -277,7 +277,7 @@ class RunRequest(BaseModel):
 
 
 @router.post("/api/workspace/run")
-async def workspace_run(req: RunRequest, _=Depends(require_login)):
+async def workspace_run(req: RunRequest, _=Depends(require_browser)):
     """Run a command in a workspace. Auto-detects if no command given."""
     workspace = _validate_workspace(req.project)
 

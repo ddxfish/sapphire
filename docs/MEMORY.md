@@ -189,7 +189,7 @@ Installs older than 2.16 ran the classic engine, "Memory (legacy)". It still wor
 
 Memory = Mind Palace (plugin `mindpalace`, default). One DB user/memory/mind.db; layers self/events/entities/knowledge/goals/daily + connection graph. Legacy plugin `memory` is retired from docs (README in core/plugins/memory); the two are mutually exclusive (same tool names).
 
-SCOPES: one per chat, memory_scope (sidebar Mind section); 'global' overlay read-only for you; 'none' = no memory. Goals, library and entities ride the same scope (no goal/knowledge scope). Separate `people` scope ("contacts") = which person cards email/phone tools see.
+SCOPES: one per chat, memory_scope (sidebar Mind section); 'global' overlay read-only for you (memories, goals, people; the library has NO overlay, own scope only); 'none' = no memory. Goals, library and entities ride the same scope (no goal/knowledge scope). Separate `people` scope ("contacts") = which person cards email/phone tools see.
 
 TOOLS:
 - save_memory(content, layer?, entity?, label?, private_key?, when?) — 512 cap (aim 450); over-cap = trimmed + receipt shows the cut ("Skip update_memory unless it's critical"); never write today's date in the text; when= marks a plan (Upcoming): YYYY-MM-DD, YYYY-MM-DDTHH:MM or words like 'tomorrow at 3pm' (clear it with update_memory(when='none'), not on a save); layer='knowledge' saves a library note with no 512 cap; layer default events; layer='entities' needs entity=, and entity= needs layer='entities' (alone it links nothing to the person: a known shortcoming); entity= resolves nicknames, a near-name saves + asks "did you mean".

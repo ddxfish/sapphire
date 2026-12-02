@@ -1,0 +1,123 @@
+"""A later Sapphire moves user/ and leaves `.layout.json` saying so. This
+version refuses a moved folder before it creates anything in it
+(v3 rung 1, 2026-12-01).
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from core import layout
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _mark(tmp_path, content):
+    (tmp_path / layout.MARKER).write_text(content, encoding='utf-8')
+    return tmp_path
+
+
+def test_no_marker_is_this_versions_own_layout(tmp_path):
+    assert layout.moved_to(tmp_path) == 0
+    assert layout.moved_to(tmp_path / 'not-there') == 0
+
+
+@pytest.mark.parametrize('content', ['{"layout": 2}', '{"layout": 1}', '{"layout": 2, "note": "came back"}'])
+def test_a_marker_for_a_layout_this_version_knows_boots(tmp_path, content):
+    """What a newer version leaves after going back to this one."""
+    assert layout.moved_to(_mark(tmp_path, content)) == 0
+
+
+@pytest.mark.parametrize('content', [
+    '{"layout": "3"}',               # not a number
+    '{"layout": true}',              # bool is an int in Python: not a layout
+    '{"layout": 3.0}',
+    '{"layout": 0}', '{"layout": -3}',
+    '{"other": 3}',
+    '[3]',
+    'not json',
+    '{"layout": 3',                  # torn half way through the write
+    '',
+    '[' * 100000,                    # nested past what the parser will follow
+])
+def test_a_marker_that_cannot_be_read_is_refused(tmp_path, content):
+    """This version never writes the file, so one being there means a newer
+    version was here, and the likeliest time to find it torn is half way through
+    a move. Booting the old layout on top of that is the scatter the check exists
+    to stop. (It used to boot on every one of these.)"""
+    assert layout.moved_to(_mark(tmp_path, content)) == layout.UNREADABLE
+    assert 'cannot read' in layout.refusal(layout.UNREADABLE)
+
+
+def test_a_marker_that_is_not_a_readable_file_is_refused(tmp_path):
+    (tmp_path / layout.MARKER).mkdir()
+    assert layout.moved_to(tmp_path) == layout.UNREADABLE
+    other = tmp_path / 'b'
+    other.mkdir()
+    (other / layout.MARKER).write_bytes(b'\xff\xfe{"layout": 3}')         # not UTF-8
+    assert layout.moved_to(other) == layout.UNREADABLE
+
+
+def test_a_newer_layout_is_seen(tmp_path):
+    assert layout.moved_to(_mark(tmp_path, json.dumps({'layout': 3, 'last_opened': '2.20.0'}))) == 3
+    assert 'layout 3' in layout.refusal(3)
+    bom = tmp_path / 'bom'
+    bom.mkdir()
+    (bom / layout.MARKER).write_text('{"layout": 3}', encoding='utf-8-sig')  # written by a Windows editor
+    assert layout.moved_to(bom) == 3
+
+
+def test_both_messages_are_safe_on_a_windows_console():
+    for n in (3, layout.UNREADABLE):
+        layout.refusal(n).encode('cp1252')
+
+
+def test_the_check_needs_only_the_standard_library():
+    """It runs before anything else is imported."""
+    src = (ROOT / 'core' / 'layout.py').read_text(encoding='utf-8')
+    imports = [l.split()[1].split('.')[0] for l in src.splitlines() if l.startswith(('import ', 'from '))]
+    assert set(imports) <= {'json', 'pathlib'}
+
+
+def test_sapphire_refuses_a_moved_folder_and_creates_nothing(tmp_path):
+    """The real entry file, run on a copy of the code tree whose user/ holds
+    only the marker: it exits 44 with the reason, and user/ still holds only
+    the marker (the logging import alone would have made twelve folders)."""
+    app = tmp_path / 'app'
+    (app / 'core').mkdir(parents=True)
+    (app / 'sapphire.py').write_bytes((ROOT / 'sapphire.py').read_bytes())
+    for name in ('layout.py', 'single_instance.py', 'setup.py'):
+        (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
+    user = app / 'user'
+    user.mkdir()
+    (user / layout.MARKER).write_text('{"layout": 3}', encoding='utf-8')
+
+    # "the runner holds the lock": the child skips the lock and goes straight to the check
+    # (and a home of its own: the child is outside the path guard's sight)
+    env = {**os.environ, 'SAPPHIRE_INSTANCE_LOCK': 'v2:1', 'PYTHONDONTWRITEBYTECODE': '1',
+           'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path / 'cfg'),
+           'APPDATA': str(tmp_path / 'cfg'), 'LOCALAPPDATA': str(tmp_path / 'cfg')}
+    r = subprocess.run([sys.executable, 'sapphire.py'], cwd=app, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 44, r.stderr[-400:]
+    assert 'moved to a newer layout (layout 3)' in r.stderr
+    assert sorted(p.name for p in user.iterdir()) == [layout.MARKER]
+
+
+def test_the_check_comes_before_the_lock_and_before_the_runners_first_core_import():
+    """Under main.py everything before the child touches user/: the update
+    window's import builds the settings object (an example file, a rewrite of
+    settings.json), a pending restore swaps the folder, and taking the lock
+    removes an old lock file. So the runner asks first, and so does a bare
+    sapphire.py."""
+    runner = (ROOT / 'main.py').read_text(encoding='utf-8')
+    ask = runner.index('from core.layout import')
+    assert ask < runner.index('from core.single_instance import acquire_or_exit')
+    main_body = runner.index('def main(') if 'def main(' in runner else 0
+    assert ask > main_body
+    child = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
+    assert child.index('_layout.moved_to(') < child.index('_acquire_or_exit(Path')
+

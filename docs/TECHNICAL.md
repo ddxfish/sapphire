@@ -43,7 +43,7 @@ Scopes isolate data per-chat via ContextVars. Only `rag` and `private` are hardc
 
 | Scope | What it isolates | Overlay | Source |
 |-------|-----------------|---------|--------|
-| `scope_memory` | Mind Palace memory slot: memories, Library, goals | Yes (sees own + global) | mindpalace plugin |
+| `scope_memory` | Mind Palace memory slot: memories, Library, goals | Yes (sees own + global; the Library sees own only) | mindpalace plugin |
 | `scope_people` | Mind Palace contacts (UI label "contacts") | Yes | mindpalace plugin |
 | `scope_github` | GitHub account | No | github plugin |
 | `scope_email` | Email account | No | email plugin |

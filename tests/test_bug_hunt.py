@@ -741,7 +741,9 @@ class TestRunForegroundNoUISwitch:
             mock_session.set_active_chat.assert_not_called()
 
             # Persists via append_to_chat instead
-            mock_session.append_to_chat.assert_called_once_with("task_chat", "hello", "done")
+            # the task's own line goes in under the house label, closed (executor._message, 2.16.9)
+            mock_session.append_to_chat.assert_called_once_with(
+                "task_chat", '[Task "test_task"; not typed by the user]\nhello\n[End of task message]', "done")
 
 
 # =============================================================================

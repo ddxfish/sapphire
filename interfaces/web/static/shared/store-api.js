@@ -45,11 +45,16 @@ export async function getStoreCategories() {
  * Install a plugin from the store. Posts source + store_slug so the
  * installed plugin's plugin_state captures Store provenance (Stage 4 fields).
  */
-export async function installFromStore({ githubUrl, storeSlug }) {
+export async function installFromStore({ githubUrl, storeSlug, force = false, expectedName = null }) {
     const fd = new FormData();
     fd.append('url', githubUrl);
     fd.append('source', 'store');
     if (storeSlug) fd.append('store_slug', storeSlug);
+    // An UPDATE replaces a plugin that is already there: without force the
+    // server answers 409 "Plugin already exists", so Update could never work.
+    // expected_name makes it refuse a download whose manifest names another plugin.
+    if (force) fd.append('force', 'true');
+    if (expectedName) fd.append('expected_name', expectedName);
     return fetchWithTimeout('/api/plugins/install', {
         method: 'POST',
         body: fd,

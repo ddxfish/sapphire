@@ -27,7 +27,7 @@ No login needed:
 | Route | Guard |
 |-------|-------|
 | `GET /api/health` | none; says only status, instance name, MCP on |
-| `GET/POST/PUT /api/events/webhook/{path}` | the webhook task's own secret (`X-Webhook-Secret` or GitHub-style `X-Hub-Signature-256`) when it has one; a task whose secret was cleared answers anyone who knows the path. 1 MB cap |
+| `GET/POST/PUT /api/events/webhook/{path}` | the webhook task's own secret (`X-Webhook-Secret` or GitHub-style `X-Hub-Signature-256`) when it has one; a task whose secret was cleared answers anyone who knows the path, unless it lets the caller pick the chat: that answers 403 until it has a secret. 1 MB cap |
 | `GET /login`, `POST /login`, `GET /setup`, `POST /setup` | form CSRF field, 5 attempts per 60 s per IP |
 | `GET /favicon.ico`, `/static/*`, `/user-assets/*` (`user/public/`), `/user-fonts/*`, `/core-widgets/*` | static files |
 | The 12 device doors under `/api/devices/{id}/…` | the device's own key as Bearer (see [Devices](#devices)) |
@@ -103,7 +103,7 @@ The door speaks `initialize`, `ping`, `tools/list` and `tools/call`; notificatio
 | POST | `/api/chat/stream` | Streaming SSE response. The first line is `{type:"ticket", ticket, chat}`. A send while a turn is live on that chat is **queued** in the chat's inbox, not refused: the body says `{type:"queued", ticket, chat, position}` and closes; the tab rejoins by ticket (`/api/chat/attach`) when the bus says `inbox_ticket`. Typed sends waiting together fold into one turn (`merged`); a dropped one hears `queued_dropped`. Optional `chat` addresses a chat BY NAME (a room's rail bound to its session): the active chat runs as before; any other chat runs pinned to its own stored settings, never the active pointer. Sealed or an inbox refusal → 409, missing → 404. `continue_from` (an assistant turn's timestamp) resumes the chat's last reply in place: no user row is sent or saved, the row is edited on success and untouched on Stop |
 | POST | `/api/chat/attach` | Rejoin a turn after losing the feed (`{ticket?, chat?, since?, audio?}`). Turns are server-owned: the engine runs on its own thread and a viewer leaving never ends it. By **ticket** (the stream's first line names it): still queued → **202** `{state:"queued", position}`; live or just finished → replays the ring exact-once after `since` (every SSE line carries `seq`, first line `{type:"attached", audio}`), then follows live; **204** = it ran and is gone; 404 unknown ticket (a restart); 409 sealed chat. `audio: true` asks to hear her — granted only while nothing has been spoken yet. By chat alone: **204** = no live turn; 404 unknown chat; 409 sealed |
 | POST | `/api/cancel` | Cancel active stream (`?chat=` scopes to one chat) |
-| GET | `/api/events` | SSE event stream (real-time UI updates) |
+| GET | `/api/events` | SSE event stream (real-time UI updates). A browser's stream ends within about 20 s of a password change. An API token's stream carries no event that names a private chat, and none while the open chat is private |
 | GET | `/api/history` | Get chat message history (`?chat=` reads a chat by name; absent = active) |
 | GET | `/api/chat/queue` | What waits in a chat's inbox (`?chat=`, else active): ids, sources, lanes, ages, never text |
 | POST | `/api/chat/queue/drop` | `{ticket, chat?}`: take a waiting typed turn out of the inbox (the live turn is Stop's job) |
@@ -513,8 +513,8 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 | GET | `/api/backup/download/{name}` | Download backup archive (tar.gz) |
 | GET | `/api/backup/health` | Backup trust at a glance: scheduler liveness, newest backup age, sentinel halt |
 | POST | `/api/backup/estimate` | Estimate backup size with the given exclude patterns (per-folder breakdown) |
-| POST | `/api/backup/restore` | Restore an existing backup over user/ (validates, decrypts if needed, restarts) |
-| POST | `/api/backup/restore-upload` | Restore from an uploaded backup file |
+| POST | `/api/backup/restore` | Restore an existing backup over user/ (validates, decrypts if needed, restarts). Browser session only: an API token gets 403 |
+| POST | `/api/backup/restore-upload` | Restore from an uploaded backup file. Browser session only: an API token gets 403 |
 | GET | `/api/backup/restore-result` | Outcome of the last restore, for the post-reboot banner |
 | DELETE | `/api/backup/restore-result` | Dismiss the restore-result banner |
 | POST | `/api/backup/send` | `{filename?}` (newest by default): send one backup, sealed, to every device that holds backups → `{status:"sending", filename, targets}`; 409 already sending. `/api/backup/health` says when it landed |
@@ -538,7 +538,7 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| POST | `/api/workspace/run` | Run a command in a workspace project |
+| POST | `/api/workspace/run` | Run a command in a workspace project. Browser session only: an API token gets 403 |
 | POST | `/api/workspace/stop` | Stop a running workspace process |
 | GET | `/api/workspace/status` | Get status of all running workspaces |
 
@@ -918,7 +918,7 @@ The wizard itself is the `#setup` view: it hosts the real Settings tabs, so prov
 | GET | `/favicon.ico` | **No login** |
 | GET | `/static/*`, `/user-assets/*`, `/user-fonts/*`, `/core-widgets/*` | **No login.** App files, `user/public/`, downloaded fonts, built-in dashboard widgets |
 | GET | `/plugin-web/{name}/{path}` | Serve plugin web/app assets |
-| GET | `/workspace/{project}/{path}` | Serve Claude Code workspace files |
+| GET | `/workspace/{project}/{path}` | Serve Claude Code workspace files. Browser session only: an API token gets 403 |
 | GET | `/cdn-cache/{path}` | Serve locally cached third-party assets |
 
 ---

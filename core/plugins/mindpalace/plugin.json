@@ -3,7 +3,7 @@
   "tool_expires": "never",
   "short_display_name": "Mind Palace",
   "short_name": "Mind Palace",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Mind Palace, Sapphire's memory engine: memories, people, knowledge and goals in layers behind one tool surface, tended by a librarian. One of two engines with Memory (legacy); only one runs at a time. The palace's Import tab copies the old data and never changes it.",
   "author": "sapphire",
   "icon": "🏛️",

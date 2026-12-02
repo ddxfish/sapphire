@@ -7,6 +7,7 @@ import { updateScene, updateSendButtonLLM } from './scene.js';
 import { applyTrimColor } from './chat-settings.js';
 import { cancelPendingSave, flushPendingSave } from '../views/chat.js';
 import { saveJson } from '../shared/download.js';
+import { toLogin } from '../shared/fetch.js';
 
 let _listPaintSeq = 0;
 let _listRetryTimer = null;
@@ -244,16 +245,23 @@ export function closeAllKebabs() {
 
 export async function handleLogout() {
     closeAllKebabs();
+    // The login is a signed cookie only the server's answer can clear, so a
+    // logout that did not get through leaves this browser logged in. Say so
+    // (it used to show the login page either way, which bounced straight back).
     try {
         const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
-        await fetch('/logout', {
+        const res = await fetch('/logout', {
             method: 'POST',
             headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {}
         });
-        window.location.href = '/login';
+        if (res.ok || res.status === 401) {
+            toLogin();
+            return;
+        }
+        ui.showToast("Couldn't log out, so this browser is still logged in. Reload the page and try again.", 'error');
     } catch (e) {
         console.error('Logout failed:', e);
-        window.location.href = '/login';
+        ui.showToast("Couldn't reach Sapphire, so this browser is still logged in. Try again when it's back.", 'error');
     }
 }
 

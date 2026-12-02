@@ -48,6 +48,33 @@ logger = logging.getLogger(__name__)
 
 CREDENTIALS_FILE = CONFIG_DIR / 'credentials.json'
 SCRAMBLE_SALT_FILE = CONFIG_DIR / '.scramble_salt'
+SCRAMBLE_IDENTITY_FILE = CONFIG_DIR / '.scramble_identity'
+
+
+def _pinned_identity(live: str) -> str:
+    """Docker only: the identity the scramble key was FIRST made with, kept
+    beside the salt. A container's hostname is its id and is new on every
+    recreate, so a key made from the live hostname lost every scrambled secret
+    at each `pull && up -d` (design hunt 2026-11-29). Pinning the live value
+    on first sight keeps whatever this container can still read readable."""
+    try:
+        pinned = SCRAMBLE_IDENTITY_FILE.read_text(encoding='utf-8').strip()
+        if pinned:
+            return pinned
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:          # ValueError: not text (a damaged file)
+        logger.error(f"Scramble identity unreadable, using the live hostname: {e}")
+        return live
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        SCRAMBLE_IDENTITY_FILE.write_text(live, encoding='utf-8')
+        if sys.platform != 'win32':
+            os.chmod(SCRAMBLE_IDENTITY_FILE, 0o600)
+        logger.info("Pinned the scramble identity beside the salt")
+    except OSError as e:
+        logger.error(f"Could not pin the scramble identity: {e}")
+    return live
 
 # Schema for credentials.json
 DEFAULT_CREDENTIALS = {
@@ -571,9 +598,13 @@ class CredentialsManager:
                 os.chmod(SCRAMBLE_SALT_FILE, 0o600)
             logger.info("Created scramble salt file")
 
-        # Machine identity: hostname + OS username
-        identity = f"{socket.gethostname()}:{getpass.getuser()}".encode()
-        derived = hashlib.pbkdf2_hmac('sha256', identity, salt, 100_000)
+        # Machine identity: hostname + OS username. In Docker the hostname is
+        # the container id, so the first one seen is pinned beside the salt.
+        identity = f"{socket.gethostname()}:{getpass.getuser()}"
+        # (The managed image is a container too and sets only SAPPHIRE_MANAGED.)
+        if os.environ.get('SAPPHIRE_DOCKER') or os.environ.get('SAPPHIRE_MANAGED'):
+            identity = _pinned_identity(identity)
+        derived = hashlib.pbkdf2_hmac('sha256', identity.encode(), salt, 100_000)
         self._scramble_key = base64.urlsafe_b64encode(derived)
         return self._scramble_key
 

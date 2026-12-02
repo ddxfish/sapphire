@@ -112,7 +112,7 @@ export default {
             if (init?.toolsets?.list) {
                 toolsetSel.innerHTML = init.toolsets.list
                     .filter(t => t.type !== 'module')
-                    .map(t => `<option value="${t.name}">${t.name} (${t.function_count})</option>`)
+                    .map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.function_count})</option>`)
                     .join('');
                 toolsetSel.value = data?.name || currentVal;
             }
@@ -722,7 +722,7 @@ async function loadSidebar(overrideSettings = null, overrideChat = null) {
         if (toolsetSel && init?.toolsets?.list) {
             toolsetSel.innerHTML = init.toolsets.list
                 .filter(t => t.type !== 'module')
-                .map(t => `<option value="${t.name}">${t.name} (${t.function_count})</option>`)
+                .map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.function_count})</option>`)
                 .join('');
             setSelect(toolsetSel, settings.toolset || settings.ability || 'all');
         }
@@ -733,7 +733,7 @@ async function loadSidebar(overrideSettings = null, overrideChat = null) {
         const currentSpiceSet = spiceSetsData?.current || init?.spice_sets?.current || 'default';
         if (spiceSetSel && spiceSets.length) {
             spiceSetSel.innerHTML = spiceSets
-                .map(s => `<option value="${s.name}">${s.emoji ? s.emoji + ' ' : ''}${s.name} (${s.category_count})</option>`)
+                .map(s => `<option value="${escapeHtml(s.name)}">${s.emoji ? escapeHtml(s.emoji) + ' ' : ''}${escapeHtml(s.name)} (${s.category_count})</option>`)
                 .join('');
             setSelect(spiceSetSel, settings.spice_set || currentSpiceSet);
         }
@@ -783,7 +783,7 @@ async function loadSidebar(overrideSettings = null, overrideChat = null) {
         if (voiceSel) {
             if (voices.length) {
                 voiceSel.innerHTML = voices.map(v =>
-                    `<option value="${v.voice_id}">${v.name}${v.category ? ' (' + v.category + ')' : ''}</option>`
+                    `<option value="${escapeHtml(v.voice_id)}">${escapeHtml(v.name)}${v.category ? ' (' + escapeHtml(v.category) + ')' : ''}</option>`
                 ).join('');
             } else if (ttsProvider && ttsProvider !== 'none') {
                 voiceSel.innerHTML = '<option value="">Default</option>';
@@ -1127,7 +1127,7 @@ async function refreshVoiceDropdown() {
         const currentVoice = voiceSel.value;
         if (voices.length) {
             voiceSel.innerHTML = voices.map(v =>
-                `<option value="${v.voice_id}">${v.name}${v.category ? ' (' + v.category + ')' : ''}</option>`
+                `<option value="${escapeHtml(v.voice_id)}">${escapeHtml(v.name)}${v.category ? ' (' + escapeHtml(v.category) + ')' : ''}</option>`
             ).join('');
         } else {
             voiceSel.innerHTML = '<option value="">No TTS active</option>';

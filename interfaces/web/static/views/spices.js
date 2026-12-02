@@ -10,6 +10,7 @@ import * as ui from '../ui.js';
 import { updateScene } from '../features/scene.js';
 import { snapScroll } from '../shared/dom-guard.js';
 import { errWords } from '../shared/fetch.js';
+import { escapeHtml as quoteSafe } from '../shared/modal.js';
 
 const DEFAULT_ICONS = {
     default: '\u{1F336}\u{FE0F}', companion: '\u{1F49C}', professional: '\u{1F4BC}',
@@ -77,7 +78,7 @@ function render() {
                 items: spiceSets,
                 selectedId: selectedSetName,
                 idKey: 'name',
-                renderItem: s => `<span class="ts-item-name">${getEmoji(s) ? getEmoji(s) + ' ' : ''}${s.name}</span><span class="ts-item-count">${s.category_count}</span>`,
+                renderItem: s => `<span class="ts-item-name">${getEmoji(s) ? escapeHtml(getEmoji(s)) + ' ' : ''}${escapeHtml(s.name)}</span><span class="ts-item-count">${s.category_count}</span>`,
                 addTitle: 'Save current as new',
                 extraHeader: '<button class="btn-sm" id="ss-import" title="Import spice set">\u2B07</button>',
                 showDelete: true,
@@ -88,10 +89,10 @@ function render() {
                 <div class="view-header ts-header">
                     <div class="ts-header-left">
                         <div class="ts-emoji-wrap" id="ss-emoji-wrap">
-                            <span class="ts-emoji-display${hasEmoji ? '' : ' empty'}" id="ss-emoji-btn" title="Click to pick emoji">${hasEmoji ? emoji : '\u{2795}'}</span>
+                            <span class="ts-emoji-display${hasEmoji ? '' : ' empty'}" id="ss-emoji-btn" title="Click to pick emoji">${hasEmoji ? escapeHtml(emoji) : '\u{2795}'}</span>
                         </div>
                         <div class="ts-header-text">
-                            <h2>${selected?.name || 'None'}</h2>
+                            <h2>${escapeHtml(selected?.name || 'None')}</h2>
                             <span class="view-subtitle">${enabledSet.size} categories \u00B7 <a href="#" id="ss-emoji-edit" class="ts-emoji-link">${hasEmoji ? 'change emoji' : 'add emoji'}</a></span>
                         </div>
                     </div>
@@ -127,34 +128,35 @@ function renderCategories(enabledSet) {
     return Object.entries(cats).map(([name, cat]) => {
         const spices = cat.spices || [];
         const inSet = enabledSet.has(name);
-        const catEmoji = cat.emoji || '\u{1F9C2}';
+        const catEmoji = escapeHtml(cat.emoji || '\u{1F9C2}');
+        const safe = escapeHtml(name);     // the name lands in attributes and in text
 
         return `
-            <details class="spice-cat" data-category="${name}">
+            <details class="spice-cat" data-category="${safe}">
                 <summary class="spice-cat-header">
                     <label class="ss-cat-check" onclick="event.stopPropagation()">
-                        <input type="checkbox" data-action="toggle-cat-set" data-cat="${name}" ${inSet ? 'checked' : ''}>
+                        <input type="checkbox" data-action="toggle-cat-set" data-cat="${safe}" ${inSet ? 'checked' : ''}>
                     </label>
-                    <span class="spice-cat-icon" data-action="cat-emoji" data-cat="${name}" title="Change emoji" style="cursor:pointer">${catEmoji}</span>
+                    <span class="spice-cat-icon" data-action="cat-emoji" data-cat="${safe}" title="Change emoji" style="cursor:pointer">${catEmoji}</span>
                     <div class="spice-cat-info">
-                        <span class="spice-cat-name">${name} <span class="spice-cat-count">(${spices.length})</span></span>
+                        <span class="spice-cat-name">${safe} <span class="spice-cat-count">(${spices.length})</span></span>
                         ${cat.description ? `<span class="spice-cat-desc">${escapeHtml(cat.description)}</span>` : ''}
                     </div>
                 </summary>
                 <div class="spice-cat-body">
                     <div class="spice-cat-inner">
                         <div class="spice-cat-actions">
-                            <button class="btn-sm" data-action="add-spice" data-cat="${name}">+ Spice</button>
-                            <button class="btn-icon" data-action="rename-cat" data-cat="${name}" title="Rename">&#x270F;</button>
-                            <button class="btn-icon danger" data-action="delete-cat" data-cat="${name}" title="Delete category">&times;</button>
+                            <button class="btn-sm" data-action="add-spice" data-cat="${safe}">+ Spice</button>
+                            <button class="btn-icon" data-action="rename-cat" data-cat="${safe}" title="Rename">&#x270F;</button>
+                            <button class="btn-icon danger" data-action="delete-cat" data-cat="${safe}" title="Delete category">&times;</button>
                         </div>
                         ${spices.length === 0 ? '<div class="text-muted" style="padding:8px;font-size:var(--font-sm)">Empty \u2014 add a spice above</div>' :
                         spices.map((text, i) => `
                             <div class="spice-item">
                                 <span class="spice-text">${escapeHtml(text)}</span>
                                 <div class="spice-item-actions">
-                                    <button class="btn-icon" data-action="edit-spice" data-cat="${name}" data-idx="${i}" title="Edit">&#x270E;</button>
-                                    <button class="btn-icon danger" data-action="delete-spice" data-cat="${name}" data-idx="${i}" title="Delete">&times;</button>
+                                    <button class="btn-icon" data-action="edit-spice" data-cat="${safe}" data-idx="${i}" title="Edit">&#x270E;</button>
+                                    <button class="btn-icon danger" data-action="delete-spice" data-cat="${safe}" data-idx="${i}" title="Delete">&times;</button>
                                 </div>
                             </div>
                         `).join('')}
@@ -309,6 +311,18 @@ function bindEvents() {
                 const overwrite = overwrites.spices || false;
                 const importedCats = data.categories || {};
                 const catNames = [];
+
+                // Every NEW name is checked before anything changes: the import
+                // rewrites the pool category by category and saves the set last,
+                // so a name the server refuses half way left the job half done.
+                const bad = [];
+                const why = !spiceSets.some(s => s.name === name) && nameProblem(name);
+                if (why) bad.push(`the set name "${name}" ${why}`);
+                for (const catName of Object.keys(importedCats)) {
+                    const w = !spiceData?.categories?.[catName] && nameProblem(catName);
+                    if (w) bad.push(`the category "${catName}" ${w}`);
+                }
+                if (bad.length) throw new Error(`nothing was imported, because ${bad.join(', and ')}. Change it in the file and import again.`);
 
                 // Import each category's spices into the pool
                 for (const [catName, catData] of Object.entries(importedCats)) {
@@ -471,7 +485,7 @@ function debouncedSaveSet() {
             const subtitle = container.querySelector('.view-subtitle');
             if (subtitle) subtitle.innerHTML = subtitle.innerHTML.replace(/\d+ categories/, `${categories.length} categories`);
         } catch (e) {
-            ui.showToast('Save failed', 'error');
+            ui.showToast(`Couldn't save the spice set. ${errWords(e, 'Try again.')}`, 'error');
         }
     }, 300);
 }
@@ -525,7 +539,17 @@ function showCatEmojiPicker(anchor, catName) {
 }
 
 function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
+    return quoteSafe(String(str ?? ''));     // quote-safe: names land inside attributes too
+}
+
+// The server's rule for a NEW set or category name (core/routes/content.py
+// _spice_name and _addressable), in the words the import dialog shows.
+function nameProblem(n) {
+    if (typeof n !== 'string' || !n.trim()) return 'is empty';
+    if (n.trim().startsWith('_')) return 'starts with an underscore';
+    if (n.includes('/')) return 'has a slash in it';
+    if (n === '.' || n === '..') return 'is only dots';
+    if (/[\u0000-\u001f]/.test(n)) return 'has a tab or a line break in it';
+    if (n.length > 120) return 'is longer than 120 characters';
+    return null;
 }

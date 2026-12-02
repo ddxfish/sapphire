@@ -70,6 +70,17 @@ export async function responseError(res) {
   return e;
 }
 
+// Leave for the login page, once. Every 401 used to start the navigation
+// again: each restart cancelled the one before it and re-ran the page's
+// leaving code, whose own requests came back 401 and restarted it again
+// (about 90 cancelled navigations and 70 TTS stops on one click of Log out).
+let _leaving = false;
+export function toLogin() {
+  if (_leaving) return;
+  _leaving = true;
+  window.location.href = '/login';
+}
+
 export const fetchWithTimeout = async (url, opts = {}, timeout = 60000) => {
   const ctrl = new AbortController();
   const id = setTimeout(() => ctrl.abort(), timeout);
@@ -91,7 +102,7 @@ export const fetchWithTimeout = async (url, opts = {}, timeout = 60000) => {
     
     if (!res.ok) {
       if (res.status === 401) {
-        window.location.href = '/login';
+        toLogin();
         return;
       }
       throw await responseError(res);

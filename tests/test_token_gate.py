@@ -16,6 +16,16 @@ from test_vault_isolation_hunt import world, SECRET   # noqa: F401  (fixture rid
 
 BEARER = {'Authorization': 'Bearer test-token'}
 
+HASH = '$2b$12$' + 'A' * 22 + 'x' * 31          # the password in force; a session carries its first 29 characters
+
+
+@pytest.fixture(autouse=True)
+def _a_password_and_one_real_token(monkeypatch):
+    import core.setup as setup
+    from core.api_tokens import api_tokens
+    monkeypatch.setattr(setup, 'get_password_hash', lambda: HASH)
+    monkeypatch.setattr(api_tokens, 'known', lambda c: {'name': 't'} if c == 'test-token' else None)
+
 
 class _SM:
     def __init__(self, active='desk'):
@@ -35,11 +45,11 @@ class _SM:
         return {'desk': 2, 'bedroom': 5}
 
 
-def _request(path, method='GET', headers=None, logged_in=False, query=None, params=None, body=None):
+def _request(path, method='GET', headers=None, logged_in=False, query=None, params=None, body=None, pw=None):
     async def json():
         return body
     return types.SimpleNamespace(
-        session={'logged_in': True} if logged_in else {},
+        session={'logged_in': True, 'pw': pw or HASH[:29]} if logged_in else {},
         headers={**(headers or {}), **({'content-type': 'application/json'} if body is not None else {})},
         url=types.SimpleNamespace(path=path), method=method, state=types.SimpleNamespace(), scope={'type': 'http'},
         query_params=query or {}, path_params=params or {}, json=json)
@@ -72,6 +82,30 @@ def test_a_logged_in_browser_is_the_person_whatever_headers_it_sends():
     assert pv.person_reads(_request('/x', logged_in=True)) is True
     assert pv.person_reads(_request('/x', headers=BEARER)) is False
     assert pv.person_reads(None) is False
+
+
+def test_a_cookie_from_before_a_password_change_is_not_a_browser():
+    """token_caller is asked before require_login (by the gate, and by the vault
+    reader). It used to take any cookie that said logged_in, so a device put out
+    by a password change, still holding a token, read private chats as the
+    person at the screen."""
+    stale = '$2b$12$' + 'B' * 22
+    assert auth.token_caller(_request('/api/history', headers=BEARER, logged_in=True, pw=stale)) is True
+    assert pv.person_reads(_request('/x', headers=BEARER, logged_in=True, pw=stale)) is False
+    assert auth.token_caller(_request('/api/history', logged_in=True, pw=stale)) is False, "no token either: login decides"
+
+
+def test_a_made_up_token_is_told_nothing_before_login(sm):
+    """The gate runs ahead of the route's login check. A header that is not a
+    real token used to be answered 404 for a private chat's name and 403 while
+    a private chat was open, where every other stranger gets 401."""
+    fake = {'Authorization': 'Bearer made-up'}
+    sm.chats['diary'] = {'private_chat': True}
+    req = _request('/api/history', headers=fake, query={'chat': 'diary'})
+    assert _gate(req) is None and not getattr(req.state, 'api_token', False)
+    sm.active = 'diary'
+    assert _gate(_request('/api/status', headers=fake)) is None
+    assert _refused(_request('/api/history', headers=BEARER, query={'chat': 'diary'})) == 404, "a real token still is"
 
 
 # ── a private chat named by a token ──
@@ -151,6 +185,36 @@ def test_a_token_is_not_shown_private_chats_in_the_list_or_the_search():
     req = _request('/api/chats', headers=BEARER)
     _gate(req)
     assert req.state.api_token is True
+
+
+def test_a_tokens_event_stream_carries_nothing_of_a_private_chat(sm, monkeypatch):
+    """The gate only sees the stream open. Spoken-turn chunks (the text, and
+    the chat's name) and settings changes went to any token listening while
+    the vault was open."""
+    ok = auth.token_may_see
+    assert ok({'type': 'keepalive'}) is True
+    assert ok({'type': 'voice_turn_chunk', 'data': {'chat': 'desk', 'text': 'hello'}}) is True
+    assert ok({'type': 'voice_turn_chunk', 'data': {'chat': 'bedroom', 'text': 'secret'}}) is False
+    assert ok({'type': 'chat_settings_changed', 'data': {'chat_name': 'bedroom'}}) is False
+    assert ok({'type': 'documents_changed', 'data': {'scope': '__rag__:bedroom'}}) is False
+    assert ok({'type': 'ai_typing_start', 'data': {}}) is True
+    sm.active = 'bedroom'                         # the open chat is private: an unnamed event is about it
+    assert ok({'type': 'ai_typing_start', 'data': {}}) is False
+    assert ok({'type': 'message_added', 'data': {'chat': 'desk'}}) is False, "cannot tell = refused"
+    assert ok({'type': 'keepalive'}) is True
+    sm.active = 'desk'
+
+    def broken(name):
+        raise RuntimeError('store unreadable')
+    monkeypatch.setattr(sm, 'get_settings_for', broken)
+    assert ok({'type': 'voice_turn_chunk', 'data': {'chat': 'desk'}}) is False
+
+
+def test_the_event_stream_route_asks_for_a_token(monkeypatch):
+    import inspect
+    import core.routes.chat as routes
+    src = inspect.getsource(routes.event_stream)
+    assert 'token_may_see(event)' in src and 'token = token_caller(request)' in src
 
 
 def test_a_websocket_route_is_not_the_gates_business(sm):

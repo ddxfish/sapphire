@@ -141,8 +141,20 @@ def apply_pending_restore(log=print):
         return None
     try:
         info = json.loads(MARKER.read_text(encoding="utf-8"))
+        if not isinstance(info, dict):
+            raise ValueError("the restore marker is not an object")
     except Exception:
+        # Nothing can be restored from a marker that cannot be read, and with
+        # it gone nothing reads the staged archive again: the whole backup in
+        # plaintext. (A marker that parsed to a list used to raise below, so
+        # both files stayed and the same error came back at every boot.)
+        log("[Restore] the restore request could not be read, so nothing was restored. "
+            "Restore again from Settings > Backup.")
         MARKER.unlink(missing_ok=True)
+        try:
+            STAGED.unlink(missing_ok=True)
+        except OSError:
+            pass
         return None
 
     source = info.get("source", "")
@@ -213,9 +225,15 @@ def apply_pending_restore(log=print):
         if USER_NEW.exists():
             shutil.rmtree(USER_NEW, ignore_errors=True)
         MARKER.unlink(missing_ok=True)  # never loop-retry a broken restore
+        try:
+            # With the marker gone nothing reads this again: it is the whole
+            # backup in plaintext. The backup or upload it came from is untouched.
+            staged.unlink(missing_ok=True)
+        except OSError:
+            pass
         hint = (" (a PermissionError here means another program holds a file "
                 "open under user/: an Explorer window inside it, an editor, a sync "
-                "client or antivirus. Close it and restart Sapphire to retry.)"
+                "client or antivirus. Close it, then restore again from Settings > Backup.)"
                 if isinstance(e, PermissionError) else "")
         log(f"[Restore] FAILED — kept existing user/: {e}{hint}")
         _write_result(False, source, str(e))

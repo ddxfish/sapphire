@@ -6373,6 +6373,8 @@ span[data-image-gone] {
     border-radius: var(--radius-lg);
     width: 360px;
     max-width: 90vw;
+    max-height: 92vh;       /* a short screen scrolls to Log out instead of losing it */
+    overflow-y: auto;
     box-shadow: 0 8px 32px var(--shadow-medium);
 }
 .up-header {

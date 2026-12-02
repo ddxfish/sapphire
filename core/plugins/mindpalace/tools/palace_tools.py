@@ -1052,6 +1052,10 @@ def _sweep():
                             (blob, provider_id, d, row_id, text))
                         filled += cursor.rowcount
                     conn.commit()
+                # Rows gained a vector: the row count and newest id are unchanged,
+                # so the recall matrix's stamp can't see it and would keep
+                # serving the matrix built without them.
+                bump_matrix_gen()
             except Exception as e:
                 logger.error(f"[MINDPALACE] Backfill batch failed: {e} — retry next search")
                 return
@@ -1239,6 +1243,19 @@ def _chunk_gate(alias='c') -> str:
     """The read gate for memory rows as a WHERE fragment ('' = this reader
     sees everything). Every read of chunks for a model uses this one."""
     return '' if reader_private() else f'NOT {_private_chunk(alias)}'
+
+
+GLOBAL_ROW_MSG = ("Memory [{}] is a global memory: read-only for the AI. "
+                  "Only the user can change it, in the Mind tab.")
+
+
+def _global_row(cursor, chunk_id) -> bool:
+    """Is this id a global memory she can see? Recall shows her global rows
+    beside her own, and an edit or delete of one used to answer "not found in
+    current memory slot" for a row she had just been shown."""
+    r = cursor.execute(f"SELECT {_private_chunk('')} FROM chunks WHERE id = ? AND scope = 'global'",
+                       (chunk_id,)).fetchone()
+    return bool(r) and (reader_private() or not r[0])
 
 
 def _chunk_is_private(cursor, chunk_id) -> bool:
@@ -2387,22 +2404,29 @@ def _mem_matrix(scope, provider, dim):
     scope — the library engine's cached-matmul pattern brought home to memory
     recall. Replaces the per-row float32 Python loop AND its LIMIT 10000
     recency window (past 10k embedded chunks, older memories silently fell
-    out of semantic recall). RAM: int8 = ~0.75MB per 1k chunks at 768-dim."""
+    out of semantic recall). RAM: int8 = ~0.75MB per 1k chunks at 768-dim.
+
+    The scope's rows AND the read-only 'global' overlay (2026-12-01): the
+    matrix held `scope = ?` only, so a global memory with no word in common
+    with the query could never be recalled by meaning, while both text passes
+    found global rows. Who may SEE a row is still the caller's mask."""
     key = (scope, provider, dim)
+    in_scope, scope_params = _scope_condition(scope)
+    params = (*scope_params, provider, dim)
     with _get_connection() as conn:
         cursor = conn.cursor()
-        base = ('FROM chunks WHERE scope = ? AND embedding IS NOT NULL '
+        base = (f'FROM chunks WHERE {in_scope} AND embedding IS NOT NULL '
                 'AND embedding_provider = ? AND embedding_dim = ?')
         stamp = cursor.execute(
             f'SELECT COUNT(*), COALESCE(MAX(id), 0) {base}',
-            (scope, provider, dim)).fetchone() + (_mem_matrix_gen,)
+            params).fetchone() + (_mem_matrix_gen,)
         with _mem_matrix_lock:
             cached = _mem_matrix_cache.get(key)
             if cached and cached[0] == stamp:
                 return cached[1], cached[2], cached[3]
         rows = cursor.execute(
             f'SELECT id, embedding {base} ORDER BY id',
-            (scope, provider, dim)).fetchall()
+            params).fetchall()
     ids, vecs = [], []
     for cid, blob in rows:
         try:   # one corrupt blob must not poison the whole scope's recall
@@ -2988,6 +3012,8 @@ def _delete_memory(memory_id: int, scope: str, private_key: str = None) -> tuple
             )
             row = cursor.fetchone()
             if not row:
+                if _global_row(cursor, memory_id):
+                    return GLOBAL_ROW_MSG.format(memory_id), False
                 return (f"Memory [{memory_id}] not found in current memory "
                         f"slot.{_doc_id_hint(memory_id, scope)}"), False
             if not reader_private() and _chunk_is_private(cursor, memory_id):
@@ -3208,6 +3234,8 @@ def _update_memory(memory_id: int, scope: str, content: str = None,
                 'SELECT id, content, private_key, layer, meta, created, wr_private FROM chunks '
                 'WHERE id = ? AND scope = ?', (memory_id, scope)).fetchone()
             if not row:
+                if _global_row(cursor, memory_id):
+                    return GLOBAL_ROW_MSG.format(memory_id), False
                 return (f"Memory [{memory_id}] not found in current memory "
                         f"slot.{_doc_id_hint(memory_id, scope)}"), False
             if not reader_private() and _chunk_is_private(cursor, memory_id):

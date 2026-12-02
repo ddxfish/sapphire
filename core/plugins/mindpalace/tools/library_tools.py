@@ -341,6 +341,9 @@ def execute(function_name, arguments, config):
                 end=arguments.get('end'),
                 private_key=arguments.get('private_key'))
         if function_name == 'memory_save_image':
+            if scope == 'global':      # her one library WRITE: the same rule as save_memory
+                return ("Cannot write to the global scope. Global is read-only for the AI — "
+                        "only the user can add entries there via the UI."), False
             return lib.save_image(
                 scope, arguments.get('source'), arguments.get('topic'),
                 caption=arguments.get('caption'),

@@ -305,3 +305,94 @@ def test_import_goals_from_classic_db(palace, tmp_path):
     finally:
         it._source_path = orig
     assert copied2 == 0 and skipped2 == 4
+
+
+
+# ─── a global goal is read-only for her (v3 rung 1, 2026-12-01) ──────────────
+
+def _row(gid):
+    with pt._get_connection() as conn:
+        return conn.execute('SELECT content, meta, updated, scope FROM chunks WHERE id = ?', (gid,)).fetchone()
+
+
+def test_she_sees_a_global_goal_but_cannot_change_or_delete_it(palace, monkeypatch):
+    msg, ok = gt._create('global', "Call mom on Sundays")
+    assert ok, msg
+    gid = _gid(msg)
+    note, ok = gt._create('workshop', "note hung on it from another scope", parent_id=gid)
+    assert ok, note
+    before = _row(gid)
+
+    monkeypatch.setattr(pt, "_get_current_scope", lambda: "default")
+    out, ok = gt.execute('list_goals', {}, None)
+    assert ok and "Call mom on Sundays" in out                       # the overlay still shows it
+
+    for name, args in (('update_goal', {'goal_id': gid, 'status': 'completed'}),
+                       ('update_goal', {'goal_id': gid, 'title': 'renamed'}),
+                       ('update_goal', {'goal_id': gid, 'progress_note': 'did it'}),
+                       ('delete_goal', {'goal_id': gid})):
+        out, ok = gt.execute(name, args, None)
+        assert not ok and 'global goal' in out and 'read-only' in out, (name, out)
+    assert _row(gid) == before                                        # byte for byte, timestamp included
+    assert _row(_gid(note)) is not None                               # the other scope's note survived
+
+
+def test_the_person_still_edits_and_deletes_a_global_goal(palace):
+    """Through the Mind tab's own routes, so a route that lost its ai=False
+    (or a delete re-routed through her tool) fails here."""
+    from plugins.mindpalace.routes import goals_routes as gr
+    msg, ok = gt._create('global', "Call mom on Sundays")
+    gid = _gid(msg)
+    hung, ok = gt._create('workshop', "ask her about the garden", parent_id=gid)
+    assert ok, hung
+    out = gr.update_goal(gid=gid, body={'scope': 'global', 'status': 'completed'})
+    assert isinstance(out, dict) and out.get('success'), out
+    out = gr.update_goal(gid=gid, body={'scope': 'default', 'title': 'Call mom'})   # looking from another scope
+    assert isinstance(out, dict) and out.get('success'), out
+    assert _row(gid)[0] == 'Call mom'
+    out = gr.delete_goal(gid=gid, query={'scope': 'global'})
+    assert isinstance(out, dict) and out.get('deleted') == 2, out
+    assert _row(gid) is None and _row(_gid(hung)) is None, "a global goal takes what other scopes hung on it"
+
+
+def test_deleting_her_own_goal_takes_only_her_own_scopes_rows(palace, monkeypatch):
+    """The sweep took every goals row that named this id, from any scope. A row
+    pointing here by accident (an import that kept another install's ids) went
+    with her goal: global rows, and other scopes' rows, deleted by a tool that
+    may not touch either."""
+    msg, ok = gt._create('default', "Plant the garden", subtasks=["buy seeds"])
+    gid = _gid(msg)
+    with pt._get_connection() as conn:
+        cur = conn.cursor()
+        strays = [gt._insert_goal_chunk(cur, pt, scope, f"stray in {scope}", {'goal_status': 'active', key: gid})
+                  for scope in ('global', 'workshop') for key in ('parent_goal', 'progress_of')]
+        mine = [r[0] for r in cur.execute(
+            "SELECT id FROM chunks WHERE scope = 'default' AND json_extract(meta, '$.parent_goal') = ?", (gid,))]
+        conn.commit()
+    assert len(mine) == 1 and len(strays) == 4
+    monkeypatch.setattr(pt, "_get_current_scope", lambda: "default")
+    out, ok = gt.execute('delete_goal', {'goal_id': gid}, None)
+    assert ok and '+1 subtasks/notes' in out, out
+    assert _row(gid) is None and _row(mine[0]) is None
+    assert all(_row(s) is not None for s in strays), "nothing outside her scope was deleted"
+
+
+def test_her_own_goals_are_untouched_by_the_rule(palace, monkeypatch):
+    monkeypatch.setattr(pt, "_get_current_scope", lambda: "default")
+    gid = _create("Sand the tiller")
+    out, ok = gt.execute('update_goal', {'goal_id': gid, 'status': 'completed'}, None)
+    assert ok, out
+    out, ok = gt.execute('delete_goal', {'goal_id': gid}, None)
+    assert ok, out
+
+
+def test_she_is_told_a_goal_is_global_before_she_tries_to_change_it(palace, monkeypatch):
+    gid = _gid(gt._create('global', "Call mom on Sundays")[0])
+    mine = _create("Plant the garden")
+    monkeypatch.setattr(pt, "_get_current_scope", lambda: "default")
+    out, ok = gt.execute('list_goals', {}, None)
+    line = {l.split(']')[0].strip('[ '): l for l in out.splitlines() if l.startswith('[')}
+    assert 'global, read-only' in line[str(gid)]
+    assert 'global' not in line[str(mine)]
+    out, ok = gt.execute('list_goals', {'goal_id': gid}, None)          # one goal, in full
+    assert ok and 'global, read-only' in out

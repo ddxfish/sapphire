@@ -679,8 +679,14 @@ async def save_custom_toolset(request: Request, _=Depends(require_login), system
     data = await request.json()
     name = data.get('name')
     functions = data.get('functions', [])
-    if not name:
+    if not name or not isinstance(name, str):
         raise HTTPException(status_code=400, detail="Name required")
+    if not toolset_manager.toolset_exists(name):
+        # '_' names are the file's own keys: dropped at the next load, and one
+        # named _migrations would overwrite the once-only ledger.
+        if name.startswith('_'):
+            raise HTTPException(status_code=400, detail="A toolset name can't start with an underscore")
+        _addressable(name, "A toolset name")
     # Names the engine reads as something else: "custom" is its word for an
     # ad-hoc pick, "all"/"none" are built in, and a module's name would hide
     # the module. An existing set keeps its name (it wins the lookup now).
@@ -701,9 +707,10 @@ async def save_custom_toolset(request: Request, _=Depends(require_login), system
         raise HTTPException(status_code=500, detail="Failed to save toolset")
 
 
-@router.delete("/api/toolsets/{toolset_name}")
+@router.delete("/api/toolsets/{toolset_name:path}")
 async def delete_toolset(toolset_name: str, request: Request, _=Depends(require_login)):
-    """Delete a custom toolset."""
+    """Delete a custom toolset. `:path` so a set saved (or imported) before names
+    were checked, with a slash in its name, can still be deleted."""
     from core.toolsets import toolset_manager
     if toolset_manager.delete_toolset(toolset_name):
         return {"status": "success", "name": toolset_name}
@@ -736,15 +743,40 @@ def _save_spices():
             "so Sapphire won't write over it. Fix the file, then Reload."))
 
 
-def _spice_name(name, what="Name"):
+def _addressable(name, what="Name"):
+    """A NEW name must be one the app's own routes can reach again. These names
+    ride in URL paths: a slash made a set that could be saved (typed, or from an
+    imported file) and never deleted, since the path no longer matched, and a
+    browser folds '.' and '..' out of a path before it is sent. Control
+    characters and half an emoji (a lone surrogate, which no JSON reply can
+    carry) have no business in a name. Anything else is the person's to pick:
+    spaces, punctuation, a backslash, any script, emoji.
+    Never run this on a name that already exists: that item must stay editable."""
+    if '/' in name:
+        raise HTTPException(status_code=400, detail=f"{what} can't contain a slash")
+    if name in ('.', '..'):
+        raise HTTPException(status_code=400, detail=f"{what} can't be only dots")
+    if any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in name):
+        raise HTTPException(status_code=400, detail=f"{what} has a character that can't be used in a name "
+                                                    f"(a tab, a line break or a broken emoji)")
+    if len(name) > 120:
+        raise HTTPException(status_code=400, detail=f"{what} is too long (120 characters at most)")
+    return name
+
+
+def _spice_name(name, what="Name", exists=None):
     """A category or set name that will survive a reload: names starting with
-    '_' are the file's own keys (_meta, _comment) and are dropped on load."""
+    '_' are the file's own keys (_meta, _comment) and are dropped on load.
+    `exists(name)` says the name is already there, and an existing name is
+    never refused for its spelling (it must stay editable)."""
     if not isinstance(name, str) or not name.strip():
         raise HTTPException(status_code=400, detail=f"{what} required")
     name = name.strip()
     if name.startswith('_'):
         raise HTTPException(status_code=400, detail=f"{what} can't start with an underscore")
-    return name
+    if exists and exists(name):
+        return name
+    return _addressable(name, what)
 
 
 def _apply_spice_set(set_name):
@@ -768,7 +800,7 @@ async def list_spices(request: Request, _=Depends(require_login)):
 async def create_spice_category(request: Request, _=Depends(require_login)):
     """Create a spice category."""
     data = await request.json()
-    name = _spice_name(data.get('name'))
+    name = _spice_name(data.get('name'), "A category name")
     spices = prompts.prompt_manager._spices
     if name in spices:
         raise HTTPException(status_code=409, detail=f"Category '{name}' already exists")
@@ -782,7 +814,7 @@ async def create_spice_category(request: Request, _=Depends(require_login)):
     return {"status": "success", "name": name}
 
 
-@router.delete("/api/spices/category/{name}")
+@router.delete("/api/spices/category/{name:path}")
 async def delete_spice_category(name: str, request: Request, _=Depends(require_login)):
     """Delete a spice category."""
     spices = prompts.prompt_manager._spices
@@ -795,12 +827,12 @@ async def delete_spice_category(name: str, request: Request, _=Depends(require_l
     return {"status": "success", "name": name}
 
 
-@router.put("/api/spices/category/{name}")
+@router.put("/api/spices/category/{name:path}")
 async def rename_spice_category(name: str, request: Request, _=Depends(require_login)):
     """Rename a spice category."""
     data = await request.json()
-    new_name = _spice_name(data.get('new_name'), "New name")
     spices = prompts.prompt_manager._spices
+    new_name = _spice_name(data.get('new_name'), "The new name", exists=lambda n: n == name)
     if name not in spices:
         raise HTTPException(status_code=404, detail=f"Category '{name}' not found")
     if new_name == name:
@@ -1669,7 +1701,7 @@ async def save_custom_spice_set(request: Request, _=Depends(require_login)):
     """Save a custom spice set."""
     from core.spice_sets import spice_set_manager
     data = await request.json()
-    name = _spice_name(data.get('name'))
+    name = _spice_name(data.get('name'), "A spice set name", exists=spice_set_manager.set_exists)
     categories = data.get('categories', [])
     if not isinstance(categories, list) or not all(isinstance(c, str) for c in categories):
         raise HTTPException(status_code=400, detail="categories must be a list of names")
@@ -1684,7 +1716,7 @@ async def save_custom_spice_set(request: Request, _=Depends(require_login)):
     return {"status": "success", "name": name}
 
 
-@router.delete("/api/spice-sets/{set_name}")
+@router.delete("/api/spice-sets/{set_name:path}")
 async def delete_spice_set(set_name: str, request: Request, _=Depends(require_login)):
     """Delete a spice set."""
     from core.spice_sets import spice_set_manager

@@ -1,5 +1,5 @@
 // api.js - Backend communication
-import { fetchWithTimeout } from './shared/fetch.js';
+import { fetchWithTimeout, toLogin } from './shared/fetch.js';
 import { dispatch, on, Events } from './core/event-bus.js';
 import { getBoundChat, getViewedChat } from './core/bound-chat.js';
 import { wordsOf } from './shared/fetch.js';
@@ -523,7 +523,7 @@ const _streamTurn = async (body, { onChunk, onComplete, onError, signal = null,
     }
     if (!res.ok) {
         if (res.status === 401) {
-            window.location.href = '/login';
+            toLogin();
             return;
         }
         const err = await res.json().catch(() => ({}));
