@@ -881,13 +881,15 @@ def test_the_routes_are_all_behind_login():
     test_devices_buttons.py and test_devices_text_lane.py prove that lock on
     them). Each one's first act is _device_key."""
     import inspect
-    from core.auth import require_login
+    from core.auth import require_login, require_browser
     found = [r for r in routes.router.routes if r.path.startswith('/api/devices')]
     assert len(found) == 41            # + a hub's things for its tab (2026-11-26), + the face's source and a board's face/shown (2026-11-12), + face-feed (the avatar hub, 2026-11-10), + room, chats, chat, history (the glass, 2026-10-25), + the pick list's setup door (found/{driver}/do, 2026-10-12), + a job a board asks for (2026-10-11), + add and remove a connection, + the firmware sources (2026-10-10), + provision, here, firmware index + part, flash ports/chip/start/status/ask/close (2026-10-07), a firmware file of the user's own and a press (2026-10-09)
     assert not [r.path for r in routes.router.routes if r.path.startswith('/api/body')]
     open_doors = []
     for r in found:
         deps = [d.call for d in r.dependant.dependencies]
+        if require_browser in deps:
+            continue                    # login AND a signed-in browser: the firmware sources and a firmware file of one's own
         if require_login not in deps:
             open_doors.append(r.path)
             assert '_device_key(' in inspect.getsource(r.endpoint), f"{r.path} is open without the device's key"

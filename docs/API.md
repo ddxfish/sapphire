@@ -19,7 +19,7 @@ curl -k https://localhost:8073/api/status \
 
 The full token value is shown **once** at creation — copy it then. Listing shows only the last 4 characters; each token is individually revocable there. Minting and revoking need a signed-in browser: a token cannot make or remove tokens.
 
-**What a token cannot do.** A token is for everyday work: chats, memory, settings, tasks. The routes that run code you supply, change who can get in, or remove the way back answer **403** to a token and need a signed-in browser: installing, uninstalling or purging a plugin; applying an update or a repair; making or revoking tokens; the login password; the backup password, deleting a backup and any restore; creating, rekeying, deleting or moving into the vault; resetting all settings; deleting a whole memory, goal, knowledge or people scope; the workspace runner and its files. Each is marked in its table below. A plugin's own routes can ask for the same (`"browser": true` in its manifest); Remembrance's password, restore and delete routes do. Private chats are closed to tokens as well.
+**What a token cannot do.** A token is for everyday work: chats, memory, settings, tasks. The routes that run code you supply, change who can get in, or remove the way back answer **403** to a token and need a signed-in browser: installing, uninstalling or purging a plugin; applying an update or a repair; making or revoking tokens; the login password; the backup password, deleting a backup and any restore; creating, rekeying, deleting or moving into the vault; resetting all settings; deleting a whole memory, goal, knowledge or people scope, or deleting or clearing chats in bulk; deleting a Bitcoin wallet; a device's firmware sources and your own firmware file; the workspace runner and its files. Each is marked in its table below. Some SETTINGS are closed to a token too, changed from a signed-in browser only: a value that lets code run (`ALLOW_UNSIGNED_PLUGINS`, `PLUGIN_KEYS_URL`, `STORE_URL`, the firmware sources), opens a door (`WEB_UI_HOST`, `WEB_UI_PORT`, `WEB_UI_SSL_ADHOC`, the `MCP_SERVER_*` and `MCP_ROOM_*` keys, `TTS_SHARE_*`), decides what backups exist (`BACKUPS_ENABLED`, `BACKUPS_DIR`, `BACKUPS_EXCLUDE_PATTERNS`, `BACKUPS_ENCRYPT_LOCAL`, the `BACKUPS_KEEP_*` counts) or lowers a privacy guard (`PRIVATE_ALLOW_UNFLAGGED_TOOLS`, `VAULT_IDLE_MINUTES`). The list is `browser_only` in `core/settings_homes.json`. Plugins list their own (`capabilities.browser_only_settings`): Status's custom commands, Claude Code's binary and permission mode, Toolmaker's validation, the coding harness's sandbox and blacklist, the browser's login and guard rails, the MCP client's servers (adding a server is browser-only as a route as well). With the browser plugin's "Log in to this Sapphire" switch on, a plain token's browser lane at the MCP door still gets no login. A plugin's own routes can ask for the same (`"browser": true` in its manifest); Remembrance's password, restore and delete routes do. Private chats are closed to tokens as well.
 
 **Persona keys.** A token made with a `persona` works at `/mcp` only. Anywhere else it counts as no key (401 on an `/api/*` route), so a persona key can never act as a full admin key. See [MCP.md](MCP.md).
 
@@ -166,8 +166,8 @@ A room is a chat with several speakers. Not a room → 404 (except `stop` and `s
 | GET | `/api/chats/{name}/export` | Full raw export of one chat (name, settings, messages) |
 | POST | `/api/chats/bulk-export` | Export many chats as one JSON document |
 | POST | `/api/chats/bulk-export-zip` | Export many chats as a zip, one JSON file per chat |
-| POST | `/api/chats/bulk-delete` | Delete many chats in one call (per-chat results) |
-| POST | `/api/chats/bulk-clear` | Clear messages in many chats (chats survive, histories wiped) |
+| POST | `/api/chats/bulk-delete` | Delete many chats in one call (per-chat results). Browser session only: an API token gets 403 |
+| POST | `/api/chats/bulk-clear` | Clear messages in many chats (chats survive, histories wiped) Browser session only: an API token gets 403 |
 | POST | `/api/chats/{name}/trim` | Turn-snapped middle trim — keep the first A and last B turns |
 | POST | `/api/chats/{name}/repair` | Diagnose/repair a chat's unreadable message rows |
 | POST | `/api/chats/{name}/compress` | Start the background compress job (summarize history) |
@@ -217,8 +217,8 @@ A room is a chat with several speakers. Not a room → 404 (except `stop` and `s
 |--------|----------|---------|
 | GET | `/api/settings` | Get all settings |
 | GET | `/api/settings/{key}` | Get a single setting |
-| PUT | `/api/settings/{key}` | Update a single setting |
-| DELETE | `/api/settings/{key}` | Reset a setting to default |
+| PUT | `/api/settings/{key}` | Update a single setting. A key on the browser-only list (see "What a token cannot do") answers 403 to an API token |
+| DELETE | `/api/settings/{key}` | Reset a setting to default. A key on the browser-only list answers 403 to an API token |
 | PUT | `/api/settings/batch` | Batch update multiple settings. `wake_providers: true` lets a provider switch first install and turn on what the provider needs (a core engine's package set, or a plugin that is off) |
 | POST | `/api/settings/reload` | Force reload from disk |
 | POST | `/api/settings/reset` | Reset all settings to defaults. Browser session only: an API token gets 403 |
@@ -609,7 +609,7 @@ What a plugin declares in its manifest. See [plugin-author/routes.md](plugin-aut
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/webui/plugins/{name}/settings` | Get plugin settings |
-| PUT | `/api/webui/plugins/{name}/settings` | Save plugin settings |
+| PUT | `/api/webui/plugins/{name}/settings` | Save plugin settings. A key the plugin lists under `browser_only_settings` answers 403 to an API token |
 | DELETE | `/api/webui/plugins/{name}/settings` | Reset plugin settings |
 | GET | `/api/webui/plugins/config` | Get plugin config metadata |
 
@@ -703,7 +703,7 @@ Write a wallet through the plugin's own routes: they ask before a key is replace
 | GET | `/api/plugin/bitcoin/qr/{scope}` | `?amount=` optional: a pay-me QR → `{address, uri, png}` (png is base64); 404 no wallet, 503 the QR package is missing |
 | GET | `/api/bitcoin/wallets/{scope}/export` | Export one wallet **including its private key** (for your own backup file) |
 | PUT | `/api/bitcoin/wallets/{scope}` | Older core route, kept for old clients. `{wif?, label?, generate?}`: makes a wallet or renames one. It never replaces a key: 409 when the wallet exists and the key differs, or on `generate` for a wallet that exists |
-| DELETE | `/api/bitcoin/wallets/{scope}` | Older core route: removes the wallet but does NOT release the chats, personas and tasks that named it. Use the plugin route |
+| DELETE | `/api/bitcoin/wallets/{scope}` | Older core route: removes the wallet but does NOT release the chats, personas and tasks that named it. Use the plugin route. Browser session only: an API token gets 403 |
 | POST | `/api/bitcoin/wallets/{scope}/check` | Older core route: balance → `{success, address, balance_btc, balance_sat}` |
 
 ### Calendar Plugin
@@ -791,8 +791,8 @@ Login, the Devices limits, 404 on a hosted install.
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/devices/firmware` | `{boards, sources: [{source, official, on, error, boards}], error}` |
-| PUT | `/api/devices/firmware/sources` | `{sources: [...], off: [...]}`: your firmware sources in order, and the ones switched off; 422 bad |
-| POST | `/api/devices/firmware/own` | Multipart `file`: your own firmware, kept as board `own`; 413 too large |
+| PUT | `/api/devices/firmware/sources` | `{sources: [...], off: [...]}`: your firmware sources in order, and the ones switched off; 422 bad. Browser session only: an API token gets 403 |
+| POST | `/api/devices/firmware/own` | Multipart `file`: your own firmware, kept as board `own`; 413 too large. Browser session only: an API token gets 403 |
 | GET | `/api/devices/firmware/{board}/{path}` | One part's bytes (fetched and cached on first ask) |
 | GET | `/api/devices/flash/ports` | Serial ports on this machine `{ports}` |
 | POST | `/api/devices/flash/chip` | `{port}`: what chip is there |

@@ -4,7 +4,7 @@
   "files": {
     "README.md": "sha256:38dfecdcbc9335a0491022a37661570d07aa833b0c16944ffd26832fbd3e764a",
     "__init__.py": "sha256:af134484cead94659b8875d7358c83249251656c954e9f0c508debc9495ef763",
-    "plugin.json": "sha256:746f01e543751f31310e34b544c1a0b118e70e10105eb50982d4553e58ecfeaf",
+    "plugin.json": "sha256:76c334f37f7e1a1265041de0f405d184c32f15d22fb730f0dfbceb6d55985881",
     "qr.py": "sha256:350de4c1468f12d15db8fed0639e409ed36ffc427462498cbbb791265ecf287c",
     "routes/qr.py": "sha256:29aef4bdd6a632128b02786801bb5f5f8b1e44d923cb9398765611350a96fb1a",
     "routes/wallets.py": "sha256:72392b552215fe126ce15945eb97c7b861c17df9cecf2a5444024cbd09a466ae",
@@ -16,5 +16,5 @@
     "wallets.py": "sha256:ecd4f6be6472370a49018208b7573634307d6d6e888483e7e6e52fae780ed265",
     "web/index.js": "sha256:6194aa2c89dc570191d2f754cf9356a1d8441317aea9a0c71a94e9f0054b60a5"
   },
-  "signature": "rXOviG3veJ0tZxXaPMYnyA6bT1uBATpIq8rEj2tKrLqujaDaKatwSSuhkxQ06DRnVSlrK1wj8Yd9m+oG8creDw=="
+  "signature": "ADyado8XayNa4Oq/FxWLtp/6ubXYagcA2LrsWZIYAYnFJMlX+EgdzEHXp6GeOU7O7uWV/sX3/dQwWKv2cF0RCQ=="
 }

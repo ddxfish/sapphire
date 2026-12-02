@@ -173,6 +173,19 @@ bug, which shipped in eight plugins by copy-paste before being caught).
 | PUT | `/api/webui/plugins/{name}/settings` | Save settings: the keys you send are merged over what is stored (a shallow merge, other keys are kept). Body `{"settings": {...}}` or the bare object |
 | DELETE | `/api/webui/plugins/{name}/settings` | Reset to defaults |
 
+### Settings an API token may not change
+
+A setting that names a program to run, lifts a sandbox or a permission, or opens a door should be changed by the person at the screen, not by a script holding an API token. List its key in the manifest:
+
+```json
+"capabilities": {
+  "browser_only_settings": ["custom_commands", "allow_everyone"],
+  "settings": [ ... ]
+}
+```
+
+A PUT that carries one of those keys answers **403** to an API token and writes nothing; a signed-in browser saves it as usual, and a token can still change the plugin's other settings. A key the plugin keeps in its settings file without declaring it (a list it manages through its own routes) can be listed too.
+
 ## Reference for AI
 
 PLUGIN SETTINGS:
@@ -182,6 +195,7 @@ PLUGIN SETTINGS:
 - List fields save as a JSON array of strings; optional dropdown add row via options_endpoint (API URL), data_key (picks array from response; omit if response IS the array), value_field (default "name"; rows may be plain strings). Added values are filtered from the dropdown.
 - `confirm` on any field: {values: [...], title, warnings: [...], buttonLabel} — danger dialog when a listed value is selected.
 - Seeding: on first load with no settings file, all manifest defaults are written to user/webui/plugins/{name}.json; stored values win afterwards, so a changed default never reaches existing users (a newly added key does get its default).
+- `capabilities.browser_only_settings` = [keys]: a PUT carrying one of them is 403 for an API token (nothing written); a signed-in browser saves as usual. For a setting that names a program to run, lifts a sandbox or permission, or opens a door.
 - Storage: user/webui/plugins/{name}.json. Python read: `plugin_loader.get_plugin_settings(name)` (stored values merged over manifest defaults). REST: GET/PUT/DELETE `/api/webui/plugins/{name}/settings` (DELETE = reset to defaults).
 - Custom JS settings UI: `web/index.js` (auto-detected), or explicit TOP-LEVEL `"settingsUI": "plugin"` (`capabilities.web` is never read; settingsUI values auto|plugin|manifest|core|none|null); served at /plugin-web/{name}/index.js; `export default {name, init(container), destroy()}` calling registerPluginSettings({id, name, icon, helpText, render(container, settings), load, save, getSettings(container)}).
 - Global Save contract: getSettings+save wire the panel to the Settings view's global Save button. Panels that persist through their OWN buttons must OMIT both (the global button then hides for that tab). NEVER register stub getSettings/save — it reports "saved" while writing nothing.

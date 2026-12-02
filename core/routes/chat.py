@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse, Response
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, check_endpoint_rate, token_caller, token_may_see
+from core.auth import require_login, require_browser, check_endpoint_rate, token_caller, token_may_see
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT
 from core.event_bus import publish, Events
 from core.request_context import session_origin
@@ -1508,7 +1508,7 @@ async def delete_chat(chat_name: str, request: Request, _=Depends(require_login)
 
 
 @router.post("/api/chats/bulk-delete")
-async def bulk_delete_chats(request: Request, _=Depends(require_login), system=Depends(get_system)):
+async def bulk_delete_chats(request: Request, _=Depends(require_browser), system=Depends(get_system)):
     """Delete many chats in one call. Per-chat results — a refused chat
     (live call, protected) doesn't stop the rest."""
     data = await request.json()
@@ -1525,7 +1525,7 @@ async def bulk_delete_chats(request: Request, _=Depends(require_login), system=D
 
 
 @router.post("/api/chats/bulk-clear")
-async def bulk_clear_chats(request: Request, _=Depends(require_login), system=Depends(get_system)):
+async def bulk_clear_chats(request: Request, _=Depends(require_browser), system=Depends(get_system)):
     """Clear messages in many chats (chats survive, histories wiped)."""
     data = await request.json()
     names = data.get('names') if data else None

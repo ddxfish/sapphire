@@ -1789,6 +1789,19 @@ def _get_settings_lock(plugin_name: str) -> threading.Lock:
         return lk
 
 
+def _browser_only_settings(plugin_name: str) -> list:
+    """The plugin's settings an API token may not change (its manifest's
+    `capabilities.browser_only_settings`)."""
+    try:
+        from core.plugin_loader import plugin_loader
+        info = plugin_loader.get_plugin_info(plugin_name) or {}
+        keys = ((info.get("manifest") or {}).get("capabilities") or {}).get("browser_only_settings") or []
+        return [k for k in keys if isinstance(k, str)]
+    except Exception as e:
+        logger.warning(f"[PLUGINS] browser-only settings of '{plugin_name}' could not be read: {e}")
+        return []
+
+
 @router.put("/api/webui/plugins/{plugin_name}/settings")
 async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(require_login)):
     """Update plugin settings.
@@ -1800,6 +1813,16 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
     _require_known_plugin(plugin_name)
     data = await request.json()
     settings = data.get("settings", data)
+
+    # A setting that names a program to run, lifts a sandbox or opens a door is
+    # changed from a signed-in browser only (the manifest lists them): written
+    # by an API token, the Status plugin's custom commands were a shell and
+    # the MCP client's `servers` a process to launch (bug hunt 2026-12-02).
+    if token_caller(request):
+        closed = sorted(set(_browser_only_settings(plugin_name)) & set(settings if isinstance(settings, dict) else ()))
+        if closed:
+            raise HTTPException(status_code=403, detail=(
+                f"These settings can be changed from a signed-in browser only, not with an API token: {', '.join(closed)}"))
 
     # Block toolmaker trust mode in managed mode
     from core.settings_manager import settings as sm
@@ -2247,7 +2270,7 @@ async def set_bitcoin_wallet(scope: str, request: Request, _=Depends(require_log
 
 
 @router.delete("/api/bitcoin/wallets/{scope}")
-async def delete_bitcoin_wallet(scope: str, request: Request, _=Depends(require_login)):
+async def delete_bitcoin_wallet(scope: str, request: Request, _=Depends(require_browser)):
     """Delete a bitcoin wallet."""
     from core.credentials_manager import credentials
     if credentials.delete_bitcoin_wallet(scope):

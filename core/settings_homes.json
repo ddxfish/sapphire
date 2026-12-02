@@ -3,7 +3,8 @@
     "Where each setting lives once the data folder is laid out by person (v3). One row per key of settings_defaults.json: a test holds the two files to the same keys.",
     "system = this install (hardware, ports, providers, doors, anything read once at boot). house = how she behaves for everyone, changeable by anyone. person = one human's own taste or identity.",
     "NOTHING reads this to build a path or split a file yet: settings.json stays one file until the move. Homes may be revised until then.",
-    "_undecided lists the judgment calls (the home given above is the current lean), each with what the other reading would mean for two people sharing one install."
+    "_undecided lists the judgment calls (the home given above is the current lean), each with what the other reading would mean for two people sharing one install.",
+    "browser_only lists the keys an API token may not change (a signed-in browser may): a value that lets code run, opens a door on the network or at the MCP door, decides what backups exist, or lowers a privacy guard. core/routes/settings.py enforces it."
   ],
   "homes": {
     "DEFAULT_USERNAME": "person",
@@ -197,5 +198,36 @@
     "MCP_ROOM_LOBBY": "names a chat that lives in ONE person's layer: the door must record whose",
     "MCP_ROOM_PERSONA": "names a persona that lives in ONE person's layer",
     "METRICS_ENABLED": "on or off for the install; per-person analytics is out of 3.0"
-  }
+  },
+  "browser_only": [
+    "ALLOW_UNSIGNED_PLUGINS",
+    "PLUGIN_KEYS_URL",
+    "STORE_URL",
+    "DEVICE_FIRMWARE_SOURCE",
+    "DEVICE_FIRMWARE_SOURCES",
+    "DEVICE_FIRMWARE_SOURCES_OFF",
+    "WEB_UI_HOST",
+    "WEB_UI_PORT",
+    "WEB_UI_SSL_ADHOC",
+    "MCP_SERVER_ENABLED",
+    "MCP_SERVER_TOOLS",
+    "MCP_SERVER_MIC",
+    "MCP_ROOM_INVITES",
+    "MCP_ROOM_SHARE_TOOLS",
+    "MCP_ROOM_LOBBY",
+    "MCP_ROOM_PERSONA",
+    "TTS_SHARE_ENABLED",
+    "TTS_SHARE_PORT",
+    "BACKUPS_ENABLED",
+    "BACKUPS_DIR",
+    "BACKUPS_EXCLUDE_PATTERNS",
+    "BACKUPS_ENCRYPT_LOCAL",
+    "BACKUPS_KEEP_DAILY",
+    "BACKUPS_KEEP_WEEKLY",
+    "BACKUPS_KEEP_MONTHLY",
+    "BACKUPS_KEEP_MANUAL",
+    "BACKUPS_KEEP_UPDATE",
+    "PRIVATE_ALLOW_UNFLAGGED_TOOLS",
+    "VAULT_IDLE_MINUTES"
+  ]
 }

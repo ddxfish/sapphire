@@ -8,6 +8,7 @@
   "author": "Sapphire",
   "default_enabled": true,
   "capabilities": {
+    "browser_only_settings": ["custom_status_commands"],
     "app": {
       "label": "Sapphire Status",
       "icon": "📡",

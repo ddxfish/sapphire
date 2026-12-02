@@ -10,6 +10,7 @@
   "pip_dependencies": ["playwright"],
   "settingsUI": "auto",
   "capabilities": {
+    "browser_only_settings": ["self_login", "guard_rails"],
     "tools": ["tools/browser.py"],
     "daemon": {"entry": "daemon.py"},
     "sockets": [{"path": "view", "handler": "routes/view.py:view"},

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, require_browser
+from core.auth import require_login, require_browser, token_caller
 from core.api_fastapi import get_system, _apply_chat_settings
 from core.event_bus import publish, Events
 from core import prompts
@@ -200,6 +200,32 @@ async def get_tiers(request: Request, _=Depends(require_login)):
     return {"tiers": tiers, "counts": {k: len(v) for k, v in tiers.items()}}
 
 
+_BROWSER_ONLY = None
+
+
+def _refuse_token(request, keys):
+    """Some settings are changed from a signed-in browser only: a value that
+    lets code run, opens a door, decides what backups exist or lowers a privacy
+    guard (the list is `browser_only` in core/settings_homes.json). A token
+    could set every backup's keep-count to 1 and rotate the old ones away, or
+    switch unsigned plugins on, with one request each (bug hunt 2026-12-02)."""
+    global _BROWSER_ONLY
+    if not token_caller(request):
+        return
+    if _BROWSER_ONLY is None:
+        import json as _json
+        from pathlib import Path as _Path
+        try:
+            _BROWSER_ONLY = frozenset(_json.loads((_Path(__file__).parent.parent / 'settings_homes.json').read_text(encoding='utf-8'))['browser_only'])
+        except Exception as e:
+            logger.error(f"the browser-only settings list could not be read, so tokens change NO setting: {e}")
+            raise HTTPException(status_code=403, detail="Settings can't be changed with an API token right now.")
+    closed = sorted(_BROWSER_ONLY & set(keys))
+    if closed:
+        raise HTTPException(status_code=403, detail=(
+            f"These settings can be changed from a signed-in browser only, not with an API token: {', '.join(closed)}"))
+
+
 @router.put("/api/settings/batch")
 async def update_settings_batch(request: Request, _=Depends(require_login)):
     """Update multiple settings at once."""
@@ -209,6 +235,7 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
     if not data or 'settings' not in data:
         raise HTTPException(status_code=400, detail="Missing 'settings'")
     settings_dict = data['settings']
+    _refuse_token(request, settings_dict)
     persist = data.get('persist', True)
     # Skip masked values sent back by frontend (don't overwrite real secrets with dots)
     settings_dict = {k: v for k, v in settings_dict.items() if v != '••••••••'}
@@ -524,6 +551,7 @@ async def _guard_embedding_swap(settings, new_provider, confirmed: bool):
 async def update_setting(key: str, request: Request, _=Depends(require_login)):
     """Update a setting."""
     _writable()
+    _refuse_token(request, [key])
     from core.settings_manager import settings
     from core.socks_proxy import clear_session_cache
     if settings.is_locked(key):
@@ -569,6 +597,7 @@ async def update_setting(key: str, request: Request, _=Depends(require_login)):
 async def delete_setting(key: str, request: Request, _=Depends(require_login)):
     """Remove user override for a setting."""
     _writable()
+    _refuse_token(request, [key])
     from core.settings_manager import settings
     if settings.is_locked(key):
         raise HTTPException(status_code=403, detail=f"Setting '{key}' is locked in managed mode")

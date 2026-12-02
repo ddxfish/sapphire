@@ -681,8 +681,20 @@ async def _launch(path, kw):
         return await _pw.chromium.launch_persistent_context(str(path), **kw)
 
 
+PLAIN_TOKEN_LANE = 'mcp-client'     # lane_name() of an MCP caller that is an API token speaking as no persona
+
+
+def wants_login(name) -> bool:
+    """Does this lane get a login to this Sapphire while the switch is on?
+    Her own lane and a persona's do: a person shared the browser with them.
+    A plain API token's does not: with a session cookie in its browser, the
+    token could drive every route a token is refused (make tokens, change the
+    password, install a plugin), which is the whole tier walked around."""
+    return bool(settings.get('self_login')) and name != PLAIN_TOKEN_LANE
+
+
 async def _sync_login(lane):
-    want = bool(settings.get('self_login'))
+    want = wants_login(lane.name)
     if lane.logged_in == want:
         return
     scheme, port = _self_origin()

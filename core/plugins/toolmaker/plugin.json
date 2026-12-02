@@ -8,6 +8,7 @@
   "url": "https://sapphireblue.dev",
   "priority": 50,
   "capabilities": {
+    "browser_only_settings": ["validation"],
     "tools": ["tools/toolmaker.py"],
     "settings": [
       {

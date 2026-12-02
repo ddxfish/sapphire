@@ -82,6 +82,14 @@ BROWSER_ONLY = {
     ('DELETE', '/api/goals/scopes/{scope_name}'),
     ('DELETE', '/api/knowledge/scopes/{scope_name}'),
     ('DELETE', '/api/knowledge/people/scopes/{scope_name}'),
+    # ...and every chat in one call (hunt 2026-12-02: the same wipe, left open)
+    ('POST', '/api/chats/bulk-delete'),
+    ('POST', '/api/chats/bulk-clear'),
+    # a wallet's key is in no backup: deleted, the money is gone for good
+    ('DELETE', '/api/bitcoin/wallets/{scope}'),
+    # firmware is code, for a device: where it comes from, and a file of one's own
+    ('PUT', '/api/devices/firmware/sources'),
+    ('POST', '/api/devices/firmware/own'),
 }
 
 # Plugin routes go through one dispatcher, so the same tier is a manifest
@@ -92,6 +100,20 @@ PLUGIN_BROWSER_ONLY = {
     ('remembrance', 'POST', 'restore'),
     ('remembrance', 'DELETE', 'backup/{backup_id}'),
     ('mindpalace', 'DELETE', 'scopes/{name}'),
+    ('mcp_client', 'POST', 'servers'),             # its body names a command, and the plugin launches it
+    ('bitcoin', 'DELETE', 'wallet/{scope}'),
+}
+
+# Settings of a shipped plugin that an API token may not change: each names a
+# program to run, lifts a sandbox or a permission, or opens a door. A token
+# that could write them had a shell in two requests (hunt 2026-12-02).
+PLUGIN_SETTINGS_BROWSER_ONLY = {
+    'status': ['custom_status_commands'],
+    'claude-code': ['claude_binary', 'permission_mode'],
+    'toolmaker': ['validation'],
+    'coding-harness': ['sandbox', 'blacklist'],
+    'browser': ['self_login', 'guard_rails'],
+    'mcp_client': ['servers'],
 }
 
 
@@ -201,3 +223,93 @@ def test_a_plugin_route_marked_browser_serves_the_person_at_the_screen(monkeypat
 def test_a_plugin_route_not_marked_still_takes_a_token(monkeypatch):
     out, ran = _dispatch(monkeypatch, {'browser': False}, headers=BEARER)
     assert out == {'ok': True} and ran == [1]
+
+
+# ── settings a token may not change (hunt 2026-12-02) ──
+
+def test_the_shipped_plugin_settings_closed_to_tokens_are_exactly_these():
+    import json
+    from core.paths import SYSTEM_PLUGINS_DIR
+    have = {}
+    for manifest in sorted(SYSTEM_PLUGINS_DIR.glob('*/plugin.json')):
+        caps = json.loads(manifest.read_text(encoding='utf-8')).get('capabilities') or {}
+        if caps.get('browser_only_settings'):
+            have[manifest.parent.name] = caps['browser_only_settings']
+            declared = {f.get('key') for f in caps.get('settings') or []}
+            if manifest.parent.name != 'mcp_client':              # its `servers` is kept beside the declared settings
+                assert set(caps['browser_only_settings']) <= declared, manifest.parent.name
+    assert have == PLUGIN_SETTINGS_BROWSER_ONLY
+
+
+def _save_plugin_settings(monkeypatch, tmp_path, body, headers=None, session=None, closed=('custom_status_commands',)):
+    import core.api_fastapi  # noqa: F401
+    from core.routes import plugins as pr
+    import core.plugin_loader as pl
+    fake = types.SimpleNamespace(get_plugin_info=lambda name: {'manifest': {'capabilities': {'browser_only_settings': list(closed)}}})
+    monkeypatch.setattr(pl, 'plugin_loader', fake)
+    monkeypatch.setattr(pr, '_require_known_plugin', lambda name: None)
+    monkeypatch.setattr(pr, 'USER_PLUGIN_SETTINGS_DIR', tmp_path)
+    monkeypatch.setattr(pr, '_propagate_settings_change', lambda name, merged: None)
+
+    async def _json():
+        return {'settings': body}
+    request = types.SimpleNamespace(headers=headers or {}, session=session or {}, json=_json)
+    return asyncio.run(pr.update_plugin_settings('status', request, True))
+
+
+def test_a_token_cannot_write_a_plugin_setting_that_runs_a_program(monkeypatch, tmp_path):
+    with pytest.raises(HTTPException) as e:
+        _save_plugin_settings(monkeypatch, tmp_path, {'custom_status_commands': 'x ::: id', 'refresh_seconds': 5}, headers=BEARER)
+    assert e.value.status_code == 403 and 'custom_status_commands' in e.value.detail
+    assert not (tmp_path / 'status.json').exists(), "nothing of that save was written"
+    out = _save_plugin_settings(monkeypatch, tmp_path, {'refresh_seconds': 5}, headers=BEARER)
+    assert out['settings'] == {'refresh_seconds': 5}, "its other settings stay a token's to change"
+    out = _save_plugin_settings(monkeypatch, tmp_path, {'custom_status_commands': 'uptime ::: uptime'}, session=LIVE)
+    assert out['settings']['custom_status_commands'] == 'uptime ::: uptime', "the person at the screen still can"
+
+
+def _core_setting_request(monkeypatch, headers=None, session=None):
+    import core.api_fastapi  # noqa: F401
+    from core.routes import settings as sr
+    return sr, types.SimpleNamespace(headers=headers or {}, session=session or {})
+
+
+def test_core_settings_closed_to_tokens_come_from_the_homes_file(monkeypatch):
+    import json
+    from pathlib import Path
+    sr, token = _core_setting_request(monkeypatch, headers=BEARER)
+    homes = json.loads((Path(sr.__file__).parent.parent / 'settings_homes.json').read_text(encoding='utf-8'))
+    assert set(homes['browser_only']) <= set(homes['homes']), "every closed key is a real setting"
+    for key in ('ALLOW_UNSIGNED_PLUGINS', 'BACKUPS_KEEP_DAILY', 'MCP_SERVER_TOOLS', 'WEB_UI_HOST', 'PRIVATE_ALLOW_UNFLAGGED_TOOLS'):
+        assert key in homes['browser_only']
+        with pytest.raises(HTTPException) as e:
+            sr._refuse_token(token, [key, 'DEFAULT_USERNAME'])
+        assert e.value.status_code == 403 and key in e.value.detail and 'DEFAULT_USERNAME' not in e.value.detail
+    sr._refuse_token(token, ['DEFAULT_USERNAME', 'TTS_PROVIDER'])                # everyday settings stay open
+    _sr, browser = _core_setting_request(monkeypatch, session=LIVE)
+    sr._refuse_token(browser, ['ALLOW_UNSIGNED_PLUGINS'])                        # a signed-in browser is never asked
+
+
+def test_all_three_settings_doors_ask(monkeypatch):
+    """The batch save, the single save and the remove each refuse before they
+    read or write anything."""
+    import inspect as _inspect
+    from core.routes import settings as sr
+    for door in (sr.update_settings_batch, sr.update_setting, sr.delete_setting):
+        body = _inspect.getsource(door)
+        assert '_refuse_token(request' in body, door.__name__
+        assert body.index('_refuse_token(request') < body.index('settings.set(') if 'settings.set(' in body else True
+
+
+def test_a_plain_tokens_browser_lane_gets_no_login_to_this_sapphire(monkeypatch):
+    """With the "Log in to this Sapphire" switch on, every lane got a fresh
+    session cookie, a plain API token's included: a token driving that browser
+    had every route a token is refused."""
+    from plugins.browser import engine
+    monkeypatch.setattr(engine, 'settings', {'self_login': True})
+    assert engine.lane_name('client') == engine.PLAIN_TOKEN_LANE and engine.lane_name(None) != engine.PLAIN_TOKEN_LANE
+    assert engine.wants_login(engine.lane_name(None)) is True                    # her own lane
+    assert engine.wants_login(engine.lane_name('claude')) is True                # a persona a person shared it with
+    assert engine.wants_login(engine.lane_name('client')) is False               # an API token speaking as no one
+    monkeypatch.setattr(engine, 'settings', {'self_login': False})
+    assert engine.wants_login(engine.lane_name(None)) is False

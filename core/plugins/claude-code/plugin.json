@@ -13,6 +13,7 @@
     "note": "The Claude Agent SDK, which bundles the Claude Code CLI it drives (about 250 MB). Only claude_code agents need it; the rest of Sapphire runs without it. Sessions run on your Claude Code login (Pro/Max), never an API key."
   },
   "capabilities": {
+    "browser_only_settings": ["claude_binary", "permission_mode"],
     "tools": ["tools/claude_code_tools.py"],
     "agents": [
       {

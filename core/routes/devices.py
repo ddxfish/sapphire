@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse, FileResponse
 
 from core.http_words import server_error
 from core import acting
-from core.auth import require_login, check_endpoint_rate, get_client_ip, arrived
+from core.auth import require_login, require_browser, check_endpoint_rate, get_client_ip, arrived
 
 try:                                                   # device settings name chats: a rename or a delete reaches them (this module is imported at boot; the engine loads on first use)
     from core.devices import voice as _voice
@@ -414,7 +414,7 @@ async def devices_firmware(request: Request, _=Depends(require_login)):
 
 
 @router.put("/api/devices/firmware/sources")
-async def devices_firmware_sources(request: Request, _=Depends(require_login)):
+async def devices_firmware_sources(request: Request, _=Depends(require_browser)):
     """The firmware sources the user added, in their order, and the ones
     switched off: {"sources": [...], "off": [...]}. Sapphire's own release is
     always listed after them, and may be switched off too."""
@@ -428,7 +428,7 @@ async def devices_firmware_sources(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/devices/firmware/own")
-async def devices_firmware_own(request: Request, file: UploadFile = File(...), _=Depends(require_login)):
+async def devices_firmware_own(request: Request, file: UploadFile = File(...), _=Depends(require_browser)):
     """A firmware file of the user's own: checked, kept, and from then on the
     board 'own' to either lane of the flasher."""
     _open(request, write=True)
