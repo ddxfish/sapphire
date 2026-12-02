@@ -7,6 +7,7 @@ import threading
 import time
 import sys
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +132,7 @@ class ProcessManager:
         """
         self.process = None
         self.script_path = script_path
-        self.log_file = base_dir / "user" / "logs" / f"{log_name}.log"
+        self.log_file = paths.user("logs", f"{log_name}.log", base=base_dir)
         self.command = command_args or [str(self.script_path)]
         self._explicit_command = command_args is not None
         self._python_exe = str(python_exe) if python_exe else None

@@ -18,6 +18,7 @@ from typing import Tuple
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.exceptions import InvalidSignature
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ _CACHE_TTL = 86400  # 24 hours
 
 # Cache file path
 _PROJECT_ROOT = Path(__file__).parent.parent
-_CACHE_FILE = _PROJECT_ROOT / "user" / "authorized_plugin_keys.json"
+_CACHE_FILE = paths.user("authorized_plugin_keys.json")
 
 
 def _build_signable_payload(manifest_data: dict) -> bytes:

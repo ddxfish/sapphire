@@ -19,6 +19,8 @@ import logging
 import shutil
 from pathlib import Path
 
+from core import paths
+
 try:
     import bcrypt
 except ImportError:
@@ -232,7 +234,7 @@ def get_socks_credentials() -> tuple[str | None, str | None]:
             logger.debug(f"Failed to read {SOCKS_CONFIG_FILE}: {e}")
     
     # 4. Legacy: project-local file
-    project_config = Path(__file__).parent.parent / 'user' / '.socks_config'
+    project_config = paths.user('.socks_config')
     if project_config.exists():
         try:
             lines = project_config.read_text(encoding='utf-8-sig').splitlines()
@@ -370,7 +372,7 @@ def ensure_prompt_files() -> bool:
     # Source: factory defaults shipped with app
     source_dir = Path(__file__).parent / "prompt_defaults"
     # Target: user's working copies
-    target_dir = Path(__file__).parent.parent / "user" / "prompts"
+    target_dir = paths.user("prompts")
     
     files = [
         "prompt_monoliths.json",
@@ -439,7 +441,7 @@ def ensure_chat_defaults() -> bool:
     Returns True if file available, False on error.
     """
     source = Path(__file__).parent / "prompt_defaults" / "chat_defaults.json"
-    target_dir = Path(__file__).parent.parent / "user" / "settings"
+    target_dir = paths.user("settings")
     target = target_dir / "chat_defaults.json"
     
     try:
@@ -465,7 +467,7 @@ def reset_chat_defaults() -> bool:
     Returns True on success, False on error.
     """
     source = Path(__file__).parent / "prompt_defaults" / "chat_defaults.json"
-    target_dir = Path(__file__).parent.parent / "user" / "settings"
+    target_dir = paths.user("settings")
     target = target_dir / "chat_defaults.json"
     
     try:

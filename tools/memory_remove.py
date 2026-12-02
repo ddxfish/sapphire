@@ -26,6 +26,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).absolute().parent.parent
+sys.path.insert(0, str(ROOT))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
 
 
 def _window(text, phrases, width=400):
@@ -191,7 +193,7 @@ def main(argv=None):
     ap.add_argument('--count', action='store_true', help='count matches per store, print no text')
     ap.add_argument('--yes', action='store_true', help='delete every match without asking')
     ap.add_argument('--scope', help='only rows in this memory scope')
-    ap.add_argument('--user-dir', default=str(ROOT / 'user'), help='user folder (default: this install)')
+    ap.add_argument('--user-dir', default=str(paths.user()), help='user folder (default: this install)')
     opts = ap.parse_args(argv)
     opts.phrases = [p.lower() for p in opts.phrases if p.strip()]
     if not opts.phrases:

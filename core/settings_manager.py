@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,9 @@ class SettingsManager:
     _save_lock = threading.Lock()
 
     def __init__(self):
-        self.BASE_DIR = Path(__file__).parent.parent
+        # The code tree (the shipped defaults) and, through core.paths, the data
+        # beside it. A manager given another BASE_DIR works wholly on that tree.
+        self.BASE_DIR = paths.PROJECT_ROOT
         self._defaults = {}
         self._user = {}
         self._config = {}
@@ -169,7 +172,7 @@ class SettingsManager:
         Falling to defaults there turned her voice and ears off and swapped
         the embedder under her memory, without the confirmation that swap is
         guarded by. Only a boot has nothing to keep (forced_defaults)."""
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         if user_path.exists():
             try:
                 with open(user_path, 'r', encoding='utf-8-sig') as f:
@@ -244,7 +247,7 @@ class SettingsManager:
 
         # Write directly to the nested file to ensure keys are REMOVED, not re-merged.
         # save()'s _deep_update_from_flat doesn't delete keys — it only adds/overwrites.
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         try:
             with open(user_path, 'r', encoding='utf-8-sig') as f:
                 nested = json.load(f)
@@ -289,7 +292,7 @@ class SettingsManager:
             self._user['SETUP_COMPLETE'] = True
         logger.info(f"[SETTINGS] Setup wizard state migrated (old step {old!r} -> "
                     f"{'complete' if done else 'not complete'})")
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         try:
             with open(user_path, 'r', encoding='utf-8-sig') as f:
                 nested = json.load(f)
@@ -538,7 +541,7 @@ class SettingsManager:
     
     def _ensure_example_file(self):
         """Create user/settings.example.json if it doesn't exist"""
-        user_dir = self.BASE_DIR / 'user'
+        user_dir = paths.user(base=self.BASE_DIR)
         user_dir.mkdir(exist_ok=True)
         
         example_path = user_dir / 'settings.example.json'
@@ -672,7 +675,7 @@ class SettingsManager:
     
     def save(self):
         """Persist current user settings to disk in nested format"""
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         if self.corrupt_error:
             logger.error("[SETTINGS] save refused: the settings file is unreadable — fix it or reset settings")
             return False
@@ -815,7 +818,7 @@ class SettingsManager:
             self._merge_settings()
             
             # Atomically replace the settings file
-            user_path = self.BASE_DIR / 'user' / 'settings.json'
+            user_path = paths.user('settings.json', base=self.BASE_DIR)
             try:
                 user_path.parent.mkdir(exist_ok=True)
                 with self._save_lock:   # B1: shared tmp name — serialize
@@ -1015,7 +1018,7 @@ class SettingsManager:
     
     def _update_mtime(self):
         """Update last known mtime of user settings file"""
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         try:
             if user_path.exists():
                 self._last_mtime = user_path.stat().st_mtime
@@ -1026,7 +1029,7 @@ class SettingsManager:
     
     def _file_watcher_loop(self):
         """Background thread that watches for file changes"""
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         logger.info("File watcher started")
 
         while self._watcher_running:
@@ -1149,7 +1152,7 @@ class SettingsManager:
     
     def _remove_key_from_file(self, key):
         """Remove a specific key from the user settings file"""
-        user_path = self.BASE_DIR / 'user' / 'settings.json'
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
         try:
             if not user_path.exists():
                 return

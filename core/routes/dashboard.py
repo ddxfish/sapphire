@@ -22,6 +22,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 from core.auth import require_login
 from core.dashboard_widgets import list_widgets, get_widget
 from core.fs_utils import replace_with_retry
+from core import paths
 
 # Serialize PUTs to dashboard.json — without this, two near-simultaneous
 # saves (drag + delete in flight, multi-tab edits) can interleave at the
@@ -32,7 +33,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-DASHBOARD_FILE = PROJECT_ROOT / "user" / "webui" / "dashboard.json"
+DASHBOARD_FILE = paths.user("webui", "dashboard.json")
 
 # Default panel list seeded on first install. Order matters — these are
 # what shows on a fresh dashboard. User can remove/reorder later.

@@ -38,7 +38,8 @@ BASE = f'{SCHEME}://localhost:{PORT}'
 
 
 def api(path, method='GET', body=None):
-    token = (ROOT / 'user' / 'sapphire-health.token').read_text().strip()
+    from core import paths
+    token = paths.user('sapphire-health.token').read_text().strip()
     req = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body else None,
                                  headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, context=ssl._create_unverified_context(), timeout=10) as r:

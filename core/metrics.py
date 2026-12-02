@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Dict, Optional, List
 
 import logging
+from core import paths
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path(__file__).parent.parent / "user" / "metrics" / "token_usage.db"
+DB_PATH = paths.user("metrics", "token_usage.db")
 
 
 class TokenMetrics:

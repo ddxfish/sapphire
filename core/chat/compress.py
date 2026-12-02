@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional
 
 from core.chat.history import count_message_tokens, count_tokens, turn_spans
 from core.event_bus import publish, Events
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +312,7 @@ _NOTE_CLAUSE = (
     "holds:\n"
 )
 
-INSTRUCTIONS_PATH = Path(__file__).parent.parent.parent / "user" / "prompts" / "compress_instructions.txt"
+INSTRUCTIONS_PATH = paths.user("prompts", "compress_instructions.txt")
 DAILY_INSTRUCTIONS_PATH = INSTRUCTIONS_PATH.with_name("compact_daily_instructions.txt")
 MAX_INSTRUCTIONS_CHARS = 8000
 

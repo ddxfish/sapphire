@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
+from core import paths
 
 # Network timeouts for model download. Without these, a stuck socket (corp
 # proxy, captive portal, GitHub stall) blocks the warmup thread forever,
@@ -46,7 +47,7 @@ SILERO_VAD_URL = "https://github.com/snakers4/silero-vad/raw/bfdc0193023f121ea5b
 SILERO_VAD_SHA256 = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
-MODEL_CACHE_PATH = PROJECT_ROOT / "user" / "models" / "silero_vad.onnx"
+MODEL_CACHE_PATH = paths.user("models", "silero_vad.onnx")
 
 # Silero v5 ONNX takes (audio_chunk + leading context, state, sr) and returns
 # (speech_prob, new_state). Critical detail learned the hard way 2026-05-16:

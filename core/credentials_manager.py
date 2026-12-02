@@ -25,6 +25,7 @@ from typing import Optional
 from core.setup import CONFIG_DIR, SOCKS_CONFIG_FILE, CLAUDE_API_KEY_FILE
 from core.settings_manager import _fsync_file, _fsync_dir
 from core.fs_utils import replace_with_retry
+from core import paths
 
 try:
     from cryptography.fernet import Fernet, InvalidToken
@@ -281,7 +282,7 @@ class CredentialsManager:
     
     def _migrate_settings_api_keys(self):
         """Migrate api_key fields from user/settings.json to credentials."""
-        settings_file = Path(__file__).parent.parent / 'user' / 'settings.json'
+        settings_file = paths.user('settings.json')
         if not settings_file.exists():
             return
         
@@ -360,7 +361,7 @@ class CredentialsManager:
 
     def _migrate_service_api_keys(self):
         """Migrate standalone API key settings (STT/TTS/Embedding) to credentials."""
-        settings_file = Path(__file__).parent.parent / 'user' / 'settings.json'
+        settings_file = paths.user('settings.json')
         if not settings_file.exists():
             return
 

@@ -212,8 +212,9 @@ def main():
     # can rewrite settings.json), a pending restore would swap the whole folder,
     # and taking the lock removes an old lock file. sapphire.py asks again for a
     # bare run. core.layout is standard library only and only reads.
+    from core import paths as _paths
     from core.layout import moved_to as _moved_to, refusal as _refusal
-    _moved = _moved_to(Path(__file__).parent / "user")
+    _moved = _moved_to(_paths.user())
     if _moved:
         log(_refusal(_moved), RED)
         sys.exit(44)

@@ -23,12 +23,13 @@ from pydantic import BaseModel
 
 from core.auth import require_login
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 PROJECT_ROOT = Path(__file__).absolute().parent.parent.parent
-FONTS_DIR = PROJECT_ROOT / "user" / "fonts"
+FONTS_DIR = paths.user("fonts")
 
 # Pinned to google/fonts commit 352f6b7d9d6cc4fa9e242b931291d31b21a6dc84
 # (verified live + hashed 2026-08-16). All SIL Open Font License.

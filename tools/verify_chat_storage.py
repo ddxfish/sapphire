@@ -236,7 +236,9 @@ def main():
     if args:
         db = Path(args[0])
     else:
-        db = Path(__file__).resolve().parent.parent / "user" / "history" / "sapphire_history.db"
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from core import paths          # where user/ is; it imports nothing (the checks stay independent of the app)
+        db = paths.user("history", "sapphire_history.db")
     if not db.exists():
         print(f"ERROR: database not found: {db}")
         return 2

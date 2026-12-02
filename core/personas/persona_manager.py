@@ -5,6 +5,7 @@ import shutil
 import threading
 from pathlib import Path
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ class PersonaManager:
             project_root = project_root.parent
 
         self.PROJECT_ROOT = project_root
-        self.USER_DIR = project_root / "user" / "personas"
+        self.USER_DIR = paths.user("personas")
         self.USER_AVATARS = self.USER_DIR / "avatars"
         self.BUILTIN_AVATARS = project_root / "interfaces" / "web" / "static" / "personas" / "avatars"
 

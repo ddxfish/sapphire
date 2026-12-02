@@ -7,6 +7,7 @@ import logging
 import shutil
 from pathlib import Path
 from logging.handlers import TimedRotatingFileHandler
+from core import paths
 
 # Anchor everything to the repo root — a launch from another CWD (Windows
 # shortcut, service unit without WorkingDirectory) used to scatter a fresh
@@ -48,8 +49,8 @@ _UNDER_PYTEST = 'pytest' in sys.modules or 'PYTEST_CURRENT_TEST' in os.environ
 _startup_log = None
 if not _UNDER_PYTEST:
     try:
-        os.makedirs(_ROOT / 'user/logs', exist_ok=True)
-        _startup_log = open(_ROOT / 'user/logs/startup_errors.log', 'a', encoding='utf-8')
+        os.makedirs(paths.user('logs'), exist_ok=True)
+        _startup_log = open(paths.user('logs', 'startup_errors.log'), 'a', encoding='utf-8')
         _startup_log.write(f"\n--- Startup attempt pid={os.getpid()} {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
         # Flush now: a process ended from outside never flushes, and an empty
         # file here used to mean 'every exit was a kill', not 'nothing happened'.
@@ -68,28 +69,28 @@ def _log_startup_error(msg):
 
 # Ensure all user directories exist (covers both local and Docker first-boot)
 _USER_DIRS = [
-    'user/logs',
-    'user/history',
-    'user/public/avatars',
-    'user/plugins',
-    'user/plugin_state',
-    'user/webui/plugins',
-    'user/continuity',
-    'user/ssl',
-    'user/prompts',
-    'user/toolsets',
-    'user/personas',
-    'user/spice_sets',
+    ('logs',),
+    ('history',),
+    ('public', 'avatars'),
+    ('plugins',),
+    ('plugin_state',),
+    ('webui', 'plugins'),
+    ('continuity',),
+    ('ssl',),
+    ('prompts',),
+    ('toolsets',),
+    ('personas',),
+    ('spice_sets',),
 ]
 try:
     for d in _USER_DIRS:
-        os.makedirs(_ROOT / d, exist_ok=True)
+        os.makedirs(paths.user(*d), exist_ok=True)
 except Exception as e:
     _log_startup_error(f"Failed to create user dirs: {e}")
 
 # Copy default avatars if none exist in user dir
 def _init_avatars():
-    avatar_dir = str(_ROOT / 'user/public/avatars')
+    avatar_dir = str(paths.user('public', 'avatars'))
     static_dir = str(_ROOT / 'interfaces/web/static/users')
 
     # Check if ANY avatar already exists (any format)
@@ -124,7 +125,7 @@ _init_avatars()
 file_handler = None
 if not _UNDER_PYTEST:
     file_handler = TimedRotatingFileHandler(
-        _ROOT / 'user/logs/sapphire.log',
+        paths.user('logs', 'sapphire.log'),
         when='midnight',
         interval=1,
         backupCount=30,

@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Any, Callable, Tuple
 from core.hooks import hook_runner
 from core.plugin_verify import verify_plugin
 from core.fs_utils import replace_with_retry, ro_uri
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +33,10 @@ from core.paths import PROJECT_ROOT, SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR, PLUGI
 # MUST live outside user/plugins — the scanner registers any subdir with a
 # plugin.json under its manifest name, so a retained copy inside the scan
 # path would shadow-fight the live one. Same filesystem keeps swaps rename-fast.
-PLUGIN_PREV_DIR = PROJECT_ROOT / "user" / "plugin_prev"
+PLUGIN_PREV_DIR = paths.user("plugin_prev")
 
 # Where enabled/disabled state is stored
-USER_PLUGINS_JSON = PROJECT_ROOT / "user" / "webui" / "plugins.json"
+USER_PLUGINS_JSON = paths.user("webui", "plugins.json")
 # Every read-modify-write of plugins.json holds this: the loader's own writers,
 # the toggle route, and the install doors. Two writers on different plugins
 # otherwise both read one snapshot and the second silently drops the first.
@@ -355,7 +356,7 @@ class PluginLoader:
         # 1. Code that counted .parent one level short lands on a REAL folder —
         #    core/ for a shipped plugin, user/ for a user-band one — and quietly
         #    builds core/user/... or user/user/...
-        for stray_user in (PROJECT_ROOT / "core" / "user", PROJECT_ROOT / "user" / "user"):
+        for stray_user in (PROJECT_ROOT / "core" / "user", paths.user("user", base=PROJECT_ROOT)):
             if stray_user.exists():
                 logger.error(f"[PLUGINS] {stray_user} exists — something computed the project root "
                              "one level short. Move its contents into user/ and replace the counted "
@@ -1512,7 +1513,7 @@ class PluginLoader:
         # Seed default settings if manifest declares schema and no settings file exists
         settings_schema = capabilities.get("settings", [])
         if settings_schema:
-            settings_file = PROJECT_ROOT / "user" / "webui" / "plugins" / f"{name}.json"
+            settings_file = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
             if not settings_file.exists():
                 defaults = {f["key"]: f["default"] for f in settings_schema if "key" in f and "default" in f}
                 if defaults:
@@ -2157,7 +2158,7 @@ class PluginLoader:
             return
 
         # Delete settings
-        settings_file = PROJECT_ROOT / "user" / "webui" / "plugins" / f"{name}.json"
+        settings_file = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
         settings_file.unlink(missing_ok=True)
 
         # Delete state — the file, its siblings, AND the plugin's chat rows
@@ -2184,7 +2185,7 @@ class PluginLoader:
         try:
             manifest = info.get("manifest", {}) if info else {}
             extra_paths = manifest.get("capabilities", {}).get("cleanup_paths", [])
-            user_root = (PROJECT_ROOT / "user").resolve()
+            user_root = paths.user(base=PROJECT_ROOT).resolve()
             allowed_parents = [
                 (user_root / "plugin_state").resolve(),
                 (user_root / "webui" / "plugins").resolve(),
@@ -3211,7 +3212,7 @@ class PluginLoader:
         if info:
             schema = info["manifest"].get("capabilities", {}).get("settings", [])
             defaults = {f["key"]: f["default"] for f in schema if "key" in f and "default" in f}
-        path = PROJECT_ROOT / "user" / "webui" / "plugins" / f"{name}.json"
+        path = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
         stored = {}
         if path.exists():
             try:

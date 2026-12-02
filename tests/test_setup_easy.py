@@ -573,6 +573,10 @@ def test_an_api_token_cannot_listen_to_the_room(client, sound, monkeypatch):
 
 def test_the_sound_routes_do_nothing_for_a_stranger(sound, monkeypatch):
     from fastapi.testclient import TestClient
+    import core.setup as core_setup
+    # an install that HAS been set up (it used to lean on the dev box's own password being there)
+    monkeypatch.setattr(core_setup, 'is_setup_complete', lambda: True)
+    monkeypatch.setattr(core_setup, 'get_password_hash', lambda: '$2b$12$' + 'A' * 53)
     from core.api_fastapi import app
     from core.routes import setup as setup_routes
     app.dependency_overrides[setup_routes._system] = lambda: sound['system']

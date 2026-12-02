@@ -22,14 +22,18 @@ from core.plugin_loader import PluginLoader
 
 def test_the_bands_sit_at_the_same_depth_under_the_root():
     assert SYSTEM_PLUGINS_DIR == PROJECT_ROOT / "core" / "plugins"
-    assert USER_PLUGINS_DIR == PROJECT_ROOT / "user" / "plugins"
+    from core import paths
+    assert USER_PLUGINS_DIR == paths.user("plugins")      # two folders under the data base, as the shipped band is under the root
+    assert len(USER_PLUGINS_DIR.relative_to(paths.data_base()).parts) == len(SYSTEM_PLUGINS_DIR.relative_to(PROJECT_ROOT).parts)
     assert SYSTEM_PLUGINS_DIR.is_dir()
     assert (PROJECT_ROOT / "sapphire.py").is_file()     # the marker the standalone walkers look for
 
 
 def test_plugins_namespace_resolves_into_the_shipped_band():
     import plugins
-    assert [Path(p) for p in plugins.__path__] == [SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR]   # band-neutral, shipped first
+    # band-neutral, shipped first. (Under pytest the root conftest adds this checkout's own
+    # user/plugins as a third place, for the tests of a plugin kept there.)
+    assert [Path(p) for p in plugins.__path__][:2] == [SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR]
     import plugins.memory.tools.memory_tools as m
     assert m.__name__ == "plugins.memory.tools.memory_tools"
     assert Path(m.__file__).is_relative_to(SYSTEM_PLUGINS_DIR)

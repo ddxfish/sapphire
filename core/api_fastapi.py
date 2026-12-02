@@ -26,6 +26,7 @@ from core.setup import get_password_hash, save_password_hash, verify_password, i
 from core.event_bus import publish, Events
 from core import prompts
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ except Exception:
 PROJECT_ROOT = Path(__file__).parent.parent
 TEMPLATES_DIR = PROJECT_ROOT / "interfaces" / "web" / "templates"
 STATIC_DIR = PROJECT_ROOT / "interfaces" / "web" / "static"
-USER_PUBLIC_DIR = PROJECT_ROOT / "user" / "public"
+USER_PUBLIC_DIR = paths.user("public")
 
 
 def _is_managed():
@@ -130,10 +131,10 @@ if USER_PUBLIC_DIR.exists():
 # Dashboard fonts — bootstrap on import (downloads from Google Fonts on first
 # boot if missing; honors DASHBOARD_FONTS_AUTOFETCH). Mounted regardless so
 # the dir exists before mount; missing files 404 cleanly and CSS falls back.
-USER_FONTS_DIR = PROJECT_ROOT / "user" / "fonts"
+USER_FONTS_DIR = paths.user("fonts")
 try:
     from core.font_bootstrap import ensure_dashboard_fonts
-    ensure_dashboard_fonts(PROJECT_ROOT / "user")
+    ensure_dashboard_fonts(paths.user())
 except Exception as _font_e:  # never block boot on font fetch
     import logging as _logging
     _logging.getLogger(__name__).warning(f"font bootstrap failed: {_font_e}")
@@ -271,7 +272,7 @@ async def serve_plugin_web(plugin_name: str, path: str, _=Depends(require_login)
 # only CDN consumer; drives' Chart.js dep was removed earlier today.
 
 CDN_HOST_ALLOWLIST = {"esm.sh", "cdn.jsdelivr.net", "unpkg.com"}
-CDN_CACHE_DIR = (PROJECT_ROOT / "user" / "cdn_cache").resolve()
+CDN_CACHE_DIR = (paths.user("cdn_cache")).resolve()
 CDN_FETCH_TIMEOUT = 30.0
 
 # Regex: match quoted root-relative module paths inside JS bodies that look
@@ -399,7 +400,7 @@ async def serve_cdn_cache(request: Request, path: str, _=Depends(require_login))
 @app.get("/api/avatar/{filename}")
 async def serve_avatar_asset(filename: str, _=Depends(require_login)):
     """Serve avatar files from user/avatar/."""
-    avatar_dir = (PROJECT_ROOT / "user" / "avatar").resolve()
+    avatar_dir = (paths.user("avatar")).resolve()
     file_path = (avatar_dir / filename).resolve()
     if not file_path.is_relative_to(avatar_dir) or not file_path.is_file():
         return JSONResponse({"error": "Not found"}, status_code=404)

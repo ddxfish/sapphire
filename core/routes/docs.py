@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from fastapi import APIRouter, Request, Depends, HTTPException
 from core.auth import require_login
+from core import paths
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -38,7 +39,7 @@ def _build_tree():
                 items.append({"name": p.name, "path": p.name, "type": "folder", "children": children})
     # Plugin READMEs
     plugin_children = []
-    for pdir in [SYSTEM_PLUGINS_DIR, ROOT_DIR / "user" / "plugins"]:
+    for pdir in [SYSTEM_PLUGINS_DIR, paths.user("plugins")]:
         if not pdir.exists():
             continue
         for readme in sorted(pdir.glob("*/README.md")):
@@ -83,7 +84,7 @@ async def search_docs(request: Request, q: str = "", _=Depends(require_login)):
     root_readme = ROOT_DIR / "README.md"
     if root_readme.exists():
         search_files.append(root_readme)
-    for pdir in [SYSTEM_PLUGINS_DIR, ROOT_DIR / "user" / "plugins"]:
+    for pdir in [SYSTEM_PLUGINS_DIR, paths.user("plugins")]:
         search_files.extend(pdir.glob("*/README.md")) if pdir.exists() else None
     for md in search_files:
         try:
@@ -106,7 +107,7 @@ async def search_docs(request: Request, q: str = "", _=Depends(require_login)):
         if matches:
             if md == root_readme:
                 rel = "_root/README.md"
-            elif str(md).startswith(str(SYSTEM_PLUGINS_DIR)) or str(md).startswith(str(ROOT_DIR / "user" / "plugins")):
+            elif str(md).startswith(str(SYSTEM_PLUGINS_DIR)) or str(md).startswith(str(paths.user("plugins"))):
                 rel = f"_plugins/{md.parent.name}/README.md"
             else:
                 rel = str(md.relative_to(DOCS_DIR))
@@ -138,7 +139,7 @@ async def get_doc(path: str, request: Request, _=Depends(require_login)):
             raise HTTPException(status_code=403, detail="Access denied")
         target = SYSTEM_PLUGINS_DIR / rel
         if not target.exists():
-            target = ROOT_DIR / "user" / "plugins" / rel
+            target = paths.user("plugins", rel)
     else:
         target = (DOCS_DIR / path).resolve()
         # Prevent directory traversal (a path check, not a string prefix)

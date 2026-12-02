@@ -4,10 +4,11 @@ import logging
 from pathlib import Path
 
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
-USER_DIR = Path(__file__).parent.parent / "user"
+USER_DIR = paths.user()
 USER_PROMPTS_DIR = USER_DIR / "prompts"
 
 

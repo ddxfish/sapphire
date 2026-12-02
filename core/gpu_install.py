@@ -22,11 +22,12 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import paths
 
 ROOT = Path(__file__).absolute().parent.parent
-REQUEST = ROOT / 'user' / 'pending_gpu_install.json'
-RESULT = ROOT / 'user' / 'last_gpu_install.json'
-LOG = ROOT / 'user' / 'logs' / 'gpu-install.log'
+REQUEST = paths.user('pending_gpu_install.json')
+RESULT = paths.user('last_gpu_install.json')
+LOG = paths.user('logs', 'gpu-install.log')
 INDEX_URL = 'https://download.pytorch.org/whl/{index}'
 INDEXES = ('cu126', 'cu128')
 TORCH_SPEC = 'torch>=2.7.0'

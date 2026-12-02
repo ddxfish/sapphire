@@ -20,10 +20,11 @@ import threading
 
 from core.fs_utils import replace_with_retry
 from core.paths import PROJECT_ROOT
+from core import paths
 
 logger = logging.getLogger(__name__)
 
-LIB = PROJECT_ROOT / 'user' / 'ir' / 'library.json'
+LIB = paths.user('ir', 'library.json')
 _lock = threading.RLock()
 NAME_RE = re.compile(r'[a-z0-9][a-z0-9 _+-]{0,31}')   # an appliance or command name, lowercased
 

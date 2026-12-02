@@ -27,8 +27,11 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 BASE = "https://localhost:8073"
 N = 5
 PROJECT = Path(__file__).parent.parent
-MEM_DB = PROJECT / "user" / "memory.db"
-KNOW_DB = PROJECT / "user" / "knowledge.db"
+import sys  # noqa: E402
+sys.path.insert(0, str(PROJECT))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
+MEM_DB = paths.user("memory.db")
+KNOW_DB = paths.user("knowledge.db")
 TAG = "malbolge"  # prefix for all test data — makes cleanup easy
 
 

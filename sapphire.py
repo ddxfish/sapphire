@@ -8,6 +8,8 @@ import subprocess
 import errno
 from pathlib import Path
 
+from core import paths as _paths      # where user/ is: standard library only, touches nothing
+
 # A newer Sapphire may have moved user/ into a layout this version cannot read.
 # Asked FIRST, before the lock (taking it removes an old lock file from user/)
 # and before the first import that creates a folder (the logging import below
@@ -17,7 +19,7 @@ from pathlib import Path
 # runner older than the check.
 if __name__ == "__main__":
     from core import layout as _layout
-    _moved = _layout.moved_to(Path(__file__).parent / "user")
+    _moved = _layout.moved_to(_paths.user())
     if _moved:
         print(_layout.refusal(_moved), file=sys.stderr, flush=True)
         sys.exit(44)
@@ -41,7 +43,7 @@ if sys.platform == 'win32':
 # persistent user/ dir (tiktoken mkdirs it). HF telemetry UA is pure
 # phone-home; off unconditionally. setdefault — a user's own env wins.
 os.environ.setdefault("TIKTOKEN_CACHE_DIR",
-                      str(Path(__file__).parent / "user" / "cache" / "tiktoken"))
+                      str(_paths.user("cache", "tiktoken")))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # Hugging Face serves a large file two ways. The newer one (xet) talks to a
 # second server and, when that server cannot be reached, hangs for minutes
@@ -58,7 +60,7 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 # had cached into the deep path), so the first monitor restart re-downloaded
 # the model. setdefault: a user's own HF_HOME wins. (Windows scout 2026-09-20)
 if sys.platform == 'win32':
-    os.environ.setdefault("HF_HOME", str(Path(__file__).parent / "user" / "models" / "hf"))
+    os.environ.setdefault("HF_HOME", str(_paths.user("models", "hf")))
 
 # CRITICAL: Import logging setup FIRST before any core modules
 import core.sapphire_logging
@@ -540,7 +542,7 @@ class VoiceChatSystem:
 
             # Priority 2: chat_defaults.json
             if not prompt_name:
-                chat_defaults_path = Path(__file__).parent / "user" / "settings" / "chat_defaults.json"
+                chat_defaults_path = _paths.user("settings", "chat_defaults.json")
                 if chat_defaults_path.exists():
                     with open(chat_defaults_path, 'r', encoding='utf-8') as f:
                         defaults = json.load(f)

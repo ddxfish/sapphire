@@ -5,6 +5,7 @@ import threading
 import time
 from pathlib import Path
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -13,15 +14,7 @@ class ToolsetManager:
     
     def __init__(self):
         self.BASE_DIR = Path(__file__).parent
-        # Find project root (where user/ directory lives)
-        # Walk up until we find a directory containing 'user' or 'core'
-        project_root = self.BASE_DIR.parent
-        while project_root.parent != project_root:  # Stop at filesystem root
-            if (project_root / 'core').exists() or (project_root / 'main.py').exists():
-                break
-            project_root = project_root.parent
-        
-        self.USER_DIR = project_root / "user" / "toolsets"
+        self.USER_DIR = paths.user("toolsets")
         
         self._toolsets = {}
         

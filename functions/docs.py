@@ -46,6 +46,8 @@ import math
 import re
 from pathlib import Path
 
+from core import paths
+
 logger = logging.getLogger(__name__)
 
 ENABLED = True
@@ -97,7 +99,7 @@ def _get_available_docs() -> dict:
 
     # Plugin READMEs, the same set Help shows people. A core plugin wins
     # its name; a user plugin only fills a name core doesn't have.
-    for pdir in (DOCS_DIR.parent / "core" / "plugins", DOCS_DIR.parent / "user" / "plugins"):
+    for pdir in (paths.SYSTEM_PLUGINS_DIR, paths.USER_PLUGINS_DIR):
         for readme in sorted(pdir.glob("*/README.md")) if pdir.is_dir() else ():
             docs.setdefault("plugin/" + readme.parent.name.lower(), readme)
 

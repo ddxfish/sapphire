@@ -9,9 +9,10 @@ import config
 from core import worker_door
 from core.auth import require_login
 from core.paths import PROJECT_ROOT
+from core import paths
 
 router = APIRouter()
-DOORS = PROJECT_ROOT / "user" / "worker_door"
+DOORS = paths.user("worker_door")
 
 
 def _folder(door):

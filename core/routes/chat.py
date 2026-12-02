@@ -20,6 +20,7 @@ from core.stt.stt_null import NullWhisperClient as _NullWhisperClient
 from core.stt.utils import can_transcribe
 from core.wakeword.wakeword_null import NullWakeWordDetector as _NullWakeWordDetector
 from core.chat.display_format import format_messages_for_display
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -962,7 +963,7 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
 
         # Avatars
         STATIC_DIR = PROJECT_ROOT / "interfaces" / "web" / "static"
-        avatar_dir = PROJECT_ROOT / 'user' / 'public' / 'avatars'
+        avatar_dir = paths.user('public', 'avatars')
         static_dir = STATIC_DIR / 'users'
         avatars = {}
         for role in ('user', 'assistant'):
@@ -1031,7 +1032,7 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
         # this the privacy downgrade is silent (bug hunt 2026-07-15 #8, fork 1A).
         privacy_v2_notice = False
         try:
-            _user_settings_path = PROJECT_ROOT / 'user' / 'settings.json'
+            _user_settings_path = paths.user('settings.json')
             if _user_settings_path.exists():
                 _uset = json.loads(_user_settings_path.read_text(encoding='utf-8'))
                 # The file is nested by category — a pre-v2.8.4 orphan lives

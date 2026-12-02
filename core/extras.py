@@ -32,11 +32,12 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
-LOG_DIR = ROOT / 'user' / 'logs'
+LOG_DIR = paths.user('logs')
 PIP_WAIT = 1800                   # seconds: a set is small, but a slow mirror is not
 
 EXTRAS = {

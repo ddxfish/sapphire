@@ -14,6 +14,7 @@ from pathlib import Path
 import tiktoken
 import config
 from core.event_bus import publish, Events
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ _STATIC_SYSTEM_DEFAULTS = {
 
 
 def _user_chat_defaults_path() -> Path:
-    return Path(__file__).parent.parent.parent / "user" / "settings" / "chat_defaults.json"
+    return paths.user("settings", "chat_defaults.json")
 
 
 def repoint_chat_defaults(key: str, old: str, new: str) -> bool:
@@ -1198,15 +1199,15 @@ class ChatSessionManager:
     - One-time migration from legacy JSON files
     """
     
-    def __init__(self, max_history: int = 30, history_dir: str = "user/history"):
+    def __init__(self, max_history: int = 30, history_dir: str = None):
         self.max_history = max_history
-        self.history_dir = Path(history_dir)
+        self.history_dir = Path(history_dir) if history_dir is not None else paths.user('history')
         if not self.history_dir.is_absolute():
             # Anchor to the project root, never CWD: a Windows shortcut with
             # a wrong "Start in" (or a service unit without WorkingDirectory)
             # would otherwise create a fresh empty history DB wherever the
             # shell happened to be — "all my chats are gone".
-            self.history_dir = Path(__file__).absolute().parent.parent.parent / self.history_dir
+            self.history_dir = paths.PROJECT_ROOT / self.history_dir
         self.history_dir.mkdir(parents=True, exist_ok=True)
         
         self._db_path = self.history_dir / "sapphire_history.db"

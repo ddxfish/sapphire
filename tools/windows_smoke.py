@@ -27,11 +27,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).absolute().parent.parent
+sys.path.insert(0, str(ROOT))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
 WIN = sys.platform == 'win32'
 PY = sys.executable
-LOGDIR = ROOT / 'user' / 'logs' / 'windows_smoke'
-MARKER = ROOT / 'user' / 'logs' / 'startup_errors.log'
-RESULT_FILE = ROOT / 'user' / 'last_gpu_install.json'
+LOGDIR = paths.user('logs', 'windows_smoke')
+MARKER = paths.user('logs', 'startup_errors.log')
+RESULT_FILE = paths.user('last_gpu_install.json')
 RESULTS = []
 
 
@@ -47,7 +49,7 @@ def record(name, ok, detail=''):
 
 def settings():
     try:
-        s = json.loads((ROOT / 'user' / 'settings.json').read_text(encoding='utf-8'))
+        s = json.loads(paths.user('settings.json').read_text(encoding='utf-8'))
     except Exception:
         s = {}
     port = int(s.get('WEB_UI_PORT', 8073) or 8073)

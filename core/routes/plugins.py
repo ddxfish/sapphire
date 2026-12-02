@@ -19,6 +19,7 @@ from core.auth import require_login, require_browser, token_caller, check_endpoi
 from core.api_fastapi import get_system
 from core.fs_utils import replace_with_retry
 from core.settings_manager import _fsync_file, _fsync_dir
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +194,7 @@ def _safe_http_url(url):
 
 
 # Plugin settings paths
-USER_WEBUI_DIR = PROJECT_ROOT / 'user' / 'webui'
+USER_WEBUI_DIR = paths.user('webui')
 USER_PLUGINS_JSON = USER_WEBUI_DIR / 'plugins.json'
 USER_PLUGIN_SETTINGS_DIR = USER_WEBUI_DIR / 'plugins'
 LOCKED_PLUGINS = []
@@ -2322,7 +2323,7 @@ async def list_gcal_accounts(request: Request, _=Depends(require_login)):
             import json
             from pathlib import Path
             ps = plugin_loader.get_plugin_settings('google-calendar') or {}
-            state_path = Path(__file__).parent.parent.parent / 'user' / 'plugin_state' / 'google-calendar.json'
+            state_path = paths.user('plugin_state', 'google-calendar.json')
             state = json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
 
             client_id = ps.get('GCAL_CLIENT_ID', '').strip()
@@ -2562,8 +2563,7 @@ def _check_plugin_bearer(plugin_name: str, request: Request) -> bool:
     token = auth[len('Bearer '):].strip()
     if not token:
         return False
-    project_root = Path(__file__).parent.parent.parent
-    key_file = project_root / 'user' / 'plugin_state' / f'{plugin_name}_mcp_key.json'
+    key_file = paths.user('plugin_state', f'{plugin_name}_mcp_key.json')
     if not key_file.exists():
         return False
     try:

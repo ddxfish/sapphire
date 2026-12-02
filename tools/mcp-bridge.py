@@ -35,7 +35,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-TOKEN_FILE = Path(os.environ.get('SAPPHIRE_MCP_TOKEN_FILE') or PROJECT_ROOT / 'user' / 'mcp-persona.token')
+sys.path.insert(0, str(PROJECT_ROOT))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
+TOKEN_FILE = Path(os.environ.get('SAPPHIRE_MCP_TOKEN_FILE') or paths.user('mcp-persona.token'))
 TOOLS_FILE = TOKEN_FILE.with_suffix('.tools.json')                # the last tool list she gave this key
 BASE = os.environ.get('SAPPHIRE_BASE', 'https://localhost:8073').rstrip('/')
 CA = os.environ.get('SAPPHIRE_MCP_CA', '').strip()         # her certificate (PEM) on another host: pinned, never trust-all

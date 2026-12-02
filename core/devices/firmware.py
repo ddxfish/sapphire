@@ -33,11 +33,12 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from core import net
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-CACHE = ROOT / 'user' / 'firmware_cache'
+CACHE = paths.user('firmware_cache')
 TEXT_MAX = 64 * 1024              # the index
 FILE_MAX = 32 * 1024 * 1024       # one board's file: as large as its chip at most (16 MB so far)
 FETCH_WAIT = 30                   # seconds, per request

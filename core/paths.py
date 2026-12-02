@@ -1,10 +1,17 @@
-# core/paths.py — the project's directory constants, defined once.
+# core/paths.py — where everything lives, defined once.
 #
 # Imports nothing, so anything in-process (core, routes, plugins, tests, tools)
-# can import it before anything else. Plugins: import your root from here,
-# never count `.parent`s — a chain one level short lands on a REAL folder
-# (core/) and quietly builds core/user/..., so the mistake is silent. Both
-# bands sit 3 deep today; the day that changes, counted chains break again.
+# can import it before anything else, the runner included.
+#
+# CODE: PROJECT_ROOT and the shipped plugin band. Plugins: import your root from
+# here, never count `.parent`s — a chain one level short lands on a REAL folder
+# (core/) and quietly builds core/user/..., so the mistake is silent.
+#
+# DATA: everything under user/ is asked for here, by its path under user/:
+#     user('prompts', 'prompt_vault.enc')
+# Nothing else in the tree joins the word "user" onto a root (a tree-wide test
+# holds that line). So where the data folder is, and one day how it is laid
+# out, is decided in this file and nowhere else.
 #
 # .absolute(), never .resolve(): a symlinked plugin dir has to stay inside the
 # tree it is linked into, or every "is this under the project?" check lies.
@@ -12,5 +19,137 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).absolute().parent.parent
 SYSTEM_PLUGINS_DIR = PROJECT_ROOT / "core" / "plugins"
-USER_PLUGINS_DIR = PROJECT_ROOT / "user" / "plugins"
-PLUGIN_STATE_DIR = PROJECT_ROOT / "user" / "plugin_state"
+
+_base = PROJECT_ROOT        # the folder that holds user/ and the folders beside it
+_asked = False              # a path has been handed out: the base is fixed from here on
+
+# The folders beside user/ that hold its backups and a restore's staging.
+BESIDE = ('user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new')
+
+
+def _live(base):
+    """The base to build on: the live one for None or the project root."""
+    global _asked
+    if base is not None:
+        base = Path(base)
+        if base != PROJECT_ROOT and base.resolve() != PROJECT_ROOT.resolve():
+            return base
+    _asked = True
+    return _base
+
+
+def user(*parts, base=None) -> Path:
+    """The path of user/<parts>. With no parts, the data folder itself.
+
+    `base` is for an object that carries its own root: the folder that HOLDS
+    the tree's user/. The project root means the live install, wherever its
+    data is; any other folder is a tree of its own (a test's temp folder, a
+    restore's staged copy, a tool pointed at a backup)."""
+    return Path(_live(base), 'user', *(str(p) for p in parts))
+
+
+def beside(name, base=None) -> Path:
+    """A folder that sits beside user/: one of BESIDE."""
+    if name not in BESIDE:
+        raise ValueError(f"{name!r} is not a folder kept beside user/")
+    return Path(_live(base), name)
+
+
+def data_base() -> Path:
+    """The folder that holds user/ and the folders beside it."""
+    global _asked
+    _asked = True
+    return _base
+
+
+def set_base(folder):
+    """Point every data path at another folder. For the test suite, which calls
+    it once before the first core import so no test can reach the real install.
+
+    The base cannot move once anything has asked for a path or imported a core
+    module: most paths are fixed at import, and a second base would leave half
+    the app on the first."""
+    import sys
+    global _base, USER_PLUGINS_DIR, PLUGIN_STATE_DIR
+    late = sorted(m for m in sys.modules
+                  if m in ('config', 'plugins') or (m.startswith('core.') and m != 'core.paths'))
+    if _asked or late:
+        raise RuntimeError("core.paths.set_base() came too late: paths were already handed out"
+                           + (f" (imported first: {', '.join(late[:5])})" if late else ""))
+    _base = Path(folder).absolute()
+    USER_PLUGINS_DIR = Path(_base, 'user', 'plugins')
+    PLUGIN_STATE_DIR = Path(_base, 'user', 'plugin_state')
+
+
+# Fixed at import like every other module's constants, and kept under these
+# names: 37 files import them.
+USER_PLUGINS_DIR = Path(_base, 'user', 'plugins')
+PLUGIN_STATE_DIR = Path(_base, 'user', 'plugin_state')
+
+
+# ── The table: where each entry of user/ lives once the folder is laid out by
+# person (v3; tmp/v3/STORES.md is its history). Nothing reads it to build a
+# path yet: user() answers today's layout and this version refuses to start on
+# a moved folder (core/layout.py). It is here so that every path core asks for
+# is a row (a test checks the calls against it), and so the move, the plugin
+# shim and the tests share ONE copy.
+PERSON, SHARED, SYSTEM, TOP, LEGACY = 'person', 'global', 'system', 'top', 'legacy'
+
+HOMES = {
+    # a person's own
+    'history': PERSON, 'documents': PERSON, 'memory': PERSON,
+    'memory.db': PERSON, 'knowledge.db': PERSON, 'goals.db': PERSON,
+    'prompts': PERSON, 'toolsets': PERSON, 'spice_sets': PERSON, 'personas': PERSON,
+    'settings': PERSON, 'backgrounds': PERSON, 'continuity': PERSON, 'backups': PERSON,
+    'idle.json': PERSON, 'tool_images': PERSON, 'notepad': PERSON,
+    'sapphire-workspace': PERSON, 'browser': PERSON, 'story_saves': PERSON,
+    'webui/dashboard.json': PERSON, 'webui/apps_pins.json': PERSON, 'comfyui/outputs': PERSON,
+    # shared by everyone
+    'avatar': SHARED, 'story_presets': SHARED, 'story_art': SHARED, 'mind_palace': SHARED,
+    'comfyui': SHARED,
+    # the install's
+    'plugins': SYSTEM, 'plugin_prev': SYSTEM, 'plugin_state': SYSTEM, 'webui': SYSTEM,
+    'models': SYSTEM, 'cache': SYSTEM, 'cdn_cache': SYSTEM, 'fonts': SYSTEM, 'health': SYSTEM,
+    'ssl': SYSTEM, 'metrics': SYSTEM, 'public': SYSTEM, 'wakeword': SYSTEM, 'worker_door': SYSTEM,
+    'firmware_cache': SYSTEM, 'ir': SYSTEM, 'piper-voices': SYSTEM, 'game-room': SYSTEM,
+    'logs': SYSTEM, 'notifications.json': SYSTEM, 'notifications-once.json': SYSTEM,
+    'plugin_signing_key.pem': SYSTEM, 'authorized_plugin_keys.json': SYSTEM,
+    'device_signed.json': SYSTEM, 'sapphire-health.token': SYSTEM,
+    'mcp-persona.token': SYSTEM, 'mcp-persona.tools.json': SYSTEM,
+    # pinned at the top of user/ in both layouts: files a runner, an older
+    # version or the OS reads at a fixed place
+    'settings.json': TOP, 'settings.example.json': TOP,
+    'pending_update.json': TOP, 'last_update_result.json': TOP,
+    'pending_gpu_install.json': TOP, 'last_gpu_install.json': TOP,
+    '.instance.lock': TOP, '.layout.json': TOP, '.config': TOP,
+    # retired: kept, moved aside, never loaded from the new layout
+    'functions': LEGACY, '.socks_config': LEGACY,
+}
+
+
+def home(*parts) -> str:
+    """Which home a path under user/ belongs to: the longest row that matches,
+    LEGACY for anything the table does not know (a plugin's own loose folder,
+    a person's stray file)."""
+    parts = tuple(str(p) for p in Path(*(str(p) for p in parts)).parts) if parts else ()
+    for n in range(len(parts), 0, -1):
+        row = HOMES.get('/'.join(parts[:n]))
+        if row:
+            return row
+    return LEGACY if parts else TOP
+
+
+def moved(*parts, person) -> tuple:
+    """The same path's pieces under user/ in the v3 layout, for one person's
+    folder name. Pure: it builds no path and touches nothing."""
+    parts = tuple(str(p) for p in Path(*(str(p) for p in parts)).parts) if parts else ()
+    where = home(*parts)
+    if where == TOP:
+        return parts
+    if where == PERSON:
+        return (person,) + parts
+    if where == SHARED:
+        return (SHARED,) + parts
+    if where == SYSTEM:
+        return (SYSTEM,) + parts
+    return (SYSTEM, LEGACY) + parts

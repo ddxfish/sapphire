@@ -12,6 +12,7 @@ from core.auth import require_login
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT, reapply_if_active
 from core.event_bus import publish, Events
 from core import prompts, prompt_vault
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -525,7 +526,7 @@ async def merge_prompts(request: Request, _=Depends(require_login)):
 async def merge_updates(request: Request, _=Depends(require_login)):
     """Unified merge: add missing prompts + personas from app updates."""
     from datetime import datetime
-    backup_dir = str(PROJECT_ROOT / "user" / "backups" / datetime.now().strftime("%Y%m%d_%H%M%S"))
+    backup_dir = str(paths.user("backups", datetime.now().strftime("%Y%m%d_%H%M%S")))
 
     prompt_result = prompts.prompt_manager.merge_defaults(backup_dir)
     if prompt_result and prompt_result.get("error"):
@@ -545,7 +546,7 @@ async def merge_updates(request: Request, _=Depends(require_login)):
 @router.post("/api/prompts/reset-chat-defaults")
 async def reset_prompts_chat_defaults(request: Request, _=Depends(require_login)):
     """Reset chat_defaults.json to factory."""
-    defaults_path = PROJECT_ROOT / "user" / "settings" / "chat_defaults.json"
+    defaults_path = paths.user("settings", "chat_defaults.json")
     if defaults_path.exists():
         defaults_path.unlink()
     return {"status": "success"}

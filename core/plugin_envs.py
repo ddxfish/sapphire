@@ -20,12 +20,13 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 IS_WINDOWS = sys.platform == 'win32'
 PROJECT_ROOT = Path(__file__).parent.parent
-LOG_DIR = PROJECT_ROOT / "user" / "logs"
+LOG_DIR = paths.user("logs")
 
 ENV_PREFIX = "sapphire-plugin-"
 RECEIPT_NAME = "sapphire-env.json"

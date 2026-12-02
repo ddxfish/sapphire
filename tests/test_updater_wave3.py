@@ -18,8 +18,12 @@ import pytest
 
 
 @pytest.fixture
-def backup_mgr(tmp_path):
+def backup_mgr(tmp_path, monkeypatch):
+    import config
     from core.backup import Backup
+    # plain archives: these tests are about completeness (they used to lean on
+    # the dev box having a backup password saved)
+    monkeypatch.setattr(config, 'BACKUPS_ENCRYPT_LOCAL', False, raising=False)
     with patch.object(Backup, '__init__', lambda self: None):
         b = Backup()
     b.user_dir = tmp_path / 'user'

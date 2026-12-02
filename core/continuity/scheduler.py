@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ class ContinuityScheduler:
         self._lock = threading.Lock()
         
         # Paths
-        self._base_dir = Path(__file__).parent.parent.parent / "user" / "continuity"
+        self._base_dir = paths.user("continuity")
         self._tasks_path = self._base_dir / "tasks.json"
         self._activity_path = self._base_dir / "activity.json"
         

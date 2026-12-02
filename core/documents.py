@@ -25,6 +25,7 @@ from pathlib import Path
 import config
 from core import text_extract as tx
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def chat_of(scope):
 
 
 def _dir() -> Path:
-    return Path(config.__file__).absolute().parent / 'user' / 'documents'
+    return paths.user('documents')
 
 
 def _original(tab_id) -> Path:

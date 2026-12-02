@@ -38,6 +38,7 @@ from core.audio.backend import sd
 import soundfile as sf
 
 from core.event_bus import publish, Events
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -101,8 +102,7 @@ class DuplexConversationSource:
         self._released = False
         self._finishing = False
         self._underflows = 0
-        root = Path(__file__).absolute().parents[2]      # .absolute() not .resolve() (symlink trap)
-        self._models_dir = models_dir or (root / "user" / "models" / "dtln")
+        self._models_dir = models_dir or paths.user("models", "dtln")
 
         sys_ = getattr(driver, "system", None)
         tts = getattr(sys_, "tts", None)

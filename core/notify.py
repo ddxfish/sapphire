@@ -32,6 +32,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ TICK_S = 0.1                      # progress ticks on the bus: at most this ofte
 PHASES = (None, 'waiting', 'stalled')   # what an active row is doing besides moving: in line, or not moving
 SWEEP_S = 2.0                     # how often watched rows are checked for a stall
 PROJECT_ROOT = Path(__file__).absolute().parent.parent
-STORE = PROJECT_ROOT / 'user' / 'notifications.json'
+STORE = paths.user('notifications.json')
 
 _lock = threading.RLock()
 _rows: dict = {}                  # id -> row; insertion order = creation, or the last re-fire

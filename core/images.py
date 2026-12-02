@@ -33,12 +33,13 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 MAX_FETCH = 20 * 1024 * 1024
 _PROXY = 'https://external-content.duckduckgo.com/iu/?u={u}&f=1'
-_DISK = Path(__file__).parent.parent / 'user' / 'tool_images'
+_DISK = paths.user('tool_images')
 _MEDIA = {'JPEG': 'image/jpeg', 'PNG': 'image/png', 'GIF': 'image/gif',
           'WEBP': 'image/webp', 'HEIF': 'image/heic', 'BMP': 'image/bmp',
           'TIFF': 'image/tiff'}

@@ -25,6 +25,7 @@ from core import net
 
 from core.github_files import fetch_github_file
 from core.versions import is_newer
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,8 @@ REPO_DIR = VERSION_FILE.parent
 GITHUB_REPO = 'ddxfish/sapphire'
 CHECK_INTERVAL = 86400  # 24 hours
 
-PENDING_UPDATE_FILE = REPO_DIR / 'user' / 'pending_update.json'
-UPDATE_RESULT_FILE = REPO_DIR / 'user' / 'last_update_result.json'
+PENDING_UPDATE_FILE = paths.user('pending_update.json')
+UPDATE_RESULT_FILE = paths.user('last_update_result.json')
 
 # Branches the auto-update button will pull. Allowlist, not blocklist —
 # the check compares against main's VERSION, so pulling any OTHER branch

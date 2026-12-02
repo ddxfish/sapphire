@@ -325,7 +325,13 @@ def test_wake_word(pi):
 
 # --- when it goes wrong --------------------------------------------------------
 
-def test_every_example_in_the_help_really_runs(pi):
+def test_every_example_in_the_help_really_runs(pi, tmp_path, monkeypatch):
+    # the IR example names a code from the library ('tv power'): give it one
+    # (it used to lean on the dev box having saved that code)
+    from core.ir import library as ir_library
+    monkeypatch.setattr(ir_library, 'LIB', tmp_path / 'ir_library.json')
+    ir_library._write({'appliances': [{'name': 'tv', 'brand': 'test', 'commands': [
+        {'name': 'power', 'protocol': 'nec', 'addr': 0x04, 'cmd': 0x08}]}]})
     # storage 'backup' is one of the examples: backup_now starts a thread that
     # makes a real manual backup and rotates. Unpatched, every full run left a
     # 150 MB backup of the dev box's real user/ in its real user_backups/, from

@@ -7,6 +7,7 @@
 
 import logging
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ TOOL_CATEGORY = 'meta_danger'
 AVAILABLE_FUNCTIONS = ['set_scene']
 
 # functions/scene.py -> project root. .absolute() not .resolve() (symlink-trap memory).
-_BACKGROUNDS_DIR = Path(__file__).absolute().parent.parent / "user" / "backgrounds"
+_BACKGROUNDS_DIR = paths.user("backgrounds")
 
 
 def _list_scenes():

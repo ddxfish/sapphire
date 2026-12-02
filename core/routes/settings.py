@@ -23,6 +23,7 @@ from core import prompts
 # lives with the registry: core writers (core/launcher_llm.py) share it.
 from core.chat.llm_providers import PROVIDER_MAP_LOCK as _PROVIDER_MAP_LOCK
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -373,7 +374,7 @@ async def get_tool_settings(request: Request, _=Depends(require_login)):
 @router.get("/api/settings/chat-defaults")
 async def get_chat_defaults(request: Request, _=Depends(require_login)):
     """Get chat defaults."""
-    defaults_path = PROJECT_ROOT / "user" / "settings" / "chat_defaults.json"
+    defaults_path = paths.user("settings", "chat_defaults.json")
     if defaults_path.exists():
         with open(defaults_path, 'r', encoding='utf-8') as f:
             return json.load(f)
@@ -385,7 +386,7 @@ async def save_chat_defaults(request: Request, _=Depends(require_login)):
     """Save chat defaults."""
     _writable()
     data = await request.json()
-    defaults_path = PROJECT_ROOT / "user" / "settings" / "chat_defaults.json"
+    defaults_path = paths.user("settings", "chat_defaults.json")
     defaults_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = defaults_path.with_suffix('.tmp')
     with open(tmp_path, 'w', encoding='utf-8') as f:
@@ -398,7 +399,7 @@ async def save_chat_defaults(request: Request, _=Depends(require_login)):
 async def reset_chat_defaults(request: Request, _=Depends(require_login)):
     """Reset chat defaults."""
     _writable()
-    defaults_path = PROJECT_ROOT / "user" / "settings" / "chat_defaults.json"
+    defaults_path = paths.user("settings", "chat_defaults.json")
     if defaults_path.exists():
         defaults_path.unlink()
     return {"status": "success"}

@@ -13,6 +13,7 @@ from pathlib import Path
 import config
 from core import backup_crypto
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -188,8 +189,8 @@ class Backup:
 
     def __init__(self):
         self._stop_event = None
-        self.base_dir = Path(getattr(config, 'BASE_DIR', Path(__file__).parent.parent))
-        self.user_dir = self.base_dir / "user"
+        self.base_dir = Path(getattr(config, 'BASE_DIR', paths.PROJECT_ROOT))
+        self.user_dir = paths.user(base=self.base_dir)
         self._backup_dir_override = None
         self.backup_dir_error = None
         self.backup_dir.mkdir(exist_ok=True)
@@ -212,7 +213,7 @@ class Backup:
         override = getattr(self, '_backup_dir_override', None)
         if override is not None:
             return override
-        default = self.base_dir / "user_backups"
+        default = paths.beside('user_backups', base=self.base_dir)
         raw = str(getattr(config, 'BACKUPS_DIR', '') or '').strip()
         chosen, err = default, None
         if raw:
@@ -283,7 +284,7 @@ class Backup:
             logger.critical(
                 f"Sapphire Health: {len(sentinels)} corruption sentinel(s) active "
                 f"— SKIPPING backup create + rotate to preserve last-known-good. "
-                f"Clear {self.base_dir/'user'/'health'}/CORRUPT_*.flag after fixing."
+                f"Clear {paths.user('health', base=self.base_dir)}/CORRUPT_*.flag after fixing."
             )
             return f"HALTED: {len(sentinels)} corruption sentinel(s) active"
 
@@ -762,7 +763,7 @@ class Backup:
         once the DB is fixed/restored. Sentinel content is human-readable for
         forensics — no machine parsing requirement."""
         try:
-            sentinel_dir = self.base_dir / "user" / "health"
+            sentinel_dir = paths.user("health", base=self.base_dir)
             sentinel_dir.mkdir(parents=True, exist_ok=True)
             ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
             for db_name, integrity_result in corrupt_list:
@@ -786,7 +787,7 @@ class Backup:
 
     def _active_corruption_sentinels(self) -> list:
         """Return list of active sentinel filenames. Empty list = backup green-light."""
-        sentinel_dir = self.base_dir / "user" / "health"
+        sentinel_dir = paths.user("health", base=self.base_dir)
         if not sentinel_dir.exists():
             return []
         try:

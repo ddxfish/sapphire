@@ -30,6 +30,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ _any = {}           # chat → epoch of its last message (anyone's)
 _person = {}        # chat → epoch of the person's last message
 _seeded = set()     # chats whose stored rows have been read once
 _all_seeded = False
-HW_FILE = Path(__file__).parent.parent / 'user' / 'idle.json'
+HW_FILE = paths.user('idle.json')
 _hw = None          # epoch of the person's last word anywhere, never lowered
 _hw_loaded = False
 

@@ -1,3 +1,6 @@
+# 2.17.2 - v3 user location
+- Unified reference for where user dirs are
+- One table of where everything goes: user, shared, or install
 # 2.17.1 - v3 API keys
 - Removed key capability for stuff in core
 - Keys can't mess with plugins, updates, or backups

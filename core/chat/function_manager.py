@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 import config
 from core.toolsets import toolset_manager
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -303,7 +304,7 @@ class FunctionManager:
     
     def __init__(self):
         self._tools_lock = threading.Lock()
-        self.tool_history_file = 'user/history/tools/chat_tool_history.json'
+        self.tool_history_file = str(paths.user('history', 'tools', 'chat_tool_history.json'))
         self.tool_history = []
         self.system_instance = None
         self._load_tool_history()
@@ -350,7 +351,7 @@ class FunctionManager:
         base_functions_dir = Path(__file__).parent.parent.parent / "functions"
         base_dir = Path(__file__).parent.parent.parent 
 
-        user_functions = base_dir / "user/functions"
+        user_functions = paths.user("functions")
         if user_functions.exists() and any(user_functions.glob("*.py")):
             logger.warning("Deprecated: user/functions/ detected. Migrate to user/plugins/ format (use toolmaker).")
 

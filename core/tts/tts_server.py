@@ -754,7 +754,8 @@ def _open_shared_door():
     """Other computers reach this Kokoro here: TLS, a key per client
     (core/worker_door.py). The plain door above stays as it was."""
     from core import worker_door
-    folder = os.path.join(project_root, 'user', 'worker_door', 'kokoro')
+    from core import paths
+    folder = str(paths.user('worker_door', 'kokoro'))
     port = int(getattr(config, 'TTS_SHARE_PORT', 5013) or 5013)
 
     class Shared(TTSHandler):

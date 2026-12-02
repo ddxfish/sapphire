@@ -42,13 +42,14 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from core.fs_utils import replace_with_retry
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 MAGIC = b"SAPPHIREVLT\x01"      # 12 bytes — NOT the backup magic
 _N, _R, _P = 2 ** 14, 8, 1      # scrypt params (same work factor as backups)
 
-_PROMPTS_DIR = Path(__file__).parent.parent / "user" / "prompts"
+_PROMPTS_DIR = paths.user("prompts")
 VAULT_PATH = _PROMPTS_DIR / "prompt_vault.enc"
 REFS_PATH = _PROMPTS_DIR / "vault_refs.json"
 

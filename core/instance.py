@@ -20,11 +20,12 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 # .absolute(), never .resolve(): a symlinked tree is its own install.
-DATA_DIR = Path(__file__).absolute().parent.parent / 'user'
+DATA_DIR = paths.user()
 DEFAULT_DISPLAY_NAME = 'Sapphire'     # settings_defaults.json: every fresh install shows this
 
 _store_dir = None     # tests point this at a tmp dir

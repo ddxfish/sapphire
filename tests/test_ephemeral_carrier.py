@@ -263,7 +263,11 @@ class TestIdiomFlips:
         sys_mock.llm_chat.function_manager.get_available_toolsets.return_value = ["all"]
         _ephemeral(sm)
         from core.toolsets import toolset_manager as _tsm
-        with patch.object(meta, "_system", return_value=sys_mock), \
+        # the switch is ON, so the refusal under test is the ephemeral one
+        # (it used to lean on the dev box's own setting)
+        import config
+        with patch.object(config, "AI_TOOLSET_SWITCH_ENABLED", True, create=True), \
+             patch.object(meta, "_system", return_value=sys_mock), \
              patch.object(_tsm, "get_toolset_names", return_value=[]):
             msg, ok = meta._switch_toolset({"name": "all"})
         assert ok is False and "not in a chat" in msg

@@ -12,6 +12,7 @@ import requests
 
 from core import net
 import config
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -876,7 +877,7 @@ def integrity_report():
         from pathlib import Path as _P
         from core.fs_utils import ro_uri
         from core.paths import PROJECT_ROOT
-        _mind = _P(PROJECT_ROOT) / 'user' / 'memory' / 'mind.db'
+        _mind = paths.user('memory', 'mind.db')
 
         @contextmanager
         def _mind_ro():

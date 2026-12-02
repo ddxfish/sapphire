@@ -19,12 +19,13 @@ import numpy as np
 
 import config
 from core.stt.providers.base import BaseSTTProvider, stt_failed
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).absolute().parent.parent.parent.parent
 WORKER = ROOT / 'core' / 'stt' / 'whisper_worker.py'
-LOG = ROOT / 'user' / 'logs' / 'whisper.log'
+LOG = paths.user('logs', 'whisper.log')
 LOAD_WAIT = 300             # seconds for the model to load, downloads excluded
 TRANSCRIBE_WAIT = 600       # past this the worker is stuck, whatever the audio: 25 MB is about 13 minutes
 _FLAGS = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}

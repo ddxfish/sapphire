@@ -37,7 +37,12 @@ def test_the_instance_lock_is_where_and_what_the_launcher_expects(tmp_path, monk
 
 def test_health_says_ok_and_the_log_keeps_its_name():
     assert 'out = {"status": "ok"}' in (ROOT / 'core' / 'routes' / 'chat.py').read_text(encoding='utf-8'), TELL
-    assert "'user/logs/sapphire.log'" in (ROOT / 'core' / 'sapphire_logging.py').read_text(encoding='utf-8'), TELL
+    # The launcher opens <install>/user/logs/sapphire.log. The app asks the
+    # path registry for it (v3 rung 2), so the pin is both halves: the file the
+    # app logs to, and where the registry puts it under the install.
+    from core import paths
+    assert "paths.user('logs', 'sapphire.log')" in (ROOT / 'core' / 'sapphire_logging.py').read_text(encoding='utf-8'), TELL
+    assert paths.user('logs', 'sapphire.log').relative_to(paths.data_base()).as_posix() == 'user/logs/sapphire.log', TELL
 
 
 def test_a_graceful_stop_is_sigterm_or_ctrl_break():

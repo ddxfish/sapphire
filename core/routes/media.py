@@ -8,6 +8,7 @@ from fastapi.responses import Response
 
 from core.auth import require_login
 from core.api_fastapi import get_system
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ async def serve_tool_image(image_id: str, request: Request, _=Depends(require_lo
         # Disk fallback: history-less tool lanes without a stream-brain
         # override save here (see _save_tool_image). image_id is already
         # regex-validated above — no traversal possible.
-        disk = PROJECT_ROOT / "user" / "tool_images" / image_id
+        disk = paths.user("tool_images", image_id)
         if disk.is_file():
             media_type = "image/png" if image_id.endswith(".png") else "image/jpeg"
             return Response(content=disk.read_bytes(), media_type=media_type)

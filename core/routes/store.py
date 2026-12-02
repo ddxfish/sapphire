@@ -26,14 +26,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 import config
 from core.auth import require_login
+from core import paths
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-PLUGIN_STATE_DIR = PROJECT_ROOT / "user" / "plugin_state"
+PLUGIN_STATE_DIR = paths.user("plugin_state")
 from core.paths import SYSTEM_PLUGINS_DIR
-USER_PLUGINS_DIR = PROJECT_ROOT / "user" / "plugins"
+USER_PLUGINS_DIR = paths.user("plugins")
 
 # ── Cache ────────────────────────────────────────────────────────────
 # Keyed by (namespace, path, sorted query). Stores {expires_at, payload, etag}.

@@ -28,12 +28,13 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).absolute().parent.parent
 WORKER = ROOT / 'core' / 'hf_fetch_worker.py'
-LOG = ROOT / 'user' / 'logs' / 'hf_fetch.log'
+LOG = paths.user('logs', 'hf_fetch.log')
 HUB = 'huggingface.co'
 START_S = 90                # for the child to import the hub and say hello (a cold disk, a virus scanner)
 STALL_S = 20                # no byte and no word from the child for this long: that path is not moving

@@ -85,10 +85,9 @@ def test_making_a_folder_that_is_already_there_changes_nothing(guard):
 
 
 def test_the_other_guarded_places(guard):
-    from core.setup import get_config_dir
     with watching(guard) as saw:
         for place in (ROOT / 'user_backups' / 'x.tar.gz', ROOT / 'user_restore' / 'pending.tar.gz',
-                      Path(get_config_dir()) / 'credentials.json'):
+                      guard._REAL_CONFIG_DIR / 'credentials.json'):
             guard._guard_hook('open', (str(place), 'w', 0))
     assert [n for _w, n in saw[:-1]] == ['x.tar.gz', 'pending.tar.gz', 'credentials.json']
 
@@ -120,16 +119,18 @@ def test_the_import_systems_bytecode_cache_is_not_data(guard):
 
 
 def test_the_known_list_is_short_and_says_why(guard):
-    """Every entry is a debt with a reason. It only ever shrinks. (One debt
-    today: what core/metrics.py does when it is imported.)"""
-    assert len(set(guard._GUARD_KNOWN.values())) <= 1
-    assert all(len(why) > 40 for why in guard._GUARD_KNOWN.values())
+    """Every entry is a debt with a reason. It only ever shrinks, and since
+    the run moved onto a temp install (v3 rung 2) it is empty: nothing in the
+    suite, an import included, writes the real install."""
+    assert guard._GUARD_KNOWN == {}
 
 
-def test_a_write_fails_the_test_that_made_it(guard):
+def test_a_write_fails_the_test_that_made_it(guard, monkeypatch):
     """What the report hook reads. The known list excuses a write made outside
     any test (an import) and nothing else: the same write from inside a test
     fails it."""
+    monkeypatch.setitem(guard._GUARD_KNOWN, ('database opened for writing', 'user/metrics/token_usage.db'),
+                        'an example entry: the list itself is empty')
     with watching(guard) as saw:
         guard._guard_hook('open', (str(REAL / 'settings.json'), 'w', 0))
         guard._guard_hook('sqlite3.connect', (str(REAL / 'metrics' / 'token_usage.db'),))     # known, at import
@@ -237,3 +238,26 @@ def test_the_classic_stores_never_point_at_the_real_install():
     from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
     for mod in (knowledge_tools, memory_tools, goals_tools):
         assert REAL not in Path(mod._get_db_path()).resolve().parents
+
+
+def test_the_guard_finds_the_config_dir_the_way_the_app_does(guard, monkeypatch):
+    """The conftest moves the config dir to a temp folder before core/setup.py
+    is imported, so it works out the REAL one (the one to watch) with its own
+    copy of the rule. This holds the two copies together."""
+    from core.setup import get_config_dir
+    for key, value in guard._REAL_CONFIG_ENV.items():
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    assert get_config_dir() == guard._REAL_CONFIG_DIR
+
+
+def test_the_run_has_its_own_config_dir(guard):
+    import sys
+    from core.setup import get_config_dir, CONFIG_DIR
+    if sys.platform == 'darwin':
+        pytest.skip('macOS finds the config dir from the home folder; the guard watches the real one')
+    assert guard._SESSION_TMP in get_config_dir().parents
+    assert CONFIG_DIR == get_config_dir(), "fixed at import on the temp one"
+    assert get_config_dir() != guard._REAL_CONFIG_DIR

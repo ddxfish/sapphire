@@ -21,10 +21,11 @@ import time
 from pathlib import Path
 
 from core.paths import PROJECT_ROOT
+from core import paths
 
 logger = logging.getLogger(__name__)
 
-USER_DIR = PROJECT_ROOT / 'user' / 'wakeword' / 'models'
+USER_DIR = paths.user('wakeword', 'models')
 CORE_DIR = Path(__file__).parent / 'models'
 FAMILIES = {'onnx': 'openWakeWord', 'tflite': 'microWakeWord'}
 BUILTIN = ['alexa', 'hey_mycroft', 'hey_jarvis', 'hey_rhasspy', 'timer', 'weather']   # openWakeWord's own

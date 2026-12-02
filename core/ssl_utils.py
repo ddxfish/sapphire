@@ -5,12 +5,13 @@ import ipaddress
 import logging
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 # Default paths relative to project root
 PROJECT_ROOT = Path(__file__).parent.parent
-SSL_DIR = PROJECT_ROOT / "user" / "ssl"
+SSL_DIR = paths.user("ssl")
 CERT_FILE = SSL_DIR / "cert.pem"
 KEY_FILE = SSL_DIR / "key.pem"
 

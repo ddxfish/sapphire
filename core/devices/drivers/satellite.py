@@ -35,6 +35,7 @@ import requests
 from core import net
 from core.backup_targets import Target
 from core.devices.storage import KEEP_FIELDS, keep_from
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +370,7 @@ def _engine_error(text):
 # once answered signed is remembered on disk and is never sent the key again (a forged "old board"
 # refusal cannot downgrade it); one that refuses without its clock (X-Board-Time) is from before,
 # and gets Bearer, asked signed again every OLD_AGAIN_S in case it was updated.
-SIGNED_FILE = Path(__file__).resolve().parent.parent.parent.parent / 'user' / 'device_signed.json'
+SIGNED_FILE = paths.user('device_signed.json')
 OLD_AGAIN_S = 600
 _skew = {}                    # board url -> its clock minus ours, ms
 _old = {}                     # key id -> when it last refused a signed call as a board from before

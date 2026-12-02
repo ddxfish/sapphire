@@ -24,6 +24,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+from core import paths
 from core.paths import SYSTEM_PLUGINS_DIR  # the one definition of the system band
 
 # Must match core/plugin_verify.py
@@ -102,7 +103,7 @@ def main():
     args = parser.parse_args()
 
     # Resolve key path
-    key_path = Path(args.key) if args.key else PROJECT_ROOT / "user" / "plugin_signing_key.pem"
+    key_path = Path(args.key) if args.key else paths.user("plugin_signing_key.pem")
     if not key_path.exists():
         print(f"Error: Private key not found at {key_path}", file=sys.stderr)
         print("Generate one with:", file=sys.stderr)
@@ -147,7 +148,7 @@ def main():
                 if d.is_dir() and (d / "plugin.json").exists()
             )
         if args.include_user:
-            user_dir = PROJECT_ROOT / "user" / "plugins"
+            user_dir = paths.user("plugins")
             if user_dir.exists():
                 plugin_dirs.extend(
                     d for d in sorted(user_dir.iterdir())

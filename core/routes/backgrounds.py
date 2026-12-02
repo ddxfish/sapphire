@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse
 
 from core.auth import require_login
+from core import paths
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -28,7 +29,7 @@ PROJECT_ROOT = Path(__file__).absolute().parent.parent.parent
 
 # NOT user/public — auth-gated serve only. Base kept un-resolved (symlink-trap memory);
 # resolved only inside _contained() for the containment compare.
-BACKGROUNDS_DIR = PROJECT_ROOT / "user" / "backgrounds"
+BACKGROUNDS_DIR = paths.user("backgrounds")
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024  # 12MB raw (fullscreen images)
 FULL_MAX_PX = 1920
 THUMB_MAX_PX = 240

@@ -28,13 +28,27 @@ import pytest
 _GUARD_ROOT = Path(__file__).parent.resolve()
 
 
+def _real_config_dir():
+    """The OS config dir (credentials, tokens, the password hash), found the
+    way core/setup.py finds it but without importing it: that import fixes
+    CONFIG_DIR, and it has to be fixed on the TEMP one set below. A test holds
+    the two rules together (tests/test_path_guard.py)."""
+    if sys.platform == 'win32':
+        base = os.environ.get('APPDATA')
+        return Path(base) / 'Sapphire' if base else Path.home() / 'AppData' / 'Roaming' / 'Sapphire'
+    if sys.platform == 'darwin':
+        return Path.home() / 'Library' / 'Application Support' / 'Sapphire'
+    xdg = os.environ.get('XDG_CONFIG_HOME')
+    return Path(xdg) / 'sapphire' if xdg else Path.home() / '.config' / 'sapphire'
+
+
+_REAL_CONFIG_DIR = _real_config_dir()
+_REAL_CONFIG_ENV = {k: os.environ.get(k) for k in ('APPDATA', 'XDG_CONFIG_HOME')}
+
+
 def _guard_roots():
     roots = [_GUARD_ROOT / n for n in ('user', 'user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new')]
-    try:
-        from core.setup import get_config_dir       # standard library only
-        roots.append(Path(get_config_dir()))
-    except Exception:
-        pass
+    roots.append(_REAL_CONFIG_DIR)
     out = set()
     for r in roots:
         out.add(str(r))
@@ -51,13 +65,9 @@ _guard_live = []             # what the test now running has written
 # The shrinking list. Each entry: (what, path as the report prints it) -> why it is still here.
 # It excuses a write made OUTSIDE any test (an import) and nothing else: the same
 # write from inside a test fails that test.
-_METRICS_AT_IMPORT = ("core/metrics.py builds its singleton, and makes its folder and opens the file, when the "
-                      "module is imported. Goes when the store registry (v3 rung 2) resolves the path at first use.")
-_GUARD_KNOWN = {
-    ('database opened for writing', 'user/metrics/token_usage.db'): _METRICS_AT_IMPORT,
-    ('mkdir', 'user/metrics'): _METRICS_AT_IMPORT,       # a machine that has never run the app
-    ('mkdir', 'user'): _METRICS_AT_IMPORT,
-}
+# EMPTY since v3 rung 2: the run lives on a temp install (below), so the last
+# entry, core/metrics.py opening its database when it is imported, lands there.
+_GUARD_KNOWN = {}
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 _GUARD_EVENTS = {'open', 'sqlite3.connect', 'os.mkdir', 'os.rename', 'os.remove', 'os.rmdir',
                  'os.truncate', 'os.chmod', 'os.utime', 'os.link', 'os.symlink', 'shutil.rmtree',
@@ -138,6 +148,37 @@ def _guard_hook(event, args):
 
 sys.addaudithook(_guard_hook)
 
+# ── The whole run lives on a temp install (v3 rung 2, 2026-12-01) ──
+# The guard above catches a WRITE to the real install. Nothing caught a READ:
+# the suite built its settings, prompts, personas and credentials from the dev
+# box's real files at import, so every config value a test saw was that
+# machine's, and its real secrets sat in the test process. Before the first
+# core import, the data folder (core/paths.py) and the OS config dir are
+# pointed at one temp folder for the session, and the app's own code builds a
+# fresh install there. Path constants are fixed at import, so this cannot be a
+# fixture; a test still redirects a single store the way it always has.
+_SESSION_TMP = Path(tempfile.mkdtemp(prefix='sapphire-test-stores-'))
+atexit.register(shutil.rmtree, str(_SESSION_TMP), True)
+if sys.platform == 'win32':
+    os.environ['APPDATA'] = str(_SESSION_TMP / 'config')
+elif sys.platform != 'darwin':                     # macOS finds it from the home folder: the guard still watches it
+    os.environ['XDG_CONFIG_HOME'] = str(_SESSION_TMP / 'config')
+import core.paths as _paths  # noqa: E402
+_paths.set_base(_SESSION_TMP / 'install')
+(_SESSION_TMP / 'install' / 'user').mkdir(parents=True)
+# What the app's own first boot does before anything loads (sapphire.py): the
+# prompt files and the new-chat defaults are copied in from the shipped ones.
+# Without them the prompt manager's first load fails and it refuses every save.
+from core.setup import ensure_prompt_files as _seed_prompts, ensure_chat_defaults as _seed_chat  # noqa: E402
+_seed_prompts()
+_seed_chat()
+# Plugin CODE is not data. The temp install has no user plugins, so the loader
+# scans none; but the tests of a plugin kept in this checkout's user/plugins
+# (flashhead, vidavatar, musicvideo) import its modules by name, and that name
+# is looked up along plugins.__path__.
+import plugins as _plugins_pkg  # noqa: E402
+_plugins_pkg.__path__.append(str(_GUARD_ROOT / 'user' / 'plugins'))
+
 # The store path for the WHOLE test process, pinned at IMPORT time: a test
 # module that imports core.api_fastapi at collection runs notify.init() before
 # any fixture exists, and that read the real store and wrote the dev box's
@@ -157,11 +198,8 @@ except Exception:
 # The same for the token metrics database and the three classic stores: one
 # place for the WHOLE process, so a thread that outlives its test, a finalizer
 # with a wider scope, or a plugin's own tests (tests/conftest.py does not reach
-# them) never fall back to the real file. core.metrics opens the real file once,
-# when it is imported right here: that one open is the entry on the known list,
-# and it is the only real one left. Per-test fixtures layer fresh files on top.
-_SESSION_TMP = Path(tempfile.mkdtemp(prefix='sapphire-test-stores-'))
-atexit.register(shutil.rmtree, str(_SESSION_TMP), True)
+# them) never fall back to the install's own file. Per-test fixtures layer
+# fresh files on top.
 try:
     import core.metrics as _metrics_mod
     (_SESSION_TMP / 'metrics').mkdir()
@@ -203,7 +241,8 @@ try:
     _real_history_init = _hist_mod.ChatSessionManager.__init__
 
     def _guarded_history_init(self, *a, **k):
-        folder = Path(k.get('history_dir', a[1] if len(a) > 1 else "user/history"))
+        given = k.get('history_dir', a[1] if len(a) > 1 else None)
+        folder = Path(given) if given is not None else _REAL / "user" / "history"     # the default: the install's own
         if _same(folder if folder.is_absolute() else _REAL / folder, _REAL / "user" / "history"):
             _refuse("ChatSessionManager() on the real user/history (pass history_dir=str(tmp_path))")
         return _real_history_init(self, *a, **k)

@@ -6,6 +6,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +16,7 @@ class PromptManager:
     def __init__(self):
         # Single source of truth - user/prompts/ only
         self.CORE_DIR = Path(__file__).parent / "prompt_defaults"
-        self.USER_DIR = Path(__file__).parent.parent / "user" / "prompts"
+        self.USER_DIR = paths.user("prompts")
         
         self._components = {}
         self._scenario_presets = {}

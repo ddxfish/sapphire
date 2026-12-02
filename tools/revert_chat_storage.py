@@ -24,7 +24,9 @@ from pathlib import Path
 
 
 def default_db():
-    return Path(__file__).resolve().parent.parent / "user" / "history" / "sapphire_history.db"
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from core import paths              # where user/ is; it imports nothing
+    return paths.user("history", "sapphire_history.db")
 
 
 def list_rows_chats(db):

@@ -89,7 +89,7 @@ def test_sapphire_refuses_a_moved_folder_and_creates_nothing(tmp_path):
     app = tmp_path / 'app'
     (app / 'core').mkdir(parents=True)
     (app / 'sapphire.py').write_bytes((ROOT / 'sapphire.py').read_bytes())
-    for name in ('layout.py', 'single_instance.py', 'setup.py'):
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     user = app / 'user'
     user.mkdir()

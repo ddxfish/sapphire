@@ -16,7 +16,6 @@ from core import restore as R
 def env(tmp_path, monkeypatch):
     """Point restore's module-level paths at an isolated temp tree."""
     ur = tmp_path / "user_restore"
-    monkeypatch.setattr(R, "BASE", tmp_path)
     monkeypatch.setattr(R, "RESTORE_DIR", ur)
     monkeypatch.setattr(R, "MARKER", ur / "pending_restore.json")
     monkeypatch.setattr(R, "STAGED", ur / "pending.tar.gz")

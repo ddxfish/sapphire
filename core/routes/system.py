@@ -14,6 +14,7 @@ import config
 from core.http_words import server_error
 from core.auth import require_login, require_browser
 from core.api_fastapi import get_system
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -741,7 +742,7 @@ async def get_continuity_merged_timeline(request: Request, _=Depends(require_log
 @router.get("/api/avatars")
 async def get_avatars(request: Request, _=Depends(require_login)):
     """Get avatar paths."""
-    avatar_dir = PROJECT_ROOT / 'user' / 'public' / 'avatars'
+    avatar_dir = paths.user('public', 'avatars')
     static_dir = STATIC_DIR / 'users'
 
     result = {}
@@ -775,7 +776,7 @@ async def upload_avatar(file: UploadFile = File(...), role: str = Form(...), _=D
     if len(contents) > 4 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Max 4MB")
 
-    avatar_dir = PROJECT_ROOT / 'user' / 'public' / 'avatars'
+    avatar_dir = paths.user('public', 'avatars')
     avatar_dir.mkdir(parents=True, exist_ok=True)
 
     # Delete existing
@@ -799,7 +800,7 @@ async def check_avatar(role: str, request: Request, _=Depends(require_login)):
     if role not in ('user', 'assistant'):
         raise HTTPException(status_code=400, detail="Invalid role")
 
-    avatar_dir = PROJECT_ROOT / 'user' / 'public' / 'avatars'
+    avatar_dir = paths.user('public', 'avatars')
     existing = list(avatar_dir.glob(f'{role}.*')) if avatar_dir.exists() else []
 
     if existing:
@@ -1097,7 +1098,7 @@ async def dashboard_system_info(_=Depends(require_login)):
         raise HTTPException(status_code=500, detail="psutil not installed")
 
     proc = psutil.Process()
-    user_dir = PROJECT_ROOT / "user"
+    user_dir = paths.user()
     # Anchor disk_usage on a path that exists; fall back to PROJECT_ROOT if
     # user/ is somehow missing (fresh install before first boot).
     target = user_dir if user_dir.exists() else PROJECT_ROOT

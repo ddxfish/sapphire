@@ -9,6 +9,7 @@ import logging
 import tempfile
 import threading
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ TOOL_EXPIRES = 'never'    # her notepad is her own memory: never shortened in wh
 # __file__-anchored (functions/ -> project root). Was CWD-relative — the only
 # user-path in the tree that broke when launched outside the project root
 # (notes landed outside the tree + backups, invisibly). negspace 2026-08-31.
-NOTEPAD_PATH = Path(__file__).absolute().parent.parent / "user" / "notepad" / "notepad.txt"
+NOTEPAD_PATH = paths.user("notepad", "notepad.txt")
 _notepad_lock = threading.Lock()
 
 AVAILABLE_FUNCTIONS = [

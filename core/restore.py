@@ -13,17 +13,17 @@ import time
 from pathlib import Path
 
 from core.fs_utils import replace_with_retry, rmtree_robust
+from core import paths
 
 logger = logging.getLogger(__name__)
 
-BASE = Path(__file__).resolve().parent.parent
-RESTORE_DIR = BASE / "user_restore"
+RESTORE_DIR = paths.beside("user_restore")
 MARKER = RESTORE_DIR / "pending_restore.json"
 STAGED = RESTORE_DIR / "pending.tar.gz"
-USER = BASE / "user"
-USER_NEW = BASE / "user.new"
-USER_OLD = BASE / "user.old"
-USER_OLD_PREV = BASE / "user.old.prev"
+USER = paths.user()
+USER_NEW = paths.beside("user.new")
+USER_OLD = paths.beside("user.old")
+USER_OLD_PREV = paths.beside("user.old.prev")
 # Outcome of the last restore, written by apply_pending_restore() at boot and
 # surfaced to the UI on reconnect. Lives in user_restore/ (survives the swap,
 # gitignored, never in a backup).
@@ -176,7 +176,7 @@ def apply_pending_restore(log=print):
             pass
         with tarfile.open(staged, "r:gz") as t:
             _extract(t, USER_NEW, bool(info.get("trusted")))
-        new_user = USER_NEW / "user"
+        new_user = paths.user(base=USER_NEW)        # the archive holds one folder, user/
         if not new_user.is_dir():
             raise ValueError("archive has no user/ root after extract")
 
