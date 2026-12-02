@@ -16,6 +16,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +174,9 @@ def _workdir(settings):
     raw = str(_setting(settings, 'working_dir'))
     wd = Path(os.path.expanduser(raw))
     if not wd.is_absolute():
-        wd = _ROOT / wd
+        # a path given from the install's folder; one that starts in the data
+        # folder is asked for where the data folder really is
+        wd = paths.user(*wd.parts[1:], base=_ROOT) if wd.parts[:1] == ('user',) else _ROOT / wd
     wd = Path(os.path.normpath(str(wd)))
     wd.mkdir(parents=True, exist_ok=True)
     return wd

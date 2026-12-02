@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from core.paths import PROJECT_ROOT
 from datetime import datetime, timedelta
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -769,7 +770,7 @@ def get_full_status_sync(scope=_FROM_CHAT):
         # reported ghost v1 counts as current and a fresh box reported zeros,
         # every failure swallowed into "0" (2026-09-11).
         mind_info = _get_mind_info(scope, memory_plugin)
-        user_dir = PROJECT_ROOT / "user"
+        user_dir = paths.user()
 
         # Hardware / disk / activity / upcoming tasks / custom commands.
         # Each gatherer is independently try/except'd inside — failures
@@ -814,7 +815,7 @@ def get_full_status_sync(scope=_FROM_CHAT):
         return {"error": str(e)}
 
 
-LOG_PATH = PROJECT_ROOT / "user" / "logs" / "sapphire.log"
+LOG_PATH = paths.user("logs", "sapphire.log")
 LOG_LEVELS = {'DEBUG': 10, 'INFO': 20, 'WARNING': 30, 'ERROR': 40, 'CRITICAL': 50}
 
 

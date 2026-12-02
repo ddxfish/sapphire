@@ -11,6 +11,7 @@ import re
 import json
 import logging
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ DEFAULT_MAX_TIMEOUT = 120
 def _get_ssh_settings():
     """Load SSH plugin settings (output_limit, max_timeout, blacklist)."""
     from core.paths import PROJECT_ROOT
-    settings_file = PROJECT_ROOT / "user" / "webui" / "plugins" / "ssh.json"
+    settings_file = paths.user("webui", "plugins", "ssh.json")
     if settings_file.exists():
         try:
             with open(settings_file, 'r', encoding='utf-8') as f:

@@ -40,11 +40,12 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from core.paths import PROJECT_ROOT
+from core import paths
 
 logger = logging.getLogger(__name__)
 
-WORKFLOW_DIR = PROJECT_ROOT / 'user' / 'comfyui' / 'workflows'
-OUTPUT_DIR = PROJECT_ROOT / 'user' / 'comfyui' / 'outputs'
+WORKFLOW_DIR = paths.user('comfyui', 'workflows')
+OUTPUT_DIR = paths.user('comfyui', 'outputs')
 DEFAULT_URL = 'http://127.0.0.1:8188'
 META = '_sapphire'
 MAX_UPLOAD = 32 * 1024 * 1024

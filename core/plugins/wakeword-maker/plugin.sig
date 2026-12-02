@@ -24,13 +24,13 @@
     "app/tabs/wakewords.js": "sha256:eacc13d8ca63808cba460883751caa4fc89bec4b92998f523fc4269a083298af",
     "daemon.py": "sha256:c08962dabb034ddd627e0222e4657494e9707b593bf39861c587d27345cc0a2d",
     "plugin.json": "sha256:0de0509f387b8250af8dfbd6297d255a16e507c685c6a36badec204a8369f267",
-    "routes/api.py": "sha256:0a74203dfa63fc6ad54fd00b4806f39b510487f7e6a119113a93b6aa298a6025",
+    "routes/api.py": "sha256:fe47cc1190852b0321e5edbb1023b439fc1aedf93fd7feea2d63bfba71e2ffde",
     "tests/test_road.py": "sha256:88c4de0556b5babc74f0504342c7136cd9d354595e3b94a7d22d738479328fa4",
     "tests/test_wakeword_maker.py": "sha256:dc8b3d73f050c9a34c28e6270743417f1ec99ee7d2bfeab6b36ebea5eb235d6b",
     "wakeword_maker/__init__.py": "sha256:721dc1b5f2f2a867b8f1dd00cbbd4c8b19f02d012590d86b096c07eb5e4a84b6",
     "wakeword_maker/augment.py": "sha256:55742b51ffb13ee713f795f71e333e485057ad07792071a09c3391080f103f12",
     "wakeword_maker/catalog.py": "sha256:d373ee05af4bcd09d0a88ea5c2694bc7fe7f1c64d6b06da0f5ec6c2c879874e8",
-    "wakeword_maker/cli.py": "sha256:2383a3dd40fff8c709e813c11e8880a9f62947f866f010638118bcfcc6ce88a4",
+    "wakeword_maker/cli.py": "sha256:16b06cf44d7ba27ffd0734668192004cef3a399e6d98a08e60833029371c431d",
     "wakeword_maker/compat.py": "sha256:405ed6e6651aefe258a9737769267a3132ace6ea4bc806af0029d70949a0ec5b",
     "wakeword_maker/download.py": "sha256:23ae62dcb7fc5427b611aab0d47f4092cdf4e71d6dee2ab107a38c46c79b6ed4",
     "wakeword_maker/features.py": "sha256:645c3738460cf696399c9e2be9215c4ac3957f3d31dd71baaf81382cc610a9b4",
@@ -53,5 +53,5 @@
     "wakeword_maker/voices.py": "sha256:8f204033e069a6c93c89741f44d70fa7cfa16c95a5a8cf3e88bc6ddcd8750ac9",
     "wakeword_maker/watch.py": "sha256:3a5c2ec9ae292ff95cc939995376b8a81322b415c1255d563a989d2ec4d40b58"
   },
-  "signature": "UWeGH6SiWBrMZA+9hq2nDrblKBLeLRmardk2q1LO7EakJN7ssmaM5BE0MVmdTcVIimCOZBm0guxHSn5dgvRnAA=="
+  "signature": "rfBqk/aE6nTT2e2VoPzfwB/0Lfg9ydp5YzHwTDFXgxgqonvCxW5jhvIz6TQ6mk9k4pOpM1GVzEn5obm+8W2IAA=="
 }

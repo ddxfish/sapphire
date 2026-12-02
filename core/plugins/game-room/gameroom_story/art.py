@@ -13,6 +13,7 @@ import os
 import re
 
 from . import rooms
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ MAX_UPLOAD = 15 * 1024 * 1024
 
 
 def store_dir():
-    p = rooms.SAPPHIRE_ROOT / "user" / "story_art"
+    p = paths.user("story_art", base=rooms.SAPPHIRE_ROOT)
     p.mkdir(parents=True, exist_ok=True)
     return p
 

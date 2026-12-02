@@ -21,6 +21,7 @@ import soundfile as sf
 
 from core.tts.providers.base import BaseTTSProvider
 import core.tts.providers.base as _base
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 # still resolve the real sapphire root. .absolute() not .resolve() — never follow
 # symlinks when walking up (tmp memory: symlinked_plugins_resolve_trap).
 SAPPHIRE_ROOT = Path(_base.__file__).absolute().parents[3]
-VOICES_DIR = SAPPHIRE_ROOT / "user" / "piper-voices"
+VOICES_DIR = paths.user("piper-voices")
 
 OPUS_RATES = {8000, 12000, 16000, 24000, 48000}
 DEFAULT_VOICE = "en_US-hfc_female-medium"

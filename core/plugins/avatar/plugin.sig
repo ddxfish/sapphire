@@ -5,17 +5,17 @@
     "README.md": "sha256:1bd9179daa3c1ef37822f03ea20570ce010dc94744b8ebb35fbafd67c60fb6c9",
     "bone_mapper.py": "sha256:57aa0dc284effd5cc50d771550c8977aa81532ef1d5d0745ac9c7809f211784d",
     "brain.py": "sha256:29d28e65e2c85229be32ea26573ac8f56d7f446e398e3a2da0c2c3f124ae7e30",
-    "build_avatar.py": "sha256:c6f55d60cc1095575794197dac9f1bd892cb556fd558f8baee279919ba98cc38",
-    "build_avatar_sapphire.py": "sha256:01c2a964ed5da5078e085ee93f4a9dbadeb95854ec9e1db25be1343c773bc961",
+    "build_avatar.py": "sha256:e533a0abcf8e66099001f37355abb6d5d80bfa29c93fbcea9ba6c860cc3d1a37",
+    "build_avatar_sapphire.py": "sha256:a4ccaad4cfce8d9f71ad188c7b490b9d242b21d1b1a39107b79c0434507ec178",
     "daemon.py": "sha256:3d2ec0bd9a40fa35c4edb7f5f75210c918315d2fc4d2b9e4701a4b14925c9e0d",
     "glb_merger.py": "sha256:6baccd4aced1a2fb5d97bc0b679ea58b8f0bc35527abadbc1dd9b3ace99d13ca",
     "glb_parser.py": "sha256:e03aab34f4496a8f866c600e3b67d6d0c8305ac1a00c94cdfc4b809bc72ca09c",
     "hooks/mouth.py": "sha256:02a01e55c18bab3b27edbc6896fb32717230657075e6477ec9370b112e1c99f4",
-    "hooks/prompt_inject.py": "sha256:09ed65eccc8aebc01323b6bba726e7face349a4b547afce9dfb299ac527ca73d",
+    "hooks/prompt_inject.py": "sha256:37fde15bfe00aacfe807ff229d3c0bd38c20b7a34c8af289037884dd0b2b49cc",
     "mouth.py": "sha256:7598715dfe31c90f59bf4905e06674013b189bc15c25f8d7b839b7a0435060c0",
     "plugin.json": "sha256:9118820357be7102aed4050ab28314b1844bf1d0e953e3dae6c2dac36da7f417",
     "render_server.py": "sha256:6484e97c283bc1a2ae1dd6c92daafd509418576d39a6449d0e8053b09dcedda9",
-    "routes/api.py": "sha256:f95c848b5aaaba8229c81c6a5aa54dc297078e77f9e2df47bd5fa891ff2702f9",
+    "routes/api.py": "sha256:2aeff6c202e2b86dd13194363228eac90d0299e58156bb9ee77263d17f9dbc66",
     "screen.py": "sha256:e1b336b465176be5870546b17ec73a553ef4c3c23e430a5a58f1b979ccbed530",
     "web/camera-orbits.js": "sha256:f8fea04c3113efda2c5bda5d066a589d53e4a942f4e4cd954fd167e859d71586",
     "web/environment.js": "sha256:591e515585034d671f849bec899e70b01426fb7ea01e6a4085da4a383e8eaf99",
@@ -34,5 +34,5 @@
     "web/stage.js": "sha256:de93699cf7830219bfbad287670ce468e78484cf1632de54f061a6b7fdc246ba",
     "web/visemes.json": "sha256:d59fd0d349b1b2fec3d70597da36d56931956e89dc8c1675af83a1a704e086ac"
   },
-  "signature": "fn9XBzyeLNxEfPw/ieM+7SMfXV0RqW/ekepfZZ/fR626NaXy8ftT4o0XnnnqZH1xfhcOFT17r8VxOrZxlnnDCg=="
+  "signature": "KUinTMW9bWacdpT+vaJSmM0n+JWP1+FXi3rSGY9S6evNxq93kzPQu8+DEVF9wkS/WQZ9yrmISu5CtXwTt4sWBQ=="
 }

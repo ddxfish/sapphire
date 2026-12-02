@@ -6,7 +6,7 @@ Compact reference for Sapphire's own use when building plugins. For simple tool 
 When creating or modifying plugins:
 
 - Plugin = folder in `user/plugins/{name}/` with `plugin.json` manifest (shipped ones live in `core/plugins/{name}/`; both import as `plugins.{name}`; a root-level `plugins/` is not scanned)
-- Project root in plugin code: `from core.paths import PROJECT_ROOT` — never count `.parent`s
+- Project root in plugin code: `from core.paths import PROJECT_ROOT` — never count `.parent`s. A path under `user/`: `from core import paths` then `paths.user("folder", "file")`, never `PROJECT_ROOT / "user" / ...`
 - `plugin.json` requires `name`, and `name` MUST equal the plugin's folder name (a mismatch half-works: a reload keeps running the old tool code); everything else optional
 - Loading a new plugin: Settings > Plugins → Rescan, turn on unsigned plugins (banner switch, `ALLOW_UNSIGNED_PLUGINS`), toggle on. Third-party plugins ship WITHOUT `plugin.sig`: a self-generated key = `failed` = always blocked. `tools/sign_plugin.py` is for keyholders only
 - Route/hook/socket files are exec'd, one namespace per file: no relative imports, no module state shared across files — share via a named module in `sys.modules`

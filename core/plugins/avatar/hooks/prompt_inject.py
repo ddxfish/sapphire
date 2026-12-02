@@ -5,8 +5,9 @@ import struct
 from pathlib import Path
 
 from core.paths import PROJECT_ROOT
+from core import paths
 
-USER_AVATAR_DIR = PROJECT_ROOT / "user" / "avatar"
+USER_AVATAR_DIR = paths.user("avatar")
 
 
 def _get_active_model():

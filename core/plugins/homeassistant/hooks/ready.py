@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 from urllib.parse import urlsplit
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def _old():
     """What 1.x was set up with: {'url', 'blacklist', 'notify_service'}."""
     from core.paths import PROJECT_ROOT
     try:
-        with open(PROJECT_ROOT / 'user' / 'webui' / 'plugins' / 'homeassistant.json', encoding='utf-8') as f:
+        with open(paths.user('webui', 'plugins', 'homeassistant.json'), encoding='utf-8') as f:
             saved = json.load(f)
     except (OSError, ValueError):
         saved = {}

@@ -28,6 +28,7 @@ import warnings
 from pathlib import Path
 
 from core.agents.base import Agent as BaseAgent
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ class Agent(BaseAgent):
             clash = core_name_collision(self.wsname)
             if clash:
                 raise RuntimeError(f"{clash}. Pick a unique name.")
-            base = Path(_ROOT) / 'user' / 'plugins'
+            base = paths.user('plugins', base=_ROOT)
             ws_path = (base / self.wsname).resolve()
             try:
                 ws_path.relative_to(base.resolve())

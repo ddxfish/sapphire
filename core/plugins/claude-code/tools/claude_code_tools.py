@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -546,7 +547,7 @@ def _activate_plugin(arguments):
     if not name:
         return "Plugin name is required.", False
 
-    workspace = os.path.join(_SAPPHIRE_ROOT, 'user', 'plugins', name)
+    workspace = str(paths.user('plugins', name, base=_SAPPHIRE_ROOT))
     if not os.path.isdir(workspace):
         return f"Plugin directory not found: user/plugins/{name}/", False
 
@@ -657,7 +658,7 @@ def _sanity_check(workspace_path, mode='project', root=None):
     ws_path = Path(workspace_path).resolve()
     root_path = Path(root or _SAPPHIRE_ROOT).resolve()
     ws, root = str(ws_path), str(root_path)
-    user_plugins = root_path / 'user' / 'plugins'
+    user_plugins = paths.user('plugins', base=root_path).resolve()
     # path-aware, not a string prefix: `…/sapphire-work` is a SIBLING of
     # `…/sapphire`, not inside it (two scouts, 2026-10-07)
     if mode == 'project' and ws_path.is_relative_to(root_path):

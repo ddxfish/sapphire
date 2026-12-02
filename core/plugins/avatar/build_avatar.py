@@ -52,7 +52,9 @@ def _find_root(start):
 
 
 PROJECT_ROOT = _find_root(Path(__file__).parent)
-AVATAR_DIR = PROJECT_ROOT / "user" / "avatar"
+sys.path.insert(0, str(PROJECT_ROOT))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
+AVATAR_DIR = paths.user("avatar")
 
 # Windows cmd: cp1252 raises on the unicode glyphs and VT processing is
 # off by default \u2014 plain ASCII with no ANSI there.

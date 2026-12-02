@@ -41,15 +41,9 @@ def data_dir() -> Path:
     if _dir_override is not None:
         return Path(_dir_override)
     if sys.platform == 'win32':
-        # user/models/ is rebuildable-cache territory by contract — walk up
-        # from this file with .absolute() (never .resolve(): symlinked
-        # plugin dirs would escape the project) until the repo root (the
-        # dir holding core/) — a fixed parent COUNT breaks when the plugin
-        # moves between user/plugins/ and plugins/ (2026-07-19).
-        root = Path(__file__).absolute().parent
-        while root != root.parent and not (root / 'core').is_dir():
-            root = root.parent
-        return root / 'user' / 'models' / 'geonames'
+        # user/models/ is rebuildable-cache territory by contract
+        from core import paths
+        return paths.user('models', 'geonames')
     return Path.home() / '.cache' / 'sapphire' / 'geonames'
 
 

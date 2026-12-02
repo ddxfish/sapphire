@@ -21,6 +21,7 @@ from core.backup import backup_manager, BackupRefused
 from core.credentials_manager import credentials
 from core.plugin_loader import plugin_loader
 from plugins.remembrance import client
+from core import paths
 
 logger = logging.getLogger(__name__)
 PLUGIN = "remembrance"
@@ -49,7 +50,7 @@ def get_prefs():
 
 def _settings_path():
     from core.paths import PROJECT_ROOT
-    return PROJECT_ROOT / "user" / "webui" / "plugins" / f"{PLUGIN}.json"
+    return paths.user("webui", "plugins", f"{PLUGIN}.json")
 
 
 def migrate_prefs():

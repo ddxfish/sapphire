@@ -40,17 +40,39 @@ def test_push_directory_refuses_user_dir(github_tools, tmp_path):
     """REGRESSION_GUARD: a path inside <project_root>/user/ must be refused
     even if it exists and is a real directory. user/ holds credentials,
     plugin signing keys, chats — pushing it to GitHub = catastrophic leak."""
-    project_root = Path(__file__).resolve().parent.parent
-    user_dir = project_root / "user"
-    if not user_dir.exists():
-        pytest.skip("user/ dir doesn't exist in test env")
+    # A stand-in install under tmp_path, and no network: if the guard ever
+    # misses, this must not read a real data folder or reach GitHub (it did
+    # both once, 2026-12-01, when the real user/ was the test's input).
+    def no_network(*a, **k):
+        raise AssertionError("the push went past the sandbox check")
+    for name in ("user", "user/history"):
+        (tmp_path / name).mkdir(parents=True, exist_ok=True)
+        (tmp_path / name / "secret.txt").write_text("x", encoding="utf-8")
+        with patch.object(github_tools, "PROJECT_ROOT", tmp_path), \
+             patch.object(github_tools, "_api", no_network), \
+             patch.object(github_tools, "_get_github_creds", return_value=("u", "pat", None)):
+            result, ok = github_tools._file_push_directory(
+                {"repo": "x/y", "local_path": str(tmp_path / name)}, "u", "pat"
+            )
+        assert ok is False
+        assert "user/" in result or "forbidden" in result.lower()
 
-    with patch.object(github_tools, "_get_github_creds", return_value=("u", "pat", None)):
-        result, ok = github_tools._file_push_directory(
-            {"repo": "x/y", "local_path": str(user_dir)}, "u", "pat"
-        )
-    assert ok is False
-    assert "user/" in result or "forbidden" in result.lower()
+
+def test_push_directory_refuses_the_data_folder_wherever_it_is(github_tools):
+    """Both spellings: the data folder the app is using, and the folder of
+    that name in the install's own tree. Only paths are compared, nothing is
+    read: the refusal comes before the first file."""
+    from core import paths
+
+    def no_network(*a, **k):
+        raise AssertionError("the push went past the sandbox check")
+    for target in (paths.user(), paths.PROJECT_ROOT / paths.user().name):
+        if not target.is_dir():
+            continue
+        with patch.object(github_tools, "_api", no_network), \
+             patch.object(github_tools, "_get_github_creds", return_value=("u", "pat", None)):
+            result, ok = github_tools._file_push_directory({"repo": "x/y", "local_path": str(target)}, "u", "pat")
+        assert ok is False, target
 
 
 def test_push_directory_refuses_path_outside_project_root(github_tools, tmp_path):

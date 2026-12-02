@@ -1806,7 +1806,8 @@ def job_log(jid, query=None, settings=None, **_):
 from core.paths import PROJECT_ROOT
 
 SAPPHIRE_ROOT = PROJECT_ROOT
-USER_MODELS = SAPPHIRE_ROOT / 'user' / 'wakeword' / 'models'
+from core import paths as _sapphire_paths  # noqa: E402  (`paths` here is the maker's own module)
+USER_MODELS = _sapphire_paths.user('wakeword', 'models')
 RUN_FILES = {'model.onnx': 'application/octet-stream', 'model.tflite': 'application/octet-stream', 'model.json': 'application/json'}
 
 

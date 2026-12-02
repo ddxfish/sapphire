@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from contextlib import contextmanager
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -155,9 +156,7 @@ TOOLS = [
 def _get_db_path():
     global _db_path
     if _db_path is None:
-        # Phase 4: depth-independent anchor via config.py (project root).
-        import config
-        _db_path = Path(config.__file__).parent / "user" / "goals.db"
+        _db_path = paths.user("goals.db")
     return _db_path
 
 

@@ -255,12 +255,12 @@ Or via the plugin loader (merges with manifest defaults):
 
 ```python
 import json
-from core.paths import PROJECT_ROOT
+from core import paths
 
 DEFAULTS = {"timeout": 30, "max_results": 10}
 
 def _load_settings():
-    path = PROJECT_ROOT / "user" / "webui" / "plugins" / "my-plugin.json"
+    path = paths.user("webui", "plugins", "my-plugin.json")
     settings = DEFAULTS.copy()
     if path.exists():
         try:
@@ -271,9 +271,22 @@ def _load_settings():
     return settings
 ```
 
-### Finding the project root
+### Finding the project root and the data folder
 
-Import paths from `core/paths.py` — never count `.parent`s up from `__file__`:
+Import paths from `core/paths.py` — never count `.parent`s up from `__file__`.
+
+**Anything under `user/` is asked for with `paths.user(...)`**, by its path under `user/`:
+
+```python
+from core import paths
+
+voices = paths.user("my-plugin-voices")           # user/my-plugin-voices
+log = paths.user("logs", "my-plugin.log")         # user/logs/my-plugin.log
+```
+
+Don't join `"user"` onto a root yourself. Where the data folder is, and how it is laid out, is decided in `core/paths.py`; code that asks there keeps working when that changes, and code that builds the path by hand does not.
+
+The code-side constants:
 
 | Constant | Points at |
 |----------|-----------|
@@ -282,7 +295,7 @@ Import paths from `core/paths.py` — never count `.parent`s up from `__file__`:
 | `USER_PLUGINS_DIR` | `user/plugins/` (user band) |
 | `PLUGIN_STATE_DIR` | `user/plugin_state/` |
 
-A counted chain that comes up one level short still lands on a real folder (`core/` or `user/`), so nothing errors; your files just quietly go to the wrong place. Standalone scripts and child-env modules that can't import `core` should walk upward until they find `sapphire.py` and use that folder as the root.
+A counted chain that comes up one level short still lands on a real folder (`core/` or `user/`), so nothing errors; your files just quietly go to the wrong place. A standalone script or a child-env module should walk upward until it finds `sapphire.py`, put that folder on `sys.path`, and then `from core import paths` like everything else: the module imports nothing itself, so it works in any environment.
 
 ---
 
@@ -442,6 +455,6 @@ Tools are added to toolsets and the AI calls them contextually. See [TOOLS.md](.
 - Networking: `from core import net` — `net.get/post/put/delete/request(url, ...)` (requests-shaped), `net.session_for(url)` (pooled, lane-fixed), `net.wan_session()` (WAN lane, browser profile). Host classification is syntactic, never resolves DNS: LAN = loopback / RFC1918 / link-local / `*.local` / `*.lan` / `*.home.arpa` / single-label names / registered direct hosts → direct, redirects refused by default; WAN = everything else → proxy env when SOCKS is on. Register LAN FQDNs: `core.socks_proxy.register_direct_hosts(zero_arg_callable, owner=plugin_name)`; keyed by owner (replace-on-reregister), auto-unregistered on plugin unload.
 - `get_tools()` live refresh: re-run on settings save; only `description`/`parameters` update in place; tool names never change; add/remove needs a reload. Keep a static `TOOLS` fallback.
 - PluginState (`plugin_loader.get_plugin_state(name)`): `get/save/delete/all/clear` (each call locked) + `update_with_lock(key, fn, default)` for read-modify-write; backed by `user/plugin_state/{name}.json`.
-- Paths: `from core.paths import PROJECT_ROOT, SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR, PLUGIN_STATE_DIR` — never count `.parent`s (a short chain lands on a real folder, fails silently). Scripts that can't import core: walk up to `sapphire.py`.
+- Paths: data under `user/` = `from core import paths` then `paths.user("folder", "file")` (never join `"user"` onto a root by hand). Code side: `from core.paths import PROJECT_ROOT, SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR, PLUGIN_STATE_DIR` — never count `.parent`s (a short chain lands on a real folder, fails silently). A standalone script: walk up to `sapphire.py`, put that folder on `sys.path`, then import `core.paths` (it imports nothing).
 - PluginChatState (`plugin_loader.get_chat_state(name)`): `put/get` (slot), `append` (returns seq), `append_many` (one transaction, all-or-none, returns seqs), `read_all`, `replace` (atomic renumber), `delete(chat[, key])`, `keys`, `get_all_chats(key)`, `meta`. Rows ride rename/vault/delete with the chat; on a hidden (sealed) chat reads return empty and writes RAISE. Rows survive a chat *clear* (register the `chat_cleared` hook to drop turn-anchored ones).
 - Scopes: `from core.chat.function_manager import scope_email` (etc.) — resolves via `__getattr__` against the scope registry; exists only while the owning plugin is loaded. `scope_rag` and `scope_private` are always present (core).

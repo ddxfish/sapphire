@@ -129,15 +129,17 @@ def run_job(job_dir):
 def _road(a, ap):
     from . import road
     base = a.live
+    sys.path.insert(0, str(paths.SAPPHIRE_ROOT))      # this runs in the maker's own environment
+    from core import paths as sapphire_paths          # where user/ is; it imports nothing
     if not base:
         s = {}
         try:
-            s = json.loads((paths.SAPPHIRE_ROOT / 'user' / 'settings.json').read_text(encoding='utf-8'))
+            s = json.loads(sapphire_paths.user('settings.json').read_text(encoding='utf-8'))
         except Exception:
             pass
         base = f"{'https' if s.get('WEB_UI_SSL_ADHOC', True) else 'http'}://localhost:{int(s.get('WEB_UI_PORT') or 8073)}"
     token = a.token or os.environ.get('SAPPHIRE_API_TOKEN') or ''
-    tf = Path(token).expanduser() if token else paths.SAPPHIRE_ROOT / 'user' / 'sapphire-health.token'
+    tf = Path(token).expanduser() if token else sapphire_paths.user('sapphire-health.token')
     if tf.is_file():
         token = tf.read_text(encoding='utf-8').strip()
     if not token:

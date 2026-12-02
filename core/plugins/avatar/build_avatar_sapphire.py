@@ -46,7 +46,9 @@ def _find_root(start):
 
 
 PROJECT_ROOT = _find_root(Path(__file__).parent)
-AVATAR_DIR = PROJECT_ROOT / "user" / "avatar"
+sys.path.insert(0, str(PROJECT_ROOT))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
+AVATAR_DIR = paths.user("avatar")
 MODEL_DIR = AVATAR_DIR / "model"
 ANIM_DIR = AVATAR_DIR / "animations"
 OUTPUT_DIR = AVATAR_DIR / "output"

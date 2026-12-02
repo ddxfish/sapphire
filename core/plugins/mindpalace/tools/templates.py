@@ -9,6 +9,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +23,7 @@ _cache_stamp = None
 
 
 def _user_dir() -> Path:
-    import config
-    return Path(config.__file__).parent / 'user' / 'mind_palace' / 'templates'
+    return paths.user('mind_palace', 'templates')
 
 
 def _dir_stamp(d: Path):

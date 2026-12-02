@@ -6,7 +6,7 @@
     "OPERATIONS.md": "sha256:4e1ced6ec1e87db42798d7cc9108c3ad2996026408f4ff60224e3e357b297a3a",
     "README.md": "sha256:6fd579c03e2be687c881dd4d063d33b652dcd4ddf679383672d733e3cecd53be",
     "__init__.py": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "accounts.py": "sha256:f560b46d669e23ae3d910285011e1e23e23cfdec9d4501e3d39eb2960892a18f",
+    "accounts.py": "sha256:b120c15030762d8eb4320eccaf02172d15523fb0c13b294a7999ea76e8222160",
     "api/__init__.py": "sha256:01b39649711c6caba7cd872fc0e7660748dc4f065708124cd665399a744bc134",
     "api/accounts.py": "sha256:a8f8e6f7e8b563180b5bc12d1dd3d83bd754c03d95ca7ebf3a977b0e4507bf33",
     "api/channels.py": "sha256:becdba9b6885d294e4a6e9959e85244340e70f231ffc8af26f1add62f1ecf8c5",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "O2JiCwg7+zD0n0K2l84DBhvE/RuL7jIgu+rDkvVi32Yo14czZ4oNbsfDUxoL/EPymZTR2lRS64LJhmbvQFL/Dg=="
+  "signature": "Vxq8B20ccgMNvDaMyUhDwsyMWutOwmIj6Ys/ZXjjvWhCETcZSkgFqz//KKGKXnqf+zfAXrKBTb8Smnl0DNYBBA=="
 }

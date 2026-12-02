@@ -32,6 +32,7 @@ import weakref
 from urllib.parse import urlsplit
 
 from . import bridge, chromium, egress
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +332,7 @@ def lane_name(who):
 
 def _profiles():
     from core.paths import PROJECT_ROOT
-    return PROJECT_ROOT / 'user' / 'browser'
+    return paths.user('browser')
 
 
 def _self_origin():

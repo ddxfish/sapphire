@@ -11,6 +11,7 @@ import os
 import shutil
 import types
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ TOOL_CATEGORY = 'meta_danger'
 from core.paths import PROJECT_ROOT, SYSTEM_PLUGINS_DIR
 
 _PROJECT_ROOT = PROJECT_ROOT
-_USER_PLUGINS = _PROJECT_ROOT / "user" / "plugins"
+_USER_PLUGINS = paths.user("plugins")
 
 # Names that cannot be used for AI-created tools
 _RESERVED_NAMES = {
@@ -356,7 +357,7 @@ def execute(function_name, arguments, config):
                 return f"=== {clean} (user plugin) ===\n{code}", True
 
             # Check legacy user/functions/ for backward compat
-            legacy = _PROJECT_ROOT / "user" / "functions" / f"{clean}.py"
+            legacy = paths.user("functions", f"{clean}.py")
             if legacy.exists():
                 code = legacy.read_text(encoding='utf-8')
                 return f"=== {clean} (legacy user/functions/) ===\n{code}", True

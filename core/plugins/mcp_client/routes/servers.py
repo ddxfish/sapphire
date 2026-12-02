@@ -2,6 +2,7 @@
 
 import json
 import logging
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ def _update_servers(mutator):
     from pathlib import Path
     import os as _os
     from core.paths import PROJECT_ROOT
-    settings_path = PROJECT_ROOT / "user" / "webui" / "plugins" / "mcp_client.json"
+    settings_path = paths.user("webui", "plugins", "mcp_client.json")
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     with _save_lock:
         try:

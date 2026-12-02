@@ -4,12 +4,13 @@ import json
 import logging
 import os
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
 from core.paths import PROJECT_ROOT
 
-AVATAR_DIR = PROJECT_ROOT / "user" / "avatar"
+AVATAR_DIR = paths.user("avatar")
 MAX_SIZE = 50 * 1024 * 1024  # 50MB hard limit
 _WIN_RESERVED = ({'con', 'prn', 'aux', 'nul'}
                  | {f'com{i}' for i in range(1, 10)}

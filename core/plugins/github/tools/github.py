@@ -11,6 +11,7 @@ from typing import Optional
 import requests
 from core import net
 from core.paths import PROJECT_ROOT
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -407,7 +408,12 @@ def _file_push_directory(args, username, pat):
     # attacker forge signed malicious plugin updates. 2026-05-14.
     try:
         project_root = PROJECT_ROOT
-        user_dir = (project_root / 'user').absolute()
+        user_dir = paths.user(base=project_root).absolute()
+        # ...and the folder of that name in the install's own tree. It is the
+        # same place on a real install; under the test suite the data folder is
+        # a temp one, and a guard that only knew that one let a test read this
+        # checkout's whole user/ on its way to a push (2026-12-01).
+        own_dir = (project_root / user_dir.name).absolute()
         # `local` is fully resolved above but project_root deliberately
         # isn't — when the install path itself is a symlink the two forms
         # diverge, so containment checks both spellings of the root.
@@ -417,7 +423,7 @@ def _file_push_directory(args, username, pat):
                 f"local_path must be inside the Sapphire project root, not {local}",
                 False,
             )
-        if local.is_relative_to(user_dir) or local.is_relative_to(root_real / 'user'):
+        if any(local.is_relative_to(d) for d in (user_dir, user_dir.resolve(), own_dir, own_dir.resolve())):
             return (
                 "local_path inside user/ is forbidden — that directory holds "
                 "private chats, credentials, and the plugin signing key.",

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from core.paths import PROJECT_ROOT
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ class MCPBridge:
         try:
             if 'errlog' not in inspect.signature(stdio_client).parameters:
                 return {}
-            logs = PROJECT_ROOT / 'user' / 'logs'
+            logs = paths.user('logs')
             logs.mkdir(parents=True, exist_ok=True)
             tag = re.sub(r'[^A-Za-z0-9_.-]+', '_', ' '.join([Path(command).name, *args[:1]]))[:40]
             return {'errlog': open(logs / f"mcp-{tag}.log", 'a', encoding='utf-8', errors='replace')}

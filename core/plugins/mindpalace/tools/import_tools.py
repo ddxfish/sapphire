@@ -26,6 +26,7 @@ import logging
 import threading
 from pathlib import Path
 from datetime import datetime, timezone
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,9 @@ COMMIT_EVERY = 500
 # ─── Source DB paths (anchored like palace_tools / classic memory plugin) ─────
 
 def _source_path(config, filename: str) -> Path:
-    return Path(config.__file__).parent / "user" / filename
+    # the config it was HANDED says which install's files to read (the app's
+    # own config sits at the project root, which means the live data folder)
+    return paths.user(filename, base=Path(config.__file__).parent)
 
 
 def _connect_ro(path: Path):

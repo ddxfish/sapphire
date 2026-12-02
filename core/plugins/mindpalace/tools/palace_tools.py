@@ -38,6 +38,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -423,10 +424,7 @@ def _get_db_path():
         # 2026-11-01. The real store is never a test's default.
         raise RuntimeError("palace tests must redirect palace_tools._db_path; the real user/memory/mind.db is off limits")
     if _db_path is None:
-        # Anchor to config.py location (project root) — stable regardless of
-        # where this file lives. Same pattern as plugins/memory (Phase 4 lesson).
-        import config
-        _db_path = Path(config.__file__).parent / "user" / "memory" / "mind.db"
+        _db_path = paths.user("memory", "mind.db")
     return _db_path
 
 

@@ -11,6 +11,7 @@ import logging
 import re
 import threading
 from pathlib import Path
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ def _find_root(start):
 
 
 SAPPHIRE_ROOT = _find_root(_PLUGIN_DIR)
-SAVES_ROOT = SAPPHIRE_ROOT / "user" / "story_saves"
+SAVES_ROOT = paths.user("story_saves")
 
 _ROOM_FILE_RE = re.compile(r"^(\d+)-(.+)\.json$")
 
@@ -46,7 +47,7 @@ def _story_roots():
     story writes her system prompt, so that is exactly the code path the
     gate exists to guard. user/story_presets/ is the user's own unsigned
     workspace and stays open by design."""
-    roots = [_PLUGIN_DIR / "stories", SAPPHIRE_ROOT / "user" / "story_presets"]
+    roots = [_PLUGIN_DIR / "stories", paths.user("story_presets")]
     try:
         from core.plugin_loader import plugin_loader
     except Exception:

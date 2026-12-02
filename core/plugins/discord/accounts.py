@@ -17,12 +17,8 @@ _SIDECARS = ('', '-wal', '-shm')
 
 
 def _plugin_state_dir() -> Path:
-    # Walk up with .absolute() (never .resolve(): a symlinked plugin dir would
-    # escape the project) to the repo root — the dir holding core/.
-    root = Path(__file__).absolute().parent
-    while root != root.parent and not (root / 'core').is_dir():
-        root = root.parent
-    return root / 'user' / 'plugin_state'
+    from core import paths
+    return paths.PLUGIN_STATE_DIR
 
 
 class DiscordAccounts:

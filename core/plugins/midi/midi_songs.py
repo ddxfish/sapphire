@@ -14,6 +14,7 @@ from pathlib import Path
 
 import midi_core as midi
 from midi_midifile import write_mid
+from core import paths
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def song_dir():
     """Where songs live. Under plugin_state with the plugin's prefix, so
     backups carry it and an uninstall cleans it."""
     from core.plugin_loader import PROJECT_ROOT
-    return PROJECT_ROOT / 'user' / 'plugin_state' / 'midi_songs'
+    return paths.user('plugin_state', 'midi_songs')
 
 
 def pick_instrument(want):

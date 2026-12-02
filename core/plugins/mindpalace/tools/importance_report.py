@@ -26,7 +26,9 @@ def _repo_root():
         r = r.parent
     return r
 
-DEFAULT_DB = _repo_root() / 'user' / 'memory' / 'mind.db'
+sys.path.insert(0, str(_repo_root()))
+from core import paths  # noqa: E402  (where user/ is; it imports nothing)
+DEFAULT_DB = paths.user('memory', 'mind.db')
 
 
 def _connect(db):
