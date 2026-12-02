@@ -122,6 +122,13 @@ except Exception as e:
     logger.critical(f"FATAL: Import error during startup: {e}", exc_info=True)
     sys.exit(1)
 
+# The settings file is written here and by nobody's start-up but this one:
+# building a settings manager writes nothing (the runner, the Kokoro child and
+# dev tools all build one). AFTER the credentials import above: a key still in
+# an old settings.json has to be read out by that store before any migration
+# rewrites the file.
+settings.persist_boot()
+
 # Proxy env — stamped BEFORE anything spawns or dials out. Fail-closed:
 # SOCKS on + broken proxy = loud request failures, never silent direct
 # traffic. Daemon subprocesses inherit via dict(os.environ) at spawn.

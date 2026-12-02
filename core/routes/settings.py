@@ -310,11 +310,7 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
     # API key or a model size saved alongside its provider must be in config when
     # the provider's init reads it.
     if persist and persisted_keys:
-        with settings._lock:
-            settings._user.update(persisted_keys)
-            for key in persisted_keys:
-                settings._runtime.pop(key, None)
-            settings.save()
+        settings.persist(persisted_keys)
     jobs = {}
     if switch_items:
         try:

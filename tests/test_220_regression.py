@@ -150,98 +150,80 @@ class TestStripThinkingBlocks:
 class TestMigrationCleanup:
     """Regression tests for the STT/TTS migration's zombie-key cleanup path.
 
-    These tests use the `tmp_path` built-in pytest fixture — every test gets
-    a fresh empty directory. We patch `core.migration.USER_DIR` so the
-    migration writes inside our temp dir instead of the real user/.
+    The migration lives in the settings manager since v3 rung 2 (it is the
+    settings file's one writer): a manager built on a temp tree applies it in
+    memory, and the boot write puts it in the file.
     """
 
-    def test_stt_zombie_enabled_cleaned(self, tmp_path):
-        settings = {"stt": {"STT_PROVIDER": "faster_whisper"}, "STT_ENABLED": True}
+    @staticmethod
+    def _boot(tmp_path, settings):
+        import shutil
+        from pathlib import Path
+        from core.settings_manager import SettingsManager
+        root = Path(__file__).resolve().parent.parent
+        (tmp_path / "core").mkdir()
+        shutil.copy(root / "core" / "settings_defaults.json", tmp_path / "core" / "settings_defaults.json")
         path = tmp_path / "user" / "settings.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(settings), encoding='utf-8')
+        mtime_before = path.stat().st_mtime
+        m = SettingsManager(base_dir=tmp_path)
+        assert path.stat().st_mtime == mtime_before, "building a manager writes nothing"
+        m.persist_boot()
+        return m, path, mtime_before
 
-        with patch('core.migration.USER_DIR', tmp_path / "user"):
-            from core.migration import migrate_stt_to_provider
-            migrate_stt_to_provider()
-
+    def test_stt_zombie_enabled_cleaned(self, tmp_path):
+        m, path, _ = self._boot(tmp_path, {"stt": {"STT_PROVIDER": "faster_whisper"}, "STT_ENABLED": True})
         result = json.loads(path.read_text(encoding='utf-8'))
         assert 'STT_ENABLED' not in result
         assert result['stt']['STT_PROVIDER'] == 'faster_whisper'
 
     def test_stt_zombie_engine_cleaned(self, tmp_path):
-        settings = {
+        m, path, _ = self._boot(tmp_path, {
             "stt": {"STT_PROVIDER": "fireworks_whisper"},
             "STT_ENABLED": False,
             "STT_ENGINE": "faster_whisper",
-        }
-        path = tmp_path / "user" / "settings.json"
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(settings), encoding='utf-8')
-
-        with patch('core.migration.USER_DIR', tmp_path / "user"):
-            from core.migration import migrate_stt_to_provider
-            migrate_stt_to_provider()
-
+        })
         result = json.loads(path.read_text(encoding='utf-8'))
         assert 'STT_ENABLED' not in result
         assert 'STT_ENGINE' not in result
+        assert m.get('STT_PROVIDER') == 'fireworks_whisper'
 
     def test_stt_no_write_when_already_clean(self, tmp_path):
-        """If there's nothing to clean up, the file should NOT be touched.
-
-        This is a 'no spurious writes' check — we capture mtime, run the
-        migration, and assert mtime hasn't changed.
-        """
-        path = tmp_path / "user" / "settings.json"
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"stt": {"STT_PROVIDER": "faster_whisper"}}),
-                        encoding='utf-8')
-        mtime_before = path.stat().st_mtime
-
-        with patch('core.migration.USER_DIR', tmp_path / "user"):
-            from core.migration import migrate_stt_to_provider
-            migrate_stt_to_provider()
-
+        """If there's nothing to clean up, the file should NOT be touched."""
+        _m, path, mtime_before = self._boot(tmp_path, {"stt": {"STT_PROVIDER": "faster_whisper"}})
         assert path.stat().st_mtime == mtime_before
 
     def test_tts_zombie_enabled_cleaned(self, tmp_path):
-        settings = {"tts": {"TTS_PROVIDER": "kokoro"}, "TTS_ENABLED": True}
-        path = tmp_path / "user" / "settings.json"
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(settings), encoding='utf-8')
-
-        with patch('core.migration.USER_DIR', tmp_path / "user"):
-            from core.migration import migrate_tts_to_provider
-            migrate_tts_to_provider()
-
+        _m, path, _ = self._boot(tmp_path, {"tts": {"TTS_PROVIDER": "kokoro"}, "TTS_ENABLED": True})
         result = json.loads(path.read_text(encoding='utf-8'))
         assert 'TTS_ENABLED' not in result
         assert result['tts']['TTS_PROVIDER'] == 'kokoro'
 
     def test_tts_no_write_when_already_clean(self, tmp_path):
-        path = tmp_path / "user" / "settings.json"
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"tts": {"TTS_PROVIDER": "elevenlabs"}}),
-                        encoding='utf-8')
-        mtime_before = path.stat().st_mtime
-
-        with patch('core.migration.USER_DIR', tmp_path / "user"):
-            from core.migration import migrate_tts_to_provider
-            migrate_tts_to_provider()
-
+        _m, path, mtime_before = self._boot(tmp_path, {"tts": {"TTS_PROVIDER": "elevenlabs"}})
         assert path.stat().st_mtime == mtime_before
 
+    @pytest.mark.parametrize('old, provider, enabled', [
+        ({"stt": {"STT_ENABLED": True}}, 'faster_whisper', True),
+        ({"stt": {"STT_ENABLED": True, "STT_ENGINE": "fireworks_whisper"}}, 'fireworks_whisper', True),
+        ({"STT_ENABLED": True}, 'faster_whisper', True),                  # an old wizard wrote it at the root
+        ({"stt": {"STT_ENABLED": False}}, 'none', False),
+    ])
+    def test_an_old_stt_switch_is_read_right_the_first_time(self, tmp_path, old, provider, enabled):
+        """Before the FIRST read, in every process: read as-is, an old
+        `STT_ENABLED: true` with no provider meant the default provider,
+        'none', and her ears were off."""
+        m, path, _ = self._boot(tmp_path, old)
+        assert m.get('STT_PROVIDER') == provider and m.get('STT_ENABLED') is enabled
+        result = json.loads(path.read_text(encoding='utf-8'))
+        assert result['stt'] == {'STT_PROVIDER': provider} and 'STT_ENABLED' not in result
 
-# =============================================================================
-# Section 3 — Goals PERMANENT flag enforcement
-# (post-Phase-4: import path is plugins.memory.tools.goals_tools, NOT
-#  the deleted functions/goals.py)
-#
-# Rule: AI tool path (_update_goal/_delete_goal) must refuse to modify or
-#       delete permanent goals. The user API path (update_goal_api) intentionally
-#       has NO guard — users can do whatever they want.
-# =============================================================================
+    def test_an_old_tts_switch_is_read_right_the_first_time(self, tmp_path):
+        m, path, _ = self._boot(tmp_path, {"tts": {"TTS_ENABLED": True}})
+        assert m.get('TTS_PROVIDER') == 'kokoro' and m.get('TTS_ENABLED') is True
+        assert json.loads(path.read_text(encoding='utf-8'))['tts'] == {'TTS_PROVIDER': 'kokoro'}
+
 
 class TestGoalsPermanentFlag:
     """Regression tests for the permanent goal AI guard."""
@@ -345,6 +327,7 @@ class TestGoalsPermanentFlag:
 #      whenever a scheduled task fired. Fix: read_chat_messages + append_to_chat.
 # =============================================================================
 
+@pytest.mark.usefixtures('a_provider_is_up')
 class TestForegroundDoesNotHijackUI:
     """One narrow regression test, but it's the kind of bug that would be
     catastrophic to reintroduce — your scheduled heartbeat suddenly switches

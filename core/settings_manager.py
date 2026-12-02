@@ -53,8 +53,72 @@ def _fsync_dir(path):
         pass
 
 
+def _stt_to_provider(data) -> bool:
+    """STT_ENABLED + STT_ENGINE became STT_PROVIDER (enabled -> the engine,
+    else 'none'), and the old keys leave the file, from a section or from the
+    root (an old wizard wrote them there). Changes the nested settings in
+    place; True when it changed anything.
+
+    It has to happen BEFORE the first read: read as-is, an old `STT_ENABLED:
+    true` with no provider means the default provider, 'none', and her ears
+    are off. It ran from sapphire.py before the manager was built, which every
+    other process that builds a manager skipped."""
+    stt = data.get('stt', {})
+    if not isinstance(stt, dict):
+        stt = {}
+    if 'STT_PROVIDER' in stt:
+        if 'STT_ENABLED' in data or 'STT_ENGINE' in data:
+            data.pop('STT_ENABLED', None)
+            data.pop('STT_ENGINE', None)
+            data['stt'] = stt
+            return True
+        return False
+    if 'STT_ENABLED' not in stt and 'STT_ENABLED' not in data and 'STT_ENGINE' not in stt:
+        return False
+    was_enabled = stt.get('STT_ENABLED', data.get('STT_ENABLED', False))
+    engine = stt.get('STT_ENGINE', data.get('STT_ENGINE', 'faster_whisper'))
+    stt['STT_PROVIDER'] = engine if was_enabled else 'none'
+    for box in (stt, data):
+        box.pop('STT_ENABLED', None)
+        box.pop('STT_ENGINE', None)
+    data['stt'] = stt
+    logger.info(f"Migrated STT settings: enabled={was_enabled} engine={engine} -> provider={stt['STT_PROVIDER']}")
+    return True
+
+
+def _tts_to_provider(data) -> bool:
+    """TTS_ENABLED became TTS_PROVIDER (enabled -> 'kokoro', else 'none'). The
+    same shape and the same reason as _stt_to_provider."""
+    tts = data.get('tts', {})
+    if not isinstance(tts, dict):
+        tts = {}
+    if 'TTS_PROVIDER' in tts:
+        if 'TTS_ENABLED' in data:
+            data.pop('TTS_ENABLED', None)
+            data['tts'] = tts
+            return True
+        return False
+    if 'TTS_ENABLED' not in tts and 'TTS_ENABLED' not in data:
+        return False
+    was_enabled = tts.get('TTS_ENABLED', data.get('TTS_ENABLED', False))
+    tts['TTS_PROVIDER'] = 'kokoro' if was_enabled else 'none'
+    tts.pop('TTS_ENABLED', None)
+    data.pop('TTS_ENABLED', None)
+    data['tts'] = tts
+    logger.info(f"Migrated TTS settings: enabled={was_enabled} -> provider={tts['TTS_PROVIDER']}")
+    return True
+
+
 class SettingsManager:
-    """Manages application settings with hot-reload and persistence."""
+    """Manages application settings with hot-reload and persistence.
+
+    ONE WRITER (v3 rung 2): every change to user/settings.json goes through
+    _write(). And building a manager writes NOTHING: what its migrations find
+    is applied in memory and remembered (_later), and written once by the app
+    itself (persist_boot, from sapphire.py). Every process that imports
+    `config` builds a manager - the runner with pre-update code, the Kokoro
+    child beside the running app, a dev tool - and each of them used to write
+    the file, and an example file, on its way up."""
     corrupt_error = None     # see __init__ (class default: test doubles skip __init__)
     forced_defaults = False  # the file was unreadable at BOOT: nothing of theirs is loaded
     
@@ -67,10 +131,10 @@ class SettingsManager:
     # AttributeError'd in save() (caught by --long same day).
     _save_lock = threading.Lock()
 
-    def __init__(self):
+    def __init__(self, base_dir=None):
         # The code tree (the shipped defaults) and, through core.paths, the data
-        # beside it. A manager given another BASE_DIR works wholly on that tree.
-        self.BASE_DIR = paths.PROJECT_ROOT
+        # beside it. A manager given another base works wholly on that tree.
+        self.BASE_DIR = Path(base_dir) if base_dir else paths.PROJECT_ROOT
         self._defaults = {}
         self._user = {}
         self._config = {}
@@ -96,11 +160,12 @@ class SettingsManager:
         self._tool_settings = {}
         self._tool_settings_help = {}
         
+        self._pending = []      # what the FILE still needs: (change, strip) pairs, see _later()
+
         self._load_defaults()
         self._apply_construction()
         self._load_user_settings()
         self._merge_settings()
-        self._ensure_example_file()
         self._update_mtime()
     
     def _flatten_dict(self, nested_dict, parent_key=''):
@@ -178,6 +243,9 @@ class SettingsManager:
             try:
                 with open(user_path, 'r', encoding='utf-8-sig') as f:
                     nested = json.load(f)
+                for fix in (_stt_to_provider, _tts_to_provider):
+                    if fix(nested):                     # in memory now; the file when the app says so
+                        self._later(lambda on_disk, fix=fix: fix(on_disk) and None)
                 self._user = self._flatten_dict(nested)
                 self.corrupt_error = None
                 self.forced_defaults = False
@@ -246,30 +314,18 @@ class SettingsManager:
         self._user['LLM_CUSTOM_PROVIDERS'] = custom
         logger.info(f"[SETTINGS] Migrated {len(non_core)} providers to LLM_CUSTOM_PROVIDERS")
 
-        # Write directly to the nested file to ensure keys are REMOVED, not re-merged.
-        # save()'s _deep_update_from_flat doesn't delete keys — it only adds/overwrites.
-        user_path = paths.user('settings.json', base=self.BASE_DIR)
-        try:
-            with open(user_path, 'r', encoding='utf-8-sig') as f:
-                nested = json.load(f)
+        # In the FILE the keys have to be removed, not re-merged: save()'s
+        # _deep_update_from_flat only adds and overwrites. The api_key a moved
+        # config carries is left in on purpose: the credentials store takes it
+        # out of the file itself (forget_secrets), once it holds it.
+        def in_file(nested, non_core=tuple(non_core), custom=custom):
             llm = nested.get('llm', {})
             if isinstance(llm.get('LLM_PROVIDERS'), dict):
                 for k in non_core:
                     llm['LLM_PROVIDERS'].pop(k, None)
             llm['LLM_CUSTOM_PROVIDERS'] = custom
             nested['llm'] = llm
-            with self._save_lock:   # B1: shared tmp name — serialize
-                tmp_path = user_path.with_suffix('.json.tmp')
-                with open(tmp_path, 'w', encoding='utf-8') as f:
-                    json.dump(nested, f, indent=2)
-                    _fsync_file(f)
-                replace_with_retry(tmp_path, user_path)
-                _fsync_dir(user_path.parent)
-                # Update mtime immediately — no gap for file watcher
-                self._last_mtime = user_path.stat().st_mtime
-            logger.info(f"[SETTINGS] Migration persisted to disk")
-        except Exception as e:
-            logger.error(f"[SETTINGS] Failed to persist migration: {e}")
+        self._later(in_file)
 
     def _migrate_setup_state(self):
         """The old setup wizard stored an int step (0-4; 3 = its last required
@@ -293,25 +349,14 @@ class SettingsManager:
             self._user['SETUP_COMPLETE'] = True
         logger.info(f"[SETTINGS] Setup wizard state migrated (old step {old!r} -> "
                     f"{'complete' if done else 'not complete'})")
-        user_path = paths.user('settings.json', base=self.BASE_DIR)
-        try:
-            with open(user_path, 'r', encoding='utf-8-sig') as f:
-                nested = json.load(f)
+
+        def in_file(nested, set_complete=set_complete):
             for box in (nested, nested.get('setup') or {}):
                 box.pop('SETUP_WIZARD_STEP', None)
                 box.pop('_wizard_steps', None)
             if set_complete:
                 nested.setdefault('setup', {})['SETUP_COMPLETE'] = True
-            with self._save_lock:
-                tmp_path = user_path.with_suffix('.json.tmp')
-                with open(tmp_path, 'w', encoding='utf-8') as f:
-                    json.dump(nested, f, indent=2)
-                    _fsync_file(f)
-                replace_with_retry(tmp_path, user_path)
-                _fsync_dir(user_path.parent)
-                self._last_mtime = user_path.stat().st_mtime
-        except Exception as e:
-            logger.error(f"[SETTINGS] Failed to persist the setup state migration: {e}")
+        self._later(in_file)
 
     def _migrate_fireworks_affinity(self):
         """Fireworks session affinity moved from a host-sniff in openai_compat
@@ -337,7 +382,7 @@ class SettingsManager:
             changed += 1
         if changed:
             logger.info(f"[SETTINGS] Fireworks affinity -> extra_body {{session}} on {changed} provider(s)")
-            self.save()
+            self._later(self._user_into, strip=True)
 
     # Models whose stock max_tokens was 4096 until 2026-10-26 (now 8192). A
     # frozen copy of that stock is not a choice, so the one-time thinning of
@@ -436,7 +481,7 @@ class SettingsManager:
         self._user['MODEL_GENERATION_PROFILES'] = thin
         logger.info(f"[SETTINGS] Generation profiles thinned to the user's own values: "
                     f"{len(user)} entries -> {len(thin)} ({', '.join(sorted(thin)) or 'none'})")
-        self.save()
+        self._later(self._user_into, strip=True)
 
     def _merge_settings(self):
         """Merge defaults with user overrides, deep-merging LLM_PROVIDERS"""
@@ -660,20 +705,113 @@ class SettingsManager:
             self.set(key, value, persist=False)  # Don't save each individually
 
         if persist:
-            with self._lock:
-                self._user.update({k: self._persisted(k, v) for k, v in settings_dict.items()})
-                for key in settings_dict:
-                    self._runtime.pop(key, None)  # Now persisted
-                self.save()
-
-            # Track which settings require restart
-            if hasattr(self, '_pending_restart_keys'):
-                for key in settings_dict.keys():
-                    tier = self.validate_tier(key)
-                    if tier == 'restart':
-                        self._restart_pending = True
-                        self._pending_restart_keys.add(key)
+            self.persist(settings_dict)
     
+    # ── the one writer ──
+
+    def _write(self, change, *, fresh=False, strip=False):
+        """THE one place user/settings.json is written.
+
+        `change(nested)` is handed the file as it is on disk, in its nested
+        form, and changes it in place; returning False means "nothing to
+        write". The read, the change and the write happen under ONE lock (the
+        read used to sit outside it, so two writers could each build on the
+        same old file), the write is atomic (temp, fsync, rename, fsync of the
+        folder), and the watcher's mtime is stamped before the lock is let go.
+        fresh=True starts from an empty file whatever is on disk (a reset).
+        strip=True takes secrets out on the way (a save; see _strip_secrets for
+        why the migrations do not). An unreadable file raises and is never
+        written over. Returns True when the file was written."""
+        user_path = paths.user('settings.json', base=self.BASE_DIR)
+        tmp_path = user_path.with_suffix('.json.tmp')
+        with self._save_lock:
+            if fresh or not user_path.exists():
+                nested = {"_comment": "Your custom settings - edit freely or use web UI"}
+            else:
+                with open(user_path, 'r', encoding='utf-8-sig') as f:
+                    nested = json.load(f)
+            if change(nested) is False:
+                return False
+            if strip:
+                self._strip_secrets(nested)
+            try:
+                user_path.parent.mkdir(exist_ok=True)
+                with open(tmp_path, 'w', encoding='utf-8') as f:
+                    json.dump(nested, f, indent=2)
+                    _fsync_file(f)
+                replace_with_retry(tmp_path, user_path)
+                _fsync_dir(user_path.parent)
+                # stamped here, under the lock: no gap in which the watcher
+                # sees a new mtime and takes our own write for an outside edit
+                self._last_mtime = user_path.stat().st_mtime
+            except Exception:
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                except Exception:
+                    pass
+                raise
+        return True
+
+    @staticmethod
+    def _strip_secrets(nested):
+        """Keys belong in credentials.json only. BOTH provider maps:
+        LLM_CUSTOM_PROVIDERS is where every non-core provider lives, and
+        leaving it out re-persisted plaintext api_keys on every save (hunt
+        2026-08-17 S9). Done by a SAVE, not by the migrations: a key that is
+        still in the file from before the credentials store existed has to
+        stay there until that store has read it."""
+        llm_section = nested.get('llm', {})
+        for _pkey in ('LLM_PROVIDERS', 'LLM_CUSTOM_PROVIDERS'):
+            providers = llm_section.get(_pkey) if isinstance(llm_section, dict) else None
+            if isinstance(providers, dict):
+                for prov in providers.values():
+                    if isinstance(prov, dict):
+                        prov.pop('api_key', None)
+        # service API keys that now live in credentials
+        for section in nested.values():
+            if isinstance(section, dict):
+                for ck in ('STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY'):
+                    if section.get(ck):
+                        section[ck] = ''
+
+    def _user_into(self, nested):
+        """The whole user layer laid over the file's nested form: what a save writes."""
+        self._deep_update_from_flat(nested, self._user)
+
+    def _later(self, change, strip=False):
+        """Remember a change the FILE needs. Building a manager writes nothing
+        (see the class); the app writes these once, in persist_boot(), and a
+        reload of the running app writes its own at once."""
+        if not isinstance(self.__dict__.get('_pending'), list):
+            self._pending = []
+        self._pending.append((change, strip))
+
+    def _flush_pending(self):
+        pending, self._pending = list(self.__dict__.get('_pending') or ()), []
+        if not pending or self.corrupt_error:
+            return False
+
+        def every(nested):
+            for change, _strip in pending:
+                change(nested)
+        try:
+            self._write(every, strip=any(strip for _change, strip in pending))
+            logger.info(f"[SETTINGS] {len(pending)} migration step(s) written to settings.json")
+            return True
+        except Exception as e:
+            logger.error(f"[SETTINGS] Failed to persist a settings migration: {e}")
+            return False
+
+    def persist_boot(self):
+        """What a boot writes, done ONCE and by the app itself (sapphire.py),
+        after the credentials store has loaded: the example file, and whatever
+        the migrations found when this manager was built. No other process
+        that builds a manager calls it."""
+        self._ensure_example_file()
+        with self._lock:
+            return self._flush_pending()
+
     def save(self):
         """Persist current user settings to disk in nested format"""
         user_path = paths.user('settings.json', base=self.BASE_DIR)
@@ -681,65 +819,67 @@ class SettingsManager:
             logger.error("[SETTINGS] save refused: the settings file is unreadable — fix it or reset settings")
             return False
         try:
-            # Load existing nested structure or start fresh
-            if user_path.exists():
-                with open(user_path, 'r', encoding='utf-8-sig') as f:
-                    nested = json.load(f)
-            else:
-                nested = {"_comment": "Your custom settings - edit freely or use web UI"}
-            
-            # Deep update nested structure with flat changes
-            nested = self._deep_update_from_flat(nested, self._user)
-
-            # Strip secrets — keys belong in credentials.json only.
-            # BOTH provider maps: LLM_CUSTOM_PROVIDERS is where every
-            # non-core provider lives post-migration, and leaving it out
-            # re-persisted plaintext api_keys on every save (the boot
-            # credentials sweep cleans the file once, then the next save
-            # wrote them straight back — hunt 2026-08-17 S9).
-            llm_section = nested.get('llm', {})
-            for _pkey in ('LLM_PROVIDERS', 'LLM_CUSTOM_PROVIDERS'):
-                providers = llm_section.get(_pkey) if isinstance(llm_section, dict) else None
-                if isinstance(providers, dict):
-                    for prov in providers.values():
-                        if isinstance(prov, dict):
-                            prov.pop('api_key', None)
-
-            # Strip service API keys that now live in credentials
-            _CRED_KEYS = ('STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY')
-            for section in nested.values():
-                if isinstance(section, dict):
-                    for ck in _CRED_KEYS:
-                        if section.get(ck):
-                            section[ck] = ''
-            
-            user_path.parent.mkdir(exist_ok=True)
-            # Atomic write: tmp + fsync + rename + dir fsync to survive power
-            # loss — under _save_lock because all persist sites share ONE tmp
-            # filename (B1).
-            with self._save_lock:
-                tmp_path = user_path.with_suffix('.json.tmp')
-                with open(tmp_path, 'w', encoding='utf-8') as f:
-                    json.dump(nested, f, indent=2)
-                    _fsync_file(f)
-                replace_with_retry(tmp_path, user_path)
-                _fsync_dir(user_path.parent)
-                # Update mtime IMMEDIATELY after rename — no gap for the file watcher
-                # to see a new mtime before _last_mtime is updated (fixes spurious reloads)
-                self._last_mtime = user_path.stat().st_mtime
+            self._write(self._user_into, strip=True)
             logger.info(f"Saved user settings to {user_path}")
             return True
         except Exception as e:
             logger.error(f"Failed to save user settings: {e}")
-            try:
-                with self._save_lock:   # don't unlink a concurrent writer's tmp (B1)
-                    tmp_path = user_path.with_suffix('.json.tmp')
-                    if tmp_path.exists():
-                        tmp_path.unlink()
-            except Exception:
-                pass
             return False
-    
+
+    def persist(self, values):
+        """Make values that are already live the SAVED ones, in one write. For
+        a caller that set each with persist=False to run its own side effects
+        (the batch route): the same thinning set(persist=True) gives a key, no
+        callback fired a second time. Returns what save() returns."""
+        with self._lock:
+            self._user.update({k: self._persisted(k, v) for k, v in values.items()})
+            for key in values:
+                self._runtime.pop(key, None)        # now persisted, no need to preserve
+            ok = self.save()
+        if hasattr(self, '_pending_restart_keys'):
+            for key in values:
+                if self.validate_tier(key) == 'restart':
+                    self._restart_pending = True
+                    self._pending_restart_keys.add(key)
+        return ok
+
+    def forget_secrets(self, llm=False, services=()):
+        """For the credentials store, once a secret is safely in ITS file: the
+        copy in settings.json is blanked, and the one in memory with it (so the
+        next save cannot write it back). `llm` = the api_key of every provider
+        in both maps; `services` = settings keys that hold a service's key.
+        Returns True when the file changed."""
+        def change(nested):
+            found = False
+            if llm:
+                inner = nested.get('llm') if isinstance(nested.get('llm'), dict) else {}
+                for where in (nested, inner):                       # an old flat file, or the nested one
+                    for name in self._PROVIDER_MAPS:
+                        providers = where.get(name)
+                        for prov in (providers.values() if isinstance(providers, dict) else ()):
+                            if isinstance(prov, dict) and prov.get('api_key'):
+                                prov['api_key'] = ''
+                                found = True
+            for key in services:
+                for where in [nested] + [v for v in nested.values() if isinstance(v, dict)]:
+                    if where.get(key):
+                        where[key] = ''
+                        found = True
+            return None if found else False
+        with self._lock:
+            wrote = self._write(change) if paths.user('settings.json', base=self.BASE_DIR).exists() else False
+            for layer in (self._config, self._user):
+                if llm:
+                    for name in self._PROVIDER_MAPS:
+                        providers = layer.get(name)
+                        for prov in (providers.values() if isinstance(providers, dict) else ()):
+                            if isinstance(prov, dict):
+                                prov.pop('api_key', None)
+                for key in services:
+                    if layer.get(key):
+                        layer[key] = ''
+        return wrote
+
     def _deep_update_from_flat(self, nested, flat_updates):
         """Update nested dict structure with flat key-value pairs"""
         # Load category mapping from defaults to know where keys belong
@@ -788,6 +928,7 @@ class SettingsManager:
             self._load_user_settings(keep=True)
             self._merge_settings()
             self._update_mtime()
+            self._flush_pending()       # a running app's reload found old keys in a hand-edited file
             logger.info("Settings reloaded from disk")
         self._after_readability_change(was_error, was_forced)
 
@@ -819,17 +960,9 @@ class SettingsManager:
             self._merge_settings()
             
             # Atomically replace the settings file
-            user_path = paths.user('settings.json', base=self.BASE_DIR)
+            self._pending = []          # nothing of the old file is left to migrate
             try:
-                user_path.parent.mkdir(exist_ok=True)
-                with self._save_lock:   # B1: shared tmp name — serialize
-                    tmp_path = user_path.with_suffix('.json.tmp')
-                    with open(tmp_path, 'w', encoding='utf-8') as f:
-                        json.dump({"_comment": "Your custom settings - edit freely or use web UI"}, f, indent=2)
-                        _fsync_file(f)
-                    replace_with_retry(tmp_path, user_path)
-                    _fsync_dir(user_path.parent)
-                    self._last_mtime = user_path.stat().st_mtime
+                self._write(lambda nested: None, fresh=True)
                 was_forced, self.forced_defaults = self.forced_defaults, False
                 self.corrupt_error = None       # reset IS the fix for an unreadable file
                 logger.info("Settings reset to defaults")
@@ -1158,21 +1291,8 @@ class SettingsManager:
             if not user_path.exists():
                 return
             
-            with open(user_path, 'r', encoding='utf-8-sig') as f:
-                nested = json.load(f)
-            
-            # Find and remove the key from nested structure
-            removed = self._remove_from_nested(nested, key)
-            
-            if removed:
-                with self._save_lock:   # B1: shared tmp name — serialize
-                    tmp_path = user_path.with_suffix('.json.tmp')
-                    with open(tmp_path, 'w', encoding='utf-8') as f:
-                        json.dump(nested, f, indent=2)
-                        _fsync_file(f)
-                    replace_with_retry(tmp_path, user_path)
-                    _fsync_dir(user_path.parent)
-                    self._last_mtime = user_path.stat().st_mtime
+            # found and removed, the file is written; not there, nothing is
+            if self._write(lambda nested: self._remove_from_nested(nested, key)):
                 logger.debug(f"Removed '{key}' from settings file")
         except Exception as e:
             logger.error(f"Failed to remove key from file: {e}")

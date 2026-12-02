@@ -458,6 +458,7 @@ class TestCronSkipsEventTasks:
 # Executor: event_data prepends instructions
 # ============================================================================
 
+@pytest.mark.usefixtures('a_provider_is_up')
 class TestExecutorEventData:
     """Test that executor formats event data and passes to ExecutionContext."""
 

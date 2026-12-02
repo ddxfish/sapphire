@@ -294,7 +294,7 @@ def _sm(user):
     from core.settings_manager import SettingsManager
     sm = SettingsManager.__new__(SettingsManager)
     sm._user = user
-    sm.save = MagicMock()
+    sm._pending = []           # what the file still needs: written by the app's boot, not here
     return sm
 
 
@@ -314,16 +314,15 @@ def test_fireworks_migration_adds_user_once_and_leaves_others_alone():
     assert c['fw_mine']['extra_body'] == {'user': 'me'}                                 # hand-typed wins
     assert c['fw_broken']['extra_body'] == 'not json'                                   # untouched
     assert 'extra_body' not in c['other']
-    assert sm.save.call_count == 1
-    sm.save.reset_mock()
+    assert len(sm._pending) == 1 and sm._pending[0][1] is True                          # one save owed (a save strips secrets)
     sm._migrate_fireworks_affinity()                                                    # idempotent: no second save
-    assert sm.save.call_count == 0
+    assert len(sm._pending) == 1
 
 
 def test_migration_is_a_noop_without_custom_providers():
     sm = _sm({})
     sm._migrate_fireworks_affinity()
-    assert sm.save.call_count == 0
+    assert sm._pending == []
 
 
 def test_presets_carry_the_affinity_hints():

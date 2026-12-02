@@ -730,3 +730,15 @@ def agent_world(monkeypatch, blocking_agent_cls):
                           wait_for=wait_for, sm=sm)
     mgr.shutdown(timeout=2)
     registry._kinds.clear()
+
+
+@pytest.fixture
+def a_provider_is_up(monkeypatch):
+    """A task picks its provider when its context is BUILT, and on a fresh
+    install "auto" means asking LM Studio on this machine whether it is up.
+    Tests that run a task without caring which model answers passed only on a
+    box with LM Studio open and a model loaded (found 2026-12-02, the day it
+    was not). They say so with this fixture instead."""
+    from unittest.mock import MagicMock
+    from core.continuity.execution_context import ExecutionContext
+    monkeypatch.setattr(ExecutionContext, '_resolve_provider', lambda self: ('test-provider', MagicMock(), ''))

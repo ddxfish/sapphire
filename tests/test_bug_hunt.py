@@ -691,6 +691,7 @@ class TestExtractTaskSettingsAllScopes:
 # Tier 1: _run_foreground saves and restores ALL context
 # =============================================================================
 
+@pytest.mark.usefixtures('a_provider_is_up')
 class TestRunForegroundNoUISwitch:
     """_run_foreground must NOT switch active chat — persists via append_to_chat."""
 

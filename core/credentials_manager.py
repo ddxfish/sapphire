@@ -287,7 +287,7 @@ class CredentialsManager:
             return
         
         try:
-            with open(settings_file, 'r', encoding='utf-8') as f:
+            with open(settings_file, 'r', encoding='utf-8-sig') as f:
                 user_settings = json.load(f)
             
             # Settings file can be nested (llm.LLM_PROVIDERS) or flat (LLM_PROVIDERS)
@@ -321,33 +321,15 @@ class CredentialsManager:
                     logger.error("Failed to save migrated credentials — aborting settings.json cleanup")
                     return
 
-            # Always clear api_key fields from settings.json (even if already in credentials)
-            modified = False
-            for prov_config in list(providers.values()) + list(custom_providers.values()):
-                if prov_config.get('api_key'):
-                    prov_config['api_key'] = ''
-                    modified = True
-
-            if modified:
-                tmp = settings_file.with_suffix('.json.tmp')
-                with open(tmp, 'w', encoding='utf-8') as f:
-                    json.dump(user_settings, f, indent=2)
-                    _fsync_file(f)
-                replace_with_retry(tmp, settings_file)
-                _fsync_dir(settings_file.parent)
-                logger.info("Cleared stale API keys from settings.json")
-
-                # Also strip from settings_manager's in-memory config so they
-                # don't get written back on the next settings.set(..., persist=True)
-                try:
-                    from core.settings_manager import settings as sm
-                    for dict_key in ('LLM_PROVIDERS', 'LLM_CUSTOM_PROVIDERS'):
-                        mem_providers = sm._config.get(dict_key, {})
-                        for prov in mem_providers.values():
-                            if isinstance(prov, dict):
-                                prov.pop('api_key', None)
-                except Exception:
-                    pass  # settings_manager may not be loaded yet — save() defense handles it
+            # Always clear api_key fields from settings.json (even if already in
+            # credentials). The settings manager is the file's ONE writer: this
+            # used to rewrite it here with no lock, on the temp name save() uses.
+            # It strips its own memory too, so the next save cannot write them back.
+            if any(prov_config.get('api_key') for prov_config in list(providers.values()) + list(custom_providers.values())
+                   if isinstance(prov_config, dict)):
+                from core.settings_manager import settings as sm
+                if sm.forget_secrets(llm=True):
+                    logger.info("Cleared stale API keys from settings.json")
 
         except Exception as e:
             logger.warning(f"Failed to migrate settings.json API keys: {e}")
@@ -366,7 +348,7 @@ class CredentialsManager:
             return
 
         try:
-            with open(settings_file, 'r', encoding='utf-8') as f:
+            with open(settings_file, 'r', encoding='utf-8-sig') as f:
                 user_settings = json.load(f)
 
             migrated_any = False
@@ -388,29 +370,11 @@ class CredentialsManager:
                     logger.error("Failed to save migrated service credentials — aborting cleanup")
                     return
 
-            # Clear from settings.json
-            modified = False
-            for settings_key in self._SERVICE_KEY_MAP:
-                if self._clear_setting_value(user_settings, settings_key):
-                    modified = True
-
-            if modified:
-                tmp = settings_file.with_suffix('.json.tmp')
-                with open(tmp, 'w', encoding='utf-8') as f:
-                    json.dump(user_settings, f, indent=2)
-                    _fsync_file(f)
-                replace_with_retry(tmp, settings_file)
-                _fsync_dir(settings_file.parent)
-                logger.info("Cleared service API keys from settings.json")
-
-                # Also strip from in-memory config
-                try:
-                    from core.settings_manager import settings as sm
-                    for settings_key in self._SERVICE_KEY_MAP:
-                        if settings_key in sm._config:
-                            sm._config[settings_key] = ''
-                except Exception:
-                    pass
+            # Clear from settings.json, through its one writer (see above)
+            if any(self._find_setting_value(user_settings, k) for k in self._SERVICE_KEY_MAP):
+                from core.settings_manager import settings as sm
+                if sm.forget_secrets(services=tuple(self._SERVICE_KEY_MAP)):
+                    logger.info("Cleared service API keys from settings.json")
 
         except Exception as e:
             logger.warning(f"Failed to migrate service API keys: {e}")
@@ -429,19 +393,6 @@ class CredentialsManager:
                 if val:
                     return val.strip() if isinstance(val, str) else ''
         return ''
-
-    @staticmethod
-    def _clear_setting_value(user_settings: dict, key: str) -> bool:
-        """Clear a setting value from nested or flat settings dict. Returns True if modified."""
-        modified = False
-        if user_settings.get(key):
-            user_settings[key] = ''
-            modified = True
-        for section in user_settings.values():
-            if isinstance(section, dict) and section.get(key):
-                section[key] = ''
-                modified = True
-        return modified
 
     def get_service_api_key(self, service: str) -> str:
         """Get API key for a service (stt_fireworks, tts_elevenlabs, embedding)."""

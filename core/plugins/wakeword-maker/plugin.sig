@@ -30,7 +30,7 @@
     "wakeword_maker/__init__.py": "sha256:721dc1b5f2f2a867b8f1dd00cbbd4c8b19f02d012590d86b096c07eb5e4a84b6",
     "wakeword_maker/augment.py": "sha256:55742b51ffb13ee713f795f71e333e485057ad07792071a09c3391080f103f12",
     "wakeword_maker/catalog.py": "sha256:d373ee05af4bcd09d0a88ea5c2694bc7fe7f1c64d6b06da0f5ec6c2c879874e8",
-    "wakeword_maker/cli.py": "sha256:16b06cf44d7ba27ffd0734668192004cef3a399e6d98a08e60833029371c431d",
+    "wakeword_maker/cli.py": "sha256:5692b64b648c17f5cfa5af21d2604622e58ed8c61a7dddd017db2fbaf80213d2",
     "wakeword_maker/compat.py": "sha256:405ed6e6651aefe258a9737769267a3132ace6ea4bc806af0029d70949a0ec5b",
     "wakeword_maker/download.py": "sha256:23ae62dcb7fc5427b611aab0d47f4092cdf4e71d6dee2ab107a38c46c79b6ed4",
     "wakeword_maker/features.py": "sha256:645c3738460cf696399c9e2be9215c4ac3957f3d31dd71baaf81382cc610a9b4",
@@ -53,5 +53,5 @@
     "wakeword_maker/voices.py": "sha256:8f204033e069a6c93c89741f44d70fa7cfa16c95a5a8cf3e88bc6ddcd8750ac9",
     "wakeword_maker/watch.py": "sha256:4c3dc1dbf321db6c29db3f2f8148b1fe4097face3785679dd3fc5892b186e65d"
   },
-  "signature": "8ad5S5IYMw7flYJe3heJS+UkWuGuI/Hetrbm5/Uwq3QAyQNPExt4Kn82p6en4YGlflUiWe+t60wjCGoEePBHBQ=="
+  "signature": "ay0MW/p4SP4peg1KGgj3xaw7oTrYnBOZzmDOuuJTXlt46TOn7yVdwYSTLjzIYtCEn6dK0wjLvi+DA39Vr5YmDA=="
 }

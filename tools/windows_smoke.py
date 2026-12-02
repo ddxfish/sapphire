@@ -49,12 +49,20 @@ def record(name, ok, detail=''):
 
 def settings():
     try:
-        s = json.loads(paths.user('settings.json').read_text(encoding='utf-8'))
+        s = json.loads(paths.user('settings.json').read_text(encoding='utf-8-sig'))
     except Exception:
         s = {}
-    port = int(s.get('WEB_UI_PORT', 8073) or 8073)
-    tts = int(s.get('TTS_SERVER_PORT', 5012) or 5012)
-    scheme = 'https' if s.get('WEB_UI_SSL_ADHOC', True) else 'http'
+
+    def saved(key, default):
+        """settings.json is nested by category. This read every key at the
+        file's root, found none there, and always tested the default port."""
+        for box in [s] + [v for v in s.values() if isinstance(v, dict)]:
+            if key in box:
+                return box[key]
+        return default
+    port = int(saved('WEB_UI_PORT', 8073) or 8073)
+    tts = int(saved('TTS_SERVER_PORT', 5012) or 5012)
+    scheme = 'https' if saved('WEB_UI_SSL_ADHOC', True) else 'http'
     return port, tts, scheme
 
 

@@ -317,6 +317,11 @@ if _early:
                        f"(first: {', '.join(_early[:5])}). Run tests through pytest from the project root, "
                        "never `python tests/test_x.py`.")
 os.environ['SAPPHIRE_TEST_BASE'] = str(_SESSION_TMP / 'install')
+# A fresh install's first provider is LM Studio on this machine's port 1234,
+# and "auto" asks it whether it is up. So four task tests passed or failed by
+# whether someone had LM Studio open on the box that afternoon (2026-12-02).
+# For the run it lives on the discard port: never there, on any machine.
+os.environ['LMSTUDIO_BASE_URL'] = 'http://127.0.0.1:9/v1'
 import core.paths as _paths  # noqa: E402
 if _paths.TEST_BASE_ENV != 'SAPPHIRE_TEST_BASE' or _paths.data_base() != (_SESSION_TMP / 'install').absolute():
     raise RuntimeError("the run is NOT on the temp install: core/paths.py did not take SAPPHIRE_TEST_BASE")

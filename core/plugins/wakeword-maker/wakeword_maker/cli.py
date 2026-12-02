@@ -134,10 +134,16 @@ def _road(a, ap):
     if not base:
         s = {}
         try:
-            s = json.loads(sapphire_paths.user('settings.json').read_text(encoding='utf-8'))
+            s = json.loads(sapphire_paths.user('settings.json').read_text(encoding='utf-8-sig'))
         except Exception:
             pass
-        base = f"{'https' if s.get('WEB_UI_SSL_ADHOC', True) else 'http'}://localhost:{int(s.get('WEB_UI_PORT') or 8073)}"
+
+        def saved(key, default):       # the file is nested by category; this read the root and always got the default
+            for box in [s] + [v for v in s.values() if isinstance(v, dict)]:
+                if key in box:
+                    return box[key]
+            return default
+        base = f"{'https' if saved('WEB_UI_SSL_ADHOC', True) else 'http'}://localhost:{int(saved('WEB_UI_PORT', 8073) or 8073)}"
     token = a.token or os.environ.get('SAPPHIRE_API_TOKEN') or ''
     tf = Path(token).expanduser() if token else sapphire_paths.user('sapphire-health.token')
     if tf.is_file():

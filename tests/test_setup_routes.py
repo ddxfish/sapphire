@@ -133,10 +133,13 @@ def test_featured_ship_on_by_default():
 
 
 def _manager(tmp_path, user, nested):
-    """Just what _migrate_setup_state reads: _user, BASE_DIR, _save_lock, _last_mtime."""
+    """Just what _migrate_setup_state and the write need."""
     (tmp_path / 'user').mkdir()
     (tmp_path / 'user' / 'settings.json').write_text(json.dumps(nested), encoding='utf-8')
-    return SimpleNamespace(_user=dict(user), BASE_DIR=tmp_path, _save_lock=threading.Lock(), _last_mtime=None)
+    from core.settings_manager import SettingsManager
+    m = SettingsManager.__new__(SettingsManager)             # the real class, on this tree, without its load
+    m._user, m.BASE_DIR, m._last_mtime, m._pending, m._lock = dict(user), tmp_path, None, [], threading.RLock()
+    return m
 
 
 @pytest.mark.parametrize('old,done', [(4, True), (3, True), ('3', True), ('complete', True),
@@ -145,7 +148,8 @@ def test_old_step_migrates_on_load(tmp_path, old, done):
     from core.settings_manager import SettingsManager
     m = _manager(tmp_path, {'SETUP_WIZARD_STEP': old, '_wizard_steps': 'words', 'TTS_PROVIDER': 'kokoro'},
                  {'setup': {'SETUP_WIZARD_STEP': old, '_wizard_steps': 'words'}, 'tts': {'TTS_PROVIDER': 'kokoro'}})
-    SettingsManager._migrate_setup_state(m)
+    m._migrate_setup_state()
+    m._flush_pending()          # the write a boot or a reload does
     assert 'SETUP_WIZARD_STEP' not in m._user and '_wizard_steps' not in m._user
     assert m._user.get('SETUP_COMPLETE', False) is done
     on_disk = json.loads((tmp_path / 'user' / 'settings.json').read_text(encoding='utf-8'))
@@ -159,7 +163,8 @@ def test_migration_is_a_no_op_without_the_old_key(tmp_path):
     from core.settings_manager import SettingsManager
     m = _manager(tmp_path, {'SETUP_COMPLETE': False}, {'setup': {'SETUP_COMPLETE': False}})
     before = (tmp_path / 'user' / 'settings.json').read_text(encoding='utf-8')
-    SettingsManager._migrate_setup_state(m)
+    m._migrate_setup_state()
+    m._flush_pending()          # the write a boot or a reload does
     assert m._user == {'SETUP_COMPLETE': False}
     assert (tmp_path / 'user' / 'settings.json').read_text(encoding='utf-8') == before
 
@@ -168,5 +173,6 @@ def test_a_finished_install_keeps_an_explicit_new_value(tmp_path):
     """SETUP_COMPLETE already written by the new wizard wins over the old int."""
     from core.settings_manager import SettingsManager
     m = _manager(tmp_path, {'SETUP_WIZARD_STEP': 4, 'SETUP_COMPLETE': False}, {'setup': {'SETUP_WIZARD_STEP': 4, 'SETUP_COMPLETE': False}})
-    SettingsManager._migrate_setup_state(m)
+    m._migrate_setup_state()
+    m._flush_pending()          # the write a boot or a reload does
     assert m._user['SETUP_COMPLETE'] is False
