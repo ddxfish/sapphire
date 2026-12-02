@@ -442,7 +442,3 @@ class TestMessageFormats:
         assert result["role"] == "tool"
         assert result["tool_call_id"] == "call_abc123"
         assert "3:00 PM" in result["content"]
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

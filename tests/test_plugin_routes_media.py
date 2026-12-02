@@ -26,6 +26,7 @@ def loader(tmp_path):
         {'method': 'PUT', 'path': 'video/{vid}', 'handler': 'routes/doors.py:bytes_door', 'media': True},
         {'method': 'GET', 'path': 'list', 'handler': 'routes/doors.py:api_door'},
         {'method': 'GET', 'path': 'status', 'handler': 'routes/doors.py:api_door', 'live': True},
+        {'method': 'POST', 'path': 'wipe', 'handler': 'routes/doors.py:api_door', 'browser': True},
     ])
     yield plugin_loader
     plugin_loader._unregister_routes(NAME)
@@ -38,6 +39,14 @@ def test_media_option_registers_and_defaults_off(loader):
     _h, _p, opts = loader.get_route_handler(NAME, 'GET', 'list')
     assert opts == {'media': False, 'live': False, 'browser': False}
     assert loader.get_route_handler(NAME, 'GET', 'nope') is None
+
+
+def test_the_browser_only_mark_travels_from_the_manifest_row_to_the_route(loader):
+    """The link nothing tested: tests/test_require_browser.py reads the
+    manifests and hands the dispatcher its own options. If the loader dropped
+    the key, every plugin's browser-only route would open to tokens, green."""
+    _h, _p, opts = loader.get_route_handler(NAME, 'POST', 'wipe')
+    assert opts == {'media': False, 'live': False, 'browser': True}
 
 
 def test_media_get_skips_the_meter_everything_else_is_metered(client, loader, monkeypatch):

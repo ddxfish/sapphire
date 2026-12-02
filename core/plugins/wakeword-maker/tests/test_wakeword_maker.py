@@ -411,7 +411,7 @@ def test_job_routes_without_env(settings, root, monkeypatch):
 
 
 def test_voices_and_qa_report(settings):
-    v = api.voice_catalog()
+    v = api.voice_catalog(settings=settings)     # with none it listed the REAL wakeword/ folder beside user/
     assert any(p['name'] == 'en_US-libritts_r-medium' and p['speakers'] == 904 for p in v['piper'])
     assert 'af_heart' in v['kokoro']['english'] and v['presets']['standard'] == 20000
     api.create_project(body={'phrase': 'hey sapphire'}, settings=settings)

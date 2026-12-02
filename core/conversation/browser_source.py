@@ -62,7 +62,7 @@ class BrowserConversationSource:
         self.gate.reset()
         self.driver.reset()
         self._running = True
-        self._thread = acting.house(target=self._loop, daemon=True, name="conv-ws-source")
+        self._thread = acting.spawn(target=self._loop, daemon=True, name="conv-ws-source")
         self._thread.start()
         logger.info("[CONV] browser source started")
 

@@ -28,7 +28,7 @@ import warnings
 from pathlib import Path
 
 from core.agents.base import Agent as BaseAgent
-from core import paths
+from core import acting, paths
 
 logger = logging.getLogger(__name__)
 
@@ -320,7 +320,10 @@ class Agent(BaseAgent):
                 message="This call was not approved automatically, and the director is not asked "
                         "per command. Take another route, or report what you need and why.")
         questions = inp.get('questions') or []
-        answers = await self._loop.run_in_executor(None, self.ask, {'questions': questions}, ASK_FORK_S)
+        # run_in_executor copies NO context: the question would be queued, and the
+        # turn that asks it would run, with nobody acting. Carry the person only
+        # (not this thread's stream override: the question is a turn of her own).
+        answers = await self._loop.run_in_executor(None, acting.carry(self.ask), {'questions': questions}, ASK_FORK_S)
         if not answers:
             return sdk.PermissionResultDeny(
                 message="No answer from the director in time; choose the safe default and continue.")
@@ -416,9 +419,10 @@ class Agent(BaseAgent):
             # docs for both; the logs only in core mode (ruled unrestricted). A
             # plugin-mode session is the narrower one, and the logs carry chat
             # names and exception text (privacy scout, 2026-10-07).
-            rels = (('docs',), ('user', 'logs')) if self.mode == 'core' else (('docs',),)
-            for rel in rels:
-                d = os.path.join(_ROOT, *rel)
+            dirs = [os.path.join(_ROOT, 'docs')]
+            if self.mode == 'core':
+                dirs.append(str(paths.user('logs', base=_ROOT)))
+            for d in dirs:
                 if os.path.isdir(d):
                     add_dirs.append(d)
             if self.mode == 'plugin':

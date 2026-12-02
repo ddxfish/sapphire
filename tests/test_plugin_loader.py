@@ -1305,10 +1305,6 @@ class TestMinCoreVersion:
         assert not any("VERSION MISMATCH" in r.message for r in caplog.records)
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
-
 # =============================================================================
 # Client mode (manifest environment.client)
 # =============================================================================

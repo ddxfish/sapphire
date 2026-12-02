@@ -398,7 +398,3 @@ class TestSourceGuards:
             "speech_chunks decay during silence is intentional — prevents "
             "noise blips from permanently setting has_speech"
         )
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

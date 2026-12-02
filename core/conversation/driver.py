@@ -203,9 +203,10 @@ class ConversationDriver:
         return False
 
     def _run_turn(self, pcm):
-        """A spoken turn, as whoever the voice session belongs to. The source
-        threads name nobody, so it falls back to the landing chat's owner."""
-        with acting.unless_someone(acting.chat_owner(), 'voice'):
+        """A spoken turn, as whoever the voice session belongs to: the person
+        whose browser started it (that source's thread carries them), else the
+        owner of the chat the session speaks in (a call, a channel, the desk)."""
+        with acting.unless_someone(acting.chat_owner(self._chat_name), 'voice'):
             return self._run_turn_as_owner(pcm)
 
     def _run_turn_as_owner(self, pcm):

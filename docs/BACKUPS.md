@@ -43,6 +43,7 @@ Story journals and game saves live *inside* the chat database, so they ride alon
 | MCP inbound auth keys | `user/plugin_state/*_mcp_key.json` | Plaintext bearer keys for plugins exposing MCP servers. Re-issued from the plugin UI on restore. |
 | MCP outbound bearer keys | `user/webui/plugins/mcp_client.json` | Plaintext `Authorization` headers for external MCP servers Sapphire connects to. Re-enter from the plugin's settings on restore. |
 | Health-check API token | `user/sapphire-health.token` | Live credential — re-minted by the health script. |
+| MCP bridge API token | `user/mcp-persona.token` | Live credential. After a restore, save a key to that file again (Settings > System > API Keys). |
 | Downloaded models | `user/models/` | Rebuildable cache by contract — everything under it is re-downloaded on first use. Keeps backups from carrying hundreds of MB of model blobs. |
 | Game files | `user/game-room/library/` | Files you uploaded for Game Room games from your own copies (a WAD, a ROM). Keep the originals: a restore does not bring these back, you upload them again. Your saves are in the chat database and are backed up. |
 | What ComfyUI made | `user/comfyui/outputs/` | Pictures and videos from the ComfyUI plugin. One video can be larger than the rest of a backup, so they are left out unless you switch on **Include these in backups** in Settings > Plugins > ComfyUI. While they are out, a restore does not bring them back: copy that folder yourself to keep it safe. Your workflows (`user/comfyui/workflows/`) are always backed up. |
@@ -287,7 +288,7 @@ YOU have no backup tool of your own. The user does it in Settings > Backup: **Ba
 SETTINGS KEYS (defaults): BACKUPS_ENABLED=true, BACKUPS_HOUR=3, BACKUPS_KEEP_DAILY=7, BACKUPS_KEEP_WEEKLY=4, BACKUPS_KEEP_MONTHLY=3, BACKUPS_KEEP_MANUAL=5, BACKUPS_KEEP_UPDATE=3 (no UI field), BACKUPS_EXCLUDE_PATTERNS=[] (UI textarea, auto-saves), BACKUPS_MAX_SIZE_WARN_MB=2048, BACKUPS_DIR="" (empty = user_backups/ beside user/; a folder inside user/ is refused), BACKUPS_ENCRYPT_LOCAL=false. KEEP<=0 pauses that tier.
 
 WHAT IS IN ONE: user/ → sapphire_{YYYY-MM-DD}_{HHMMSS}_{type}.tar.gz (.sapphirebak when sealed, listed with 🔒); types daily/weekly/monthly/manual/pre_update. Databases are snapshotted, never copied live; one that is busy is OMITTED from that backup (log "DB snapshot failed … OMITTED") and caught next run.
-NEVER IN ONE: credentials (API keys, passwords: they live in the config folder outside user/), user/models/ (re-downloaded), user/browser/ (browser logins: a restore starts her browser logged out), user/game-room/library/ (uploaded game files), user/comfyui/outputs/ unless the ComfyUI plugin's switch is on, MCP keys, the health token, symlinks.
+NEVER IN ONE: credentials (API keys, passwords: they live in the config folder outside user/), user/models/ (re-downloaded), user/browser/ (browser logins: a restore starts her browser logged out), user/game-room/library/ (uploaded game files), user/comfyui/outputs/ unless the ComfyUI plugin's switch is on, MCP keys, the health token, the MCP bridge token (user/mcp-persona.token), symlinks.
 
 WHEN: daily at BACKUPS_HOUR; and 5 minutes after start when the newest backup is older than 26 h (a machine that was off at 3 AM). A database check runs first every day (VACUUM on Sundays).
 

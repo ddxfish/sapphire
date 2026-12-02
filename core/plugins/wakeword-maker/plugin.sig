@@ -26,7 +26,7 @@
     "plugin.json": "sha256:0de0509f387b8250af8dfbd6297d255a16e507c685c6a36badec204a8369f267",
     "routes/api.py": "sha256:fe47cc1190852b0321e5edbb1023b439fc1aedf93fd7feea2d63bfba71e2ffde",
     "tests/test_road.py": "sha256:88c4de0556b5babc74f0504342c7136cd9d354595e3b94a7d22d738479328fa4",
-    "tests/test_wakeword_maker.py": "sha256:dc8b3d73f050c9a34c28e6270743417f1ec99ee7d2bfeab6b36ebea5eb235d6b",
+    "tests/test_wakeword_maker.py": "sha256:141e2f44210e8ba79044bb2edc3daa0426c706a74160000e7a60084f8b73d81f",
     "wakeword_maker/__init__.py": "sha256:721dc1b5f2f2a867b8f1dd00cbbd4c8b19f02d012590d86b096c07eb5e4a84b6",
     "wakeword_maker/augment.py": "sha256:55742b51ffb13ee713f795f71e333e485057ad07792071a09c3391080f103f12",
     "wakeword_maker/catalog.py": "sha256:d373ee05af4bcd09d0a88ea5c2694bc7fe7f1c64d6b06da0f5ec6c2c879874e8",
@@ -51,7 +51,7 @@
     "wakeword_maker/train_oww.py": "sha256:573a3402e889ac2c4b4bd6a82d396f5b33a7f67a414dc8c653ebb92cf9967ab4",
     "wakeword_maker/tune.py": "sha256:efd526df20c7c2f0ba9da482a59ccdbf7e0f7a7eca6accc22563e38104e07f42",
     "wakeword_maker/voices.py": "sha256:8f204033e069a6c93c89741f44d70fa7cfa16c95a5a8cf3e88bc6ddcd8750ac9",
-    "wakeword_maker/watch.py": "sha256:3a5c2ec9ae292ff95cc939995376b8a81322b415c1255d563a989d2ec4d40b58"
+    "wakeword_maker/watch.py": "sha256:4c3dc1dbf321db6c29db3f2f8148b1fe4097face3785679dd3fc5892b186e65d"
   },
-  "signature": "B8L1GWVrvZls07BBvpuIpJMCRy3tmFZIguz9WiiKUkE7BloWRiSBBIovKxFviPgoxkYVTmpx/yHXC459ZQFGBw=="
+  "signature": "8ad5S5IYMw7flYJe3heJS+UkWuGuI/Hetrbm5/Uwq3QAyQNPExt4Kn82p6en4YGlflUiWe+t60wjCGoEePBHBQ=="
 }

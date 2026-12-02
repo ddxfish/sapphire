@@ -1004,7 +1004,3 @@ class TestPluginSettingsEncoding:
 # (TestExtractEditableContentNullSafety removed 2026-08-29: extractEditableContent
 # was deleted with the edit-fix of 2026-08-27 — edit mode now reads msg.content,
 # not the DOM — so the guard had nothing left to guard.)
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

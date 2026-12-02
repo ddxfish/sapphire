@@ -495,7 +495,3 @@ class TestDataLayerIntegration:
         
         for key in required_keys:
             assert key in SYSTEM_DEFAULTS, f"Missing key: {key}"
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

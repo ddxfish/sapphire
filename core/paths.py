@@ -15,13 +15,21 @@
 #
 # .absolute(), never .resolve(): a symlinked plugin dir has to stay inside the
 # tree it is linked into, or every "is this under the project?" check lies.
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).absolute().parent.parent
 SYSTEM_PLUGINS_DIR = PROJECT_ROOT / "core" / "plugins"
 
-_base = PROJECT_ROOT        # the folder that holds user/ and the folders beside it
-_asked = False              # a path has been handed out: the base is fixed from here on
+# The folder that holds user/ and the folders beside it: the project root.
+# ONE exception, the test suite's: its root conftest names a temp folder in
+# SAPPHIRE_TEST_BASE before the first import, so a run lives on a temp install
+# and cannot reach the real one. It is an environment variable, not a call, so
+# that a child process a test starts lands on the same temp install as its
+# parent (set by a call, the child saw the REAL data with the temp config dir:
+# bug hunt 2026-12-02). Read once, here; nothing can move the base afterwards.
+TEST_BASE_ENV = 'SAPPHIRE_TEST_BASE'
+_base = Path(os.environ.get(TEST_BASE_ENV) or PROJECT_ROOT).absolute()
 
 # The folders beside user/ that hold its backups and a restore's staging.
 BESIDE = ('user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new')
@@ -29,12 +37,10 @@ BESIDE = ('user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new
 
 def _live(base):
     """The base to build on: the live one for None or the project root."""
-    global _asked
     if base is not None:
         base = Path(base)
         if base != PROJECT_ROOT and base.resolve() != PROJECT_ROOT.resolve():
             return base
-    _asked = True
     return _base
 
 
@@ -57,28 +63,7 @@ def beside(name, base=None) -> Path:
 
 def data_base() -> Path:
     """The folder that holds user/ and the folders beside it."""
-    global _asked
-    _asked = True
     return _base
-
-
-def set_base(folder):
-    """Point every data path at another folder. For the test suite, which calls
-    it once before the first core import so no test can reach the real install.
-
-    The base cannot move once anything has asked for a path or imported a core
-    module: most paths are fixed at import, and a second base would leave half
-    the app on the first."""
-    import sys
-    global _base, USER_PLUGINS_DIR, PLUGIN_STATE_DIR
-    late = sorted(m for m in sys.modules
-                  if m in ('config', 'plugins') or (m.startswith('core.') and m != 'core.paths'))
-    if _asked or late:
-        raise RuntimeError("core.paths.set_base() came too late: paths were already handed out"
-                           + (f" (imported first: {', '.join(late[:5])})" if late else ""))
-    _base = Path(folder).absolute()
-    USER_PLUGINS_DIR = Path(_base, 'user', 'plugins')
-    PLUGIN_STATE_DIR = Path(_base, 'user', 'plugin_state')
 
 
 # Fixed at import like every other module's constants, and kept under these
@@ -119,9 +104,13 @@ HOMES = {
     # pinned at the top of user/ in both layouts: files a runner, an older
     # version or the OS reads at a fixed place
     'settings.json': TOP, 'settings.example.json': TOP,
+    'settings.json.tmp': TOP, 'settings.json.corrupt': TOP,     # the settings writer's own (with_suffix, never a literal)
     'pending_update.json': TOP, 'last_update_result.json': TOP,
     'pending_gpu_install.json': TOP, 'last_gpu_install.json': TOP,
     '.instance.lock': TOP, '.layout.json': TOP, '.config': TOP,
+    # the move's own files (names and formats in tmp/v3/ROLLBACK.md)
+    '.rollback': TOP, '.restore': TOP, '.move-journal.json': TOP, '.swap-journal.json': TOP,
+    '.status.json': TOP, '.move-refused.json': TOP,
     # retired: kept, moved aside, never loaded from the new layout
     'functions': LEGACY, '.socks_config': LEGACY,
 }

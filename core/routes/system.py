@@ -267,7 +267,7 @@ def _stage_restore_from(source_path, password: str, source_label: str, trusted: 
     global _restore_staged
     from core import restore as restore_mod
     from core.single_instance import legacy_lock_held
-    if legacy_lock_held(restore_mod.BASE):
+    if legacy_lock_held(paths.data_base()):         # the folder that holds user/ (restore's own BASE went with the path registry)
         raise HTTPException(status_code=409, detail=(
             "This Sapphire was last started before an update that changed how it guards against running "
             "twice, and that old start still holds a file inside user/, so a restore can't swap the "

@@ -317,3 +317,107 @@ def test_the_run_has_its_own_config_dir(guard):
     assert guard._SESSION_TMP in get_config_dir().parents
     assert CONFIG_DIR == get_config_dir(), "fixed at import on the temp one"
     assert get_config_dir() != guard._REAL_CONFIG_DIR
+
+
+# ── the holes the 2026-12-02 hunt found ──
+
+@pytest.mark.parametrize('name', ['user.old', 'user.old.prev', 'user.new', 'wakeword'])
+def test_the_old_copies_and_the_wake_word_folder_are_guarded(guard, name):
+    """user.old is a whole earlier user/ in plain files; wakeword/ is a
+    person's own recordings, kept beside user/ and not moved by the temp install."""
+    with watching(guard) as saw:
+        guard._guard_see('open', (str(ROOT / name / 'x.json'), 'w', 0))
+        guard._guard_see('os.listdir', (str(ROOT / name),))
+    assert saw[:-1] == [('write', 'x.json'), ('looked in', name)]
+
+
+def test_a_tree_removed_or_moved_from_above_is_refused(guard):
+    """shutil.rmtree walks through directory handles: started one folder too
+    high it deleted its way down through user/ with no event naming it."""
+    if not REAL.is_dir():
+        pytest.skip('no user/ in this checkout')
+    with watching(guard) as saw:
+        guard._guard_see('shutil.rmtree', (str(ROOT),))
+        guard._guard_see('shutil.rmtree', (str(ROOT.parent),))
+        guard._guard_see('shutil.move', (str(ROOT), '/somewhere/else'))
+        guard._guard_see('shutil.rmtree', (str(ROOT / 'core'),))           # holds nothing guarded
+    kinds = [what for what, _n in saw[:-1]]
+    assert kinds == ['shutil.rmtree of a folder that holds'] * 2 + ['shutil.move of a folder that holds']
+
+
+def test_a_name_relative_to_a_directory_handle_is_read_against_the_handle(guard, tmp_path):
+    """Both ways. A temp tree's child named `user` is NOT the real one (the
+    cwd is the repo root here); a name relative to a handle on the real folder IS."""
+    if not os.path.isdir('/proc/self/fd'):
+        pytest.skip('needs /proc to ask what a handle points at')
+    (tmp_path / 'user').mkdir()
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        with watching(guard) as saw:
+            guard._guard_see('os.rmdir', ('user', fd))
+            guard._guard_see('os.remove', ('user_backups', fd))
+            guard._guard_see('os.scandir', (fd,))
+        assert saw == [[]]
+        # an ABSOLUTE path ignores the handle it came with, as the OS does
+        with watching(guard) as saw:
+            guard._guard_see('os.remove', (str(REAL / 'settings.json'), fd))
+        assert saw[:-1] == [('os.remove', 'settings.json')]
+    finally:
+        os.close(fd)
+
+
+def test_what_is_done_through_a_handle_on_the_real_folder_is_refused(guard, monkeypatch):
+    """os.open() of a bare name to read is the one thing the guard lets by (the
+    event carries no dir_fd; see the conftest). Everything then done THROUGH
+    that handle is seen."""
+    if not REAL.is_dir() or not os.path.isdir('/proc/self/fd'):
+        pytest.skip('needs a user/ folder and /proc')
+    monkeypatch.chdir(ROOT)
+    fd = os.open('user', os.O_RDONLY)                    # a handle only: nothing is listed or read
+    try:
+        with watching(guard) as saw:
+            for call in (lambda: os.listdir(fd), lambda: os.scandir(fd),
+                         lambda: os.remove('no-such-file-path-guard-canary', dir_fd=fd),
+                         lambda: os.mkdir('no-such-folder-path-guard-canary', dir_fd=fd)):
+                with pytest.raises(guard.RealInstallRefused):
+                    call()
+        assert [what for what, _n in saw[:-1]] == ['looked in', 'looked in', 'os.remove', 'mkdir']
+    finally:
+        os.close(fd)
+    assert not (REAL / 'no-such-folder-path-guard-canary').exists()
+
+
+def test_a_relative_path_with_a_folder_in_it_is_not_the_bare_name_exception(guard, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    with watching(guard) as saw:
+        with pytest.raises(guard.RealInstallRefused):
+            os.open(os.path.join('user', 'no-such-file-path-guard-canary'), os.O_RDONLY)
+    assert saw[:-1] == [('read', 'no-such-file-path-guard-canary')]
+
+
+def test_both_spellings_of_this_checkout_are_watched(guard):
+    """The app builds on .absolute(), the guard used to know only .resolve():
+    in a checkout reached through a link the two differ."""
+    for here in (guard._GUARD_ROOT, guard._GUARD_HERE):
+        assert os.path.normcase(str(here / 'user')) in guard._GUARD_ROOTS
+
+
+def test_the_guard_does_not_follow_a_patched_platform(guard, monkeypatch):
+    """Tests patch sys.platform. On 'darwin' the guard used to treat the real
+    config dir as readable and stop refusing writes to it."""
+    import sys
+    if guard._IS_MAC:
+        pytest.skip('a real mac: the config dir cannot be moved there')
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    with watching(guard) as saw:
+        with pytest.raises(guard.RealInstallRefused):
+            open(guard._REAL_CONFIG_DIR / 'no-such-file-path-guard-canary', 'r')
+    assert saw[:-1] == [('read', 'no-such-file-path-guard-canary')]
+
+
+def test_model_weights_may_be_read_and_nothing_else_new(guard):
+    with watching(guard) as saw:
+        guard._guard_see('open', (str(REAL / 'models' / 'dtln' / 'model_1.onnx'), 'rb', 0))
+        guard._guard_see('open', (str(REAL / 'models' / 'dtln' / 'model_1.onnx'), 'wb', 0))
+        guard._guard_see('open', (str(REAL / 'modelsX' / 'a.onnx'), 'rb', 0))
+    assert saw[:-1] == [('write', 'model_1.onnx'), ('read', 'a.onnx')]

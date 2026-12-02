@@ -7,6 +7,7 @@ the user's voice (mic == echo + user). Loads the real onnx from user/models/dtln
 import base64
 import io
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,13 +16,18 @@ import soundfile as sf
 from core.conversation.duplex_source import DuplexConversationSource, _OnnxDTLN, _resample
 
 SR = 16000
+REAL_MODELS = Path(__file__).resolve().parent.parent / 'user' / 'models' / 'dtln'
 
 
 def _src(dev_rate=SR):
     pushed = []
     driver = types.SimpleNamespace(system=None, push_frame=lambda b, s: pushed.append((b, s)))
     gate = types.SimpleNamespace(is_speech=lambda blk: True)
-    s = DuplexConversationSource(driver, gate, dtln_model="256", dev_rate=dev_rate, device=(None, None))
+    # The weights are not in the repo: they are downloaded into this checkout's
+    # user/models. The suite's own install is a temp one with no models, so the
+    # default folder is never there and these tests skipped, always, unseen.
+    s = DuplexConversationSource(driver, gate, dtln_model="256", dev_rate=dev_rate, device=(None, None),
+                                 models_dir=REAL_MODELS)
     s._pushed = pushed
     try:
         s._eng = _OnnxDTLN(s._models_dir, "256")

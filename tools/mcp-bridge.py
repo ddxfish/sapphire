@@ -34,10 +34,27 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-from core import paths  # noqa: E402  (where user/ is; it imports nothing)
-TOKEN_FILE = Path(os.environ.get('SAPPHIRE_MCP_TOKEN_FILE') or paths.user('mcp-persona.token'))
+
+
+def _default_token_file():
+    """user/mcp-persona.token of the Sapphire this file sits in, asked of her
+    own path registry. The registry is loaded BY FILE, never `import core`:
+    this script runs under whatever Python the MCP client starts, where some
+    other installed package may be named `core`. Copied alone to another
+    machine there is no registry: the token then sits beside this file, or
+    comes from the environment."""
+    here = Path(__file__).resolve()
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('_sapphire_paths', here.parent.parent / 'core' / 'paths.py')
+        registry = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(registry)
+        return Path(registry.user('mcp-persona.token'))
+    except Exception:
+        return here.with_name('mcp-persona.token')
+
+
+TOKEN_FILE = Path(os.environ.get('SAPPHIRE_MCP_TOKEN_FILE') or _default_token_file())
 TOOLS_FILE = TOKEN_FILE.with_suffix('.tools.json')                # the last tool list she gave this key
 BASE = os.environ.get('SAPPHIRE_BASE', 'https://localhost:8073').rstrip('/')
 CA = os.environ.get('SAPPHIRE_MCP_CA', '').strip()         # her certificate (PEM) on another host: pinned, never trust-all

@@ -17,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
+from core import acting
+
 from . import store
 from .paths import read_json, write_json
 
@@ -328,7 +330,7 @@ def _spawn(pdir, slug, st, device, listen_fn, capture_fn, chunk_seconds, end, ar
                         st['errors'] = (st.get('errors') or [])[-4:] + [f"{device}: could not end its capture: {e}"]
             _write(pdir, st)
 
-    th = threading.Thread(target=loop, name=f"wwm-watch-{slug}-{device}", daemon=True)
+    th = acting.spawn(target=loop, name=f"wwm-watch-{slug}-{device}", daemon=True)    # the person who pressed start; a boot resume has nobody
     _live[_key(slug, device)] = {'thread': th, 'stop': stop, 'pause': pause, 'id': st['id'], 'device': device, 'disarm': disarm}
     th.start()
 

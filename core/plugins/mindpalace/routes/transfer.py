@@ -191,7 +191,7 @@ def import_data(body=None, **_):
         if out['imported']:
             pt.reset_backfill_latch()
             import threading
-            acting.spawn(target=pt._backfill_embeddings, name='mindpalace-import-backfill',
+            acting.house(target=pt._backfill_embeddings, name='mindpalace-import-backfill',
                              daemon=True).start()
         try:
             pt._publish_mind(layer, scope, 'save')
@@ -384,7 +384,7 @@ def import_data(body=None, **_):
         # search — exports exclude embeddings, and a dedup pass fired right
         # after an import would otherwise see an empty batch.
         import threading
-        acting.spawn(target=pt._backfill_embeddings,
+        acting.house(target=pt._backfill_embeddings,
                          name='mindpalace-import-backfill',
                          daemon=True).start()
     try:

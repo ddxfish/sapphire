@@ -983,7 +983,7 @@ def _backfill_embeddings(background=False):
                 _sweep()
             finally:
                 _done()
-        acting.spawn(target=_run, name='mindpalace-backfill', daemon=True).start()
+        acting.house(target=_run, name='mindpalace-backfill', daemon=True).start()   # every scope's rows, one sweep for the install: the house's
         return
     try:
         _sweep()

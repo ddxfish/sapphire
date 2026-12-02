@@ -3,6 +3,7 @@
 
 import base64
 import fnmatch
+import os
 import json
 import logging
 from pathlib import Path
@@ -371,6 +372,45 @@ def _path_excluded(rel_path: str, patterns: list) -> bool:
     return False
 
 
+def _private_places(project_root):
+    """Every folder a push must never read: the data folder, the folders kept
+    beside it (old copies, backups, a staged restore: each a plaintext copy of
+    the data), and the config directory (encrypted credentials and their
+    salt). Each in BOTH roots it can have: where the registry says the data is,
+    and the folder of that name in the install's own tree. Those are one place
+    on a real install; a guard that knew only the first let a test run read
+    this checkout's whole user/ (2026-12-01)."""
+    project_root = Path(project_root)
+    data = paths.user(base=project_root)
+    places = [data, project_root / data.name]
+    for name in paths.BESIDE:
+        places += [paths.beside(name, base=project_root), project_root / name]
+    try:
+        from core.setup import CONFIG_DIR
+        places.append(Path(CONFIG_DIR))
+    except Exception:
+        pass                    # the config directory is outside the project root on every layout but Docker's
+    out = []
+    for place in places:
+        place = Path(place).absolute()
+        if place not in out:
+            out.append(place)
+    return out
+
+
+def _is_or_under(path, folder) -> bool:
+    """Is `path` the folder or inside it? Asked of the file system (same
+    file), so a symlinked root, a different spelling or a case-blind disk
+    cannot get past it. A folder that does not exist holds nothing."""
+    for candidate in (path, *Path(path).parents):
+        try:
+            if os.path.samefile(candidate, folder):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _file_push_directory(args, username, pat):
     """Bulk-push a local directory as ONE commit via the git data REST API.
 
@@ -408,42 +448,37 @@ def _file_push_directory(args, username, pat):
     # attacker forge signed malicious plugin updates. 2026-05-14.
     try:
         project_root = PROJECT_ROOT
-        user_dir = paths.user(base=project_root).absolute()
-        # ...and the folder of that name in the install's own tree. It is the
-        # same place on a real install; under the test suite the data folder is
-        # a temp one, and a guard that only knew that one let a test read this
-        # checkout's whole user/ on its way to a push (2026-12-01).
-        own_dir = (project_root / user_dir.name).absolute()
         # `local` is fully resolved above but project_root deliberately
         # isn't — when the install path itself is a symlink the two forms
         # diverge, so containment checks both spellings of the root.
-        root_real = project_root.resolve()
-        if not (local.is_relative_to(project_root) or local.is_relative_to(root_real)):
+        if not (local.is_relative_to(project_root) or local.is_relative_to(project_root.resolve())):
             return (
                 f"local_path must be inside the Sapphire project root, not {local}",
                 False,
             )
-        if any(local.is_relative_to(d) for d in (user_dir, user_dir.resolve(), own_dir, own_dir.resolve())):
-            return (
-                "local_path inside user/ is forbidden — that directory holds "
-                "private chats, credentials, and the plugin signing key.",
-                False,
-            )
-        try:
-            from core.setup import CONFIG_DIR
-            config_dir = CONFIG_DIR.resolve()
-            if local.is_relative_to(config_dir):
+        private = _private_places(project_root)
+        for place in private:
+            if _is_or_under(local, place):
                 return (
-                    "local_path inside the config directory is forbidden — it "
-                    "holds encrypted credentials and the decryption salt.",
+                    f"local_path inside {place.name}/ is forbidden — that directory holds "
+                    "private chats, credentials, and the plugin signing key.",
                     False,
                 )
-        except Exception:
-            pass  # if CONFIG_DIR can't be imported here, the user/ guard already covers the typical layout
+            # ...and the other direction. A folder ABOVE a private one passed
+            # the old "is it inside user/" test, and the walk below then read
+            # all of it: pushing the project root pushed every chat, the
+            # memory databases and the signing key (bug hunt 2026-12-02).
+            if _is_or_under(place, local):
+                return (
+                    f"local_path contains {place.name}/, which holds private chats, credentials "
+                    "and the plugin signing key. Push a folder that does not contain it.",
+                    False,
+                )
     except Exception as e:
         return f"Path sandbox check failed: {e}", False
 
     # Collect files
+    private_real = [place.resolve() for place in private]
     files = []
     for fp in local.rglob('*'):
         if not fp.is_file():
@@ -451,6 +486,10 @@ def _file_push_directory(args, username, pat):
         rel = fp.relative_to(local).as_posix()
         if _path_excluded(rel, exclude):
             continue
+        # a link inside an allowed folder that leads into a private one
+        real = fp.resolve()
+        if any(real.is_relative_to(place) for place in private_real):
+            return f"{rel} leads into private data ({real.parent.name}/); nothing was pushed", False
         try:
             data = fp.read_bytes()
         except Exception as e:

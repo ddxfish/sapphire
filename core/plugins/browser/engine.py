@@ -332,7 +332,6 @@ def lane_name(who):
 
 
 def _profiles():
-    from core.paths import PROJECT_ROOT
     return paths.user('browser')
 
 

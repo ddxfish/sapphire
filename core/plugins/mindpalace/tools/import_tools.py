@@ -1282,7 +1282,7 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
     if any_copied:
         palace_tools.reset_backfill_latch()
         import threading
-        acting.spawn(target=palace_tools._backfill_embeddings,
+        acting.house(target=palace_tools._backfill_embeddings,
                          name='mindpalace-import-backfill',
                          daemon=True).start()
         # Doc→entity edges: boot seeded them BEFORE this import existed —
@@ -1290,7 +1290,7 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
         # re-runs. Kick it now so library docs join the graph this round.
         try:
             from plugins.mindpalace.tools import library
-            acting.spawn(target=library.backfill_doc_edges,
+            acting.house(target=library.backfill_doc_edges,
                              name='mindpalace-import-doc-edges',
                              daemon=True).start()
         except Exception as e:

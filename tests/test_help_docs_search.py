@@ -16,6 +16,11 @@ def doc_dir(tmp_path, monkeypatch):
     d = tmp_path / "docs"
     d.mkdir()
     monkeypatch.setattr(docs, "DOCS_DIR", d)
+    # Plugin READMEs are searched too, and they are no longer found beside
+    # DOCS_DIR (the registry names the two plugin folders): without this the
+    # "isolated" tests also ranked every shipped plugin's README.
+    for band in ("SYSTEM_PLUGINS_DIR", "USER_PLUGINS_DIR"):
+        monkeypatch.setattr(docs.paths, band, tmp_path / band.lower())
     return d
 
 
@@ -94,3 +99,16 @@ def test_shipped_abstract_and_top_docs():
     out, ok = docs.execute("search_help_docs", {}, None)
     assert ok and 0 < len(out) <= 1024
     assert "full=true" in out                          # points at the feature list
+
+
+def test_plugin_readmes_are_searched_and_a_core_plugin_wins_its_name(doc_dir, tmp_path):
+    """The half of the scan that had no test."""
+    for band, text in (("system_plugins_dir", "the shipped zebra plugin"), ("user_plugins_dir", "a user copy about zebras")):
+        (tmp_path / band / "Zebra").mkdir(parents=True)
+        (tmp_path / band / "Zebra" / "README.md").write_text(f"# Zebra\n\n{text}\n", encoding="utf-8")
+    (tmp_path / "user_plugins_dir" / "Okapi").mkdir()
+    (tmp_path / "user_plugins_dir" / "Okapi" / "README.md").write_text("# Okapi\n\nokapi okapi okapi\n", encoding="utf-8")
+    out, ok = docs.execute("search_help_docs", {"query": "zebra"}, None)
+    assert ok and "[plugin/zebra]" in out and "shipped" in out and "user copy" not in out
+    out, ok = docs.execute("search_help_docs", {"query": "okapi"}, None)
+    assert ok and "[plugin/okapi]" in out

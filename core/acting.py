@@ -68,12 +68,20 @@ def person():
     return w.person if w is not None else None
 
 
+def _who(person, door):
+    """A door that found no owner (None) names NOBODY, never a Who with no
+    person in it: every check here asks "is anyone acting", and an empty Who
+    would answer yes. So an ownerless task run from a browser turn acts as
+    nobody, and is noted, instead of quietly passing."""
+    return Who(person, door) if person is not None else None
+
+
 @contextmanager
 def as_(person, door: str):
     """Act as `person` for the block, then put back whoever was acting before.
     The way to set it everywhere a thread or a pooled worker lives on after the
     work: a value left behind would be the next job's."""
-    token = _acting.set(Who(person, door))
+    token = _acting.set(_who(person, door))
     try:
         yield
     finally:
@@ -98,7 +106,7 @@ def arrive(person, door: str):
     Only for a place that IS its own context and ends with the work: an async
     route dependency (a request is its own task) and the top of a thread made
     by spawn(). Anywhere else use as_()."""
-    _acting.set(Who(person, door))
+    _acting.set(_who(person, door))
 
 
 # ── Owners. Each door asks the one for its kind. Today they all answer ONE;

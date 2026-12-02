@@ -265,7 +265,3 @@ class TestAudioUtils:
         temp_dir = get_temp_dir()
         assert isinstance(temp_dir, str)
         assert os.path.isdir(temp_dir)
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

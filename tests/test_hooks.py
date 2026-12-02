@@ -401,10 +401,6 @@ class TestEdgeCases:
         assert event.metadata["key2"] == "value"
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
-
-
 def test_exact_voice_match_ignores_end_punctuation():
     """STT punctuates: "Stop." and "Be quiet!" must still hit exact triggers."""
     from core.hooks import HookRunner

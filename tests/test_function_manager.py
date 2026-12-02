@@ -826,9 +826,6 @@ class TestPrivateUnflaggedToggle:
         assert ok
 
 
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])
-
 # =============================================================================
 # with_success - a tool that runs another tool (device drivers)
 # =============================================================================

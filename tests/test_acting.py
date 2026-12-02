@@ -2,6 +2,7 @@
 PRESENCE: it is set, it survives what a turn does to its scopes, it follows a
 thread started for a person and nothing else does, and house work has nobody.
 """
+import ast
 import asyncio
 import contextvars
 import json
@@ -41,6 +42,28 @@ def test_one_door_inside_another_puts_the_outer_one_back():
         with acting.as_(acting.ONE, 'task'):            # a task run from a request acts as the TASK's owner
             assert acting.who().door == 'task'
         assert acting.who().door == 'browser'
+
+
+@pytest.mark.nobody_acting
+def test_a_door_that_finds_no_owner_names_nobody(monkeypatch):
+    """Never a Who with no person in it: every check asks "is anyone acting",
+    and an empty Who would answer yes. An ownerless task run from a browser
+    turn acts as NOBODY (the task door overrides), and that is noted."""
+    monkeypatch.setattr(acting, '_missing', {})
+    with acting.as_(acting.ONE, 'browser'):
+        with acting.as_(None, 'task'):
+            assert acting.who() is None and acting.person() is None
+            assert acting.expect('a tool call') is False
+            with acting.unless_someone(acting.ONE, 'voice'):        # so a fallback is free to name someone
+                assert acting.who().door == 'voice'
+        assert acting.who().door == 'browser'
+    assert len(acting.missing()) == 1
+
+    def gone():
+        acting.arrive(acting.ONE, 'agent')
+        acting.arrive(None, 'agent')
+        return acting.who()
+    assert contextvars.Context().run(gone) is None
 
 
 @pytest.mark.nobody_acting
@@ -339,6 +362,55 @@ def test_the_browser_door(login):
 
 
 @pytest.mark.nobody_acting
+def test_the_door_reaches_the_work_through_a_real_app(login, monkeypatch):
+    """Not the dependency called by hand: a request through FastAPI itself.
+    The login dependency is async, so it runs in the request's own task, and
+    everything the request then does sees the person: an async handler, a sync
+    one (a worker thread), and a streamed body read after the handler returned.
+    A sync dependency would set it on a worker thread's COPY and reach nothing
+    (the hunt of 2026-12-02 ran both). This pins it against a framework change."""
+    import inspect
+    from fastapi import Depends, FastAPI
+    from fastapi.responses import StreamingResponse
+    from fastapi.testclient import TestClient
+    import core.auth as auth
+    assert inspect.iscoroutinefunction(auth.require_login) and inspect.iscoroutinefunction(auth.require_browser)
+    monkeypatch.setattr(auth, 'check_endpoint_rate', lambda *a, **k: None, raising=False)
+    from starlette.middleware.sessions import SessionMiddleware
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key='a-test-secret')
+
+    def door():
+        w = acting.who()
+        return w.door if w else None
+
+    @app.get('/api/a', dependencies=[Depends(auth.require_login)])
+    async def a():
+        return {'door': door()}
+
+    @app.get('/s', dependencies=[Depends(auth.require_login)])
+    def sync():
+        return {'door': door()}
+
+    @app.get('/stream', dependencies=[Depends(auth.require_login)])
+    async def stream():
+        def body():
+            yield door() or 'nobody'
+        return StreamingResponse(body())
+
+    @app.get('/open')
+    async def open_route():
+        return {'door': door()}
+    client = TestClient(app)
+    key = {'Authorization': 'Bearer plain-token'}
+    assert client.get('/api/a', headers=key).json() == {'door': 'token'}
+    assert client.get('/s', headers=key).json() == {'door': 'token'}
+    assert client.get('/stream', headers=key).text == 'token'
+    assert client.get('/open').json() == {'door': None}, "a route with no door, right after one with: nothing is left over"
+    assert client.get('/api/a', headers={'Authorization': 'Bearer made-up'}).status_code == 401
+
+
+@pytest.mark.nobody_acting
 def test_the_token_door_and_the_persona_key_at_the_mcp_door(login):
     import core.auth as auth
     _, who = _inside(lambda: auth.require_login(_request(headers={'Authorization': 'Bearer plain-token'})))
@@ -425,6 +497,45 @@ def test_a_plugin_route_reached_with_the_plugins_own_key(monkeypatch):
     assert seen == [(who, who)], "a sync handler runs on a worker thread and still sees them"
 
 
+@pytest.mark.nobody_acting
+def test_a_devices_own_socket(monkeypatch):
+    """A plugin socket whose door is `device`: no login, the device proves
+    itself, and the handler runs as the device's owner."""
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core.routes import plugins as pr
+    import core.plugin_loader as pl
+    from core.devices import door
+    seen = []
+
+    async def handler(ws, settings=None, device=None):
+        seen.append((acting.who(), device, ws.state.acting))
+    fake = types.SimpleNamespace(get_socket_door=lambda n, p: 'device', get_socket=lambda n, p: (handler, 'device'),
+                                 get_plugin_settings=lambda n: {}, socket_opened=lambda *a: True, socket_closed=lambda *a: None)
+    monkeypatch.setattr(pl, 'plugin_loader', fake)
+    monkeypatch.setattr(door, 'prove', lambda plugin, path, offered, ip: ('kitchen', 'key-id') if door.NAME in offered else None)
+    monkeypatch.setattr(door, 'still', lambda *a: False)
+
+    def socket(offered):
+        closed = []
+
+        async def accept(subprotocol=None):
+            pass
+
+        async def close(code=1000, reason=''):
+            closed.append(code)
+        ws = types.SimpleNamespace(scope={'subprotocols': offered}, state=types.SimpleNamespace(), headers={},
+                                   client=types.SimpleNamespace(host='10.0.0.9'), accept=accept, close=close)
+        return ws, closed
+    ws, closed = socket([door.NAME])
+    _, who = _inside(lambda: pr.plugin_socket(ws, 'p', 'x'))
+    assert who == acting.Who(acting.ONE, 'device')
+    assert seen == [(who, 'kitchen', who)]
+    ws, closed = socket([])                                 # proves nothing: closed, and nobody named
+    _, who = _inside(lambda: pr.plugin_socket(ws, 'p', 'x'))
+    assert who is None and closed == [4401] and len(seen) == 1
+
+
 # ── doors with no request: a house thread brings the work, the owner is named here ──
 
 @pytest.mark.nobody_acting
@@ -458,9 +569,30 @@ def test_a_spoken_turn_in_voice_mode(monkeypatch):
     from core.conversation.driver import ConversationDriver
     seen = []
     monkeypatch.setattr(ConversationDriver, '_run_turn_as_owner', lambda self, pcm: seen.append(acting.who().door))
+    asked = []
+    monkeypatch.setattr(acting, 'chat_owner', lambda chat=None: asked.append(chat) or acting.ONE)
     driver = ConversationDriver.__new__(ConversationDriver)
+    driver._chat_name = 'the-call'
     driver._run_turn(b'pcm')
-    assert seen == ['voice'] and acting.who() is None
+    with acting.as_(acting.ONE, 'browser'):             # the browser source's thread carries whoever started it
+        driver._run_turn(b'pcm')
+    assert seen == ['voice', 'browser'] and acting.who() is None
+    assert asked[0] == 'the-call', "the owner is asked of the chat the session speaks in, not of nothing"
+
+
+@pytest.mark.nobody_acting
+def test_a_browsers_voice_session_runs_as_the_person_who_started_it(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    import types
+    from core.conversation.browser_source import BrowserConversationSource
+    seen, done = [], threading.Event()
+    monkeypatch.setattr(BrowserConversationSource, '_loop', lambda self: (seen.append(acting.who()), done.set()))
+    src = BrowserConversationSource.__new__(BrowserConversationSource)
+    src._stop_flag, src._playback_done, src._running = threading.Event(), threading.Event(), False
+    src.gate = src.driver = types.SimpleNamespace(reset=lambda: None)
+    with acting.as_(acting.ONE, 'browser'):
+        src.start()
+    assert done.wait(5) and seen == [acting.Who(acting.ONE, 'browser')]
 
 
 @pytest.mark.nobody_acting
@@ -485,10 +617,10 @@ def test_a_rooms_loop_acts_as_the_rooms_owner(monkeypatch):
 
 
 @pytest.mark.nobody_acting
-def test_an_agent_revived_on_a_house_thread_acts_as_its_chats_owner():
-    """Started from a turn it carries that turn's person (the whole context is
-    copied). Revived by a report, on a thread with nobody, it names the owner
-    of the chat on its row."""
+def test_an_agent_acts_as_its_chats_owner_whoever_started_or_woke_it():
+    """Revived by a report on a house thread (nobody), started from a browser
+    turn, woken by a token's: the same answer, the owner of the chat on its
+    row. The copied context brings the event data, not the person."""
     import core.api_fastapi  # noqa: F401
     from core.agents.base import Agent
 
@@ -511,7 +643,7 @@ def test_an_agent_revived_on_a_house_thread_acts_as_its_chats_owner():
             except _Stop:
                 pass
         _in_thread(threading.Thread(target=run))
-    assert seen == [acting.Who(acting.ONE, 'agent'), acting.Who(acting.ONE, 'browser')]
+    assert seen == [acting.Who(acting.ONE, 'agent'), acting.Who(acting.ONE, 'agent')]
 
 
 @pytest.mark.nobody_acting
@@ -540,35 +672,70 @@ BARE_FOR_GOOD = {
     'core/plugins/wakeword-maker/wakeword_maker/sampler.py': 1,        # a child process
     'core/plugins/wakeword-maker/wakeword_maker/synth.py': 1,          # a child process
     'core/plugins/wakeword-maker/wakeword_maker/train_oww.py': 1,      # a child process
-    # imported by the maker's child process too, which has no `core` on its path
+    # imported by the maker's child process too (its cli.py), which has no
+    # `core` on its path; the one thread it starts here only relays progress
     'core/plugins/wakeword-maker/wakeword_maker/jobs.py': 1,
-    'core/plugins/wakeword-maker/wakeword_maker/watch.py': 1,
 }
 BARE_STILL = {}                        # not converted yet: empty since the shipped plugins were done
 
 
-def _bare_starts():
-    import ast
+def _python_files():
     from core.paths import PROJECT_ROOT as root
-    found = {}
     files = [root / 'sapphire.py', root / 'main.py'] + sorted((root / 'core').rglob('*.py')) + sorted((root / 'functions').rglob('*.py'))
     for py in files:
         rel = py.relative_to(root).as_posix()
         if '/tests/' in rel or '/__pycache__/' in rel or rel == 'core/acting.py':
             continue
         try:
-            tree = ast.parse(py.read_text(encoding='utf-8'))
+            yield rel, ast.parse(py.read_text(encoding='utf-8'))
         except SyntaxError:
             continue
-        n = 0
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                f = ast.unparse(node.func)
-                if f.split('.')[-1] in ('Thread', 'Timer') and (f in ('Thread', 'Timer') or f.split('.')[0] in ('threading', '_t', '_threading')):
-                    n += 1
-        if n:
-            found[rel] = n
-    return found
+
+
+def _count_bare(tree):
+    """Thread and Timer starts in one file, however they are spelled: through
+    the module under any name, imported by name under any alias, a subclass of
+    either, and the low-level _thread call."""
+    modules, names = {'threading', '_t', '_threading'}, {'Thread', 'Timer'}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {a.asname or a.name for a in node.names if a.name == 'threading'}
+        elif isinstance(node, ast.ImportFrom) and node.module == 'threading':
+            names |= {a.asname or a.name for a in node.names if a.name in ('Thread', 'Timer')}
+
+    def is_thread(expr):
+        if isinstance(expr, ast.Name):
+            return expr.id in names
+        return (isinstance(expr, ast.Attribute) and expr.attr in ('Thread', 'Timer')
+                and isinstance(expr.value, ast.Name) and expr.value.id in modules)
+    n = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and (is_thread(node.func) or ast.unparse(node.func).endswith('start_new_thread')):
+            n += 1
+        elif isinstance(node, ast.ClassDef) and any(is_thread(base) for base in node.bases):
+            n += 1
+    return n
+
+
+def _bare_starts():
+    return {rel: n for rel, tree in _python_files() if (n := _count_bare(tree))}
+
+
+@pytest.mark.parametrize('code', [
+    "import threading\nthreading.Thread(target=f).start()",
+    "import threading as th\nth.Timer(1, f).start()",
+    "from threading import Thread\nThread(target=f)",
+    "from threading import Thread as T\nT(target=f)",
+    "import threading\nclass Worker(threading.Thread):\n    pass",
+    "import _thread\n_thread.start_new_thread(f, ())",
+    "def g():\n    import threading as _t\n    _t.Thread(target=f)",
+])
+def test_the_rule_sees_a_bare_start_however_it_is_spelled(code):
+    assert _count_bare(ast.parse(code)) == 1
+
+
+def test_the_rule_does_not_count_the_named_starts():
+    assert _count_bare(ast.parse("from core import acting\nacting.spawn(target=f)\nacting.house_timer(1, f)")) == 0
 
 
 def test_no_bare_thread_or_timer_outside_the_lists():
@@ -579,6 +746,46 @@ def test_no_bare_thread_or_timer_outside_the_lists():
     new = {f: n for f, n in found.items() if n > allowed.get(f, 0)}
     assert not new, f"start it with core.acting.spawn() (a person's work) or house() (the house's): {new}"
     stale = {f: (n, found.get(f, 0)) for f, n in allowed.items() if found.get(f, 0) < n}
+    assert not stale, f"the list is out of date, lower or remove (listed, now): {stale}"
+
+
+# ── pools ──
+# A pooled worker and loop.run_in_executor copy NO context: the job runs with
+# nobody acting, and nothing says whether that was meant (asyncio.to_thread and
+# a FastAPI worker thread DO copy it). Every place that makes a pool or hands
+# work to one is listed here with whose work it is. A person's job is wrapped
+# in acting.carry(). A new entry fails until someone has looked at it.
+POOLS = {
+    'core/devices/engine.py': 1,                # the house: device status probes
+    'core/devices/presence.py': 1,              # the house: presence tending
+    'core/net_check.py': 2,                     # the house: reachability probes, no person's data
+    'core/process_manager.py': 1,               # the house: starting child processes
+    'core/tts/stream_pump.py': 1,               # a person's reply speech: each job is wrapped in acting.carry()
+    'core/wakeword/wake_detector.py': 2,        # the wake word: its callback names the microphone's owner (sapphire.py)
+    'functions/web.py': 1,                      # page fetches inside one tool call; they touch no store
+    'core/plugins/browser/screen.py': 1,        # the house: removing a temp folder
+    'core/plugins/claude-code/agent_kind.py': 2,  # the fork question is carry()'d; the other only waits on a queue
+    'core/plugins/discord/hooks_out.py': 1,     # the house: add-on hook handlers
+    'core/plugins/discord/voice/voice_workers.py': 1,   # utterances: the conversation driver names the owner
+}
+
+
+def _pool_sites():
+    found = {}
+    for rel, tree in _python_files():
+        n = sum(1 for node in ast.walk(tree) if isinstance(node, ast.Call)
+                and ast.unparse(node.func).split('.')[-1] in ('ThreadPoolExecutor', 'run_in_executor'))
+        if n:
+            found[rel] = n
+    return found
+
+
+def test_every_pool_and_executor_hand_off_has_been_looked_at():
+    found = _pool_sites()
+    new = {f: n for f, n in found.items() if n > POOLS.get(f, 0)}
+    assert not new, ("a pool worker has no context: wrap a person's job in core.acting.carry(), "
+                     f"then list the file in POOLS with whose work it is: {new}")
+    stale = {f: (n, found.get(f, 0)) for f, n in POOLS.items() if found.get(f, 0) < n}
     assert not stale, f"the list is out of date, lower or remove (listed, now): {stale}"
 
 

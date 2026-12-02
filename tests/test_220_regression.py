@@ -783,7 +783,3 @@ class TestPluginToggleSafety:
             fm.update_enabled_functions(['full'])
 
         assert len(fm.execution_map) > 0, "Execution map empty after rapid switching"
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

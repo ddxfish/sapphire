@@ -31,6 +31,9 @@ import pytest
 # (It only recorded until the temp install existed: import-time writers such
 # as the metrics database would have broken collection.)
 _GUARD_ROOT = Path(__file__).parent.resolve()
+_GUARD_HERE = Path(__file__).parent.absolute()     # the spelling the app itself builds on (core/paths.py never resolves)
+_IS_MAC = sys.platform == 'darwin'                 # read ONCE: tests patch sys.platform, and the guard must not follow them
+_norm = os.path.normcase                           # Windows and its drive letters: compare the way the OS does
 
 
 def _real_config_dir():
@@ -52,13 +55,16 @@ _REAL_CONFIG_ENV = {k: os.environ.get(k) for k in ('APPDATA', 'XDG_CONFIG_HOME')
 
 
 def _guard_roots():
-    roots = [_GUARD_ROOT / n for n in ('user', 'user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new')]
+    # `wakeword` is the wake word maker's default data folder: a person's own
+    # recordings, kept beside user/ (never moved by the temp install below).
+    names = ('user', 'user_backups', 'user_restore', 'user.old', 'user.old.prev', 'user.new', 'wakeword')
+    roots = [here / n for here in (_GUARD_ROOT, _GUARD_HERE) for n in names]
     roots.append(_REAL_CONFIG_DIR)
     out = set()
     for r in roots:
-        out.add(str(r))
+        out.add(_norm(str(r)))
         try:
-            out.add(str(r.resolve()))
+            out.add(_norm(str(r.resolve())))
         except OSError:
             pass
     return tuple(sorted(out))
@@ -76,46 +82,86 @@ _GUARD_KNOWN = {}
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 _GUARD_EVENTS = {'open', 'sqlite3.connect', 'os.mkdir', 'os.rename', 'os.remove', 'os.rmdir',
                  'os.truncate', 'os.chmod', 'os.utime', 'os.link', 'os.symlink', 'shutil.rmtree',
-                 'shutil.move', 'shutil.copyfile',
+                 'shutil.move', 'shutil.copyfile', 'os.chown',
                  # looking, not changing
-                 'os.listdir', 'os.scandir', 'os.walk', 'glob.glob', 'glob.glob/2',
+                 'os.listdir', 'os.scandir', 'os.walk', 'os.fwalk', 'glob.glob', 'glob.glob/2',
                  'pathlib.Path.glob', 'pathlib.Path.rglob', 'shutil.copytree'}
-_GUARD_LOOKS = {'os.listdir', 'os.scandir', 'os.walk', 'glob.glob', 'glob.glob/2',
+_GUARD_LOOKS = {'os.listdir', 'os.scandir', 'os.walk', 'os.fwalk', 'glob.glob', 'glob.glob/2',
                 'pathlib.Path.glob', 'pathlib.Path.rglob', 'shutil.copytree'}
-_GUARD_CODE = str(_GUARD_ROOT / 'user' / 'plugins')      # plugin code kept in this checkout: reading it is fine
+# Folders under the real user/ that hold no person's data and may be READ:
+# plugin code kept in this checkout (its own tests import it), and downloaded
+# model weights (the echo-cancel tests load the real DTLN model; nothing else
+# ships it).
+_GUARD_READABLE = tuple(_norm(str(here / 'user' / n)) for here in (_GUARD_ROOT, _GUARD_HERE) for n in ('plugins', 'models'))
 # The only DATA a test may read from the real install, each with its reason.
 _GUARD_MAY_READ = {
     # the developer's own list of strings that must never be committed, kept
     # out of git on purpose; tests/test_no_private_leaks.py sweeps the tree for them
-    str(_GUARD_ROOT / 'user' / 'megashark_needles.txt'),
+    _norm(str(here / 'user' / 'megashark_needles.txt')) for here in (_GUARD_ROOT, _GUARD_HERE)
 }
 
 
 class RealInstallRefused(PermissionError):
     """A test (or an import, or a thread a test left behind) reached for the
     real install. Point it at tmp_path, or ask core.paths for the path."""
-# Where each event carries its dir_fd arguments (CPython's audit event table).
-_GUARD_DIR_FD = {'os.remove': (1,), 'os.rmdir': (1,), 'os.mkdir': (2,), 'os.chmod': (2,), 'os.utime': (3,),
-                 'os.rename': (2, 3), 'os.link': (2, 3), 'os.symlink': (2,)}
+# For each event: which path argument is relative to which dir_fd argument
+# (CPython's audit event table).
+_GUARD_DIR_FD = {'os.remove': {0: 1}, 'os.rmdir': {0: 1}, 'os.mkdir': {0: 2}, 'os.chmod': {0: 2}, 'os.utime': {0: 3},
+                 'os.chown': {0: 3}, 'os.rename': {0: 2, 1: 3}, 'os.link': {0: 2, 1: 3}, 'os.symlink': {1: 2}}
 
 
-def _guard_inside(p):
-    """The absolute path when p is under a guarded place, else None."""
+def _guard_fd(fd):
+    """What an open handle points at, where the OS can say (Linux). A walk
+    done through directory handles (shutil.rmtree, os.fwalk) names its children
+    relative to one: without this, an rmtree started ABOVE user/ deleted its
+    way through it unseen."""
+    try:
+        return os.readlink(f'/proc/self/fd/{fd}')
+    except (OSError, ValueError):
+        return None
+
+
+def _guard_inside(p, dir_fd=None):
+    """The absolute path when p is under a guarded place, else None. p may be
+    an open handle; a relative p may come with the directory handle it is
+    relative to."""
     try:
         if isinstance(p, int):
-            return None                              # an fd: its open was already seen
-        s = os.fsdecode(p)
-        if s.startswith('file:'):                    # a sqlite URI
-            s = s[5:].split('?', 1)[0]
-        s = os.path.abspath(s)
+            s = _guard_fd(p)
+            if s is None:
+                return None
+        else:
+            s = os.fsdecode(p)
+            if s.startswith('file:'):                # a sqlite URI
+                s = s[5:].split('?', 1)[0]
+            if isinstance(dir_fd, int) and dir_fd >= 0 and not os.path.isabs(s):
+                held = _guard_fd(dir_fd)
+                if held is None:
+                    return None                      # cannot tell where it is relative to: not the cwd, that much is known
+                s = os.path.join(held, s)
+            s = os.path.abspath(s)
     except Exception:
         return None
     if os.sep + '__pycache__' in s:
         return None                                  # the import system's bytecode cache, not data:
                                                      # a user plugin whose source changed is recompiled on import
+    n = _norm(s)
     for root in _GUARD_ROOTS:
-        if s == root or s.startswith(root + os.sep):
+        if n == root or n.startswith(root + os.sep):
             return s
+    return None
+
+
+def _guard_holds(p):
+    """A guarded place that sits INSIDE p, else None: a tree removed or moved
+    from above takes it along."""
+    try:
+        n = _norm(os.path.abspath(os.fsdecode(p))).rstrip(os.sep) + os.sep
+    except Exception:
+        return None
+    for root in _GUARD_ROOTS:
+        if root.startswith(n) and os.path.lexists(root):
+            return root
     return None
 
 
@@ -129,9 +175,10 @@ def _guard_note(what, path):
 
 def _guard_is_code(path):
     """A place under a guarded root that may be READ."""
-    if sys.platform == 'darwin' and path.startswith(str(_REAL_CONFIG_DIR)):
+    if _IS_MAC and path.startswith(str(_REAL_CONFIG_DIR)):
         return True
-    return path == _GUARD_CODE or path.startswith(_GUARD_CODE + os.sep) or path in _GUARD_MAY_READ
+    n = _norm(path)
+    return n in _GUARD_MAY_READ or any(n == folder or n.startswith(folder + os.sep) for folder in _GUARD_READABLE)
 
 
 def _guard_see(event, args):
@@ -142,21 +189,29 @@ def _guard_see(event, args):
     before = len(_guard_live)
     try:
         # A name given relative to an open directory (dir_fd), the way
-        # shutil.rmtree removes a tree's children, is not relative to the cwd.
-        # Read as if it were, a temp tree's child named `user` was taken for
-        # the real one. The call that started it carries the whole path.
-        if any(isinstance(args[i], int) and args[i] >= 0 for i in _GUARD_DIR_FD.get(event, ()) if len(args) > i):
-            return ()
+        # shutil.rmtree removes a tree's children, is not relative to the cwd:
+        # read as if it were, a temp tree's child named `user` was taken for
+        # the real one. `at(i)` reads path argument i against its own dir_fd.
+        fds = _GUARD_DIR_FD.get(event, {})
+
+        def at(i):
+            if len(args) <= i or args[i] is None:
+                return None
+            j = fds.get(i)
+            return _guard_inside(args[i], args[j] if j is not None and len(args) > j else None)
         if event == 'open':
             path, mode, flags = (args + (None, None, None))[:3]
             writes = (isinstance(mode, str) and any(c in mode for c in 'wax+')) or \
                      (mode is None and isinstance(flags, int) and flags & _WRITE_FLAGS)
             hit = _guard_inside(path)
-            if hit and not writes and mode is None and not os.path.isabs(os.fsdecode(path)):
-                # os.open() of a bare name to read: the event does not carry
+            if hit and not writes and mode is None and not isinstance(path, int) \
+                    and not os.path.dirname(os.fsdecode(path)):
+                # os.open() of a BARE NAME to read: the event does not carry
                 # dir_fd, and this is how shutil.rmtree walks into a temp
                 # tree's child (one named `user_backups`, with the cwd at the
-                # repo root, read as the real one). The app reads with open().
+                # repo root, read as the real one). What is then done through
+                # the handle is seen (listdir, scandir, remove, rmdir, mkdir).
+                # The one thing left unseen: os.open(name, dir_fd=handle).
                 hit = None
             if hit and (writes or not _guard_is_code(hit)):
                 _guard_note('write' if writes else 'read', hit)
@@ -167,12 +222,16 @@ def _guard_see(event, args):
                 looking = 'mode=ro' in raw or 'immutable=1' in raw
                 _guard_note('database opened to read' if looking else 'database opened for writing', hit)
         elif event == 'os.mkdir':
-            hit = _guard_inside(args[0])
+            hit = at(0)
             if hit and not os.path.isdir(hit):       # makedirs(exist_ok=True) on a folder that is there changes nothing
                 _guard_note('mkdir', hit)
         elif event in ('os.rename', 'shutil.move', 'shutil.copyfile', 'os.link', 'os.symlink'):
             for i, side in ((0, 'from'), (1, 'to')):
-                hit = _guard_inside(args[i]) if len(args) > i else None
+                hit = at(i)
+                if not hit and event == 'shutil.move' and side == 'from' and len(args) > i:
+                    held = _guard_holds(args[i])
+                    if held:
+                        _guard_note('shutil.move of a folder that holds', held)
                 if not hit:
                     continue
                 if event == 'shutil.copyfile' and side == 'from':     # copying OUT is a read
@@ -184,20 +243,48 @@ def _guard_see(event, args):
             hit = _guard_inside(args[0]) if args and args[0] is not None else None
             if hit and not _guard_is_code(hit):
                 _guard_note('looked in', hit)
-        else:                                        # remove, rmdir, truncate, chmod, utime, rmtree
-            hit = _guard_inside(args[0]) if args else None
+        else:                                        # remove, rmdir, truncate, chmod, chown, utime, rmtree
+            hit = at(0)
             if hit:
                 _guard_note(event, hit)
+            elif event == 'shutil.rmtree' and args:
+                held = _guard_holds(args[0])
+                if held:
+                    _guard_note('shutil.rmtree of a folder that holds', held)
     except Exception:
         pass                                         # reading the event must never break the code it watches
     return tuple(_guard_live[before:])
 
 
+# What the run reaches on the NETWORK, for the report only (nothing is refused
+# here): a fresh temp install has no fonts, models or caches, so code that
+# "fetches when missing" now fetches on every run. Loopback is the suite's own.
+_NET_REACHED = {}            # "host:port" -> the tests that did it (the first 5)
+
+
+def _net_see(args):
+    try:
+        addr = args[1]
+        if not isinstance(addr, tuple) or len(addr) < 2:
+            return                                   # a unix socket
+        host = str(addr[0])
+        if host in ('localhost', '::1', '0.0.0.0', '') or host.startswith('127.'):
+            return
+        who = os.environ.get('PYTEST_CURRENT_TEST', 'collection, an import, or a stray thread').split(' (')[0]
+        seen = _NET_REACHED.setdefault(f"{host}:{addr[1]}", [])
+        if who not in seen and len(seen) < 5:
+            seen.append(who)
+    except Exception:
+        pass
+
+
 def _guard_hook(event, args):
+    if event == 'socket.connect':
+        return _net_see(args)
     hits = _guard_see(event, args)
     if hits:
         what, path = hits[0]
-        if sys.platform == 'darwin' and path.startswith(str(_REAL_CONFIG_DIR)):
+        if _IS_MAC and path.startswith(str(_REAL_CONFIG_DIR)):
             return        # macOS: the config dir cannot be moved for the run (see below), so there it is only recorded
         raise RealInstallRefused(f"a test reached the real install ({what}: {path}). "
                                  "Use tmp_path, or ask core.paths for the path.")
@@ -220,9 +307,27 @@ if sys.platform == 'win32':
     os.environ['APPDATA'] = str(_SESSION_TMP / 'config')
 elif sys.platform != 'darwin':                     # macOS finds it from the home folder: the guard still watches it
     os.environ['XDG_CONFIG_HOME'] = str(_SESSION_TMP / 'config')
+# The data folder moves by ENVIRONMENT (core/paths.py reads it once, at import)
+# for the same reason the config dir does: a child process a test starts
+# inherits it and lands on the same temp install. When it was set by a call in
+# this process only, a child saw the REAL data beside the temp config dir.
+_early = sorted(m for m in sys.modules if m in ('config', 'plugins') or m == 'core' or m.startswith('core.'))
+if _early:
+    raise RuntimeError("the app was imported before the root conftest could move the run onto a temp install "
+                       f"(first: {', '.join(_early[:5])}). Run tests through pytest from the project root, "
+                       "never `python tests/test_x.py`.")
+os.environ['SAPPHIRE_TEST_BASE'] = str(_SESSION_TMP / 'install')
 import core.paths as _paths  # noqa: E402
-_paths.set_base(_SESSION_TMP / 'install')
+if _paths.TEST_BASE_ENV != 'SAPPHIRE_TEST_BASE' or _paths.data_base() != (_SESSION_TMP / 'install').absolute():
+    raise RuntimeError("the run is NOT on the temp install: core/paths.py did not take SAPPHIRE_TEST_BASE")
 (_SESSION_TMP / 'install' / 'user').mkdir(parents=True)
+# The voice-activity model is fetched from GitHub when it is missing, and on a
+# fresh temp install it always is: every run downloaded it (found 2026-12-02).
+# Model weights are no person's data: a copy of this checkout's, when it has one.
+_vad_here = _GUARD_ROOT / 'user' / 'models' / 'silero_vad.onnx'
+if _vad_here.is_file():
+    (_SESSION_TMP / 'install' / 'user' / 'models').mkdir()
+    shutil.copyfile(_vad_here, _SESSION_TMP / 'install' / 'user' / 'models' / 'silero_vad.onnx')
 # What the app's own first boot does before anything loads (sapphire.py): the
 # prompt files and the new-chat defaults are copied in from the shipped ones.
 # Without them the prompt manager's first load fails and it refuses every save.
@@ -235,6 +340,27 @@ _seed_chat()
 # is looked up along plugins.__path__.
 import plugins as _plugins_pkg  # noqa: E402
 _plugins_pkg.__path__.append(str(_GUARD_ROOT / 'user' / 'plugins'))
+
+# A fresh install fetches the dashboard fonts from Google when core.api_fastapi
+# is imported. On the temp install that was EVERY run (found 2026-12-02). The
+# fetch is parked for the session; its own tests call the live one by name.
+try:
+    from core import font_bootstrap as _fonts_mod
+    _fonts_mod._ensure_dashboard_fonts_live = _fonts_mod.ensure_dashboard_fonts
+    _fonts_mod.ensure_dashboard_fonts = lambda *a, **k: {}
+except Exception:
+    pass
+
+# The same for the list of authorized plugin signing keys: with no cached copy
+# (a fresh install) the first signature check fetches it from GitHub. Parked:
+# a run is offline unless a test says otherwise, and the keys shipped in the
+# code decide. Its own tests call the live one by name.
+try:
+    from core import plugin_verify as _pv_mod
+    _pv_mod._fetch_remote_keys_live = _pv_mod._fetch_remote_keys
+    _pv_mod._fetch_remote_keys = lambda *a, **k: None
+except Exception:
+    pass
 
 # The store path for the WHOLE test process, pinned at IMPORT time: a test
 # module that imports core.api_fastapi at collection runs notify.init() before
@@ -265,125 +391,16 @@ except Exception:
     pass
 
 
-# Her real data is never a test fixture (2026-11-14). The full suite was found
-# writing the dev box's real install on every run: user/history/.active_chat
-# (a ChatSessionManager() built on the default folder also OPENS the real
-# history database), user/settings.json (read and written back about 25 times
-# by one fixture), and a 150 MB "manual" backup in user_backups/ whose rotation
-# can delete a backup the person made. These refuse at the class, for the whole
-# process and from import time, so a fresh instance, the module singleton and a
-# thread that outlives its test's monkeypatch all meet the same refusal, and
-# every attempt is listed at the end of the run with the test that made it.
-import os
-
-_REAL = Path(__file__).parent.resolve()
-_LEAKS = []
-
-
-def _same(a, b):
-    try:
-        return Path(a).resolve() == Path(b).resolve()
-    except (OSError, TypeError):
-        return False
-
-
-def _refuse(what):
-    line = f"{what}  [{os.environ.get('PYTEST_CURRENT_TEST', 'no test running: collection or a stray thread')}]"
-    _LEAKS.append(line)
-    raise RuntimeError(f"a test reached the real install: {line}. Point it at tmp_path.")
-
-
-try:
-    from core.chat import history as _hist_mod
-    _real_history_init = _hist_mod.ChatSessionManager.__init__
-
-    def _guarded_history_init(self, *a, **k):
-        given = k.get('history_dir', a[1] if len(a) > 1 else None)
-        folder = Path(given) if given is not None else _REAL / "user" / "history"     # the default: the install's own
-        if _same(folder if folder.is_absolute() else _REAL / folder, _REAL / "user" / "history"):
-            _refuse("ChatSessionManager() on the real user/history (pass history_dir=str(tmp_path))")
-        return _real_history_init(self, *a, **k)
-
-    _hist_mod.ChatSessionManager.__init__ = _guarded_history_init
-except Exception:
-    pass
-
-try:
-    from core import settings_manager as _sm_mod
-
-    def _guard_settings(name):
-        real = getattr(_sm_mod.SettingsManager, name)
-
-        def guarded(self, *a, **k):
-            if _same(Path(self.BASE_DIR) / 'user' / 'settings.json', _REAL / 'user' / 'settings.json'):
-                _refuse(f"SettingsManager.{name} would write the real user/settings.json")
-            return real(self, *a, **k)
-        setattr(_sm_mod.SettingsManager, name, guarded)
-
-    for _name in ('save', '_remove_key_from_file', 'reset_to_defaults'):
-        _guard_settings(_name)
-except Exception:
-    pass
-
-try:
-    from core import backup as _bk_mod
-
-    def _guard_backup(name):
-        real = getattr(_bk_mod.Backup, name)
-
-        def guarded(self, *a, **k):
-            dest = (k.get('dest_dir') or (a[2] if len(a) > 2 else None)) if name == 'create_backup' else None
-            if _same(dest or self.backup_dir, _REAL / 'user_backups'):
-                _refuse(f"Backup.{name} in the real user_backups/")
-            if name == 'create_backup' and _same(self.user_dir, _REAL / 'user'):
-                _refuse("Backup.create_backup of the real user/ folder")
-            return real(self, *a, **k)
-        setattr(_bk_mod.Backup, name, guarded)
-
-    for _name in ('create_backup', 'rotate_backups', 'delete_backup'):
-        _guard_backup(_name)
-except Exception:
-    pass
-
-
-# Her personas and the new-chat defaults (2026-11-16): the persona manager is
-# one singleton on the real user/personas/personas.json, and a scope delete now
-# releases the personas that held the scope (core/referrers.py scope_deleted).
-# A test that deletes a scope a real persona happens to hold would have
-# rewritten her file. Reading stays allowed; a write is refused.
+# The per-class guards that stood here (2026-11-14 and 11-16: the history
+# manager, the settings writer, Backup, the persona save, the chat defaults)
+# each compared a hand-built path with the real install. With the run on a temp
+# install those paths are never the real ones, so three of them could not fire
+# and two fired on the TEMP files, refusing saves the suite should exercise
+# (bug hunt 2026-12-02). The path guard above watches the places themselves.
 try:
     from core.personas import persona_manager as _pm_singleton     # the package exports the INSTANCE under the module's name
-    _PersonaManager = type(_pm_singleton)
-    _real_persona_save = _PersonaManager._save_to_user
-
-    def _guarded_persona_save(self, *a, **k):
-        if _same(Path(self.USER_DIR) / 'personas.json', _REAL / 'user' / 'personas' / 'personas.json'):
-            _refuse("PersonaManager._save_to_user would write the real user/personas/personas.json")
-        return _real_persona_save(self, *a, **k)
-
-    _PersonaManager._save_to_user = _guarded_persona_save
 except Exception:
-    pass
-
-try:
-    import json as _json
-    _real_repoint_defaults = _hist_mod.repoint_chat_defaults
-
-    def _guarded_repoint_defaults(key, old, new):
-        path = _hist_mod._user_chat_defaults_path()
-        if _same(path, _REAL / 'user' / 'settings' / 'chat_defaults.json'):
-            try:
-                held = _json.loads(path.read_text(encoding='utf-8-sig')).get(key) == old
-            except Exception:
-                held = False
-            if held:
-                _refuse("repoint_chat_defaults would rewrite the real user/settings/chat_defaults.json")
-            return False
-        return _real_repoint_defaults(key, old, new)
-
-    _hist_mod.repoint_chat_defaults = _guarded_repoint_defaults
-except Exception:
-    pass
+    _pm_singleton = None
 
 
 @pytest.fixture(autouse=True)
@@ -403,9 +420,10 @@ def _guard_rel(path):
     """The path as the report prints it, with forward slashes on every OS (the
     known list is keyed by it)."""
     for root in _GUARD_ROOTS:
-        if path == root or path.startswith(root + os.sep):
+        if _norm(path) == root or _norm(path).startswith(root + os.sep):
             base = os.path.dirname(root)
-            rel = os.path.relpath(path, base) if base.startswith(str(_GUARD_ROOT)) else 'CONFIG/' + os.path.relpath(path, root)
+            rel = (os.path.relpath(path, base) if base in (_norm(str(_GUARD_ROOT)), _norm(str(_GUARD_HERE)))
+                   else 'CONFIG/' + os.path.relpath(path, root))
             return rel.replace(os.sep, '/')
     return path
 
@@ -460,10 +478,12 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 def pytest_terminal_summary(terminalreporter):
-    if _LEAKS:
-        terminalreporter.section("REAL INSTALL REACHED BY TESTS (refused)")
-        for line in dict.fromkeys(_LEAKS):
-            terminalreporter.write_line(line)
+    if _NET_REACHED:
+        terminalreporter.section(f"NETWORK REACHED DURING THE RUN ({len(_NET_REACHED)} addresses; reported, not refused)")
+        for addr, tests in sorted(_NET_REACHED.items()):
+            terminalreporter.write_line(addr)
+            for t in tests:
+                terminalreporter.write_line(f"    {t}")
     if _GUARD_TOUCHES:
         terminalreporter.section(f"REAL INSTALL TOUCHED DURING THE RUN ({len(_GUARD_TOUCHES)} places, path guard)")
         for (what, path), tests in sorted(list(_GUARD_TOUCHES.items()), key=lambda kv: (kv[0][1], kv[0][0])):

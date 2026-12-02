@@ -58,21 +58,79 @@ def test_push_directory_refuses_user_dir(github_tools, tmp_path):
         assert "user/" in result or "forbidden" in result.lower()
 
 
-def test_push_directory_refuses_the_data_folder_wherever_it_is(github_tools):
-    """Both spellings: the data folder the app is using, and the folder of
-    that name in the install's own tree. Only paths are compared, nothing is
-    read: the refusal comes before the first file."""
-    from core import paths
+@pytest.fixture
+def standin(github_tools, tmp_path, monkeypatch):
+    """A stand-in install under tmp_path, with no network. The guard's
+    adversarial input is NEVER the real data folder: a test that fed it this
+    checkout's user/ read all of it the day the guard missed (2026-12-01)."""
+    root = tmp_path / "install"
+    for rel in ("user/history/chat.json", "user/plugin_signing_key.pem", "user.old/history/chat.json",
+                "user.old.prev/x.txt", "user.new/x.txt", "user_backups/sapphire_1.tar.gz",
+                "user_restore/staged.tar", "docs/readme.md", "core/thing.py"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("private" if rel.startswith("user") else "public", encoding="utf-8")
+    reached = []
 
-    def no_network(*a, **k):
-        raise AssertionError("the push went past the sandbox check")
-    for target in (paths.user(), paths.PROJECT_ROOT / paths.user().name):
-        if not target.is_dir():
-            continue
-        with patch.object(github_tools, "_api", no_network), \
-             patch.object(github_tools, "_get_github_creds", return_value=("u", "pat", None)):
-            result, ok = github_tools._file_push_directory({"repo": "x/y", "local_path": str(target)}, "u", "pat")
-        assert ok is False, target
+    def api(method, path, *a, **k):
+        reached.append((method, path))
+        return None, "stopped by the test"
+    monkeypatch.setattr(github_tools, "PROJECT_ROOT", root)
+    monkeypatch.setattr(github_tools, "_api", api)
+    monkeypatch.setattr(github_tools, "_get_github_creds", lambda *a, **k: ("u", "pat", None))
+
+    def push(local):
+        result, ok = github_tools._file_push_directory({"repo": "x/y", "local_path": str(local)}, "u", "pat")
+        return result, ok, list(reached)
+    push.root = root
+    return push
+
+
+@pytest.mark.parametrize("rel", ["user", "user/history", "user.old", "user.old/history", "user.old.prev",
+                                 "user.new", "user_backups", "user_restore"])
+def test_push_directory_refuses_every_private_folder(standin, rel):
+    """The data folder AND the folders kept beside it: each is a plaintext
+    copy of the data (an old user/, the backups, a staged restore)."""
+    result, ok, reached = standin(standin.root / rel)
+    assert ok is False and "forbidden" in result
+    assert reached == [], "the push went past the sandbox check"
+
+
+def test_push_directory_refuses_a_folder_that_contains_private_data(standin):
+    """The hole of 2026-12-02: the install's own root is inside the project
+    and not inside user/, so it passed, and the walk then read user/ whole."""
+    result, ok, reached = standin(standin.root)
+    assert ok is False and "contains" in result
+    assert reached == []
+
+
+def test_push_directory_refuses_a_link_that_leads_into_private_data(standin):
+    link = standin.root / "docs" / "notes.pem"
+    try:
+        link.symlink_to(standin.root / "user" / "plugin_signing_key.pem")
+    except (OSError, NotImplementedError):
+        pytest.skip("no symlinks here")
+    result, ok, reached = standin(standin.root / "docs")
+    assert ok is False and "leads into private data" in result
+    assert reached == []
+
+
+def test_push_directory_still_pushes_an_ordinary_folder(standin):
+    """Not a refusal: it gets as far as GitHub (the stand-in answers no)."""
+    result, ok, reached = standin(standin.root / "docs")
+    assert reached, result
+    assert result == "stopped by the test"
+
+
+def test_the_guard_knows_the_install_tree_and_the_data_folder_apart(github_tools):
+    """Under the suite the data folder is a temp one, outside the install.
+    The guard must still name the folder in the install's own tree: the
+    spelling it lost on 2026-12-01. Only names are compared here."""
+    from core import paths
+    places = github_tools._private_places(paths.PROJECT_ROOT)
+    assert paths.user() in places                                   # where the data is
+    assert paths.PROJECT_ROOT / paths.user().name in places         # the folder of that name in the tree
+    for name in paths.BESIDE:
+        assert paths.beside(name) in places and paths.PROJECT_ROOT / name in places
 
 
 def test_push_directory_refuses_path_outside_project_root(github_tools, tmp_path):

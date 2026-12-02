@@ -364,7 +364,11 @@ class TestCRLFRegression:
         mock_session = MagicMock()
         mock_session.get.return_value = mock_resp
 
-        with patch("core.socks_proxy.get_session", return_value=mock_session):
+        # the root conftest parks the real fetch for the run (a fresh install
+        # asked GitHub on every one); this test is about the fetch, so it
+        # calls the live function, on a mocked session
+        with patch("core.socks_proxy.get_session", return_value=mock_session), \
+                patch.object(pv, "_fetch_remote_keys", pv._fetch_remote_keys_live):
             with patch("config.PLUGIN_KEYS_URL", "https://example.com/keys.json"):
                 with patch.object(pv, "_CACHE_FILE", tmp / "cache.json"):
                     passed, msg, meta = verify_plugin(d)

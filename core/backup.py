@@ -92,6 +92,10 @@ def _privacy_excluded(rel: str) -> bool:
     # MCP keys above, and local backups are plaintext by design.
     if rel.endswith('sapphire-health.token'):
         return True
+    # mcp-persona.token - the API token the MCP bridge speaks with
+    # (tools/mcp-bridge.py). The same class: a working bearer token.
+    if rel.endswith('mcp-persona.token'):
+        return True
     # .instance.lock - where the instance lock lived before 2026-10-27. A
     # runner from before then still holds it (byte-locked on Windows) until
     # it is fully restarted: runtime state, never data (hunt 20).

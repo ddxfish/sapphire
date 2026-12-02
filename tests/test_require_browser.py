@@ -111,7 +111,9 @@ def _routes():
             return seen
         deps = walk(dependant, set())
         for m in r.methods - {'HEAD', 'OPTIONS'}:
-            out[(m, r.path)] = deps
+            # the same method and path registered twice: Starlette serves the
+            # FIRST, so only checks that EVERY copy carries count
+            out[(m, r.path)] = deps & out[(m, r.path)] if (m, r.path) in out else deps
     return out
 
 

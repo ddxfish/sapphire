@@ -97,3 +97,49 @@ def test_failure_leaves_user_untouched(env):
     assert R.apply_pending_restore(lambda m: None) is False
     assert (R.USER / "f.txt").read_text() == "SAFE"        # never touched
     assert R.read_restore_result()["ok"] is False
+
+
+# ── the route's own staging function (core/routes/system.py) ──
+# Nothing called it in a test. When the path registry removed restore.BASE
+# (2.17.2) it still read that name, and both in-app restore routes answered 500
+# until a plan scout read the line (2026-12-02).
+
+def _backup_file(tmp_path):
+    src = tmp_path / "src" / "user"
+    (src / "history").mkdir(parents=True, exist_ok=True)
+    (src / "history" / "chat.json").write_text("[]", encoding="utf-8")
+    out = tmp_path / "a-backup.tar.gz"
+    with tarfile.open(out, "w:gz") as tar:
+        tar.add(src, arcname="user")
+    return out
+
+
+def test_the_restore_route_stages_a_backup(env, tmp_path, monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core.routes import system
+    monkeypatch.setattr(system, "_restore_staged", False)
+    roots = system._stage_restore_from(_backup_file(tmp_path), "", "a test", trusted=True)
+    assert "user" in roots
+    assert R.MARKER.exists() and R.STAGED.exists(), "staged for the restart"
+    assert system._restore_staged is True
+
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:                 # one at a time
+        system._stage_restore_from(_backup_file(tmp_path), "", "a second click", trusted=True)
+    assert e.value.status_code == 409
+
+
+def test_the_restore_route_refuses_while_an_old_runner_holds_the_folder(env, tmp_path, monkeypatch):
+    """A runner from before the lock left user/ still holds user/.instance.lock."""
+    import core.api_fastapi  # noqa: F401
+    from core import paths, single_instance as si
+    from core.routes import system
+    from fastapi import HTTPException
+    monkeypatch.setattr(system, "_restore_staged", False)
+    asked = []
+    monkeypatch.setattr(si, "legacy_lock_held", lambda root: asked.append(root) or True)
+    with pytest.raises(HTTPException) as e:
+        system._stage_restore_from(_backup_file(tmp_path), "", "a test", trusted=True)
+    assert e.value.status_code == 409 and "Stop Sapphire fully" in e.value.detail
+    assert asked == [paths.data_base()], "asked of the folder that holds user/"
+    assert not R.MARKER.exists()

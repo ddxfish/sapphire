@@ -39,12 +39,35 @@ def test_only_the_known_folders_sit_beside_user():
         paths.beside('somewhere_else')
 
 
-def test_the_base_cannot_move_once_the_app_is_imported(tmp_path):
+def test_the_base_is_read_once_and_nothing_can_move_it(monkeypatch, tmp_path):
+    """It comes from the environment at import (the test suite's only), so no
+    call can leave half the app on one base and half on another."""
+    import os
     before = paths.data_base()
-    with pytest.raises(RuntimeError) as e:
-        paths.set_base(tmp_path)
-    assert 'too late' in str(e.value)
-    assert paths.data_base() == before and paths.USER_PLUGINS_DIR == before / 'user' / 'plugins'
+    assert os.environ[paths.TEST_BASE_ENV] == str(before), "the suite's own temp install"
+    monkeypatch.setenv(paths.TEST_BASE_ENV, str(tmp_path))
+    assert paths.data_base() == before and paths.user().parent == before
+    assert paths.USER_PLUGINS_DIR == before / 'user' / 'plugins'
+    assert not hasattr(paths, 'set_base')
+
+
+def test_a_child_process_lands_on_the_same_temp_install():
+    """A child a test starts inherits the environment. When the base was set
+    by a call in the parent only, the child saw the REAL data beside the temp
+    config dir (bug hunt 2026-12-02)."""
+    import subprocess, sys
+    out = subprocess.run([sys.executable, '-c', 'from core import paths; print(paths.data_base())'],
+                         cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == str(paths.data_base()), out.stderr
+
+
+def test_without_the_variable_the_base_is_the_install(monkeypatch):
+    """What every real run gets."""
+    import subprocess, sys, os
+    env = {k: v for k, v in os.environ.items() if k != paths.TEST_BASE_ENV}
+    out = subprocess.run([sys.executable, '-c', 'from core import paths; print(paths.data_base() == paths.PROJECT_ROOT)'],
+                         cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == 'True', out.stderr
 
 
 # ── the table ──
@@ -99,9 +122,27 @@ def _is_rel(n):
     return isinstance(n, ast.Constant) and isinstance(n.value, str) and bool(_REL.match(n.value))
 
 
+_PATH_MAKERS = ('joinpath', 'Path', 'PurePath', 'PurePosixPath', 'PureWindowsPath', 'PosixPath', 'WindowsPath')
+
+
+def _pieces(args):
+    """Call arguments with one level of *[...] and [...] opened up."""
+    for a in args:
+        inner = a.value if isinstance(a, ast.Starred) else a
+        if isinstance(inner, (ast.List, ast.Tuple)):
+            yield from inner.elts
+        else:
+            yield a
+
+
 def _hand_built(tree):
     """Lines that join the word `user` onto a root, or carry a `user/...`
-    string outside a docstring. The lab's transform, used as a detector."""
+    string outside a docstring. The lab's transform, used as a detector.
+
+    What it cannot see, and no test can: the word held in a variable or a
+    tuple and joined later (`rel = ('user', 'logs'); join(root, *rel)`: a
+    tuple that starts with 'user' is as often a list of roles), and files that
+    are not Python (shell, JS, JSON)."""
     lines, counted, docs = [], set(), set()
     for node in ast.walk(tree):
         if (isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body
@@ -111,21 +152,78 @@ def _hand_built(tree):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and (_is_user(node.right) or _is_rel(node.right)):
             lines.append(node.lineno)
             counted.add(id(node.right))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and isinstance(node.right, ast.JoinedStr) \
+                and [getattr(v, 'value', None) for v in node.right.values] == ['user']:
+            lines.append(node.lineno)                # root / f"user"
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and isinstance(node.right, ast.Constant) \
+                and isinstance(node.right.value, str) and (
+                    re.match(r"[\\/]user(?:[\\/]|$)", node.right.value)                       # root + '/user/x'
+                    or (node.right.value == 'user' and 'sep' in ast.unparse(node.left))):     # root + os.sep + 'user'
+            lines.append(node.lineno)
+        elif isinstance(node, ast.JoinedStr):
+            # f"user/{name}.json" and f"{root}/user/settings.json"
+            parts = node.values
+            for i, v in enumerate(parts):
+                text = v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else None
+                if text is None:
+                    continue
+                if (i == 0 and re.match(r"user[\\/]", text)) or (i > 0 and re.match(r"[\\/]user(?:[\\/]|$)", text)):
+                    lines.append(node.lineno)
+                    break
         elif isinstance(node, ast.Call):
             f = node.func
             name = f.attr if isinstance(f, ast.Attribute) else getattr(f, 'id', '')
-            if name in ('join', 'joinpath', 'Path', 'PurePath') and any(_is_user(a) for a in node.args):
-                if name == 'join' and not (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Attribute)
-                                           and f.value.attr == 'path'):
-                    continue                         # str.join, not os.path.join
+            args = list(_pieces(node.args))
+            if name == 'join':
+                # os.path.join (under any name) takes the pieces one by one;
+                # str.join takes ONE iterable, and is a path only on a separator
+                by_piece = len(node.args) >= 2
+                on_sep = isinstance(f, ast.Attribute) and ast.unparse(f.value).endswith('sep')
+                if (by_piece or on_sep) and any(_is_user(a) for a in args):
+                    lines.append(node.lineno)
+            elif name in _PATH_MAKERS and any(_is_user(a) for a in args):
                 lines.append(node.lineno)
-            elif name in ('Path', 'open') and node.args and _is_rel(node.args[0]):
+            elif name in _PATH_MAKERS + ('open',) and node.args and _is_rel(node.args[0]):
                 lines.append(node.lineno)
                 counted.add(id(node.args[0]))
     for node in ast.walk(tree):
         if _is_rel(node) and id(node) not in counted and id(node) not in docs:
             lines.append(node.lineno)
-    return sorted(lines)
+    return sorted(set(lines))
+
+
+@pytest.mark.parametrize('code', [
+    "p = root / 'user' / 'x'",
+    "p = root / 'user/x.json'",
+    "p = root / f'user'",
+    "p = os.path.join(root, 'user', 'x')",
+    "from os.path import join\np = join(root, 'user')",
+    "p = posixpath.join(root, 'user')",
+    "p = os.sep.join([root, 'user'])",
+    "p = Path(root, 'user')",
+    "p = PurePosixPath(root, 'user')",
+    "p = Path(*[root, 'user'])",
+    "p = str(root) + '/user/x'",
+    "p = root + os.sep + 'user'",
+    "p = f'user/{name}.json'",
+    "p = f'{root}/user/settings.json'",
+    "p = open('user/x.json')",
+])
+def test_the_rule_sees_a_hand_built_path_however_it_is_spelled(code):
+    assert len(_hand_built(ast.parse(code))) == 1, code
+
+
+@pytest.mark.parametrize('code', [
+    "if role in ('user', 'assistant'): pass",
+    "m = {'role': 'user', 'content': x}",
+    "s = ', '.join(['user', 'assistant'])",
+    "p = paths.user('logs')",
+    "log(f'the user/assistant pair {x}')",
+    "u = f'{base}/users/{name}'",
+    "def f():\n    'user/settings.json is the file'",
+])
+def test_the_rule_leaves_roles_and_prose_alone(code):
+    assert _hand_built(ast.parse(code)) == [], code
 
 
 def _sources():
@@ -143,11 +241,12 @@ def _sources():
 # A file leaves the list when its count reaches 0, and the count only goes
 # down. Shipped plugins (core/plugins/) convert in step B.
 STILL_HAND_BUILT = {
+    'core/backup.py': 1,                # not a path on disk: the name a file gets INSIDE a backup archive
     'core/plugin_loader.py': 1,
     'core/plugins/coding-harness/tools/harness.py': 1,
     'core/single_instance.py': 3,
-    'tools/css_census.py': 2,
-    'tools/tool_descriptions.py': 2,
+    'tools/css_census.py': 1,
+    'tools/tool_descriptions.py': 1,
 }
 
 

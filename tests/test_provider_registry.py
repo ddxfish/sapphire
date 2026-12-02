@@ -414,7 +414,3 @@ class TestPluginLoaderProviderSupport:
         from core.plugin_loader import PluginLoader
         loader = PluginLoader()
         assert loader._get_provider_registry('warp_drive') is None
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

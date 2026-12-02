@@ -532,7 +532,3 @@ class TestEdgeCases:
         assert provider_registry.is_core_provider('openai')
         assert provider_registry.is_core_provider('gemini')
         assert not provider_registry.is_core_provider('my-custom')
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

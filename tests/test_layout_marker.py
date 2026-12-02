@@ -100,6 +100,9 @@ def test_sapphire_refuses_a_moved_folder_and_creates_nothing(tmp_path):
     env = {**os.environ, 'SAPPHIRE_INSTANCE_LOCK': 'v2:1', 'PYTHONDONTWRITEBYTECODE': '1',
            'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path / 'cfg'),
            'APPDATA': str(tmp_path / 'cfg'), 'LOCALAPPDATA': str(tmp_path / 'cfg')}
+    # this child is a stand-in app whose data is its OWN tree, as on a real
+    # install: not the suite's temp install, which it would inherit
+    env.pop('SAPPHIRE_TEST_BASE', None)
     r = subprocess.run([sys.executable, 'sapphire.py'], cwd=app, env=env,
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 44, r.stderr[-400:]

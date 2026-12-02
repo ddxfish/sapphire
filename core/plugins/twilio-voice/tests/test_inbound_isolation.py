@@ -8,6 +8,7 @@ chat. This guards the privacy fix for a public release where Sapphire answers
 strangers — a silent regression here would re-expose the owner's tools + memory.
 """
 import importlib.util
+import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -233,3 +234,21 @@ def test_an_outbound_call_goes_out_in_the_origin_chats_voice():
     calls = _capture_patch(system)
     daemon._setup_outbound_chat(system, "acct1", "+15551234567", "", "main")
     assert calls["patch"]["tts_voice"] == "ash"
+
+
+# ── who is acting when a call reports back (v3 rung 2) ──
+
+def test_a_calls_report_is_queued_as_the_accounts_owner(monkeypatch):
+    """The call ran on a house thread: nobody is acting there. The report is a
+    turn in a person's chat, so the door names the account's owner. A caller
+    who already is someone keeps their own."""
+    from core import acting
+    from core.chat import inbox
+    seen = []
+    monkeypatch.setattr(inbox, 'put', lambda chat, item: seen.append((chat, acting.who())))
+    system = types.SimpleNamespace(get_conversation_manager=lambda: types.SimpleNamespace(external_chats=lambda: set()))
+    nobody = []
+    acting.nobody(lambda: nobody.append(daemon._report_back(system, 'the-chat', 'the call went well')))()
+    with acting.as_(acting.ONE, 'browser'):
+        daemon._report_back(system, 'the-chat', 'again')
+    assert seen == [('the-chat', acting.Who(acting.ONE, 'phone')), ('the-chat', acting.Who(acting.ONE, 'browser'))]
