@@ -22,6 +22,7 @@ from core.audio.backend import sd
 import soundfile as sf
 
 from core.event_bus import publish, Events
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class PumpkinChunker:
         self.should_stop = threading.Event()
         self._finished = False
         self._drain_queue()
-        self._worker = threading.Thread(target=self._run, args=(self.should_stop,),
+        self._worker = acting.spawn(target=self._run, args=(self.should_stop,),
                                         daemon=True, name="pumpkin-chunker")
         self._worker.start()
 

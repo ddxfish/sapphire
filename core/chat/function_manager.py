@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 import config
 from core.toolsets import toolset_manager
-from core import paths
+from core import paths, acting
 
 logger = logging.getLogger(__name__)
 
@@ -1592,6 +1592,7 @@ class FunctionManager:
         """_execute_function with this turn's tool names in `turn_tools` for the
         call's duration (get_self_info reads them), reset after so they never
         outlive it into an unrelated call on the same thread."""
+        acting.expect('a tool call (execute_function)')
         token = turn_tools.set(frozenset(allowed_tools)) if allowed_tools is not None else None
         try:
             return self._execute_function(function_name, arguments, scopes, allowed_tools,

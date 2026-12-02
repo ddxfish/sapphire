@@ -20,6 +20,7 @@
 import logging
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class Watch:
         self._since = time.monotonic()
         self._told = False            # this start's end (or error) has been said
         self._halt = threading.Event()
-        threading.Thread(target=self._run, daemon=True, name=f"health-{plugin}").start()
+        acting.house(target=self._run, daemon=True, name=f"health-{plugin}").start()
 
     def snapshot(self):
         return dict(self.state)

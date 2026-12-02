@@ -24,6 +24,7 @@ import queue
 import re
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -412,7 +413,7 @@ class Player:
     def __init__(self, slot, port, msgs, notes):
         self.slot, self.port, self.msgs, self.notes = slot, port, msgs, notes
         self.stop, self.done = threading.Event(), threading.Event()
-        self.thread = threading.Thread(target=self._run, daemon=True, name=f'midi-{slot}')
+        self.thread = acting.spawn(target=self._run, daemon=True, name=f'midi-{slot}')
 
     def start(self):
         self.thread.start()

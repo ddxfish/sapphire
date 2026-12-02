@@ -50,6 +50,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -1096,7 +1097,7 @@ def learned(device_id, host):
         _health().poke(row['id'])
         # it can take its settings now that it can be reached; off this thread,
         # which is the device's own request
-        threading.Timer(2.0, _tell_later, (row['id'],)).start()
+        acting.house_timer(2.0, _tell_later, (row['id'],)).start()
     except Exception as e:
         logger.warning(f"[DEVICES] learned({device_id}) failed: {e}")
 

@@ -7,6 +7,7 @@ import asyncio
 import logging
 import sys
 import threading
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def start(plugin_loader, settings):
     # npx/uvx server. A Proactor loop in this daemon's own thread needs no
     # signal handling or child watcher; the global policy stays untouched.
     _loop = asyncio.ProactorEventLoop() if sys.platform == 'win32' else asyncio.new_event_loop()
-    _thread = threading.Thread(target=_run_loop, args=(server_configs,), daemon=True, name="mcp-daemon")
+    _thread = acting.house(target=_run_loop, args=(server_configs,), daemon=True, name="mcp-daemon")
     _thread.start()
     logger.info("[MCP] Daemon thread started")
 

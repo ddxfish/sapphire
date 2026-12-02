@@ -15,6 +15,7 @@ import tiktoken
 import config
 from core.event_bus import publish, Events
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -214,7 +215,7 @@ def get_tokenizer():
 # Warm the tokenizer OFF the request path: on a cache miss get_encoding does
 # network I/O, and without this the first /api/status of the boot paid that
 # inline (same freeze family as above, just once).
-threading.Thread(target=get_tokenizer, daemon=True, name="tiktoken-warm").start()
+acting.house(target=get_tokenizer, daemon=True, name="tiktoken-warm").start()
 
 def count_tokens(text: str) -> int:
     """Token count for budgeting. Soft-fails to an estimate rather than raising —
@@ -1170,7 +1171,7 @@ def _db_watchdog_ensure():
         if _db_watchdog_started:
             return
         _db_watchdog_started = True
-    threading.Thread(target=_db_watchdog_loop, name="db-watchdog",
+    acting.house(target=_db_watchdog_loop, name="db-watchdog",
                      daemon=True).start()
 
 

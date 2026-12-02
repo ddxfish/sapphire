@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 
 import numpy as np
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ _g2p_lock = threading.Lock()
 
 def warm():
     """Load misaki off the speech path (1-2 s the first time)."""
-    threading.Thread(target=_load_g2p, name="avatar-g2p", daemon=True).start()
+    acting.house(target=_load_g2p, name="avatar-g2p", daemon=True).start()
 
 
 def _load_g2p():

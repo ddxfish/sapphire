@@ -28,6 +28,7 @@ import threading
 import numpy as np
 
 from core.event_bus import publish, Events
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ class BrowserConversationSource:
         self.gate.reset()
         self.driver.reset()
         self._running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="conv-ws-source")
+        self._thread = acting.house(target=self._loop, daemon=True, name="conv-ws-source")
         self._thread.start()
         logger.info("[CONV] browser source started")
 

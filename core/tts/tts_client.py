@@ -12,6 +12,7 @@ import numpy as np
 from core.audio.backend import sd
 import soundfile as sf
 from core.event_bus import publish, Events
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -345,7 +346,7 @@ class TTSClient:
         # TTS_STREAMING_ENABLED is on (the default since 2026-10-17). Falls back to
         # the existing blob path transparently otherwise. 2026-05-17.
         target = self._select_play_target()
-        threading.Thread(
+        acting.spawn(
             target=target,
             args=(processed_text, gen),
             daemon=True

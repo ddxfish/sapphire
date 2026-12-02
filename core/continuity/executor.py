@@ -12,6 +12,7 @@ import uuid
 from contextvars import ContextVar
 from datetime import datetime
 from typing import Dict, Any
+from core import acting
 from core.event_bus import publish, Events
 
 logger = logging.getLogger(__name__)
@@ -238,6 +239,18 @@ class ContinuityExecutor:
     def run(self, task: Dict[str, Any], event_data: str = None,
             progress_callback=None, response_callback=None,
             cancel_event=None) -> Dict[str, Any]:
+        """Execute a continuity task, as its owner (core/acting.py). Every way a
+        task runs comes through here: the cron fire, an event, the Run button.
+        It OVERRIDES whoever is acting on the calling thread: the Run button
+        runs on a request's thread, and the task is its owner's, not the
+        clicker's. Put back afterwards, because the event lane drains several
+        runs on one thread."""
+        with acting.as_(acting.task_owner(task), 'task'):
+            return self._run(task, event_data, progress_callback, response_callback, cancel_event)
+
+    def _run(self, task: Dict[str, Any], event_data: str = None,
+             progress_callback=None, response_callback=None,
+             cancel_event=None) -> Dict[str, Any]:
         """
         Execute a continuity task.
 

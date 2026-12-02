@@ -26,6 +26,7 @@ from core import net
 from core.github_files import fetch_github_file
 from core.versions import is_newer
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -462,7 +463,7 @@ class Updater:
         now = time.time()
         if self.last_check and (now - self.last_check) < 300:
             return
-        self._check_thread = threading.Thread(
+        self._check_thread = acting.house(
             target=self._check_sync, daemon=True, name='updater-check'
         )
         self._check_thread.start()
@@ -760,7 +761,7 @@ class Updater:
                     logger.warning(f"Background version check failed: {e}")
                 time.sleep(CHECK_INTERVAL)
 
-        self._bg_thread = threading.Thread(
+        self._bg_thread = acting.house(
             target=_checker, daemon=True, name='updater'
         )
         self._bg_thread.start()

@@ -25,6 +25,7 @@ from core import net
 from core.plugin_loader import PLUGIN_STATE_DIR
 from plugins.kdeconnect import link as L
 from plugins.kdeconnect import protocol as P
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -269,7 +270,7 @@ def _packet(peer, pkt, fed):
         return
     if kind == 'kdeconnect.share.request':
         for row, part in _rows_for(peer.id):
-            threading.Thread(target=_shared, args=(row, part.get('config') or {}, peer, pkt),
+            acting.spawn(target=_shared, args=(row, part.get('config') or {}, peer, pkt),
                              daemon=True, name='kdeconnect-share').start()
         return
     if kind == 'kdeconnect.sms.messages':
@@ -408,7 +409,7 @@ def _arm(peer, config):
     cache = _cache(peer)
     if cache['by'] and time.time() - cache['ts'] < CONV_FRESH:
         return
-    threading.Thread(target=_conversations, args=(peer, True), daemon=True, name='kdeconnect-arm').start()
+    acting.spawn(target=_conversations, args=(peer, True), daemon=True, name='kdeconnect-arm').start()
 
 
 def _cache(peer):
@@ -495,7 +496,7 @@ def _texts(peer, body):
                 held = _pending_sms[peer.id] = {'messages': [], 'row': row, 'peer': peer, 'timer': None}
             held['messages'].extend(fresh)
             if held['timer'] is None:
-                held['timer'] = threading.Timer(GATHER, _texts_flush, (peer.id,))
+                held['timer'] = acting.spawn_timer(GATHER, _texts_flush, (peer.id,))
                 held['timer'].daemon = True
                 held['timer'].start()
         break               # one row carries the phone's texts; a second row for the same phone would double them

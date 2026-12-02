@@ -8,6 +8,7 @@
 import logging
 import sys
 from pathlib import Path
+from core import acting
 
 # .absolute(), never .resolve(): symlinked plugin dirs must not escape.
 _PLUGIN_ROOT = str(Path(__file__).absolute().parent.parent)
@@ -79,7 +80,7 @@ def plugins_ready(event):
             logger.warning(f"[STORY] post-merge prompt re-prime failed: {e}")
 
     try:
-        threading.Thread(target=_merge_when_ready, daemon=True,
+        acting.house(target=_merge_when_ready, daemon=True,
                          name="gameroom-boot-remerge").start()
     except Exception as e:
         logger.warning(f"[STORY] boot pack re-merge failed to start: {e}")

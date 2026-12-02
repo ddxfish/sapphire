@@ -24,6 +24,7 @@ from pathlib import Path
 from core import backup_crypto
 from core import backup_openers
 from core.backup import backup_manager, select_doomed, tier_of, BackupRefused, TIER_RANK
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def _ship_locked(filename, plain, tl, hold=False):
             n = len(results)
         _notify.tick(nid, done=n, total=len(tl), text=f"{r.get('target', '')}: {r.get('msg', '')}"[:200])
 
-    threads = [threading.Thread(target=_run, args=(t,), daemon=True,
+    threads = [acting.house(target=_run, args=(t,), daemon=True,
                                 name=f"ship-{t.kind}") for t in tl]
     for th in threads:
         th.start()
@@ -295,7 +296,7 @@ def ship_async(files, hold=False):
 
     global shipping
     shipping = fn                      # claimed before the thread reaches the lock
-    th = threading.Thread(target=_go, daemon=True, name="backup-ship")
+    th = acting.house(target=_go, daemon=True, name="backup-ship")
     th.start()
     return th
 

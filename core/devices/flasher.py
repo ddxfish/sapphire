@@ -15,6 +15,7 @@ import logging
 import os
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,7 @@ def start(port, board_id):
     job['nid'] = begin(f"Writing {b['id']} {b['version']} to {port}", source='core',
                        go={'view': 'settings', 'tab': 'devices'}, key=f"flash:{port}")
     _drop_console(port)
-    threading.Thread(target=_write, args=(job, b), name='flash-write', daemon=True).start()
+    acting.house(target=_write, args=(job, b), name='flash-write', daemon=True).start()
     return status()
 
 

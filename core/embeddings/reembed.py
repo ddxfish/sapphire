@@ -11,6 +11,7 @@ cancel. Only one re-embed runs at a time.
 import logging
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,7 @@ def start_reembed():
         _state.started_at = time.time()
         _state.finished_at = None
 
-    thread = threading.Thread(target=_run, daemon=True, name='embed-reembed')
+    thread = acting.house(target=_run, daemon=True, name='embed-reembed')
     # Guard thread.start() — if pthread spawn fails (OS resource exhaustion,
     # pthread limit), the finally in _run never runs, _state.running stays
     # True forever, switch_embedding_provider refuses swaps forever, UI sits

@@ -20,6 +20,7 @@ import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -364,4 +365,4 @@ def adopt_in_background():
             adopt()
         except Exception as e:
             logger.warning(f"[LAUNCHER] adopt failed: {e}")
-    threading.Thread(target=run, name='launcher-llm', daemon=True).start()
+    acting.house(target=run, name='launcher-llm', daemon=True).start()

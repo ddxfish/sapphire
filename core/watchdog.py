@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import threading
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ def arm(seconds, exit_code, what='shutdown'):
             pass
         os._exit(code)
 
-    t = threading.Timer(seconds, _fire)
+    t = acting.house_timer(seconds, _fire)
     t.daemon = True
     t.name = f'watchdog-{what}'
     t.start()

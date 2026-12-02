@@ -10,6 +10,7 @@ from core.audio import convert_to_mono, resample_audio
 from core.event_bus import publish, Events
 from core.devices import wake as room     # one listener answers a wake word: this app first
 from core.stt.providers.base import STTFailed
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -634,7 +635,7 @@ class WakeWordDetector:
         self._reset_detection_state()
         
         self.running = True
-        self.listen_thread = threading.Thread(target=self._listen_loop, daemon=True)
+        self.listen_thread = acting.house(target=self._listen_loop, daemon=True)
         self.listen_thread.start()
         logger.info("Wake word detection started successfully")
 

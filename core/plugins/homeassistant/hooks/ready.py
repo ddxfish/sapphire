@@ -8,6 +8,7 @@ import logging
 import threading
 from urllib.parse import urlsplit
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ def plugins_ready(event):
         register_direct_hosts(_hosts, owner=NAME)
     except Exception as e:
         logger.warning(f"[HA] proxy bypass not registered: {e}")
-    threading.Thread(target=carry, name='ha-carry', daemon=True).start()     # it asks Home Assistant: never on the boot path
+    acting.house(target=carry, name='ha-carry', daemon=True).start()     # it asks Home Assistant: never on the boot path
 
 
 def _old():

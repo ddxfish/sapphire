@@ -19,6 +19,7 @@ import numpy as np
 from core.audio.backend import sd
 
 from core.audio import get_device_manager, convert_to_mono, resample_audio
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ class LocalMicSource:
         )
         self._stream.start()
         self._running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="conv-mic")
+        self._thread = acting.house(target=self._loop, daemon=True, name="conv-mic")
         self._thread.start()
         logger.info(f"[CONV] local mic source started (headphone tier): device={self._device}, "
                     f"rate={self._rate}Hz->16k, channels={self._channels}, block={self._blocksize}")

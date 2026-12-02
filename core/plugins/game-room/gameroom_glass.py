@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import acting
 
 # .absolute(), never .resolve(): symlinked plugin dirs must not escape.
 _PLUGIN_ROOT = Path(__file__).absolute().parent
@@ -193,7 +194,7 @@ class _Glass:
         self.touched = time.monotonic()
         self.shown_at = 0.0           # when the frame on the glass went out: a press from before it was for a frame that is gone
         self.spoken = None            # her talk seq already spoken (None: baseline at the first frame)
-        self.thread = threading.Thread(target=self._run, daemon=True, name=f'glass-{session}')
+        self.thread = acting.spawn(target=self._run, daemon=True, name=f'glass-{session}')
 
     # --- the worker: one thread, every move in order -------------------------------------
 

@@ -1,7 +1,11 @@
 """The path guard (top of the root conftest.py) watches the PLACES tests must
-never write: the real user/, the backup and restore folders, the OS config dir.
-These canaries prove it is installed and sees what it should, without ever
-touching those places (v3 rung 1, 2026-12-01).
+never touch: the real user/, the backup and restore folders, the OS config dir.
+It refuses the call and fails the test. These canaries prove it is installed
+and sees what it should, without ever touching those places (v3 rung 1,
+2026-12-01; reads and the refusal, rung 2).
+
+`_guard_see` is the half that reads an event and records it; `_guard_hook` is
+what Python calls: it runs `_guard_see` and raises when something was recorded.
 """
 import os
 import sqlite3
@@ -41,28 +45,69 @@ def watching(guard):
 
 
 def test_the_hook_is_really_installed_in_this_interpreter(guard):
-    """A real open() for writing, on a path under the real user/ whose folder
-    does not exist: the audit event fires before the system call fails, so the
-    guard sees it and nothing is created."""
+    """A real open() for writing, on a path under the real user/: the audit
+    event fires before the system call, the guard refuses it, and nothing is
+    created."""
     ghost = REAL / 'no-such-folder-path-guard-canary' / 'x.txt'
     with watching(guard) as saw:
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(guard.RealInstallRefused) as e:
             open(ghost, 'w')
     assert ('write', 'x.txt') in saw
+    assert 'tmp_path' in str(e.value) and isinstance(e.value, PermissionError)
     assert not ghost.parent.exists()
 
 
-def test_reads_are_not_its_business(guard):
+def test_reading_the_real_install_is_seen_too(guard):
+    """The run has its own temp install, so nothing has a reason to open the
+    real one. A guard that only watched writes let a test read the whole real
+    user/ on its way to a network call (2026-12-01)."""
     with watching(guard) as saw:
-        guard._guard_hook('open', (str(REAL / 'settings.json'), 'r', 0))
-        guard._guard_hook('open', (str(REAL / 'settings.json'), None, os.O_RDONLY))
-        guard._guard_hook('sqlite3.connect', (f"file:{REAL / 'memory' / 'mind.db'}?mode=ro",))
-        guard._guard_hook('shutil.copyfile', (str(REAL / 'a'), '/tmp/elsewhere'))
+        guard._guard_see('open', (str(REAL / 'settings.json'), 'r', 0))
+        guard._guard_see('open', (str(REAL / 'settings.json'), None, os.O_RDONLY))
+        guard._guard_see('sqlite3.connect', (f"file:{REAL / 'memory' / 'mind.db'}?mode=ro",))
+        guard._guard_see('shutil.copyfile', (str(REAL / 'a'), '/tmp/elsewhere'))
+        guard._guard_see('os.scandir', (str(REAL / 'history'),))
+        guard._guard_see('pathlib.Path.rglob', (REAL, '*'))
+        guard._guard_see('glob.glob', (str(REAL / 'prompts' / '*.json'), False))
+    assert saw[:-1] == [('read', 'settings.json'), ('read', 'settings.json'), ('database opened to read', 'mind.db'),
+                        ('read', 'a'), ('looked in', 'history'), ('looked in', 'user'), ('looked in', '*.json')]
+
+
+def test_the_real_read_calls_are_refused_before_anything_is_read(guard):
+    """Real calls, on the real folder itself: each is stopped at the audit
+    event, so not one name or byte of it is read."""
+    import glob
+    calls = [lambda: open(REAL / 'settings.json', encoding='utf-8'),
+             lambda: os.listdir(REAL),
+             lambda: os.scandir(REAL),
+             lambda: list(os.walk(REAL)),
+             lambda: list(REAL.rglob('*')),
+             lambda: list(REAL.glob('*.json')),
+             lambda: glob.glob(str(REAL / '*')),
+             lambda: sqlite3.connect(f"file:{REAL / 'no-such.db'}?mode=ro", uri=True),
+             lambda: (REAL / 'settings.json').read_bytes()]
+    for call in calls:
+        with watching(guard) as saw:
+            with pytest.raises(guard.RealInstallRefused):
+                call()
+        assert saw[:-1], "and it is recorded, so the test fails even if the code swallows the refusal"
+
+
+def test_plugin_code_kept_in_this_checkout_may_be_read(guard):
+    """user/plugins holds code: the tests of a plugin kept there import it."""
+    with watching(guard) as saw:
+        guard._guard_see('open', (str(REAL / 'plugins' / 'someplugin' / 'tools' / 'x.py'), 'r', 0))
+        guard._guard_see('os.listdir', (str(REAL / 'plugins'),))
+        guard._guard_see('os.scandir', (str(REAL / 'plugins' / 'someplugin'),))
     assert saw == [[]]
+    with watching(guard) as saw:                         # reading only: a write there is still a write
+        guard._guard_see('open', (str(REAL / 'plugins' / 'someplugin' / 'plugin.json'), 'w', 0))
+        guard._guard_see('open', (str(REAL / 'plugin_state' / 'x.json'), 'r', 0))      # and its neighbour is data
+    assert saw[:-1] == [('write', 'plugin.json'), ('read', 'x.json')]
 
 
 def test_every_kind_of_write_is_seen(guard):
-    g = guard._guard_hook
+    g = guard._guard_see
     with watching(guard) as saw:
         g('open', (str(REAL / 'a.json'), 'a', 0))
         g('open', (str(REAL / 'b.json'), None, os.O_WRONLY | os.O_CREAT))
@@ -80,7 +125,7 @@ def test_every_kind_of_write_is_seen(guard):
 
 def test_making_a_folder_that_is_already_there_changes_nothing(guard):
     with watching(guard) as saw:
-        guard._guard_hook('os.mkdir', (str(REAL),))
+        guard._guard_see('os.mkdir', (str(REAL),))
     assert saw == [[]]
 
 
@@ -88,14 +133,14 @@ def test_the_other_guarded_places(guard):
     with watching(guard) as saw:
         for place in (ROOT / 'user_backups' / 'x.tar.gz', ROOT / 'user_restore' / 'pending.tar.gz',
                       guard._REAL_CONFIG_DIR / 'credentials.json'):
-            guard._guard_hook('open', (str(place), 'w', 0))
+            guard._guard_see('open', (str(place), 'w', 0))
     assert [n for _w, n in saw[:-1]] == ['x.tar.gz', 'pending.tar.gz', 'credentials.json']
 
 
 def test_a_relative_path_is_resolved_like_the_app_would(guard, monkeypatch):
     monkeypatch.chdir(ROOT)
     with watching(guard) as saw:
-        guard._guard_hook('open', ('user/history/x.db', 'w', 0))
+        guard._guard_see('open', ('user/history/x.db', 'w', 0))
     assert saw[:-1] == [('write', 'x.db')]
 
 
@@ -104,18 +149,29 @@ def test_a_tmp_path_and_the_repo_itself_are_free(guard, tmp_path):
         (tmp_path / 'user').mkdir()
         (tmp_path / 'user' / 'settings.json').write_text('{}', encoding='utf-8')
         sqlite3.connect(tmp_path / 'x.db').close()
-        guard._guard_hook('open', (str(ROOT / 'core' / 'x.py'), 'w', 0))
+        guard._guard_see('open', (str(ROOT / 'core' / 'x.py'), 'w', 0))
     assert saw == [[]]
 
 
 def test_the_import_systems_bytecode_cache_is_not_data(guard):
     """A user plugin whose source changed is recompiled when a test imports it."""
     with watching(guard) as saw:
-        guard._guard_hook('os.mkdir', (str(REAL / 'plugins' / 'someplugin' / '__pycache__'),))
-        guard._guard_hook('open', (str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.cpython-311.pyc.123'), 'wb', 0))
-        guard._guard_hook('os.rename', (str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.pyc.123'),
+        guard._guard_see('os.mkdir', (str(REAL / 'plugins' / 'someplugin' / '__pycache__'),))
+        guard._guard_see('open', (str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.cpython-311.pyc.123'), 'wb', 0))
+        guard._guard_see('os.rename', (str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.pyc.123'),
                                         str(REAL / 'plugins' / 'someplugin' / '__pycache__' / 'x.pyc')))
     assert saw == [[]]
+
+
+def test_the_one_private_file_a_test_may_read(guard):
+    """Exactly one, named: the developer's own never-commit list."""
+    assert [Path(f).name for f in guard._GUARD_MAY_READ] == ['megashark_needles.txt']
+    with watching(guard) as saw:
+        guard._guard_see('open', (str(REAL / 'megashark_needles.txt'), 'r', 0))
+    assert saw == [[]]
+    with watching(guard) as saw:
+        guard._guard_see('open', (str(REAL / 'megashark_needles.txt'), 'w', 0))
+    assert saw[:-1] == [('write', 'megashark_needles.txt')]
 
 
 def test_the_known_list_is_short_and_says_why(guard):
@@ -132,8 +188,8 @@ def test_a_write_fails_the_test_that_made_it(guard, monkeypatch):
     monkeypatch.setitem(guard._GUARD_KNOWN, ('database opened for writing', 'user/metrics/token_usage.db'),
                         'an example entry: the list itself is empty')
     with watching(guard) as saw:
-        guard._guard_hook('open', (str(REAL / 'settings.json'), 'w', 0))
-        guard._guard_hook('sqlite3.connect', (str(REAL / 'metrics' / 'token_usage.db'),))     # known, at import
+        guard._guard_see('open', (str(REAL / 'settings.json'), 'w', 0))
+        guard._guard_see('sqlite3.connect', (str(REAL / 'metrics' / 'token_usage.db'),))     # known, at import
     assert guard._guard_unknown(saw[-1], at_import=True) == ['write: user/settings.json']
     assert guard._guard_unknown(saw[-1]) == ['database opened for writing: user/metrics/token_usage.db',
                                              'write: user/settings.json']
@@ -173,10 +229,10 @@ def test_the_report_hook_charges_the_body_and_the_teardown(guard):
 
 
 def test_the_real_events_have_the_shape_the_hook_reads(guard, tmp_path):
-    """Every other canary hands the hook a tuple written by hand. These are the
-    real calls, each on a path under the real user/ whose folder does not
-    exist: the audit event fires, then the system call fails, so nothing is
-    made or changed."""
+    """Every other canary hands the guard a tuple written by hand. These are the
+    real calls, each on a path under the real user/ (in a folder that does not
+    exist, for good measure): the audit event fires and the guard refuses the
+    call, so nothing is made or changed."""
     import shutil
     gone = REAL / 'no-such-folder-path-guard-canary'
     here = tmp_path / 'mine.txt'

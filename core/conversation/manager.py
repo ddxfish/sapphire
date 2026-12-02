@@ -13,6 +13,7 @@ import logging
 import threading
 
 from core.conversation.driver import ConversationDriver
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +218,7 @@ class ConversationManager:
             self._unpark()
             src.detach()
             self._parked = src
-            self._park_timer = threading.Timer(BROWSER_GRACE_S, self._park_expired, args=(src,))
+            self._park_timer = acting.spawn_timer(BROWSER_GRACE_S, self._park_expired, args=(src,))
             self._park_timer.daemon = True
             self._park_timer.start()
         logger.info(f"[CONV] browser session parked — waiting {BROWSER_GRACE_S}s for the tab to reconnect")

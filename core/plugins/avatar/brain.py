@@ -34,6 +34,7 @@ import time
 from datetime import datetime
 
 from core.event_bus import Events, get_event_bus, publish
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +276,7 @@ class Brain:
             self._write(6, self._base(), "loop")
             self._arm()
             get_event_bus().on(list(AI) + list(USER), self._heard)
-            self._thread = threading.Thread(target=self._run, name="avatar-brain", daemon=True)
+            self._thread = acting.house(target=self._run, name="avatar-brain", daemon=True)
             self._thread.start()
         self._publish()
 

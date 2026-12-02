@@ -31,6 +31,17 @@ MAX_BYTES = 2_000_000
 STOCK_IFACES = re.compile(r'(lo\d*|en\d+|eth\d+|wlan\d+|docker\d+|virbr\d+|wg\d+|tun\d+|tap\d+|utun\d+|tailscale\d+)$')
 
 
+def _walk(root, skip):
+    """Every file under root, never ENTERING a folder named in `skip`. (It
+    used to list the whole tree and filter afterwards, which meant listing
+    every name under the real user/ and its backups just to throw them away.)"""
+    import os
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
+        for name in sorted(filenames):
+            yield Path(dirpath) / name
+
+
 def _gitignored_dirs(base=None):
     """Top-level directory names from .gitignore — the simple subset only
     (plain names, optionally with a trailing '/' or '/*'). Wildcard and
@@ -202,7 +213,7 @@ def test_no_developer_environment_leaks():
     seen = set()
     for root in roots:
         root_skip = ALWAYS_SKIP | (_gitignored_dirs(root) if root is not REPO else set())
-        for path in sorted(root.rglob('*')):
+        for path in _walk(root, skip if root is REPO else root_skip):
             rel = path.relative_to(REPO)
             # Plugins under a gitignored dir ship on their OWN (their own git
             # repo, the plugin store) — they are outside .gitignore's net but

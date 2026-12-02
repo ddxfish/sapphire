@@ -33,6 +33,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -326,7 +327,7 @@ def watch(rid, after=30, hosts=()):
         _watch[rid] = {'after': float(after), 'hosts': tuple(hosts or ()), 'why': ''}
         _moved[rid] = time.time()
         if _dog is None or not _dog.is_alive():
-            _dog = threading.Thread(target=_sweep_forever, name='notify-stall-watch', daemon=True)
+            _dog = acting.house(target=_sweep_forever, name='notify-stall-watch', daemon=True)
             _dog.start()
 
 
@@ -369,7 +370,7 @@ def _sweep(now=None):
         _publish('notification_progress', o)
     for rid, hosts in fresh:
         if hosts:
-            threading.Thread(target=_say_why, args=(rid, hosts), name='notify-stall-why', daemon=True).start()
+            acting.house(target=_say_why, args=(rid, hosts), name='notify-stall-why', daemon=True).start()
     return [rid for rid, _ in fresh]
 
 

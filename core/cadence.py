@@ -31,7 +31,7 @@ import time
 import uuid
 
 from core.event_bus import publish, Events
-from core import perception
+from core import acting, perception
 
 logger = logging.getLogger(__name__)
 
@@ -573,6 +573,12 @@ def fire_once(chat, text, images=None, speak=None, source='cadence'):
 
 
 def _fire(rec):
+    """One record's turn, as the owner of its chat (core/acting.py)."""
+    with acting.as_(acting.chat_owner(rec.get('chat')), 'cadence'):
+        return _fire_as_owner(rec)
+
+
+def _fire_as_owner(rec):
     chat = rec['chat']
     from core.chat.chat import ChatBusy
     try:
@@ -643,7 +649,7 @@ def _tick():
                 rec['running'] = True
                 fire.append(rec)
     for rec in fire:
-        threading.Thread(target=_fire, args=(rec,), daemon=True,
+        acting.house(target=_fire, args=(rec,), daemon=True,
                          name=f"cadence-{rec['chat'][:24]}").start()
 
 
@@ -673,7 +679,7 @@ def start(system):
         _listening = True
     if _thread and _thread.is_alive():
         return
-    _thread = threading.Thread(target=_loop, daemon=True, name='cadence-organ')
+    _thread = acting.house(target=_loop, daemon=True, name='cadence-organ')
     _thread.start()
     logger.info("[CADENCE] organ started")
 

@@ -22,6 +22,7 @@ from urllib.parse import quote
 import numpy as np
 
 from core import net
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ def _let_go():
 def start():
     _stop.clear()
     for target, name in ((_run, "avatar-screen"), (_say, "avatar-screen-voice")):
-        t = threading.Thread(target=target, daemon=True, name=name)
+        t = acting.house(target=target, daemon=True, name=name)
         t.start()
         _threads.append(t)
 

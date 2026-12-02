@@ -39,6 +39,7 @@ import soundfile as sf
 
 from core.event_bus import publish, Events
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +266,7 @@ class DuplexConversationSource:
             return
         self._eng = _OnnxDTLN(self._models_dir, self._size)
         self._warmup()
-        self._worker = threading.Thread(target=self._vad_loop, daemon=True, name="conv-duplex-vad")
+        self._worker = acting.house(target=self._vad_loop, daemon=True, name="conv-duplex-vad")
         self._worker.start()
         self._stream = sd.Stream(
             samplerate=self._dev_rate, blocksize=self._blocksize, device=self._device,

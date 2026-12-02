@@ -23,6 +23,7 @@ import threading
 import time
 from pathlib import Path
 from core import paths
+from core import acting
 
 ROOT = Path(__file__).absolute().parent.parent
 REQUEST = paths.user('pending_gpu_install.json')
@@ -128,10 +129,10 @@ def _run(cmd, log, logfile):
             minutes += HEARTBEAT // 60
             say(f"[GPU] Still working, {minutes} min so far. Closing this window now would interrupt it.")
 
-    timer = threading.Timer(STEP_TIMEOUT, killer)
+    timer = acting.house_timer(STEP_TIMEOUT, killer)
     timer.daemon = True
     timer.start()
-    threading.Thread(target=heartbeat, name='gpu-install-heartbeat', daemon=True).start()
+    acting.house(target=heartbeat, name='gpu-install-heartbeat', daemon=True).start()
     try:
         for line in proc.stdout:
             line = line.rstrip()

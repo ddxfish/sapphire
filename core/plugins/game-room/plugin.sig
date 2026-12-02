@@ -10,7 +10,7 @@
     "app/settings-modal.js": "sha256:f6a1b13aab708c64b59f30b4582130567599ab0fe89e5e98b2b57ed398f48027",
     "app/story-room.js": "sha256:b3a7121b8f6e2ee69354feb8f8168c0554437c86a46c00bd4ea308290464886f",
     "gameroom_core.py": "sha256:f466c1cc77c804c54b17c78a5ac569b7813963bd1506ce813e31d7b8cb4d14d4",
-    "gameroom_glass.py": "sha256:57fec9a113bacdf02d9f2a6a7718a4dde32c0cdc84efc1abae7e666135fa8573",
+    "gameroom_glass.py": "sha256:0693bd13cbfb5d56afdbbdda0788fd0c0ea96edfff6531e48888b3a90d17b06c",
     "gameroom_story/__init__.py": "sha256:fea74002f94883c47018fdb57f8ce29176b3175d004a5d9366c0384fdc1a27ac",
     "gameroom_story/art.py": "sha256:146aca2bbf0baac9819fb64617c90908c334b6200d23a7012bf41f8899b7285d",
     "gameroom_story/referee.py": "sha256:f28074452bcdcf5dbe2ef03cc7663ce06c8989831c1c3e07621c84ef19a965d4",
@@ -18,7 +18,7 @@
     "gameroom_story/rooms.py": "sha256:0bb6c3f170ac5f141198f913edd684310c4dd0b88d8e7db67fc3bebaf47d0e4a",
     "gameroom_story/session.py": "sha256:276c718b296e8a7795c3928cc6750125d4c12bff179e5f4e5c7031d81f751ce3",
     "gameroom_story/state.py": "sha256:589112028b62dd0806cefe9cd8750faea65a5946e3d68615b4b38325b61a3d4a",
-    "hooks/boot.py": "sha256:40f16198902f440d8bf10a02112d256aba72e8061fda9566b7e89e8dcbced7d4",
+    "hooks/boot.py": "sha256:5017aa79612604416874e5527ea0d5f3f2b3be4297fce224e9658a4f8c0292bd",
     "hooks/costume.py": "sha256:abc31221475d359e83b61ddcea05a00532731bd01d5f7211ce8214567598ce19",
     "hooks/ghost.py": "sha256:d8c1227452e893ca612b42cffcb4028c2a9493c6b62b0349db7f8d6521bb3ee6",
     "hooks/lifecycle.py": "sha256:73c17deb09aa981afa767cbc0cab825d17a5407b97bcc8bb7827cc49284d2e94",
@@ -67,5 +67,5 @@
     "tools/story_info.py": "sha256:a8a036ae2c3b309c1d646e545b49b4f2bd55451d342f261aec2de41db1cf3850",
     "tools/story_tools.py": "sha256:364e3e3cdb5f190485f7512424111031cceb4a2cf356477af150871609cbd0ed"
   },
-  "signature": "zLvWD9OWs/GcGi5Zuj+b58sEzC3jXBpo1/nt4CAg00+PtYRgaV4PY8ey96sLiByolCxh2b2zz9HzMDOy3VYACA=="
+  "signature": "NsBAO7gJCWCXt+A1B9B1wq3xgZ3L2Iq/lWkT/hiF5vbgueTBwy5p4fc2cbcmR6YjEe0MhipUwI/FkQ8jRceKCQ=="
 }

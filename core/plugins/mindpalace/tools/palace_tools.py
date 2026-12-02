@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -982,7 +983,7 @@ def _backfill_embeddings(background=False):
                 _sweep()
             finally:
                 _done()
-        threading.Thread(target=_run, name='mindpalace-backfill', daemon=True).start()
+        acting.spawn(target=_run, name='mindpalace-backfill', daemon=True).start()
         return
     try:
         _sweep()

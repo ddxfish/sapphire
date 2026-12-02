@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 import config
 from core.auth import require_login
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -377,7 +378,7 @@ def start_spotlight_refresher():
             except Exception as e:
                 logger.warning(f"[store] spotlight refresh failed: {e}")
             time.sleep(random.uniform(1800, 5400))      # look again in 30 to 90 minutes
-    t = threading.Thread(target=loop, daemon=True, name="store-spotlight")
+    t = acting.house(target=loop, daemon=True, name="store-spotlight")
     t.start()
     logger.info("[store] spotlight refresher started (asks the store about once a day)")
     return t

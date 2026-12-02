@@ -24,6 +24,7 @@ import threading
 import time
 
 from plugins.kdeconnect import protocol as P
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +253,7 @@ class Link:
         self._tcp.settimeout(1.0)
         self.tcp_port = self._tcp.getsockname()[1]
         for fn in (self._udp_loop, self._accept_loop, self._keeper):
-            t = threading.Thread(target=fn, daemon=True, name=f'kdeconnect-{fn.__name__.strip("_")}')
+            t = acting.house(target=fn, daemon=True, name=f'kdeconnect-{fn.__name__.strip("_")}')
             t.start()
             self._threads.append(t)
         logger.info(f"[kdeconnect] listening: UDP {self.udp_port}, TCP {self.tcp_port}, as "
@@ -387,7 +388,7 @@ class Link:
                     return
                 time.sleep(0.5)
                 continue
-            threading.Thread(target=self._incoming, args=(sock, addr[0]), daemon=True,
+            acting.house(target=self._incoming, args=(sock, addr[0]), daemon=True,
                              name='kdeconnect-handshake').start()
 
     def _incoming(self, sock, ip):
@@ -452,7 +453,7 @@ class Link:
                 logger.info(f"[kdeconnect] '{peer.name}' linked again while its link of "
                             f"{time.time() - old.since:.0f} s was still up: the old one is closed")
                 old.close()               # it linked again: the old link is the stale one
-            threading.Thread(target=self._reader, args=(peer,), daemon=True, name='kdeconnect-reader').start()
+            acting.house(target=self._reader, args=(peer,), daemon=True, name='kdeconnect-reader').start()
             logger.info(f"[kdeconnect] linked: '{peer.name}' ({peer.kind}) at {ip}, "
                         f"{'paired' if peer.paired else 'not paired'}")
             self._emit('linked', peer_id)

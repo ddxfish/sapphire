@@ -7,9 +7,9 @@
     "accounts.py": "sha256:9b5599d62dd95103b309e44ffe569ebdaca21667052023f890f6d9a6790c3351",
     "app/email.css": "sha256:a5a728d99aad489470cc74551e196b5c513bc44cd7058f87dff48edccdc5e5cc",
     "app/index.js": "sha256:4cb338919e44419477b33752993aa53bd8d1f946b54c44f1a2ea092924740b98",
-    "daemon.py": "sha256:c7206f7c00d537652d05e6984adefe4dde2e06f314af0059c53df4419d34a452",
+    "daemon.py": "sha256:4ed2b0db286b76cf6a28b38a384238e231a835503af9e4a7c3a24763c16f5c5c",
     "index.py": "sha256:51065e94379db0c8685e9a684a5bd42eb4cc0115d586d5b7be3776f7df8e8ea6",
-    "mailbox.py": "sha256:1c51d754f3d5fb46b97ca2eb0fd302c9364123d0170c1e3ad52675fa54d3f9d9",
+    "mailbox.py": "sha256:66695eb33734deae95dfb37da023913fe3324b28391158410dcf452e81824735",
     "message.py": "sha256:7044c09af7ccd1ea49ddf33682ea7979e657cd6a62d98c3293fce445dc106478",
     "plugin.json": "sha256:d6923ec60f91372850b07d5aab565ef38f18d7e048fd66ffd680e40ce711d54b",
     "routes/mail.py": "sha256:66489420996ec75d76f6f42485805ad5413bca8204671f6bd2aa15b97d142c2c",
@@ -31,5 +31,5 @@
     "unattended.py": "sha256:98a38acf7c55fba2c38749b451369c022765b2d1e2b165e21c54d0b9089a147f",
     "web/index.js": "sha256:a1746977db3e6d1fc8017c5168b36c95d7f9a47fcbfbad0e49d46f901d8a27e3"
   },
-  "signature": "70NbN56J1hNvIgzvjq0B6L53dDPYv36GL2ZzPAgkYnfR7Ik4U+NBRibSffqh9sPGVMkRIzBqfGTWmfQ2MI2CCw=="
+  "signature": "ThQieuGa3Ag2qlC0irtcczy2XRTGjV5BAGBjffxT37ir5xBkdlNhpNq1fyTlYGIqGLzNxg8izjtoXzMIGZ+jBw=="
 }

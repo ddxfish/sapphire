@@ -32,6 +32,8 @@ from concurrent.futures import Future, TimeoutError as _FutureTimeout   # builti
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from core import acting
+
 logger = logging.getLogger(__name__)
 
 COALESCE_S = 3.0              # foldable items that land this close ride one turn
@@ -147,6 +149,10 @@ def header(who, kind='', what=''):
 def put(chat, item):
     """Queue `item` on `chat`. Returns the item (its ticket set). Raises
     InboxRefused when the chat cannot take it. Never runs a turn itself."""
+    # The item runs later in a copy of THIS context, so whoever is acting here
+    # is who the turn acts as. Asked here, where the stack still says which
+    # door queued it; at the turn itself the stack is only the drainer's.
+    acting.expect('a turn queued (inbox.put)')
     chat = str(chat or '').strip()
     if not chat:
         raise InboxRefused('The inbox needs a chat name.')
@@ -191,7 +197,7 @@ def put(chat, item):
         c.idle_since = None
         if not c.alive:
             c.alive = True
-            c.thread = threading.Thread(target=_drain, args=(c,), daemon=True,
+            c.thread = acting.house(target=_drain, args=(c,), daemon=True,
                                         name=f"inbox-{chat[:24]}")
             c.thread.start()
     c.wake.set()
@@ -598,7 +604,7 @@ def _restart(c):
         if c.alive:
             return
         c.alive = True
-        c.thread = threading.Thread(target=_drain, args=(c,), daemon=True, name=f"inbox-{c.name[:24]}")
+        c.thread = acting.house(target=_drain, args=(c,), daemon=True, name=f"inbox-{c.name[:24]}")
         c.thread.start()
     c.wake.set()
 

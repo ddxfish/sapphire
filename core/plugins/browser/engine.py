@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from . import bridge, chromium, egress
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def _ensure():
             _loop.call_soon(ready.set)
             _loop.create_task(_reaper())
             _loop.run_forever()
-        _thread = threading.Thread(target=main, daemon=True, name='browser-engine')
+        _thread = acting.house(target=main, daemon=True, name='browser-engine')
         _thread.start()
         ready.wait(5)
 

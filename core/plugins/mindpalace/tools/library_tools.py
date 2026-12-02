@@ -24,6 +24,7 @@ import math
 import threading
 from pathlib import Path
 from urllib.parse import quote
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -406,7 +407,7 @@ def on_load():
         return
     if _boot_timer is not None:
         _boot_timer.cancel()
-    _boot_timer = threading.Timer(15.0, _boot_resume)
+    _boot_timer = acting.house_timer(15.0, _boot_resume)
     _boot_timer.start()
 
 

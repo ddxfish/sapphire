@@ -21,6 +21,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ def start():
         if _keeper and _keeper.is_alive():
             return True
         _halt.clear()
-        _keeper = threading.Thread(target=_keep, daemon=True, name='device-presence')
+        _keeper = acting.house(target=_keep, daemon=True, name='device-presence')
         _keeper.start()
     return True
 
@@ -215,7 +216,7 @@ def _watch(drivers):
         _unwatch(driver_id)
     for driver_id in new:
         stopped = threading.Event()
-        thread = threading.Thread(target=_watching, args=(driver_id, stopped), daemon=True,
+        thread = acting.house(target=_watching, args=(driver_id, stopped), daemon=True,
                                   name=f'device-watch-{driver_id}')
         with _lock:
             _watchers[driver_id] = {'thread': thread, 'stopped': stopped, 'idle': False,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -83,4 +84,4 @@ def compound(text: str) -> float | None:
 
 def warmup_async() -> None:
     """Load (and download once) on a daemon thread — at boot, not at the first reaction."""
-    threading.Thread(target=_load, daemon=True, name='discord-tone-warmup').start()
+    acting.house(target=_load, daemon=True, name='discord-tone-warmup').start()

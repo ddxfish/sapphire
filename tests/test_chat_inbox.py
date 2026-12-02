@@ -567,7 +567,7 @@ def test_drops_are_typed_so_a_door_can_tell_privacy_from_stale(fast, monkeypatch
     assert kinds[-1] == 'restart'
     src = (__import__('pathlib').Path(__file__).resolve().parent.parent / 'core' / 'plugins' / 'twilio-voice' / 'daemon.py').read_text(encoding='utf-8')
     assert "if item.drop_kind in ('privacy', 'sealed', 'gone'):" in src
-    assert '_fallback()' not in src.split('def _watch():')[1].split('threading.Thread')[0], 'a failed turn is not re-written'
+    assert '_fallback()' not in src.split('def _watch():')[1].split('acting.spawn(')[0], 'a failed turn is not re-written'
 
 
 def test_the_idle_hint_asks_begin_streams_rule_not_the_session_counters(monkeypatch):

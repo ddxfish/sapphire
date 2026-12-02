@@ -58,6 +58,7 @@ import threading
 import time
 import uuid
 
+from core import acting
 from core.devices import wake
 from core.stt.providers.base import STTFailed
 
@@ -692,7 +693,7 @@ class Speech:
         if self._thread is None:
             with _lock:
                 _live.setdefault(self.device_id, []).append(self)
-            self._thread = threading.Thread(target=self._play_all, daemon=True,
+            self._thread = acting.spawn(target=self._play_all, daemon=True,
                                             name=f'device-speech-{self.device_id}')
             self._thread.start()
 
@@ -871,7 +872,7 @@ def say_all(text):
             stop_all(but=device['id'])
         else:
             said[device['id']] = 'stopped'
-    threads = [threading.Thread(target=one, args=(d,), daemon=True, name=f"say-all-{d[1]['id']}") for d in doors]
+    threads = [acting.spawn(target=one, args=(d,), daemon=True, name=f"say-all-{d[1]['id']}") for d in doors]
     for t in threads:
         t.start()
     end = time.monotonic() + SAY_ALL_WAIT
@@ -901,7 +902,7 @@ def stop_all(but=None):
     def one(device_id):
         told, ok = e.run(device_id, 'speaker', 'stop', owner=True)
         said[device_id] = e.text_of(told) if ok else f"not stopped: {e.text_of(told)}"
-    threads = [threading.Thread(target=one, args=(d,), daemon=True, name=f'stop-all-{d}') for d in todo]
+    threads = [acting.spawn(target=one, args=(d,), daemon=True, name=f'stop-all-{d}') for d in todo]
     for t in threads:
         t.start()
     for t in threads:
@@ -962,7 +963,7 @@ def _ask_stop(row):
         if until > time.monotonic():
             _announcing.clear()
     if until > time.monotonic():
-        threading.Thread(target=stop_all, kwargs={'but': row['id']}, daemon=True, name='stop-all-asked').start()
+        acting.spawn(target=stop_all, kwargs={'but': row['id']}, daemon=True, name='stop-all-asked').start()
         interrupt(row['id'])
         return True, 'Stopped everywhere'
     was = interrupt(row['id'])           # halt() inside clears her face stream too (glass.av_clear)
@@ -1265,7 +1266,7 @@ def press_text(row, button, how):
 
 
 def _spawn(fn, *args):
-    threading.Thread(target=fn, args=args, daemon=True, name='device-turn').start()
+    acting.spawn(target=fn, args=args, daemon=True, name='device-turn').start()
 
 
 def _take_slot(device_id):
@@ -1286,6 +1287,13 @@ def _free_slot(device_id):
 
 
 def _turn(row, chat, heard, reply=None, line=None, mute=False, images=None):
+    """A device's question, as the device's owner (core/acting.py): the row
+    says whose it is, whichever thread brought it here."""
+    with acting.as_(acting.device_owner(row), 'device'):
+        return _turn_as_owner(row, chat, heard, reply, line, mute, images)
+
+
+def _turn_as_owner(row, chat, heard, reply=None, line=None, mute=False, images=None):
     """One question from start to finish, on its own thread. Never raises.
     Her reply is spoken on the device as it is made (Speech); a device whose
     driver cannot take sound that way hears it whole at the end, through

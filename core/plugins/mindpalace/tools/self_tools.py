@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from datetime import datetime, timezone, timedelta
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -647,7 +648,7 @@ def _wake_tools_block(pt, scope):
             except Exception as e:
                 results[rid] = f"(failed: {e})"
 
-        threads = [(r, threading.Thread(target=worker, args=(r,), daemon=True,
+        threads = [(r, acting.spawn(target=worker, args=(r,), daemon=True,
                                         name='mp-wake-tool'))
                    for r in rows]
         for _r, t in threads:

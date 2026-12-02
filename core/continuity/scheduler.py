@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional
 from core.fs_utils import replace_with_retry
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -1017,7 +1018,7 @@ class ContinuityScheduler:
             # this to a pool, you MUST wrap execution in copy_context().run() or
             # save/reset tokens per-task. See witch hunt 2026-04-17.
             logger.info(f"[Continuity] Triggering task: {task_name}")
-            thread = threading.Thread(
+            thread = acting.house(
                 target=self._execute_task, args=(task,),
                 daemon=True, name=f"Continuity-{task_name}"
             )
@@ -1238,7 +1239,7 @@ class ContinuityScheduler:
                         self._task_running[task_id] = False
                         break
 
-        thread = threading.Thread(target=_run, daemon=True, name=f"Event-{task_name}")
+        thread = acting.house(target=_run, daemon=True, name=f"Event-{task_name}")
         thread.start()
         self._event_threads = [t for t in self._event_threads if t.is_alive()]  # prune dead
         self._event_threads.append(thread)
@@ -1325,7 +1326,7 @@ class ContinuityScheduler:
             return
         
         self._running = True
-        self._thread = threading.Thread(target=self._run_loop, daemon=True, name="ContinuityScheduler")
+        self._thread = acting.house(target=self._run_loop, daemon=True, name="ContinuityScheduler")
         self._thread.start()
         logger.info("[Continuity] Scheduler started")
     

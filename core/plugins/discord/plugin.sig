@@ -29,10 +29,10 @@
     "conversation/name_match.py": "sha256:74dec039f513cc6b7f906ce293f9f5caf3f1723791a90b3d59712ecd09c8332c",
     "conversation/reactions.py": "sha256:e38042fb503f3daa3b06353b3905938eb0c82eaf69c84f6f2cce997c61534553",
     "conversation/reply_style_service.py": "sha256:eab62c6e1288d29623325b37aefc85fa06bafab2af5b0fc4bebe88b84deb64c2",
-    "conversation/sentiment.py": "sha256:3b1c1c2dbf1e6d97f100074888b3eddf5720373964dbc9a86bf059207cd61590",
+    "conversation/sentiment.py": "sha256:bb57417c4c908ddd892d9dbdd2f7d9bde51ed72a24c718e0a183c247b7c802b7",
     "conversation/trigger_service.py": "sha256:00a9ef21bc6c684b2b1963f554488199d3084125dbddea871e9bf458152df7ca",
     "conversation/typing_indicator.py": "sha256:8e30d7076eab8e412a1278efc9c122673ff30fef24f9e8887add1a6321485d3f",
-    "daemon.py": "sha256:fae4bb328eefe73c4bb7ce266054d2d60196b81cf6ffd99b6c0904172bf7c9cf",
+    "daemon.py": "sha256:32122a7e35f81672cb8b97137604d2da9d477fcc9662a9091d7daa6d554c79c8",
     "greetings.py": "sha256:6c85a7f008cb2ee3e69a786c8b21960e5fae62e9f261512d80eb8cf8e448af42",
     "hooks/hangup_sentinel.py": "sha256:c83e5826fb9c083fe050b4c8fcc3894cc05b3e3500b84f69842955448e5b9190",
     "hooks/voice_prompt_inject.py": "sha256:eafafcdee9c26d17acbc712a22602fa52b337985823afdf662cd75734d072664",
@@ -139,8 +139,8 @@
     "voice/auto_join_service.py": "sha256:6aec58a03b6852c6b3a7fab6abd43c53170f5da351e3b4dd09da07de15663de1",
     "voice/dave_session.py": "sha256:c90fcee45dd8274fdb8eb39cd368f1a9f140d31090dfe538855acf1e9ce48692",
     "voice/dave_voice_patches.py": "sha256:036b3573216b05db0be184da8b6f55871d9847a4a8451b09fa2677d500c86462",
-    "voice/discord_conversation_runner.py": "sha256:a79f631652e9eae10f49fe707880a42cd37f06faa10fd8f86fcc6be1ba031002",
-    "voice/discord_conversation_source.py": "sha256:155827cb6bf3018959d48bc99b78a55ba9279e135dc7d2bc1d8cead0e750b1c2",
+    "voice/discord_conversation_runner.py": "sha256:c707d2eb890cd27176fd8e372eb270e2b29f5013279e9ff9427e43908472a047",
+    "voice/discord_conversation_source.py": "sha256:5f312c41acd6cc9fde8d4263ecc34fddb1009b771c6bf6ae09ae758248e03687",
     "voice/discord_frame_feed.py": "sha256:96a755145a9fa446e47bb615756e0a425c28c2d43a9c53f52ea36abb4299f652",
     "voice/patch_registry.py": "sha256:0135ee96bbbeac53c619b913a9f79bc61a4d1297ff2786a859c7fca14bb16dfa",
     "voice/pycord_patches.py": "sha256:409bf871f6b0df0612973c32443ac27a64610adb3dfb9ce3a3a7615cea92598d",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "Vxq8B20ccgMNvDaMyUhDwsyMWutOwmIj6Ys/ZXjjvWhCETcZSkgFqz//KKGKXnqf+zfAXrKBTb8Smnl0DNYBBA=="
+  "signature": "sDtztGB6DegAOy1dg55ubG7DjS4O4LThZ7Mju1P/h0E3hMnXMMDzn6BPvTX7vuup67UomF1WuPyxvdoOUamVBQ=="
 }

@@ -28,6 +28,7 @@ import threading
 import time
 from array import array
 from collections import deque
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -348,6 +349,6 @@ class Turn:
                     logger.info(f"[TURN] {self.label}: no listener after {grace_s:g}s — voice muted, she keeps writing")
                 except Exception:
                     pass
-        t = threading.Timer(grace_s, check)
+        t = acting.spawn_timer(grace_s, check)
         t.daemon = True
         t.start()

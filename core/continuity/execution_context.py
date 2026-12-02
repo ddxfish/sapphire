@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from typing import Dict, Any, Optional, Tuple, List
 
 import config
+from core import acting
 from core.chat.llm_providers import get_generation_params
 
 logger = logging.getLogger(__name__)
@@ -143,6 +144,7 @@ class ExecutionContext:
 
     def __init__(self, function_manager, tool_engine, task_settings: Dict[str, Any],
                  session_manager=None, cancel_check=None, on_tool=None):
+        acting.expect('a task or agent turn starting (ExecutionContext)')
         self.fm = function_manager
         # on_tool(name) fires as each tool call is recorded, so a watcher (an
         # agent's transcript) sees progress while the run is still going -

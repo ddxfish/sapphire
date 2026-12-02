@@ -122,7 +122,7 @@ def test_a_phone_calls_chat_is_fixed_and_not_this_rules_business(system):
 
 def test_the_hands_free_turn_checks_again_after_the_words_are_transcribed():
     from core.conversation import driver
-    src = inspect.getsource(driver.ConversationDriver._run_turn)
+    src = inspect.getsource(driver.ConversationDriver._run_turn_as_owner)
     assert src.index('if self._voice_gone():') < src.index("_spoken_in = getattr(self, '_heard_in', None)")
     again = src.index('if voice_moved(self.system, _spoken_in):')
     assert again < src.index('transcribed user utterance -> streaming'), "before the turn is started"

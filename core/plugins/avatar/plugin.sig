@@ -4,7 +4,7 @@
   "files": {
     "README.md": "sha256:1bd9179daa3c1ef37822f03ea20570ce010dc94744b8ebb35fbafd67c60fb6c9",
     "bone_mapper.py": "sha256:57aa0dc284effd5cc50d771550c8977aa81532ef1d5d0745ac9c7809f211784d",
-    "brain.py": "sha256:29d28e65e2c85229be32ea26573ac8f56d7f446e398e3a2da0c2c3f124ae7e30",
+    "brain.py": "sha256:72bfe3c6082a570cdf3bea95da720ad252ce964ecd1526c06006af1a31f36fa6",
     "build_avatar.py": "sha256:e533a0abcf8e66099001f37355abb6d5d80bfa29c93fbcea9ba6c860cc3d1a37",
     "build_avatar_sapphire.py": "sha256:a4ccaad4cfce8d9f71ad188c7b490b9d242b21d1b1a39107b79c0434507ec178",
     "daemon.py": "sha256:3d2ec0bd9a40fa35c4edb7f5f75210c918315d2fc4d2b9e4701a4b14925c9e0d",
@@ -12,11 +12,11 @@
     "glb_parser.py": "sha256:e03aab34f4496a8f866c600e3b67d6d0c8305ac1a00c94cdfc4b809bc72ca09c",
     "hooks/mouth.py": "sha256:02a01e55c18bab3b27edbc6896fb32717230657075e6477ec9370b112e1c99f4",
     "hooks/prompt_inject.py": "sha256:37fde15bfe00aacfe807ff229d3c0bd38c20b7a34c8af289037884dd0b2b49cc",
-    "mouth.py": "sha256:7598715dfe31c90f59bf4905e06674013b189bc15c25f8d7b839b7a0435060c0",
+    "mouth.py": "sha256:f17e9023c08092e970caf32c4ae51ef113aae3f1b9e5acd94fad08deb93e15b5",
     "plugin.json": "sha256:9118820357be7102aed4050ab28314b1844bf1d0e953e3dae6c2dac36da7f417",
     "render_server.py": "sha256:6484e97c283bc1a2ae1dd6c92daafd509418576d39a6449d0e8053b09dcedda9",
     "routes/api.py": "sha256:2aeff6c202e2b86dd13194363228eac90d0299e58156bb9ee77263d17f9dbc66",
-    "screen.py": "sha256:e1b336b465176be5870546b17ec73a553ef4c3c23e430a5a58f1b979ccbed530",
+    "screen.py": "sha256:3d627b3e793bda7202690cc5d9db871fc593bac7e4fef5e9e17f17d541c7d7d9",
     "web/camera-orbits.js": "sha256:f8fea04c3113efda2c5bda5d066a589d53e4a942f4e4cd954fd167e859d71586",
     "web/environment.js": "sha256:591e515585034d671f849bec899e70b01426fb7ea01e6a4085da4a383e8eaf99",
     "web/index.js": "sha256:5d8c13009a538b8ba8d3d186d8641374acd6f03c8e4bfe5a4df7e5b5be474c10",
@@ -34,5 +34,5 @@
     "web/stage.js": "sha256:de93699cf7830219bfbad287670ce468e78484cf1632de54f061a6b7fdc246ba",
     "web/visemes.json": "sha256:d59fd0d349b1b2fec3d70597da36d56931956e89dc8c1675af83a1a704e086ac"
   },
-  "signature": "KUinTMW9bWacdpT+vaJSmM0n+JWP1+FXi3rSGY9S6evNxq93kzPQu8+DEVF9wkS/WQZ9yrmISu5CtXwTt4sWBQ=="
+  "signature": "YOH9NYNYrvLQMmONlpfvd/amG7JhZMUz9txCpeKsP8Gw4vHJEPFToWtJqzkydWdVIjp8Mra3WRCzwMNRIQTWCg=="
 }

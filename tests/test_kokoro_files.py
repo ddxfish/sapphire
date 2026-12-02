@@ -90,7 +90,7 @@ def test_parent_fetches_off_the_boot_thread_with_a_generation_guard():
     import sapphire
     src = inspect.getsource(sapphire.VoiceChatSystem._start_kokoro_server)
     assert 'kokoro_files.missing(' in src and 'kokoro_files.fetch(' in src
-    assert 'threading.Thread' in src and '_kokoro_gen' in src
+    assert 'acting.house(' in src and '_kokoro_gen' in src
     # a failed fetch leaves the worker off and says why to the switch that waits
     assert 'if not ok:' in src and 'kokoro_why' in src and src.index('if not ok:') < src.rindex('_spawn()')
     assert '_kokoro_gen' in inspect.getsource(sapphire.VoiceChatSystem._stop_kokoro_server)

@@ -20,6 +20,8 @@ import threading
 import time
 import uuid
 
+from core import acting
+
 logger = logging.getLogger(__name__)
 
 _SOURCE = "incoming_call"
@@ -49,7 +51,7 @@ def start(plugin_loader, settings):
         if _reconcile_thread and _reconcile_thread.is_alive():
             logger.warning("[TWILIO] daemon already running — skipping double-start")
             return
-        _reconcile_thread = threading.Thread(target=_reconcile_loop, daemon=True,
+        _reconcile_thread = acting.house(target=_reconcile_loop, daemon=True,
                                              name="twilio-reconcile")
         _reconcile_thread.start()
     logger.info("[TWILIO] daemon started (reconcile loop; numbers register when a "
@@ -183,7 +185,7 @@ def _start_endpoint(scope, slot):
         accept_call=lambda caller, s=scope: _outbound_fresh(s) or _rule_for(s, caller) is not None,
         transport=acct.get("transport") or "tls",
     )
-    t = threading.Thread(target=ep.serve_forever, daemon=True, name=f"twilio-sip-{scope}")
+    t = acting.house(target=ep.serve_forever, daemon=True, name=f"twilio-sip-{scope}")
     t.start()
     _endpoints[scope] = {"endpoint": ep, "thread": t, "started": time.time()}
     logger.info(f"[TWILIO] registering account '{scope}' (SIP {_SIP_PORT_BASE + slot})")
@@ -765,7 +767,8 @@ def _report_back(system, origin_chat, report):
             logger.warning(f"[TWILIO] report-back dropped ({why}); writing plain record instead")
             _fallback()
         item.on_drop = _on_drop
-        inbox.put(origin_chat, item)
+        with acting.unless_someone(acting.account_owner('twilio-voice'), 'phone'):
+            inbox.put(origin_chat, item)
         # A turn that FAILS (provider hiccup) already left the record: the inbox
         # runs text items with keep_prompt, so the report row stays in history
         # beside the error. The old watcher wrote it a second time (seam
@@ -776,7 +779,7 @@ def _report_back(system, origin_chat, report):
             except Exception as e:
                 if 'dropped' not in str(e):
                     logger.warning(f"[TWILIO] report-back turn errored ({e}); the report row is in the chat, her reply is not")
-        threading.Thread(target=_watch, daemon=True, name="twilio-report").start()
+        acting.spawn(target=_watch, daemon=True, name="twilio-report").start()
     except Exception as e:
         logger.warning(f"[TWILIO] report-back turn failed ({e}); falling back to plain write")
         _fallback()

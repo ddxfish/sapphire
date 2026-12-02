@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional
 from core.chat.history import count_message_tokens, count_tokens, turn_spans
 from core.event_bus import publish, Events
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -1015,6 +1016,6 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                              "error": str(e),
                              "finished": datetime.now().isoformat()})
 
-    threading.Thread(target=_run, daemon=True,
+    acting.spawn(target=_run, daemon=True,
                      name=f"compress-{chat_name}").start()
     return True, ""

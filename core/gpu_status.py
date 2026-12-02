@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -254,4 +255,4 @@ def peek():
 
 
 def start_background(refresh=False):
-    threading.Thread(target=status, kwargs={'refresh': refresh}, name='gpu-probe', daemon=True).start()
+    acting.house(target=status, kwargs={'refresh': refresh}, name='gpu-probe', daemon=True).start()

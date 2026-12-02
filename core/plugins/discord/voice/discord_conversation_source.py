@@ -10,6 +10,7 @@ import logging
 import queue
 import threading
 from pathlib import Path
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ class DiscordConversationSource:
         self.gate.reset()
         self.driver.reset()
         self._running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True, name='discord-conv-src')
+        self._thread = acting.house(target=self._loop, daemon=True, name='discord-conv-src')
         self._thread.start()
         if start_playback:
             result = self.voice_transport.start_streaming_playback_sync(self.account_name, self.channel_id)

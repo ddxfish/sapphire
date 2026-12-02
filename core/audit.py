@@ -23,6 +23,7 @@
 import logging
 import queue
 import threading
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def _ensure_worker():
     global _worker
     with _lock:
         if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(target=_run, name='audit-sink',
+            _worker = acting.house(target=_run, name='audit-sink',
                                        daemon=True)
             _worker.start()
 
@@ -101,5 +102,5 @@ def flush(timeout: float = 5.0):
         _queue.join()
         done.set()
 
-    threading.Thread(target=_waiter, daemon=True).start()
+    acting.house(target=_waiter, daemon=True).start()
     return done.wait(timeout)

@@ -8,6 +8,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +331,7 @@ def _set_timer(arguments):
         if existing:
             existing['cancel_event'].set()
         cancel_event = threading.Event()
-        thread = threading.Thread(
+        thread = acting.spawn(
             target=_timer_thread, args=(name, seconds, cancel_event), daemon=True,
             name=f'clock-timer-{name}',
         )

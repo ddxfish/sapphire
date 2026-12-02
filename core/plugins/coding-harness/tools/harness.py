@@ -17,6 +17,7 @@ import time
 from collections import deque
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -552,7 +553,7 @@ def _run_command(args, settings):
         except Exception:
             logger.warning(f"Output reader died for: {command[:100]}", exc_info=True)
 
-    reader = threading.Thread(target=_drain, daemon=True)
+    reader = acting.spawn(target=_drain, daemon=True)
     reader.start()
 
     end = time.monotonic() + timeout

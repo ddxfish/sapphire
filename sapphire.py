@@ -97,6 +97,7 @@ def request_shutdown():
     logger.info("Shutdown requested")
 
 # Bootstrap user files before any modules try to load them
+from core import acting
 from core.setup import ensure_prompt_files, ensure_chat_defaults
 ensure_prompt_files()
 ensure_chat_defaults()
@@ -1008,7 +1009,7 @@ class VoiceChatSystem:
         transcription in flight, so it never holds up the new one's first word."""
         close = getattr(old, 'close', None)
         if close:
-            threading.Thread(target=close, name='stt-close', daemon=True).start()
+            acting.house(target=close, name='stt-close', daemon=True).start()
 
     def toggle_stt(self, enabled: bool):
         """Legacy compat — maps to switch_stt_provider. Persists STT_PROVIDER."""
@@ -1171,7 +1172,7 @@ class VoiceChatSystem:
                 _spawn()
 
         logger.info(f"Kokoro files to fetch before the worker starts: {', '.join(need)}")
-        threading.Thread(target=_fetch_then_spawn, name='kokoro-fetch', daemon=True).start()
+        acting.house(target=_fetch_then_spawn, name='kokoro-fetch', daemon=True).start()
 
     def _stop_kokoro_server(self):
         """Stop Kokoro subprocess if running, and void a model fetch still in flight."""
@@ -1318,6 +1319,13 @@ class VoiceChatSystem:
             return False
 
     def process_llm_query(self, query, skip_tts=False, voice_turn=False):
+        """A blocking turn. A request that reaches it already acts as its
+        caller; the wake word's listen thread names nobody, so there it acts
+        as the owner of this computer's microphone (core/acting.py)."""
+        with acting.unless_someone(acting.device_owner('this-computer'), 'voice'):
+            return self._process_llm_query(query, skip_tts, voice_turn)
+
+    def _process_llm_query(self, query, skip_tts=False, voice_turn=False):
         """Blocking turn for the non-streaming doors.
 
         voice_turn=True (the wakeword door): publish the same
@@ -1650,7 +1658,7 @@ def run():
         set_system(voice_chat, restart_callback=request_restart, shutdown_callback=request_shutdown)
 
         # Conversation mode comes back the way it was left (local here; a browser tab resumes itself)
-        threading.Thread(target=voice_chat.get_conversation_manager().resume,
+        acting.house(target=voice_chat.get_conversation_manager().resume,
                          daemon=True, name='conv-resume').start()
 
         # Continuity - scheduled autonomous tasks
@@ -1818,7 +1826,7 @@ def run():
             finally:
                 server_done.set()
 
-        server_thread = threading.Thread(target=run_server, daemon=True, name='uvicorn')
+        server_thread = acting.house(target=run_server, daemon=True, name='uvicorn')
         server_thread.start()
 
         # The banner waits for the server to be really up. A bad certificate or

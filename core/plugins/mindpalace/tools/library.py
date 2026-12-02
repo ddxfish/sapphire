@@ -29,6 +29,7 @@ import numpy as np
 from statistics import NormalDist
 
 from core.text_extract import decode_bytes, decode_text, extract_epub, extract_pdf
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -626,7 +627,7 @@ def add_watch_folder(scope, path, collection_id=None):
                     (scope, str(p), collection_id, _now()))
         fid = cur.lastrowid
         conn.commit()
-    threading.Thread(target=lambda: scan_folder(fid),
+    acting.spawn(target=lambda: scan_folder(fid),
                      name=f'watch-scan-{fid}', daemon=True).start()
     return fid, None
 
@@ -952,7 +953,7 @@ def ensure_scan_async(min_interval=SCAN_THROTTLE_S):
                 _last_scan_mono = __import__('time').monotonic()
                 _scan_running = False
 
-    threading.Thread(target=_go, name='watch-scan', daemon=True).start()
+    acting.house(target=_go, name='watch-scan', daemon=True).start()
     return True
 
 
@@ -1506,7 +1507,7 @@ def ensure_worker():
             with _worker_lock:
                 _worker_running = False
 
-    threading.Thread(target=_drain, name='library-import', daemon=True).start()
+    acting.house(target=_drain, name='library-import', daemon=True).start()
 
 
 def shutdown():

@@ -16,6 +16,7 @@
 import logging
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ def start():
         if _keeper and _keeper.is_alive():
             return True
         _halt.clear()
-        _keeper = threading.Thread(target=_keep, daemon=True, name='device-health')
+        _keeper = acting.house(target=_keep, daemon=True, name='device-health')
         _keeper.start()
     return True
 

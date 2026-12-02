@@ -17,6 +17,7 @@ import logging
 import threading
 from io import BytesIO
 from typing import List, Tuple
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +222,7 @@ def warmup_async():
     long first-tool-call latency."""
     def _warm():
         _ensure_loaded()
-    threading.Thread(target=_warm, daemon=True, name="vibes-warmup").start()
+    acting.house(target=_warm, daemon=True, name="vibes-warmup").start()
 
 
 def _dominant_colors(image_bytes: bytes, n_colors: int = 5) -> List[Tuple[str, int, Tuple[int,int,int]]]:

@@ -21,6 +21,7 @@ import logging
 import re
 from pathlib import Path
 from core.fs_utils import replace_with_retry
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,7 @@ def ensure_dashboard_fonts(user_dir: Path) -> dict[str, bool]:
                 logger.info(f"font_bootstrap: downloaded {family} -> {dest}")
 
     import threading
-    threading.Thread(target=_fetch_missing, daemon=True,
+    acting.house(target=_fetch_missing, daemon=True,
                      name="font-bootstrap").start()
     # Report current presence; the thread fills gaps shortly after boot.
     return {fname: (fonts_dir / fname).exists() for fname in _TARGETS}

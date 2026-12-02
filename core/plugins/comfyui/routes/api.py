@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path, PurePosixPath
 
 from plugins.comfyui import comfy as cf
+from core import acting
 
 logger = logging.getLogger(__name__)
 ODD = "ComfyUI sent back something Sapphire couldn't read."
@@ -314,7 +315,7 @@ def _start(f, pictures, settings):
         done = [k for k, j in JOBS.items() if j['state'] != 'running']
         for k in done[:max(0, len(JOBS) - JOBS_KEPT)]:
             del JOBS[k]
-    threading.Thread(target=_work, args=(job, graph, meta, prompt, shape, extras, pictures, wait, settings.get('comfy_url')),
+    acting.spawn(target=_work, args=(job, graph, meta, prompt, shape, extras, pictures, wait, settings.get('comfy_url')),
                      daemon=True, name='comfy-app-run').start()
     return _told(job)
 

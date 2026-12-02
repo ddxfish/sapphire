@@ -33,6 +33,7 @@ import logging
 import queue
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -475,7 +476,7 @@ def listen(system):
     The take runs on its own thread and always ends by itself, so a page that
     goes away mid-take never leaves the wake word paused."""
     q = queue.Queue()
-    threading.Thread(target=_listen, args=(system, q.put), name='easy-listen', daemon=True).start()
+    acting.spawn(target=_listen, args=(system, q.put), name='easy-listen', daemon=True).start()
     while True:
         try:
             ev = q.get(timeout=WORDS_S)

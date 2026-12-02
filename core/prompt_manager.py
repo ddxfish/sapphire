@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +274,7 @@ class PromptManager:
             return
         
         self._watcher_running = True
-        self._watcher_thread = threading.Thread(
+        self._watcher_thread = acting.house(
             target=self._file_watcher_loop,
             daemon=True,
             name="PromptFileWatcher"

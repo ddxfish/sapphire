@@ -25,6 +25,7 @@ from typing import Optional
 
 import numpy as np
 from core import paths
+from core import acting
 
 # Network timeouts for model download. Without these, a stuck socket (corp
 # proxy, captive portal, GitHub stall) blocks the warmup thread forever,
@@ -132,8 +133,8 @@ def warmup_async():
                 _WARMUP_STATE["reason"] = f"warmup exceeded {_WARMUP_HARD_TIMEOUT_S}s — network or ONNX init stuck"
                 logger.warning(f"[SILERO-WARMUP] Watchdog tripped: {_WARMUP_STATE['reason']}")
 
-    threading.Thread(target=_warmup, daemon=True, name="silero-warmup").start()
-    threading.Thread(target=_watchdog, daemon=True, name="silero-warmup-watchdog").start()
+    acting.house(target=_warmup, daemon=True, name="silero-warmup").start()
+    acting.house(target=_watchdog, daemon=True, name="silero-warmup-watchdog").start()
 
 
 class SileroVAD:

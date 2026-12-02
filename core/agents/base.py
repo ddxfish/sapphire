@@ -102,6 +102,12 @@ class Agent:
         self._thread.start()
 
     def _run_wrapper(self):
+        # The agent works for whoever started it: that came over with the
+        # copied context. One revived by a report on a house thread names
+        # nobody, so it acts as the owner of the chat on its row.
+        from core import acting
+        if acting.who() is None:
+            acting.arrive(acting.chat_owner(self.chat), 'agent')       # this thread is its own context
         # The chat's stream-brain override, from the ROW (never from whoever
         # woke us): hooks fired on this thread resolve privacy and settings
         # through it (vault hunt H2; scout C M5, 2026-10-06).

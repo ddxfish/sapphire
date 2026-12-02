@@ -14,7 +14,8 @@ from fastapi import APIRouter, Request, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse, FileResponse
 
 from core.http_words import server_error
-from core.auth import require_login, check_endpoint_rate, get_client_ip
+from core import acting
+from core.auth import require_login, check_endpoint_rate, get_client_ip, arrived
 
 try:                                                   # device settings name chats: a rename or a delete reaches them (this module is imported at boot; the engine loads on first use)
     from core.devices import voice as _voice
@@ -566,6 +567,7 @@ async def _device_key(device_id, request, door, per_min=VOICE_PER_MIN):
     device_id = device_id.strip().lower()
     await asyncio.to_thread(health.seen, device_id)     # it spoke with its own key: it is online
     await asyncio.to_thread(_engine().learned, device_id, get_client_ip(request))   # and that is where it lives
+    arrived(request, acting.device_owner(device_id), 'device')     # this request acts as the device's owner from here
     return key
 
 

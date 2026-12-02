@@ -20,11 +20,16 @@ import pytest
 # the backup and restore folders, or the OS config dir. It is an audit hook,
 # installed before the first core import, so import-time writers are seen too.
 #
-# It never blocks the write (an import-time writer that raised would break
-# collection). It RECORDS it, and a test that wrote anything not on the known
-# list below FAILS, named, with the path. Writes outside any test (an import,
-# collection) are listed at the end and turn the run's exit status red.
-# Reads are not its business.
+# It REFUSES: the call raises RealInstallRefused (a PermissionError) before the
+# system call is made, and it is recorded, so the test that tried FAILS, named,
+# with the path, even when the code under test swallows the error. Reads are
+# refused as well as writes (2026-12-01): the run lives on a temp install (set
+# up below), so nothing has a reason to open the real one, and a guard that
+# only watched writes let a test read the whole real user/ on its way to a
+# network call. One thing under user/ is code, not data, and may be read: the
+# plugins kept in this checkout's user/plugins, whose own tests import them.
+# (It only recorded until the temp install existed: import-time writers such
+# as the metrics database would have broken collection.)
 _GUARD_ROOT = Path(__file__).parent.resolve()
 
 
@@ -71,7 +76,24 @@ _GUARD_KNOWN = {}
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 _GUARD_EVENTS = {'open', 'sqlite3.connect', 'os.mkdir', 'os.rename', 'os.remove', 'os.rmdir',
                  'os.truncate', 'os.chmod', 'os.utime', 'os.link', 'os.symlink', 'shutil.rmtree',
-                 'shutil.move', 'shutil.copyfile'}
+                 'shutil.move', 'shutil.copyfile',
+                 # looking, not changing
+                 'os.listdir', 'os.scandir', 'os.walk', 'glob.glob', 'glob.glob/2',
+                 'pathlib.Path.glob', 'pathlib.Path.rglob', 'shutil.copytree'}
+_GUARD_LOOKS = {'os.listdir', 'os.scandir', 'os.walk', 'glob.glob', 'glob.glob/2',
+                'pathlib.Path.glob', 'pathlib.Path.rglob', 'shutil.copytree'}
+_GUARD_CODE = str(_GUARD_ROOT / 'user' / 'plugins')      # plugin code kept in this checkout: reading it is fine
+# The only DATA a test may read from the real install, each with its reason.
+_GUARD_MAY_READ = {
+    # the developer's own list of strings that must never be committed, kept
+    # out of git on purpose; tests/test_no_private_leaks.py sweeps the tree for them
+    str(_GUARD_ROOT / 'user' / 'megashark_needles.txt'),
+}
+
+
+class RealInstallRefused(PermissionError):
+    """A test (or an import, or a thread a test left behind) reached for the
+    real install. Point it at tmp_path, or ask core.paths for the path."""
 # Where each event carries its dir_fd arguments (CPython's audit event table).
 _GUARD_DIR_FD = {'os.remove': (1,), 'os.rmdir': (1,), 'os.mkdir': (2,), 'os.chmod': (2,), 'os.utime': (3,),
                  'os.rename': (2, 3), 'os.link': (2, 3), 'os.symlink': (2,)}
@@ -105,30 +127,45 @@ def _guard_note(what, path):
     _guard_live.append((what, path))
 
 
-def _guard_hook(event, args):
+def _guard_is_code(path):
+    """A place under a guarded root that may be READ."""
+    if sys.platform == 'darwin' and path.startswith(str(_REAL_CONFIG_DIR)):
+        return True
+    return path == _GUARD_CODE or path.startswith(_GUARD_CODE + os.sep) or path in _GUARD_MAY_READ
+
+
+def _guard_see(event, args):
+    """Record what this event does to a guarded place. Returns the hits it added
+    (what, absolute path); empty for everything else."""
     if event not in _GUARD_EVENTS:
-        return
+        return ()
+    before = len(_guard_live)
     try:
         # A name given relative to an open directory (dir_fd), the way
         # shutil.rmtree removes a tree's children, is not relative to the cwd.
         # Read as if it were, a temp tree's child named `user` was taken for
         # the real one. The call that started it carries the whole path.
         if any(isinstance(args[i], int) and args[i] >= 0 for i in _GUARD_DIR_FD.get(event, ()) if len(args) > i):
-            return
+            return ()
         if event == 'open':
             path, mode, flags = (args + (None, None, None))[:3]
             writes = (isinstance(mode, str) and any(c in mode for c in 'wax+')) or \
                      (mode is None and isinstance(flags, int) and flags & _WRITE_FLAGS)
-            if writes:
-                hit = _guard_inside(path)
-                if hit:
-                    _guard_note('write', hit)
+            hit = _guard_inside(path)
+            if hit and not writes and mode is None and not os.path.isabs(os.fsdecode(path)):
+                # os.open() of a bare name to read: the event does not carry
+                # dir_fd, and this is how shutil.rmtree walks into a temp
+                # tree's child (one named `user_backups`, with the cwd at the
+                # repo root, read as the real one). The app reads with open().
+                hit = None
+            if hit and (writes or not _guard_is_code(hit)):
+                _guard_note('write' if writes else 'read', hit)
         elif event == 'sqlite3.connect':
             raw = os.fsdecode(args[0]) if args else ''
-            if 'mode=ro' not in raw and 'immutable=1' not in raw:
-                hit = _guard_inside(raw)
-                if hit:
-                    _guard_note('database opened for writing', hit)
+            hit = _guard_inside(raw)
+            if hit:
+                looking = 'mode=ro' in raw or 'immutable=1' in raw
+                _guard_note('database opened to read' if looking else 'database opened for writing', hit)
         elif event == 'os.mkdir':
             hit = _guard_inside(args[0])
             if hit and not os.path.isdir(hit):       # makedirs(exist_ok=True) on a folder that is there changes nothing
@@ -136,14 +173,34 @@ def _guard_hook(event, args):
         elif event in ('os.rename', 'shutil.move', 'shutil.copyfile', 'os.link', 'os.symlink'):
             for i, side in ((0, 'from'), (1, 'to')):
                 hit = _guard_inside(args[i]) if len(args) > i else None
-                if hit and not (event == 'shutil.copyfile' and side == 'from'):   # copying OUT is a read
+                if not hit:
+                    continue
+                if event == 'shutil.copyfile' and side == 'from':     # copying OUT is a read
+                    if not _guard_is_code(hit):
+                        _guard_note('read', hit)
+                else:
                     _guard_note(f'{event} {side}', hit)
+        elif event in _GUARD_LOOKS:
+            hit = _guard_inside(args[0]) if args and args[0] is not None else None
+            if hit and not _guard_is_code(hit):
+                _guard_note('looked in', hit)
         else:                                        # remove, rmdir, truncate, chmod, utime, rmtree
             hit = _guard_inside(args[0]) if args else None
             if hit:
                 _guard_note(event, hit)
     except Exception:
-        pass                                         # a guard must never break the code it watches
+        pass                                         # reading the event must never break the code it watches
+    return tuple(_guard_live[before:])
+
+
+def _guard_hook(event, args):
+    hits = _guard_see(event, args)
+    if hits:
+        what, path = hits[0]
+        if sys.platform == 'darwin' and path.startswith(str(_REAL_CONFIG_DIR)):
+            return        # macOS: the config dir cannot be moved for the run (see below), so there it is only recorded
+        raise RealInstallRefused(f"a test reached the real install ({what}: {path}). "
+                                 "Use tmp_path, or ask core.paths for the path.")
 
 
 sys.addaudithook(_guard_hook)
@@ -408,7 +465,7 @@ def pytest_terminal_summary(terminalreporter):
         for line in dict.fromkeys(_LEAKS):
             terminalreporter.write_line(line)
     if _GUARD_TOUCHES:
-        terminalreporter.section(f"REAL INSTALL WRITTEN DURING THE RUN ({len(_GUARD_TOUCHES)} places, path guard)")
+        terminalreporter.section(f"REAL INSTALL TOUCHED DURING THE RUN ({len(_GUARD_TOUCHES)} places, path guard)")
         for (what, path), tests in sorted(list(_GUARD_TOUCHES.items()), key=lambda kv: (kv[0][1], kv[0][0])):
             terminalreporter.write_line(f"{what}: {_guard_rel(path)}")
             for t in tests:
@@ -498,3 +555,24 @@ def _hermetic_satellite_signing(tmp_path, monkeypatch):
     monkeypatch.setattr(_s, '_signed', set())
     monkeypatch.setattr(_s, '_old', _AlwaysOld())
     monkeypatch.setattr(_s, '_skew', {})
+
+
+# ── Somebody is acting (v3 rung 2) ──
+# core/acting.py names who a turn, task or request is done for. The day "nobody
+# acting" refuses (rung 4), thousands of tests that call a route or a tool
+# straight would fail at once, so every test acts as the one person, through a
+# door called 'test'. That default would also hide a door that forgot to set
+# anyone, so the proof of each door is a test marked `nobody_acting`: it starts
+# with nobody, goes in through the door, and asserts who it found inside.
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'nobody_acting: start with nobody acting (a test that proves a door sets them)')
+
+
+@pytest.fixture(autouse=True)
+def _somebody_is_acting(request):
+    from core import acting
+    if request.node.get_closest_marker('nobody_acting'):
+        yield
+        return
+    with acting.as_(acting.ONE, 'test'):
+        yield

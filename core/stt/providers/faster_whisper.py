@@ -20,6 +20,7 @@ import numpy as np
 import config
 from core.stt.providers.base import BaseSTTProvider, stt_failed
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +159,7 @@ class FasterWhisperProvider(BaseSTTProvider):
                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, cwd=str(ROOT),
                                           env=_worker_env(), text=True, encoding='utf-8', bufsize=1, **_FLAGS)
         self._inbox = queue.Queue()
-        threading.Thread(target=self._pump, args=(self._proc, self._inbox), name='whisper-pump', daemon=True).start()
+        acting.house(target=self._pump, args=(self._proc, self._inbox), name='whisper-pump', daemon=True).start()
         while True:
             msg = self._next(LOAD_WAIT)
             if 'need' in msg:

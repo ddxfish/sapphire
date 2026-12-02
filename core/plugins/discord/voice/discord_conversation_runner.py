@@ -20,6 +20,7 @@ from typing import Callable
 from plugins.discord.sapphire.voice_chat import ensure_voice_chat, touch_voice_chat
 from plugins.discord.voice.discord_conversation_source import DiscordConversationSource
 from plugins.discord.voice.voice_addressing import is_stop_command, mentions_bot, resolve_bot_names, should_address_bot
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +286,7 @@ class DiscordConversationRunner:
                 rec['leave_after_drain'] = False
         if leave:
             # Off the turn thread: leave() tears this very session down.
-            threading.Thread(target=self._leave_after_drain, args=(session_id,), daemon=True,
+            acting.spawn(target=self._leave_after_drain, args=(session_id,), daemon=True,
                              name='discord-voice-hangup').start()
 
     def arm_leave(self, chat_name: str) -> bool:

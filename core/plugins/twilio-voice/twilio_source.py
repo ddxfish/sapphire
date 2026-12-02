@@ -23,6 +23,7 @@ import soundfile as sf
 
 from core.event_bus import publish, Events
 from .codec import phone_to_engine, engine_to_phone_frames, FRAME_SAMPLES
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ class TwilioConversationSource:
         self.gate.reset()
         self.driver.reset()
         self._running = True
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="twilio-src")
+        self._thread = acting.house(target=self._loop, daemon=True, name="twilio-src")
         self._thread.start()
         logger.info("[TWILIO] conversation source started")
 

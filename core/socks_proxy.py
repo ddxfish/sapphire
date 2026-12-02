@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit
 
 import config
 from core.setup import get_socks_credentials, CONFIG_DIR
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -549,7 +550,7 @@ def start_boot_probe() -> None:
             _push_network_load_error(
                 msg, "Settings › Network — check host/port/credentials")
 
-    threading.Thread(target=_probe, daemon=True, name='socks-boot-probe').start()
+    acting.house(target=_probe, daemon=True, name='socks-boot-probe').start()
 
 
 def maybe_llm_proxy_hint(provider_name: str, error_text: str) -> None:

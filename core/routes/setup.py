@@ -21,6 +21,7 @@ from fastapi.responses import StreamingResponse
 
 from core.auth import require_login, check_endpoint_rate
 from core.settings_manager import settings
+from core import acting
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -181,7 +182,7 @@ def _check_brain_after_finish():
                 notify.forget(NO_LLM_KEY)
         except Exception as e:
             logger.debug(f"[setup] LLM not checked after finish: {e}")
-    threading.Thread(target=run, name='setup-brain', daemon=True).start()
+    acting.house(target=run, name='setup-brain', daemon=True).start()
 
 
 @router.get("/api/setup/easy")

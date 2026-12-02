@@ -30,6 +30,7 @@ import re
 import sys
 import threading
 from datetime import date, datetime, timedelta, timezone
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -761,7 +762,7 @@ def _on_compressed(event):
         data = (event or {}).get('data') or {}
         if (data.get('report') or {}).get('mode') != 'daily' or not data.get('chat_name'):
             return
-        threading.Thread(target=_run, args=(data['chat_name'],), daemon=True, name='palace-daily').start()
+        acting.spawn(target=_run, args=(data['chat_name'],), daemon=True, name='palace-daily').start()
     except Exception as e:
         logger.warning(f"[DAILY] compact event ignored: {e}")
 
@@ -781,7 +782,7 @@ def start(boot=True):
     from core.chat import compress
     compress.set_day_keeper(sys.modules[__name__])          # /extract-daily keeps its days here
     if boot and 'pytest' not in sys.modules:
-        threading.Thread(target=_boot, daemon=True, name='palace-daily-boot').start()
+        acting.house(target=_boot, daemon=True, name='palace-daily-boot').start()
 
 
 def stop():

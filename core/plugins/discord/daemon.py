@@ -15,6 +15,7 @@ from typing import Awaitable, Optional
 
 from plugins.discord.runtime import daemon_state
 from plugins.discord.runtime.container import RuntimeContainer
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def start(plugin_loader, settings):
         new = daemon_state.RuntimeHandle(plugin_name='discord', plugin_loader=plugin_loader,
                                          settings=dict(settings or {}))
         daemon_state.handle = new
-        new.thread = threading.Thread(target=_run_loop, args=(new,), daemon=True, name='discord-daemon')
+        new.thread = acting.house(target=_run_loop, args=(new,), daemon=True, name='discord-daemon')
         new.thread.start()
         new.started.wait(timeout=10)
         if new.failed.is_set():

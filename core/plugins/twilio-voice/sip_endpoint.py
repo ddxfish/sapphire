@@ -39,6 +39,7 @@ import threading
 import time
 
 from .codec import SILENCE_FRAME, FRAME_SAMPLES
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +194,7 @@ class RtpSession:
         self._hangup_after_drain = False   # armed by the <<HANG UP>> sentinel hook
 
     def start(self):
-        self._sender = threading.Thread(target=self._send_loop, daemon=True, name="twilio-rtp-tx")
+        self._sender = acting.spawn(target=self._send_loop, daemon=True, name="twilio-rtp-tx")
         self._sender.start()
 
     def feed_inbound(self, ulaw):
@@ -632,9 +633,9 @@ class SipEndpoint:
                              "call_id": h.get("call-id"), "caller": caller}
         # Conversation + media pump each get their own thread; the serve thread
         # goes straight back to dispatching (re-register never pauses).
-        threading.Thread(target=self._run_on_call, args=(caller, session),
+        acting.spawn(target=self._run_on_call, args=(caller, session),
                          daemon=True, name="twilio-oncall").start()
-        threading.Thread(target=self._media_loop, args=(session, dialog),
+        acting.spawn(target=self._media_loop, args=(session, dialog),
                          daemon=True, name="twilio-media").start()
 
     def _run_on_call(self, caller, session):

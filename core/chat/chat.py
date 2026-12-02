@@ -8,7 +8,7 @@
 # parallel ~470-line blocking engine that drifted from streaming for a year.)
 import base64
 import logging
-from core import log_safe
+from core import log_safe, acting
 import re
 import time
 from typing import Dict, Any, Optional, List
@@ -237,6 +237,7 @@ class LLMChat:
         are one critical section so two simultaneous sends can't both pass.
         2026-08-29.
         """
+        acting.expect('a turn starting (begin_stream)')
         if getattr(self, 'closing', False):
             # shutting down: nothing new starts while the live turns drain (2026-10-16)
             raise ChatBusy(chat_name or '')

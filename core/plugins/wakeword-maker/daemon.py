@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import acting
 
 PLUGIN_DIR = Path(__file__).absolute().parent
 if str(PLUGIN_DIR) not in sys.path:
@@ -34,7 +35,7 @@ def start(plugin_loader, settings):
                 logger.info(f"[WWM] following {len(live)} running job(s): {', '.join(j['id'] for j in live)}")
         except Exception as e:
             logger.warning(f"[WWM] could not re-attach jobs: {e}")
-        threading.Thread(target=_resume_watches, args=(plugin_loader, settings), name='wwm-watch-resume', daemon=True).start()
+        acting.house(target=_resume_watches, args=(plugin_loader, settings), name='wwm-watch-resume', daemon=True).start()
     try:
         from core.devices import voice
         from wakeword_maker import watch

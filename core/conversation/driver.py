@@ -18,6 +18,8 @@ injectable for tests.
 import difflib
 import logging
 import os
+
+from core import acting
 import re
 import tempfile
 import threading
@@ -201,6 +203,12 @@ class ConversationDriver:
         return False
 
     def _run_turn(self, pcm):
+        """A spoken turn, as whoever the voice session belongs to. The source
+        threads name nobody, so it falls back to the landing chat's owner."""
+        with acting.unless_someone(acting.chat_owner(), 'voice'):
+            return self._run_turn_as_owner(pcm)
+
+    def _run_turn_as_owner(self, pcm):
         if self._voice_gone():
             return
         _spoken_in = getattr(self, '_heard_in', None)
@@ -242,7 +250,7 @@ class ConversationDriver:
             def _pulse():
                 while not pulse_stop.wait(1.0):
                     self._cue("think")
-            threading.Thread(target=_pulse, daemon=True, name="conv-think-pulse").start()
+            acting.spawn(target=_pulse, daemon=True, name="conv-think-pulse").start()
         # Turn ownership (H14, Discord hunt 2026-09-12): a surface that replaces
         # a live turn (new addressed utterance, stop command) calls abandon_turn(),
         # which bumps the generation. The replaced turn's `finally` below then
@@ -511,7 +519,7 @@ class ConversationDriver:
 
     # ── helpers ─────────────────────────────────────────────────────────────
     def _spawn(self, target, *args):
-        threading.Thread(target=target, args=args, daemon=True).start()
+        acting.spawn(target=target, args=args, daemon=True).start()
 
     def _whisper_transcribe(self, pcm):
         wc = getattr(self.system, "whisper_client", None)

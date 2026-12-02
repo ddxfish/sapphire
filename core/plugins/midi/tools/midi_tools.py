@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import acting
 
 # .absolute(), never .resolve(): symlinked plugin dirs must not escape.
 _PLUGIN_ROOT = str(Path(__file__).absolute().parent.parent)
@@ -302,7 +303,7 @@ def _start_listen(chat, port, seconds, bpm, speak, after=None):
         if _listen and _listen['thread'].is_alive():
             return False
         cancel = threading.Event()
-        t = threading.Thread(target=_listen_run, daemon=True, name='midi-listen',
+        t = acting.spawn(target=_listen_run, daemon=True, name='midi-listen',
                              args=(chat, port, seconds, bpm, speak, cancel, after, private))
         _listen = {'thread': t, 'cancel': cancel, 'chat': chat}
         t.start()

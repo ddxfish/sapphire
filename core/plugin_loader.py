@@ -19,6 +19,7 @@ from core.hooks import hook_runner
 from core.plugin_verify import verify_plugin
 from core.fs_utils import replace_with_retry, ro_uri
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -2117,7 +2118,7 @@ class PluginLoader:
         if info.get("manifest", {}).get("environment"):
             try:
                 from core import plugin_envs
-                threading.Thread(target=plugin_envs.remove_env, args=(name,),
+                acting.house(target=plugin_envs.remove_env, args=(name,),
                                  daemon=True, name=f"env-rm-{name}").start()
             except Exception:
                 pass
@@ -3357,7 +3358,7 @@ class PluginLoader:
         if self._watcher_running:
             return
         self._watcher_running = True
-        self._watcher_thread = threading.Thread(
+        self._watcher_thread = acting.house(
             target=self._watcher_loop, daemon=True, name="PluginFileWatcher"
         )
         self._watcher_thread.start()

@@ -26,6 +26,7 @@ import config
 from core import text_extract as tx
 from core.fs_utils import replace_with_retry
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -363,7 +364,7 @@ def _heal_later(chat):
             except Exception:
                 return
         _healing.add(chat)
-    threading.Thread(target=_heal, args=(chat,), daemon=True, name='documents-heal').start()
+    acting.spawn(target=_heal, args=(chat,), daemon=True, name='documents-heal').start()
 
 
 _kept_near = {}     # chat → the embedder (provider id) that was refused its text

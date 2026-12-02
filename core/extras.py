@@ -33,6 +33,7 @@ import threading
 import time
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +240,7 @@ def start(name):
                        go={'view': 'settings', 'tab': 'plugins' if spec.get('plugin') else 'devices'},
                        key=f"extras:{name}")
     out = dict(job)             # the state at the start: the thread may finish before we return
-    threading.Thread(target=_install, args=(job, spec), name=f'extras-{name}', daemon=True).start()
+    acting.house(target=_install, args=(job, spec), name=f'extras-{name}', daemon=True).start()
     return out
 
 
@@ -283,7 +284,7 @@ def _install(job, spec):
             def _expire():
                 timed_out.set()
                 proc.kill()
-            watchdog = threading.Timer(PIP_WAIT, _expire)
+            watchdog = acting.house_timer(PIP_WAIT, _expire)
             watchdog.daemon = True
             watchdog.start()
             try:

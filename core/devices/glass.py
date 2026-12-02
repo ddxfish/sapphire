@@ -15,6 +15,7 @@ import re
 import collections
 import threading
 import time
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +181,7 @@ def _sync_until_told(device_id):
 
 
 def sync_soon(device_id):
-    threading.Thread(target=_sync_until_told, args=(device_id,), daemon=True, name='device-glass').start()
+    acting.house(target=_sync_until_told, args=(device_id,), daemon=True, name='device-glass').start()
 
 
 def sync_all():
@@ -212,7 +213,7 @@ def start():
     with _lock:
         if _worker and _worker.is_alive():
             return
-        _worker = threading.Thread(target=_work, daemon=True, name='device-glass')
+        _worker = acting.house(target=_work, daemon=True, name='device-glass')
         _worker.start()
         get_event_bus().on(_EVENTS, lambda event: _dirty.set())
 
@@ -261,7 +262,7 @@ class _Stream:
         self.last_error = ''
         self.alive = True
         self.cv = threading.Condition()
-        self.thread = threading.Thread(target=self._run, daemon=True, name=f'glass-stream-{device_id}')
+        self.thread = acting.house(target=self._run, daemon=True, name=f'glass-stream-{device_id}')
         self.thread.start()
 
     def offer(self, jpeg):
@@ -340,7 +341,7 @@ def _gone(device_id, own):
         own.gone = True
         del _owners[device_id]
     if own.on_gone:
-        threading.Thread(target=own.on_gone, daemon=True, name=f'glass-gone-{device_id}').start()
+        acting.house(target=own.on_gone, daemon=True, name=f'glass-gone-{device_id}').start()
 
 
 def _zones(said):
@@ -550,7 +551,7 @@ def press(device_id, button, how):
         own = _owners.get(device_id)
     if own is None:
         return False
-    threading.Thread(target=own.on_press, args=(button, how), daemon=True, name=f'glass-press-{device_id}').start()
+    acting.spawn(target=own.on_press, args=(button, how), daemon=True, name=f'glass-press-{device_id}').start()
     return True
 
 
@@ -595,7 +596,7 @@ class _AvSender:
         self.refused_rate = False               # the board said 415 once: told in the log once, not every second
         self.last_error = ''
         self.shown = True                       # the board's last answer: her tile is up on a lit screen
-        self.thread = threading.Thread(target=self._run, daemon=True, name=f'glass-av-{device_id}')
+        self.thread = acting.house(target=self._run, daemon=True, name=f'glass-av-{device_id}')
         self.thread.start()
 
     def put(self, packet):

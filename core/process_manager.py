@@ -8,6 +8,7 @@ import time
 import sys
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +331,7 @@ class ProcessManager:
             
             logger.info(f"Monitor stopped for '{self.script_path.name}'")
         
-        self._monitor_thread = threading.Thread(
+        self._monitor_thread = acting.house(
             target=_monitor,
             daemon=True,
             name=f"Monitor-{self.script_path.name}"

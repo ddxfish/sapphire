@@ -29,6 +29,7 @@ from datetime import date, timedelta
 
 from . import google, sources, store
 from .errors import CalError
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -198,5 +199,5 @@ def refresh(calendar=None, need=None, force=False, wait=True):
     if todo:
         with _guard:
             _running.update(l['id'] for l in todo)       # the page sees "refreshing" from this answer on
-        threading.Thread(target=_pull_all, args=(todo, need, force), name='calendar-sync', daemon=True).start()
+        acting.spawn(target=_pull_all, args=(todo, need, force), name='calendar-sync', daemon=True).start()
     return []

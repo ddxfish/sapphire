@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from core import acting
 
 # .absolute(), never .resolve(): symlinked plugin dirs must not escape.
 _PLUGIN_ROOT = str(Path(__file__).absolute().parent.parent)
@@ -116,7 +117,7 @@ async def stream(settings=None, request=None, **_):
         finally:
             emit(None)
 
-    thread = threading.Thread(target=run, name='midi-tap', daemon=True)
+    thread = acting.spawn(target=run, name='midi-tap', daemon=True)
 
     async def body():
         global _open

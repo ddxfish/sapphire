@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -288,7 +289,7 @@ def start_build(plugin_name: str, env_spec: dict, on_done=None) -> bool:
     _set_build(plugin_name, nid=begin(f"Building the environment for {plugin_name}", source=plugin_name,
                                       go={'view': 'settings', 'tab': 'plugins'}, key=f"env-build:{plugin_name}"))
 
-    thread = threading.Thread(
+    thread = acting.house(
         target=_build_worker, args=(plugin_name, env_spec, conda, on_done),
         daemon=True, name=f"EnvBuild-{plugin_name}",
     )

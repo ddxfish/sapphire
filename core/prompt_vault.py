@@ -43,6 +43,7 @@ from pathlib import Path
 
 from core.fs_utils import replace_with_retry
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -564,7 +565,7 @@ def release(token):
     if waiting:
         # the idle seal was waiting on this turn: it looks again now, on its
         # own thread (this one is a turn's finally)
-        t = threading.Thread(target=_on_idle, name="vault-idle-seal", daemon=True)
+        t = acting.house(target=_on_idle, name="vault-idle-seal", daemon=True)
         t.start()
 
 
@@ -614,7 +615,7 @@ def lock(reason="", wait=False) -> bool:
                     _pending = True
                     if _defer_timer is not None:
                         _defer_timer.cancel()
-                    t = threading.Timer(_idle_seconds(), _on_idle, kwargs={'stop': True})
+                    t = acting.house_timer(_idle_seconds(), _on_idle, kwargs={'stop': True})
                     t.daemon = True
                     _defer_timer = t
                     t.start()
@@ -954,7 +955,7 @@ def _arm_timer_locked(delay=None):
     global _timer
     if _timer is not None:
         _timer.cancel()
-    t = threading.Timer(delay if delay is not None else _idle_seconds(), _on_idle)
+    t = acting.house_timer(delay if delay is not None else _idle_seconds(), _on_idle)
     t.daemon = True
     t.start()
     _timer = t

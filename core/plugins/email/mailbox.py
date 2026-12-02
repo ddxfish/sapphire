@@ -34,6 +34,7 @@ from email.header import decode_header, make_header
 from types import SimpleNamespace
 
 from plugins.email import accounts, message, search as query_words
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ def _reap(key):
 def _arm(key, slot):
     if slot.timer is not None:
         slot.timer.cancel()
-    slot.timer = threading.Timer(KEEP_IDLE + 2, _reap, [key])
+    slot.timer = acting.house_timer(KEEP_IDLE + 2, _reap, [key])
     slot.timer.daemon = True
     slot.timer.start()
 
@@ -813,7 +814,7 @@ def parse_day(text):
 
 def _spawn(work):
     """Run `work` behind the request that asked for it."""
-    threading.Thread(target=work, name='email-sent-copy', daemon=True).start()
+    acting.spawn(target=work, name='email-sent-copy', daemon=True).start()
 
 
 def _hang_up(smtp):

@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ async def run():
     global _beat, _watching
     if not _watching:
         _watching = True
-        threading.Thread(target=_watch, args=(threading.get_ident(),),
+        acting.house(target=_watch, args=(threading.get_ident(),),
                          daemon=True, name='loop-watch').start()
     while True:
         _beat = time.monotonic()

@@ -51,6 +51,8 @@
 # line (the door's own ruling).
 import logging
 import socket
+
+from core import acting
 import queue
 import re
 import threading
@@ -567,7 +569,7 @@ def _reset_guests(chat, room, closed):
                 logger.info(f"[ROOM] '{chat}': {seat.get('name')}'s box: {said}")
             except Exception as e:
                 logger.warning(f"[ROOM] '{chat}': {seat.get('name')}'s room chat was not reset over there ({e})")
-        threading.Thread(target=go, daemon=True, name=f"room-reset-{seat['id']}").start()
+        acting.spawn(target=go, daemon=True, name=f"room-reset-{seat['id']}").start()
 
 
 def _brief_guests(chat, room, seats=None):
@@ -591,7 +593,7 @@ def _brief_guests(chat, room, seats=None):
             except Exception as e:
                 logger.warning(f"[ROOM] '{chat}': {seat.get('name')}'s box was not told the room changed ({e})")
                 _notice(chat, f"{seat.get('name')}'s box could not be told the room changed: {_cause(e)}")
-        threading.Thread(target=go, daemon=True, name=f"room-brief-{seat['id']}").start()
+        acting.spawn(target=go, daemon=True, name=f"room-brief-{seat['id']}").start()
 
 
 def chat_deleting(chat):
@@ -1355,7 +1357,7 @@ def start(chat, rounds=None):
         rt.rounds_run = 0
         rt.stop_flag.clear()
         rt.user_turn.clear()
-        rt.thread = threading.Thread(target=_loop, args=(rt,), daemon=True, name=f"room-{chat[:24]}")
+        rt.thread = acting.spawn(target=_loop, args=(rt,), daemon=True, name=f"room-{chat[:24]}")
         rt.thread.start()
     _publish_state(rt)
     return state(chat)
@@ -1411,7 +1413,7 @@ def _read_aloud(rt, seat, text):
     rt.voice.put((dev[len('device:'):], text, st.get('voice'), st.get('speed'), st.get('pitch')))
     with _lock:
         if rt.reader is None or not rt.reader.is_alive():
-            rt.reader = threading.Thread(target=_reader, args=(rt,), daemon=True, name=f"room-voice-{rt.chat[:20]}")
+            rt.reader = acting.spawn(target=_reader, args=(rt,), daemon=True, name=f"room-voice-{rt.chat[:20]}")
             rt.reader.start()
 
 
@@ -1458,6 +1460,13 @@ def _person_turn(rt):
 
 
 def _loop(rt):
+    """A room's loop, as the room's owner for its whole life (core/acting.py):
+    every seat's turn it starts is that person's."""
+    with acting.as_(acting.room_owner(rt.chat), 'room'):
+        return _loop_as_owner(rt)
+
+
+def _loop_as_owner(rt):
     import random
     fresh = True                  # no seat has spoken since the run began or the person last spoke: no pause
     try:
@@ -1703,7 +1712,7 @@ def _seat_turn(chat, seat, rt, prep=None):
         def _cut():
             cut.append(True)
             stream.cancel_flag = True
-        t = threading.Timer(SEAT_TURN_S, _cut)
+        t = acting.spawn_timer(SEAT_TURN_S, _cut)
         t.daemon = True
         t.start()
         timer.append(t)
@@ -1826,7 +1835,7 @@ def _guest_turn(chat, seat, rt, prep=None):
             box['error'] = str(e) or type(e).__name__
 
     publish(Events.VOICE_TURN_START, {'message_id': mid, **tag})
-    t = threading.Thread(target=go, daemon=True, name=f"room-guest-{seat['id']}")
+    t = acting.spawn(target=go, daemon=True, name=f"room-guest-{seat['id']}")
     rt.guests[seat['id']] = t
     t.start()
     while t.is_alive() and not rt.stop_flag.wait(0.2):

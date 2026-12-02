@@ -15,7 +15,8 @@ from fastapi.responses import JSONResponse, Response
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, require_browser, token_caller, check_endpoint_rate
+from core import acting
+from core.auth import require_login, require_browser, token_caller, check_endpoint_rate, arrived
 from core.api_fastapi import get_system
 from core.fs_utils import replace_with_retry
 from core.settings_manager import _fsync_file, _fsync_dir
@@ -1902,7 +1903,7 @@ def _propagate_settings_change(plugin_name: str, effective: dict):
         from core.plugin_loader import plugin_loader as _pl
         if ((_pl.get_plugin_info(plugin_name) or {}).get("manifest", {})
                 .get("environment", {}) or {}).get("client"):
-            threading.Thread(target=_pl.sync_client_mode, args=(plugin_name,),
+            acting.house(target=_pl.sync_client_mode, args=(plugin_name,),
                              daemon=True, name=f"client-mode-{plugin_name}").start()
     except Exception as e:
         logger.warning(f"[{plugin_name}] client mode sync failed: {e}")
@@ -2611,6 +2612,7 @@ async def plugin_socket(websocket: WebSocket, plugin_name: str, path: str):
             await websocket.close(code=4401, reason=f"t={int(time.time())}")
             return
         extra['device'] = proven[0]
+        arrived(websocket, acting.device_owner(proven[0]), 'device')
     elif not await require_login_ws(websocket):
         return                                           # closed 4401 inside
     handler, door_now = plugin_loader.get_socket(plugin_name, path)
@@ -2673,7 +2675,9 @@ async def plugin_route_dispatch(plugin_name: str, path: str, request: Request):
     # Bearer-token bypass for plugins that registered a key file. Falls
     # through to require_login if no bearer or bearer invalid.
     bearer_ok = _check_plugin_bearer(plugin_name, request)
-    if not bearer_ok:
+    if bearer_ok:
+        arrived(request, acting.token_owner(), 'plugin-key')     # the plugin's own key: no token record behind it
+    else:
         await require_login(request)
 
     # Rate limit: 30 requests per 60s. For bearer-authenticated requests,

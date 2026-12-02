@@ -8,6 +8,8 @@ from fastapi import Request, HTTPException, Depends
 from starlette.requests import HTTPConnection
 from starlette.responses import RedirectResponse
 
+from core import acting
+
 logger = logging.getLogger(__name__)
 
 # Rate limiting state
@@ -57,6 +59,18 @@ def validate_csrf(request: Request, token: Optional[str] = None) -> bool:
     return token is not None and token == session_token
 
 
+def arrived(conn, person, door: str):
+    """The caller is proven: from here on this request (or socket) acts as
+    them (core/acting.py). Called at the proof, never before it, so a stale
+    cookie or a made-up header names nobody. Also left on the connection's
+    state, where a plugin's handler and the middleware above can read it."""
+    acting.arrive(person, door)
+    try:
+        conn.state.acting = acting.who()
+    except Exception:
+        pass
+
+
 async def require_login(request: Request):
     """Dependency that requires login. Raises HTTPException if not logged in.
 
@@ -81,6 +95,7 @@ async def require_login(request: Request):
     #    A stale cookie is cleared here so /login can't bounce it back to /.
     if request.session.get('logged_in'):
         if stored_hash and request.session.get('pw') == stored_hash[:29]:
+            arrived(request, acting.session_owner(request), 'browser')
             return True
         request.session.clear()
 
@@ -99,6 +114,7 @@ async def require_login(request: Request):
                 # anywhere else it would be a full admin key (auth scout, HDF).
                 if record is not None and (not record.get('persona')
                                            or request.url.path == '/mcp'):
+                    arrived(request, acting.token_owner(record), 'mcp' if record.get('persona') else 'token')
                     return True
             except Exception as e:
                 # Don't let an api_tokens fault block auth-by-other-means
@@ -286,6 +302,7 @@ async def require_login_ws(websocket) -> bool:
         await websocket.accept()
         await websocket.close(code=4401)
         return False
+    arrived(websocket, acting.session_owner(websocket), 'browser')
     return True
 
 

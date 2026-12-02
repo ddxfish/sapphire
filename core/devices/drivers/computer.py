@@ -25,6 +25,7 @@ from pathlib import Path
 
 from core.backup_targets import Target
 from core.devices.storage import KEEP_FIELDS, keep_from
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +371,7 @@ def _power(action):
         raise Problem("This computer has no systemctl, so I cannot do that here.")
     if shutil.which('busctl') and not _allowed(check):
         raise Problem(f"This computer will not let me {action} it without a password.")
-    threading.Thread(target=_go_down, args=(['systemctl', unit],), daemon=True,
+    acting.spawn(target=_go_down, args=(['systemctl', unit],), daemon=True,
                      name='computer-power').start()
     if action == 'sleep':
         return f"This computer goes to sleep in {POWER_DELAY} seconds. I sleep with it, and wake when it wakes."

@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ def start():
     with _lock:
         if _job and _job.is_alive():
             return
-        _job = threading.Thread(target=_download, daemon=True, name='browser-chromium')
+        _job = acting.house(target=_download, daemon=True, name='browser-chromium')
         _job.start()
 
 
@@ -82,7 +83,7 @@ def _download():
                                 env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                                 start_new_session=sys.platform != 'win32')
-        timer = threading.Timer(WAIT, _kill_tree, (proc,))   # a stalled download ends; reading stdout never times out
+        timer = acting.house_timer(WAIT, _kill_tree, (proc,))   # a stalled download ends; reading stdout never times out
         timer.daemon = True
         timer.start()
         for line in proc.stdout:

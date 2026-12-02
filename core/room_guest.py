@@ -30,6 +30,7 @@ from contextvars import ContextVar
 from datetime import datetime
 
 import config
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +234,7 @@ def _turn(system, chat, text, brain):
     stream.brain = brain
     stream.suppress_tts = True
     parts, blocks, errored, cancelled, gen = [], [], None, False, None
-    timer = threading.Timer(INVITE_WAIT, lambda: setattr(stream, 'cancel_flag', True))
+    timer = acting.spawn_timer(INVITE_WAIT, lambda: setattr(stream, 'cancel_flag', True))
     timer.daemon = True
     try:
         timer.start()

@@ -9,6 +9,7 @@ import json
 import logging
 import threading
 from pathlib import Path
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ def start(plugin_loader, settings):
         _stop_event.clear()
 
         _loop = asyncio.new_event_loop()
-        _thread = threading.Thread(target=_run_loop, args=(_plugin_loader, _api_id, _api_hash), daemon=True, name="telegram-daemon")
+        _thread = acting.house(target=_run_loop, args=(_plugin_loader, _api_id, _api_hash), daemon=True, name="telegram-daemon")
         _thread.start()
 
         # Register reply handler so daemon responses route back to Telegram

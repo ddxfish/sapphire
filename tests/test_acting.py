@@ -1,0 +1,588 @@
+"""Who is acting (core/acting.py, v3 rung 2). One person today, so these prove
+PRESENCE: it is set, it survives what a turn does to its scopes, it follows a
+thread started for a person and nothing else does, and house work has nobody.
+"""
+import asyncio
+import contextvars
+import json
+import pickle
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from core import acting
+
+
+def _in_thread(thread):
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive()
+
+
+# ── setting it ──
+
+@pytest.mark.nobody_acting
+def test_nobody_is_acting_until_a_door_says_so():
+    assert acting.who() is None and acting.person() is None
+    with acting.as_(acting.ONE, 'browser'):
+        assert acting.who() == acting.Who(acting.ONE, 'browser') and acting.person() is acting.ONE
+    assert acting.who() is None, "and the block puts back what was there"
+
+
+def test_every_other_test_acts_as_the_one_person():
+    assert acting.who() == acting.Who(acting.ONE, 'test')
+
+
+@pytest.mark.nobody_acting
+def test_one_door_inside_another_puts_the_outer_one_back():
+    with acting.as_(acting.ONE, 'browser'):
+        with acting.as_(acting.ONE, 'task'):            # a task run from a request acts as the TASK's owner
+            assert acting.who().door == 'task'
+        assert acting.who().door == 'browser'
+
+
+@pytest.mark.nobody_acting
+def test_an_async_dependency_sets_it_for_its_request_and_only_that_one():
+    """arrive() has nothing to put back: a request is its own task, which is
+    its own context. The next request starts with nobody."""
+    async def request(door):
+        seen_before = acting.who()
+        acting.arrive(acting.ONE, door)
+        await asyncio.sleep(0)
+        return seen_before, acting.who().door
+
+    async def two():
+        return await asyncio.gather(asyncio.create_task(request('browser')), asyncio.create_task(request('token')))
+    assert asyncio.run(two()) == [(None, 'browser'), (None, 'token')]
+    assert acting.who() is None
+
+
+# ── what a turn does to its scopes does not touch it ──
+
+def test_it_is_not_a_scope():
+    """The scope registry is reset at the start of every turn and restored
+    around every tool call (a key missing from the snapshot goes back to its
+    default). Who is acting must survive both, so it is never registered."""
+    import core.api_fastapi  # noqa: F401
+    from core.chat import function_manager as fm
+    assert all(reg['var'] is not acting._acting for reg in fm.SCOPE_REGISTRY.values())
+    assert 'acting' not in fm.SCOPE_REGISTRY
+    with acting.as_(acting.ONE, 'browser'):
+        fm.reset_scopes()
+        assert acting.who().door == 'browser'
+        fm.restore_scopes({})
+        assert acting.who().door == 'browser'
+        assert 'acting' not in fm.snapshot_all_scopes()
+
+
+# ── threads ──
+
+def test_a_bare_thread_has_nobody():
+    seen = []
+    _in_thread(threading.Thread(target=lambda: seen.append(acting.who())))
+    assert seen == [None]
+
+
+def test_a_spawned_thread_acts_as_whoever_started_it_and_carries_nothing_else():
+    other = contextvars.ContextVar('something_else', default='unset')
+    other.set('the parent set this')
+    seen = []
+    with acting.as_(acting.ONE, 'browser'):
+        t = acting.spawn(lambda: seen.append((acting.who(), other.get())), name='a-persons-job')
+    assert t.name == 'a-persons-job' and t.daemon is True and not t.is_alive(), "made, not started"
+    _in_thread(t)
+    assert seen == [(acting.Who(acting.ONE, 'browser'), 'unset')]
+
+
+def test_spawn_does_not_carry_the_tool_context_or_the_private_flag():
+    """No tool context on a thread is what stamps a write as the user's at
+    the app (core/audit.py), and the private flag belongs to the turn."""
+    import core.api_fastapi  # noqa: F401
+    from core.chat import function_manager as fm
+    from core import audit
+    seen = []
+    t1 = fm.tool_context.set({'chat': 'c'})
+    t2 = fm.scope_private.set(True)
+    try:
+        assert audit.actor() == 'ai'
+        _in_thread(acting.spawn(lambda: seen.append((audit.actor(), fm.scope_private.get(), acting.person()))))
+    finally:
+        fm.tool_context.reset(t1)
+        fm.scope_private.reset(t2)
+    assert seen == [('user', False, acting.ONE)]
+
+
+def test_who_is_taken_when_spawn_is_called_not_when_the_thread_runs():
+    seen = []
+    with acting.as_(acting.ONE, 'device'):
+        t = acting.spawn(lambda: seen.append(acting.who().door))
+    with acting.as_(acting.ONE, 'somewhere-else'):
+        _in_thread(t)
+    assert seen == ['device']
+
+
+def test_a_house_thread_has_nobody_whoever_started_it():
+    seen = []
+    with acting.as_(acting.ONE, 'browser'):
+        t = acting.house(lambda a, b=0: seen.append((acting.who(), a, b)), args=(1,), kwargs={'b': 2}, name='a-watcher')
+    _in_thread(t)
+    assert seen == [(None, 1, 2)] and t.name == 'a-watcher'
+
+
+def test_spawn_passes_arguments_and_lets_the_thread_be_joined():
+    seen = []
+    t = acting.spawn(lambda a, b=0: seen.append(a + b), args=(1,), kwargs={'b': 2}, daemon=False)
+    assert t.daemon is False
+    _in_thread(t)
+    assert seen == [3]
+
+
+def test_timers():
+    seen = []
+    with acting.as_(acting.ONE, 'browser'):
+        mine = acting.spawn_timer(0.01, lambda: seen.append(('mine', acting.who())))
+        the_houses = acting.house_timer(0.01, lambda: seen.append(('house', acting.who())))
+    assert isinstance(mine, threading.Timer)
+    for t in (mine, the_houses):
+        t.start()
+    for t in (mine, the_houses):
+        t.join(5)
+    assert sorted(seen, key=lambda s: s[0]) == [('house', None), ('mine', acting.Who(acting.ONE, 'browser'))]
+    cancelled = acting.spawn_timer(60, lambda: seen.append('never'))
+    cancelled.start()
+    cancelled.cancel()
+    cancelled.join(5)
+    assert 'never' not in seen
+
+
+def test_a_pooled_worker_keeps_nothing_for_the_next_job():
+    """A pool reuses its threads, and a thread keeps its context: a value set
+    by one job and never put back is the next job's. carry() and nobody() run
+    each job in a context of its own."""
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with acting.as_(acting.ONE, 'browser'):
+            first = pool.submit(acting.carry(lambda: acting.who())).result(5)
+        second = pool.submit(lambda: acting.who()).result(5)
+        third = pool.submit(acting.nobody(lambda: acting.who())).result(5)
+    assert first == acting.Who(acting.ONE, 'browser')
+    assert second is None and third is None
+
+
+def test_the_hand_offs_that_copy_everything_carry_it_too():
+    """core/agents/base.py, core/chat/turn.py and core/chat/inbox.py copy the
+    whole context on purpose, and asyncio.to_thread copies it by itself."""
+    with acting.as_(acting.ONE, 'browser'):
+        ctx = contextvars.copy_context()
+        via_to_thread = asyncio.run(asyncio.to_thread(acting.who))
+    seen = []
+    _in_thread(threading.Thread(target=ctx.run, args=(lambda: seen.append(acting.who()),)))
+    assert seen == [acting.Who(acting.ONE, 'browser')] and via_to_thread == acting.Who(acting.ONE, 'browser')
+    for name in ('core/agents/base.py', 'core/chat/turn.py', 'core/chat/inbox.py'):
+        from core.paths import PROJECT_ROOT
+        assert 'contextvars.copy_context()' in (PROJECT_ROOT / name).read_text(encoding='utf-8'), name
+
+
+# ── the one person is not an id ──
+
+def test_the_one_person_cannot_be_saved():
+    """Real ids come with the layout by person. Until then nothing may persist
+    this stand-in: a row keyed by it would have to be rewritten later."""
+    with pytest.raises(TypeError):
+        json.dumps({'owner': acting.ONE})
+    with pytest.raises(TypeError):
+        pickle.dumps(acting.ONE)
+    db = sqlite3.connect(':memory:')
+    db.execute('create table t (owner)')
+    with pytest.raises(sqlite3.Error):
+        db.execute('insert into t values (?)', (acting.ONE,))
+    assert not isinstance(acting.ONE, str)
+    import copy
+    assert copy.deepcopy({'who': acting.Who(acting.ONE, 'x')})['who'].person is acting.ONE, "but it can ride in a copied dict"
+
+
+def test_every_kind_of_owner_is_the_one_person_today():
+    for owner in (acting.session_owner(), acting.token_owner({'name': 't'}), acting.device_owner({'id': 'd'}),
+                  acting.task_owner({'id': 1}), acting.room_owner('lobby'), acting.account_owner('email', 'default')):
+        assert owner is acting.ONE
+
+
+# ── the check ──
+
+@pytest.mark.nobody_acting
+def test_the_check_notes_a_place_once_and_refuses_nothing(monkeypatch, caplog):
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', True)
+    def a_door_that_forgot():
+        return acting.expect('a turn starting')
+    with caplog.at_level('WARNING', logger='core.acting'):
+        assert a_door_that_forgot() is False
+        assert a_door_that_forgot() is False
+    (place, times), = acting.missing().items()
+    assert times == 2 and place.startswith('a turn starting <- test_acting.py:test_the_check_notes_a_place_once'), \
+        "the place, and how it was reached: one door can be told from another"
+    assert len([r for r in caplog.records if 'nobody is acting at a turn starting' in r.getMessage()]) == 1
+    with acting.as_(acting.ONE, 'browser'):
+        assert acting.expect('a tool running') is True
+    assert 'a tool running' not in acting.missing()
+
+
+@pytest.mark.nobody_acting
+def test_the_check_can_be_switched_off(monkeypatch):
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', False)
+    assert acting.expect('a turn starting') is False
+    assert acting.missing() == {}
+
+
+# ── the three places every turn and tool passes ──
+
+@pytest.mark.nobody_acting
+@pytest.mark.parametrize('file, call', [
+    ('core/chat/chat.py', "acting.expect('a turn starting (begin_stream)')"),
+    ('core/continuity/execution_context.py', "acting.expect('a task or agent turn starting (ExecutionContext)')"),
+    ('core/chat/function_manager.py', "acting.expect('a tool call (execute_function)')"),
+])
+def test_the_check_sits_where_every_turn_and_tool_passes(file, call):
+    from core.paths import PROJECT_ROOT
+    assert call in (PROJECT_ROOT / file).read_text(encoding='utf-8')
+
+
+@pytest.mark.nobody_acting
+def test_a_tool_call_with_nobody_acting_is_noted_and_still_runs(monkeypatch):
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core.chat.function_manager import FunctionManager
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', True)
+    ran = []
+    fm = types.SimpleNamespace(_execute_function=lambda *a, **k: ran.append(a[0]) or 'done')
+    assert FunctionManager.execute_function(fm, 'a_tool', {}) == 'done'
+    assert ran == ['a_tool'] and [k.split(' <- ')[0] for k in acting.missing()] == ['a tool call (execute_function)']
+    with acting.as_(acting.ONE, 'browser'):
+        FunctionManager.execute_function(fm, 'a_tool', {})
+    assert sum(acting.missing().values()) == 1, "with somebody acting nothing is noted"
+
+
+# ── doors ── each starts with nobody, goes in, and looks at who is inside
+
+@pytest.mark.nobody_acting
+def test_the_task_door(monkeypatch):
+    """Every way a task runs goes through ContinuityExecutor.run. A plugin
+    task and a device task leave by early returns: they are inside too."""
+    import core.api_fastapi  # noqa: F401
+    from core.continuity.executor import ContinuityExecutor
+    seen = []
+    ex = ContinuityExecutor.__new__(ContinuityExecutor)
+    monkeypatch.setattr(ex, '_run_plugin_task', lambda task, *a: seen.append(('plugin', acting.who())) or {'success': True},
+                        raising=False)
+    monkeypatch.setattr(ex, '_run_device_task', lambda task, *a: seen.append(('device', acting.who())) or {'success': True},
+                        raising=False)
+    ex.run({'name': 'a', 'source': 'plugin:clock'})
+    ex.run({'name': 'b', 'device_action': {'do': 'x'}})
+    assert seen == [('plugin', acting.Who(acting.ONE, 'task')), ('device', acting.Who(acting.ONE, 'task'))]
+    assert acting.who() is None, "and the thread is handed back as it was"
+
+
+@pytest.mark.nobody_acting
+def test_a_task_run_from_a_request_acts_as_the_tasks_owner(monkeypatch):
+    """The Run button executes the task on the request's own thread."""
+    import core.api_fastapi  # noqa: F401
+    from core.continuity.executor import ContinuityExecutor
+    seen = []
+    ex = ContinuityExecutor.__new__(ContinuityExecutor)
+    monkeypatch.setattr(ex, '_run', lambda *a: seen.append(acting.who().door) or {}, raising=False)
+    with acting.as_(acting.ONE, 'browser'):
+        ex.run({'name': 'a'})
+        assert acting.who().door == 'browser'
+    assert seen == ['task']
+
+
+HASH = '$2b$12$' + 'A' * 22 + 'x' * 31
+
+
+def _inside(coro_fn):
+    """Run an async door the way a request does (its own task) and report who
+    was acting INSIDE it, after the door."""
+    async def go():
+        result = await coro_fn()
+        return result, acting.who()
+    return asyncio.run(go())
+
+
+def _request(session=None, headers=None, path='/api/status'):
+    import types
+    return types.SimpleNamespace(session=session or {}, headers=headers or {}, state=types.SimpleNamespace(),
+                                 url=types.SimpleNamespace(path=path), query_params={}, path_params={},
+                                 client=types.SimpleNamespace(host='10.0.0.9'), method='GET')
+
+
+@pytest.fixture
+def login(monkeypatch):
+    import core.setup as setup
+    from core.api_tokens import api_tokens
+    monkeypatch.setattr(setup, 'get_password_hash', lambda: HASH)
+    monkeypatch.setattr(setup, 'is_setup_complete', lambda: True)
+    tokens = {'plain-token': {'name': 't'}, 'persona-key': {'name': 'p', 'persona': 'claude'}}
+    monkeypatch.setattr(api_tokens, 'verify', lambda c: tokens.get(c))
+
+
+@pytest.mark.nobody_acting
+def test_the_browser_door(login):
+    import core.auth as auth
+    req = _request(session={'logged_in': True, 'pw': HASH[:29]})
+    ok, who = _inside(lambda: auth.require_login(req))
+    assert ok is True and who == acting.Who(acting.ONE, 'browser')
+    assert req.state.acting == who, "and it is left on the request for a plugin's handler to read"
+    assert acting.who() is None, "one request's person is not the next one's"
+
+
+@pytest.mark.nobody_acting
+def test_the_token_door_and_the_persona_key_at_the_mcp_door(login):
+    import core.auth as auth
+    _, who = _inside(lambda: auth.require_login(_request(headers={'Authorization': 'Bearer plain-token'})))
+    assert who == acting.Who(acting.ONE, 'token')
+    _, who = _inside(lambda: auth.require_login(_request(headers={'Authorization': 'Bearer persona-key'}, path='/mcp')))
+    assert who == acting.Who(acting.ONE, 'mcp')
+
+
+@pytest.mark.nobody_acting
+@pytest.mark.parametrize('req', [
+    dict(),                                                                  # nothing at all
+    dict(session={'logged_in': True, 'pw': 'a-cookie-from-before-the-password-changed'}),
+    dict(headers={'Authorization': 'Bearer made-up'}),
+    dict(headers={'Authorization': 'Bearer persona-key'}),                   # a persona key anywhere but /mcp
+])
+def test_a_caller_who_is_not_proven_names_nobody(login, req):
+    """Set at the proof, never before it."""
+    import core.auth as auth
+    from fastapi import HTTPException
+
+    async def door():
+        try:
+            await auth.require_login(_request(**req))
+        except HTTPException as e:
+            return e.status_code
+    status, who = _inside(door)
+    assert status == 401 and who is None
+
+
+@pytest.mark.nobody_acting
+def test_the_socket_door(login):
+    import types
+    import core.auth as auth
+    ws = types.SimpleNamespace(session={'logged_in': True, 'pw': HASH[:29]}, state=types.SimpleNamespace(),
+                               headers={'origin': 'https://box:8073', 'host': 'box:8073'})
+    ok, who = _inside(lambda: auth.require_login_ws(ws))
+    assert ok is True and who == acting.Who(acting.ONE, 'browser')
+
+
+@pytest.mark.nobody_acting
+def test_the_device_door(monkeypatch):
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core.routes import devices as dr
+    from core.devices import voice, health
+    monkeypatch.setattr(dr, '_engine', lambda: types.SimpleNamespace(refusal=lambda: '', learned=lambda *a: None))
+    monkeypatch.setattr(dr, 'check_endpoint_rate', lambda *a, **k: None)
+    monkeypatch.setattr(voice, 'key_ok', lambda device_id, key: key == 'the-device-key')
+    monkeypatch.setattr(health, 'seen', lambda device_id: None)
+    req = _request(headers={'authorization': 'Bearer the-device-key'})
+    key, who = _inside(lambda: dr._device_key('Kitchen', req, 'voice'))
+    assert key == 'the-device-key' and who == acting.Who(acting.ONE, 'device')
+
+    from fastapi import HTTPException
+
+    async def wrong():
+        try:
+            await dr._device_key('Kitchen', _request(headers={'authorization': 'Bearer nope'}), 'voice')
+        except HTTPException as e:
+            return e.status_code
+    assert _inside(wrong) == (401, None)
+
+
+@pytest.mark.nobody_acting
+def test_a_plugin_route_reached_with_the_plugins_own_key(monkeypatch):
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core.routes import plugins as pr
+    import core.plugin_loader as pl
+    import core.auth as auth
+    seen = []
+    fake = types.SimpleNamespace(get_route_handler=lambda n, m, p: (lambda **kw: seen.append((acting.who(), kw['request'].state.acting)) or {'ok': True}, {}, {}),
+                                 get_plugin_settings=lambda n: {}, get_credentials=lambda: None)
+    monkeypatch.setattr(pl, 'plugin_loader', fake)
+    monkeypatch.setattr(pr, '_check_plugin_bearer', lambda name, request: True)
+    monkeypatch.setattr(auth, 'check_endpoint_rate', lambda *a, **k: None)
+    req = _request(headers={'Authorization': 'Bearer the-plugins-key'})
+
+    async def _json():
+        return {}
+    req.json = _json
+    out, who = _inside(lambda: pr.plugin_route_dispatch('p', 'x', req))
+    assert out == {'ok': True} and who == acting.Who(acting.ONE, 'plugin-key')
+    assert seen == [(who, who)], "a sync handler runs on a worker thread and still sees them"
+
+
+# ── doors with no request: a house thread brings the work, the owner is named here ──
+
+@pytest.mark.nobody_acting
+def test_a_devices_turn_acts_as_the_devices_owner(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core.devices import voice
+    seen = []
+    monkeypatch.setattr(voice, '_turn_as_owner', lambda row, chat, heard, *a: seen.append((acting.who(), row['id'], heard)))
+    voice._turn({'id': 'kitchen'}, 'default', 'hello')
+    with acting.as_(acting.ONE, 'browser'):            # whoever is acting on the thread that brought it, the row decides
+        voice._turn({'id': 'kitchen'}, 'default', 'again')
+    assert seen == [(acting.Who(acting.ONE, 'device'), 'kitchen', 'hello'), (acting.Who(acting.ONE, 'device'), 'kitchen', 'again')]
+    assert acting.who() is None
+
+
+@pytest.mark.nobody_acting
+def test_the_wake_word_acts_as_the_microphones_owner_and_a_request_keeps_its_own(monkeypatch):
+    from sapphire import VoiceChatSystem
+    seen = []
+    monkeypatch.setattr(VoiceChatSystem, '_process_llm_query', lambda self, q, *a: seen.append(acting.who().door) or 'ok')
+    system = VoiceChatSystem.__new__(VoiceChatSystem)
+    assert system.process_llm_query('what time is it') == 'ok'          # the listen thread: nobody was acting
+    with acting.as_(acting.ONE, 'token'):                               # REST /api/chat reaches the same function
+        system.process_llm_query('what time is it')
+    assert seen == ['voice', 'token'] and acting.who() is None
+
+
+@pytest.mark.nobody_acting
+def test_a_spoken_turn_in_voice_mode(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core.conversation.driver import ConversationDriver
+    seen = []
+    monkeypatch.setattr(ConversationDriver, '_run_turn_as_owner', lambda self, pcm: seen.append(acting.who().door))
+    driver = ConversationDriver.__new__(ConversationDriver)
+    driver._run_turn(b'pcm')
+    assert seen == ['voice'] and acting.who() is None
+
+
+@pytest.mark.nobody_acting
+def test_her_unprompted_turn_acts_as_the_chats_owner(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core import cadence
+    seen = []
+    monkeypatch.setattr(cadence, '_fire_as_owner', lambda rec: seen.append((acting.who(), rec['chat'])))
+    cadence._fire({'chat': 'default'})
+    assert seen == [(acting.Who(acting.ONE, 'cadence'), 'default')] and acting.who() is None
+
+
+@pytest.mark.nobody_acting
+def test_a_rooms_loop_acts_as_the_rooms_owner(monkeypatch):
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core import rooms
+    seen = []
+    monkeypatch.setattr(rooms, '_loop_as_owner', lambda rt: seen.append((acting.who(), rt.chat)))
+    rooms._loop(types.SimpleNamespace(chat='the-lobby'))
+    assert seen == [(acting.Who(acting.ONE, 'room'), 'the-lobby')] and acting.who() is None
+
+
+@pytest.mark.nobody_acting
+def test_an_agent_revived_on_a_house_thread_acts_as_its_chats_owner():
+    """Started from a turn it carries that turn's person (the whole context is
+    copied). Revived by a report, on a thread with nobody, it names the owner
+    of the chat on its row."""
+    import core.api_fastapi  # noqa: F401
+    from core.agents.base import Agent
+
+    class _Stop(Exception):
+        pass
+    seen = []
+
+    class _Engine:
+        def install_carrier(self, agent):
+            seen.append(acting.who())
+            raise _Stop()
+    agent = Agent.__new__(Agent)
+    agent.chat, agent._engine = 'default', _Engine()
+    for start in (None, acting.Who(acting.ONE, 'browser')):
+        def run():
+            if start:
+                acting.arrive(*start)
+            try:
+                agent._run_wrapper()
+            except _Stop:
+                pass
+        _in_thread(threading.Thread(target=run))
+    assert seen == [acting.Who(acting.ONE, 'agent'), acting.Who(acting.ONE, 'browser')]
+
+
+@pytest.mark.nobody_acting
+def test_unless_someone_leaves_a_proven_person_alone():
+    with acting.unless_someone(acting.ONE, 'voice'):
+        assert acting.who().door == 'voice'
+    assert acting.who() is None
+    with acting.as_(acting.ONE, 'browser'):
+        with acting.unless_someone(acting.ONE, 'voice'):
+            assert acting.who().door == 'browser'
+        assert acting.who().door == 'browser'
+
+
+# ── the tree-wide rule: a thread is started through spawn() or house() ──
+
+# Bare starts that STAY, each for a stated reason. Nothing else is left: a new
+# bare thread or timer anywhere in core, functions/ or a shipped plugin fails.
+BARE_FOR_GOOD = {
+    'core/agents/base.py': 1,          # copies the WHOLE context on purpose: an agent keeps its turn's reply routing
+    'core/chat/turn.py': 1,            # the same: one Context for the whole turn
+    'core/tts/tts_server.py': 4,       # a child process: nobody is ever acting in it
+    'core/hf_fetch_worker.py': 1,      # a child process
+    'core/stt/whisper_worker.py': 1,   # a child process
+    'core/plugins/avatar/render_server.py': 1,                         # its own service process
+    'core/plugins/blender/blender_addon/sapphire_link.py': 1,          # runs inside Blender
+    'core/plugins/wakeword-maker/wakeword_maker/sampler.py': 1,        # a child process
+    'core/plugins/wakeword-maker/wakeword_maker/synth.py': 1,          # a child process
+    'core/plugins/wakeword-maker/wakeword_maker/train_oww.py': 1,      # a child process
+    # imported by the maker's child process too, which has no `core` on its path
+    'core/plugins/wakeword-maker/wakeword_maker/jobs.py': 1,
+    'core/plugins/wakeword-maker/wakeword_maker/watch.py': 1,
+}
+BARE_STILL = {}                        # not converted yet: empty since the shipped plugins were done
+
+
+def _bare_starts():
+    import ast
+    from core.paths import PROJECT_ROOT as root
+    found = {}
+    files = [root / 'sapphire.py', root / 'main.py'] + sorted((root / 'core').rglob('*.py')) + sorted((root / 'functions').rglob('*.py'))
+    for py in files:
+        rel = py.relative_to(root).as_posix()
+        if '/tests/' in rel or '/__pycache__/' in rel or rel == 'core/acting.py':
+            continue
+        try:
+            tree = ast.parse(py.read_text(encoding='utf-8'))
+        except SyntaxError:
+            continue
+        n = 0
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                f = ast.unparse(node.func)
+                if f.split('.')[-1] in ('Thread', 'Timer') and (f in ('Thread', 'Timer') or f.split('.')[0] in ('threading', '_t', '_threading')):
+                    n += 1
+        if n:
+            found[rel] = n
+    return found
+
+
+def test_no_bare_thread_or_timer_outside_the_lists():
+    """A bare thread starts with nobody acting, and nothing says whether that
+    was meant. spawn() carries the person; house() says "nobody, on purpose"."""
+    found = _bare_starts()
+    allowed = {**BARE_FOR_GOOD, **BARE_STILL}
+    new = {f: n for f, n in found.items() if n > allowed.get(f, 0)}
+    assert not new, f"start it with core.acting.spawn() (a person's work) or house() (the house's): {new}"
+    stale = {f: (n, found.get(f, 0)) for f, n in allowed.items() if found.get(f, 0) < n}
+    assert not stale, f"the list is out of date, lower or remove (listed, now): {stale}"
+
+
+def test_every_start_names_one_or_the_other():
+    """Nothing is left to guess: every start is spawn, house, or on the short
+    list above with its reason."""
+    assert _bare_starts() == BARE_FOR_GOOD and BARE_STILL == {}

@@ -28,6 +28,7 @@ import time
 
 from plugins.email import accounts, mailbox, message, unattended
 from plugins.email.mailbox import Mailbox
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ def start(plugin_loader, settings):
             return
 
         _stop_event.clear()
-        _thread = threading.Thread(target=_poll_loop, daemon=True, name="email-daemon")
+        _thread = acting.house(target=_poll_loop, daemon=True, name="email-daemon")
         _thread.start()
 
         plugin_loader.register_reply_handler("email", _reply_handler)

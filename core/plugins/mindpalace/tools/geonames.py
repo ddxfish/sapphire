@@ -21,6 +21,7 @@ import threading
 from pathlib import Path
 
 import numpy as np
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +130,7 @@ def ensure_dataset_async(on_ready=None):
             with _data_lock:
                 _download_started = False
 
-    threading.Thread(target=_go, name='geonames-fetch', daemon=True).start()
+    acting.house(target=_go, name='geonames-fetch', daemon=True).start()
 
 
 def _load():

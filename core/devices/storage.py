@@ -15,6 +15,7 @@ import threading
 import time
 
 from core import backup_targets
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ def backup_now(target):
             _inflight.pop(target.label, None)
             _last[target.label] = {'ts': time.time(), 'ok': bool(r.get('ok')), 'msg': str(r.get('msg'))}
 
-    threading.Thread(target=_go, daemon=True, name=f"backup-{target.label}").start()
+    acting.house(target=_go, daemon=True, name=f"backup-{target.label}").start()
     return (f"Backing up to {target.label} now: a fresh backup, sealed, sent. About two minutes; "
             f"the device may not answer meanwhile. Ask 'list' to see it land."), True
 

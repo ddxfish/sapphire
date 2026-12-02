@@ -27,6 +27,7 @@ import logging
 import re
 import threading
 from datetime import datetime, timezone
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -1174,7 +1175,7 @@ def start(scope, what='all', kind='sort', chat=None, batch=None):
     if not ok:
         return msg, False
     try:
-        t = threading.Thread(target=_worker, args=(scope, what, kind),
+        t = acting.spawn(target=_worker, args=(scope, what, kind),
                              name='mindpalace-librarian', daemon=True)
         t.start()
     except Exception as e:
@@ -1297,7 +1298,7 @@ def drain(scope, kind='sort', what='all'):
                              'stopping': False})
     _drain_stop = False
     try:
-        threading.Thread(target=_drain_loop, args=(scope, what, kind),
+        acting.spawn(target=_drain_loop, args=(scope, what, kind),
                          name='mindpalace-drain', daemon=True).start()
     except Exception as e:
         # Spawn failed after arming the drain slot — roll back or every

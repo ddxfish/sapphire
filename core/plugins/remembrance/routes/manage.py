@@ -1,6 +1,7 @@
 # core/plugins/remembrance/routes/manage.py — settings-page backend for the Remembrance
 # offsite vault. Handlers receive `body` (JSON) + path params as kwargs, return dict.
 import logging
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ def restore(body=None, **_):
         cb = get_restart_callback()
         if cb:
             import threading
-            threading.Timer(0.8, cb).start()
+            acting.house_timer(0.8, cb).start()
     except Exception as e:
         logger.error(f"[remembrance] could not schedule restart: {e}")
         return {"ok": False, "error": "Staged, but couldn't auto-restart — restart Sapphire manually."}

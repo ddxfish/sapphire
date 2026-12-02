@@ -29,6 +29,7 @@ import threading
 import time
 from pathlib import Path
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def _run(job, xet_off, handle, stall, hosts, cancel=None):
                                 stdout=subprocess.PIPE, stderr=log, cwd=str(ROOT), env=env, text=True,
                                 encoding='utf-8', bufsize=1, **_FLAGS)
     inbox = queue.Queue()
-    threading.Thread(target=_pump, args=(proc, inbox), name='hf-fetch-pump', daemon=True).start()
+    acting.house(target=_pump, args=(proc, inbox), name='hf-fetch-pump', daemon=True).start()
     last, wait = time.monotonic(), START_S
     try:
         while True:

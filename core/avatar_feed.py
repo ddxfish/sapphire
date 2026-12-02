@@ -34,6 +34,7 @@ import threading
 import time
 
 from core import avatar_door
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -406,7 +407,7 @@ class _Hub:
         self.woke = threading.Event()
         self.flushed = collections.deque(maxlen=8)   # replies that were stopped: a late slice of one is not played
         self.packets = self.dropped = self.refused = self.errors = 0
-        self.thread = threading.Thread(target=self._run, daemon=True, name=f"avatar-feed-{name}")
+        self.thread = acting.house(target=self._run, daemon=True, name=f"avatar-feed-{name}")
         self.thread.start()
 
     def put(self, item):
@@ -527,7 +528,7 @@ class _Hub:
         speaking = self.session and now < self.session.last_word
         if item and not speaking and self.stale(now):
             self.looking = True
-            threading.Thread(target=lambda: self.put(("boards",) + self._ask()), daemon=True,
+            acting.house(target=lambda: self.put(("boards",) + self._ask()), daemon=True,
                              name="avatar-feed-look").start()
         if self.session and self.session.done(now):
             self._rest()
@@ -681,7 +682,7 @@ class _Playout:
         self.items = collections.deque()         # (due, frame, sid), in due order
         self.cv = threading.Condition()
         self.alive = True
-        self.thread = threading.Thread(target=self._run, daemon=True, name="avatar-feed-playout")
+        self.thread = acting.house(target=self._run, daemon=True, name="avatar-feed-playout")
         self.thread.start()
 
     def put(self, due, frame, sid="", idle=False):
@@ -762,7 +763,7 @@ class _Pusher:
         self.side = _side(hub, board[1])
         self.frame, self.lock, self.ready = None, threading.Lock(), threading.Event()
         self.open, self.fails, self.sent = True, 0, 0
-        threading.Thread(target=self._run, daemon=True, name=f"avatar-feed-{self.id}").start()
+        acting.house(target=self._run, daemon=True, name=f"avatar-feed-{self.id}").start()
 
     def give(self, jpeg):
         with self.lock:
@@ -854,7 +855,7 @@ class _AvBuilder:
             _glass().av_on_stop(self.id, self.stop_at_source)   # a stop at the board reaches the source's queue
         except Exception as e:
             logger.info(f"[avatar_feed] {self.id}: stop not registered ({e})")
-        threading.Thread(target=self._run, daemon=True, name=f"avatar-feed-av-{self.id}").start()
+        acting.house(target=self._run, daemon=True, name=f"avatar-feed-av-{self.id}").start()
 
     def _spec(self):
         """The board's face box, packet limits and sound, as glass knows them. When glass cannot say (a

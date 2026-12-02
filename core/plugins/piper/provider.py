@@ -22,6 +22,7 @@ import soundfile as sf
 from core.tts.providers.base import BaseTTSProvider
 import core.tts.providers.base as _base
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +263,7 @@ class PiperTTSProvider(BaseTTSProvider):
         call on every voice change / chat load)."""
         if not name or not _is_piper_voice(name) or self._model_path(name).exists():
             return
-        threading.Thread(target=self._warm_download, args=(name,), daemon=True).start()
+        acting.house(target=self._warm_download, args=(name,), daemon=True).start()
 
     def on_voice_selected(self, voice: str):
         """Called by TTSClient.set_voice() whenever the active voice changes — the

@@ -14,6 +14,7 @@ import config
 from core import backup_crypto
 from core.fs_utils import replace_with_retry
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -1194,7 +1195,7 @@ class Backup:
                 except Exception as e:
                     logger.warning(f"Metrics prune during backup cycle failed: {e}")
 
-        thread = threading.Thread(target=_backup_loop, daemon=True, name="backup-scheduler")
+        thread = acting.house(target=_backup_loop, daemon=True, name="backup-scheduler")
         self._scheduler_thread = thread   # exposed via health_summary (N11)
         thread.start()
         logger.info("Backup scheduler started (daily at BACKUPS_HOUR local time)")

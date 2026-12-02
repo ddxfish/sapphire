@@ -42,6 +42,7 @@ import time
 
 import config
 from core import notify
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +216,7 @@ def start(items, persist=True, wake=False, _resumed=False, keep=False):
             jobs[key] = rid
             fresh.append((key, value, rid))
         if fresh:
-            t = threading.Thread(target=_run, args=(fresh, persist, wake, keep), name='provider-switch', daemon=True)
+            t = acting.house(target=_run, args=(fresh, persist, wake, keep), name='provider-switch', daemon=True)
             for key, _, _ in fresh:
                 _inflight[key]['thread'] = t
     if fresh:

@@ -17,6 +17,7 @@ import numpy as np
 from .backend import sd
 
 from .errors import classify_audio_error, DeviceNotFoundError, DeviceConfigError
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -308,7 +309,7 @@ class DeviceManager:
             except Exception as e:
                 error[0] = e
 
-        t = threading.Thread(target=_try_open, daemon=True)
+        t = acting.house(target=_try_open, daemon=True)
         t.start()
         t.join(timeout=timeout)
 

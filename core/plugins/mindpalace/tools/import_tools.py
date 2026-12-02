@@ -27,6 +27,7 @@ import threading
 from pathlib import Path
 from datetime import datetime, timezone
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -1112,7 +1113,7 @@ def start(config, what='all', sync=False, scope=None, include_removed=False):
     if sync:
         _run_and_record(*args)
     else:
-        threading.Thread(target=_run_and_record, args=args,
+        acting.spawn(target=_run_and_record, args=args,
                          name='mindpalace-import', daemon=True).start()
     return (f"Import started for '{scope}'." if scope else "Import started."), True
 
@@ -1281,7 +1282,7 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
     if any_copied:
         palace_tools.reset_backfill_latch()
         import threading
-        threading.Thread(target=palace_tools._backfill_embeddings,
+        acting.spawn(target=palace_tools._backfill_embeddings,
                          name='mindpalace-import-backfill',
                          daemon=True).start()
         # Doc→entity edges: boot seeded them BEFORE this import existed —
@@ -1289,7 +1290,7 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
         # re-runs. Kick it now so library docs join the graph this round.
         try:
             from plugins.mindpalace.tools import library
-            threading.Thread(target=library.backfill_doc_edges,
+            acting.spawn(target=library.backfill_doc_edges,
                              name='mindpalace-import-doc-edges',
                              daemon=True).start()
         except Exception as e:

@@ -17,6 +17,8 @@ import re
 import threading
 import time
 import uuid
+
+from core import acting
 import weakref
 from collections import deque
 from typing import Callable, Optional
@@ -736,7 +738,7 @@ class StreamingTTSPump:
         seg_queue: queue.Queue = queue.Queue()
         done_evt = threading.Event()
         fut = self._executor().submit(
-            self._stream_synth, text_to_synth, voice, speed,
+            acting.carry(self._stream_synth), text_to_synth, voice, speed,      # a reply's speech: the person's, on a pooled worker
             seg_queue, done_evt, chunk["index"], meta,
         )
         self.pending.append((seg_queue, done_evt, fut, meta))
