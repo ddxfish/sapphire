@@ -13,6 +13,7 @@ from pathlib import Path
 import config
 from core.toolsets import toolset_manager
 from core import paths, acting
+from core.plugin_code import plugin_code
 
 logger = logging.getLogger(__name__)
 
@@ -346,18 +347,44 @@ class FunctionManager:
         # Initialize with no tools - user/chat settings will override
         self.update_enabled_functions(['none'])
 
+    def _say_user_functions_retired(self):
+        """Loose tool files in user/functions/ stopped loading. Say so: in the
+        log on every boot while they are there, and to the person ONCE."""
+        try:
+            folder = paths.user("functions")
+            loose = sorted(p.name for p in folder.glob("*.py") if not p.name.startswith("_")) if folder.is_dir() else []
+        except OSError:
+            loose = []
+        if not loose:
+            return
+        logger.warning(f"[TOOLS] user/functions/ is retired: {len(loose)} tool file(s) there are no longer loaded "
+                       f"({', '.join(loose)}). Make each a plugin in user/plugins/ (Toolmaker can); the files are untouched.")
+        try:
+            from core import notify
+            notify.notify("Loose tool files are no longer loaded", level="warning", source="tools",
+                          key="user-functions-retired", once=True,
+                          body=(f"{len(loose)} tool file(s) in user/functions/ stopped loading with this update: "
+                                f"{', '.join(loose)}. That folder ran code with no signature check. The files are "
+                                f"untouched. To keep one, make it a plugin in user/plugins/ (Toolmaker can read the "
+                                f"old file and build it). Toolsets that listed their tools are shorter now."),
+                          go={'view': 'settings', 'tab': 'plugins'})
+        except Exception as e:
+            logger.debug(f"[TOOLS] the user/functions notice was skipped: {e}")
+
     def _load_function_modules(self):
-        """Dynamically load all function modules from functions/ and user/functions/."""
+        """Load core's own tool modules from functions/.
+
+        user/functions/ is RETIRED (v3 rung 2): loose tool files there ran at
+        boot with no signature and no sideloading switch, and one named like a
+        core module replaced it. They are no longer loaded. The files are left
+        where they are and the person is told once, with their names."""
         base_functions_dir = Path(__file__).parent.parent.parent / "functions"
         base_dir = Path(__file__).parent.parent.parent 
 
-        user_functions = paths.user("functions")
-        if user_functions.exists() and any(user_functions.glob("*.py")):
-            logger.warning("Deprecated: user/functions/ detected. Migrate to user/plugins/ format (use toolmaker).")
+        self._say_user_functions_retired()
 
         search_paths = [
             base_functions_dir,
-            user_functions,
         ]
 
         for search_dir in search_paths:
@@ -538,7 +565,6 @@ class FunctionManager:
                         logger.debug(f"Plugin '{plugin_name}' tool '{canonical_name}' already in sys.modules — reusing")
                         namespace = existing_mod.__dict__
                     else:
-                        source = tool_path.read_text(encoding="utf-8")
                         # Exec DIRECTLY into the module stub's __dict__. The old
                         # copy (`mod_stub.__dict__.update(namespace)`) left the
                         # exec'd functions closing over ONE dict while
@@ -559,7 +585,7 @@ class FunctionManager:
                         # `from __future__ import annotations`) needs it there.
                         sys.modules[canonical_name] = mod_stub
                         try:
-                            exec(compile(source, str(tool_path), "exec"), namespace)
+                            exec(plugin_code(tool_path), namespace)
                         except BaseException:
                             sys.modules.pop(canonical_name, None)   # a half-run module must not stay importable
                             raise

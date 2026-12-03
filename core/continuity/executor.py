@@ -1110,9 +1110,9 @@ class ContinuityExecutor:
             return result
 
         try:
-            source = full_path.read_text(encoding="utf-8")
+            from core.plugin_code import plugin_code
             namespace = {"__file__": str(full_path), "__name__": f"plugin_schedule_{plugin_name}"}
-            exec(compile(source, str(full_path), "exec"), namespace)
+            exec(plugin_code(full_path), namespace)
 
             run_func = namespace.get("run")
             if not run_func or not callable(run_func):

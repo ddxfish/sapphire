@@ -20,6 +20,8 @@ from core.plugin_verify import verify_plugin
 from core.fs_utils import replace_with_retry, ro_uri
 from core import paths
 from core import acting
+from core import plugin_code as plugin_code_module
+from core.plugin_code import plugin_code
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,12 @@ USER_PLUGINS_JSON = paths.user("webui", "plugins.json")
 # the toggle route, and the install doors. Two writers on different plugins
 # otherwise both read one snapshot and the second silently drops the first.
 PLUGINS_JSON_LOCK = threading.RLock()
+
+# Ordinary imports of user-band files (a daemon, a plugin's sibling modules)
+# compile from the source and never use a bytecode cache: core/plugin_code.py.
+# The folder is asked for on every import, so a test that points
+# USER_PLUGINS_DIR at its own tree is covered too.
+plugin_code_module.watch_user_band(lambda: (USER_PLUGINS_DIR,))
 # Core-ui plugin names from before the class retired (2026-10-25): an old
 # install's plugins.json may still enable them, so no user plugin may take one.
 RETIRED_PLUGIN_NAMES = frozenset({"setup-wizard"})
@@ -58,7 +66,7 @@ def _exec_as_module(path: Path, name: str) -> dict:
     mod.__file__ = str(path)
     sys.modules[name] = mod
     try:
-        exec(compile(path.read_text(encoding="utf-8-sig"), str(path), "exec"), mod.__dict__)
+        exec(plugin_code(path), mod.__dict__)
     except BaseException:
         sys.modules.pop(name, None)
         raise

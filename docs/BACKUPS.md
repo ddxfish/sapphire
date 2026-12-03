@@ -27,7 +27,7 @@ One design line worth knowing: **local backups are plaintext by default.** They 
 | Plugin settings | `user/webui/` | Yes |
 | Plugin state | `user/plugin_state/` | Yes |
 | User plugins | `user/plugins/` | Yes |
-| User-created tools | `user/functions/`, `user/tools/` | Yes |
+| User-created tools | `user/plugins/`, `user/tools/` (and any old loose files in `user/functions/`, which are kept but no longer loaded) | Yes |
 | Hand-authored story packs | `user/story_presets/` | Yes |
 | Settings | `user/settings.json` | Yes |
 | SSL certs | `user/ssl/` | Yes |

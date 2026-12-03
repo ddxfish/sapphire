@@ -87,7 +87,7 @@ user/
 │   └── activity.json       # Task execution log
 ├── webui/
 │   └── plugins/            # Plugin settings (HA, email, etc.)
-├── functions/              # Legacy custom tools
+├── functions/              # Retired: loose tool files here are kept but no longer loaded (make each a plugin)
 ├── plugins/                # Your private plugins
 ├── history/
 │   └── sapphire_history.db # Chat sessions (SQLite WAL)

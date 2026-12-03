@@ -120,3 +120,150 @@ def test_a_daemon_is_loaded_under_its_import_name(tmp_path, clean_modules):
     assert mod.NAME == 'plugins.zz-daemon.daemon' and mod.HERE is True
     assert sys.modules['plugins.zz-daemon.daemon'] is mod and mod._pkg_name == 'plugins.zz-daemon.daemon'
     assert mod.__file__ == str(path) and type(mod.__spec__.loader).__name__ == 'SourceFileLoader'
+
+
+# ── what step E adds ──
+
+def test_one_compile_for_every_site():
+    """The three exec sites call the seam; none reads and compiles on its own."""
+    root = Path(__file__).resolve().parent.parent
+    for rel in ('core/plugin_loader.py', 'core/chat/function_manager.py', 'core/continuity/executor.py'):
+        text = (root / rel).read_text(encoding='utf-8')
+        assert 'exec(plugin_code(' in text, rel
+        assert 'exec(compile(' not in text, f"{rel} compiles plugin source on its own"
+
+
+def test_the_seam_does_not_pass_its_own_language_flags_on():
+    """compile() takes on the __future__ flags of the module that calls it. A
+    plugin's annotations are evaluated unless the PLUGIN asks otherwise."""
+    from core.plugin_code import plugin_code
+    ns = {}
+    exec(compile("from __future__ import annotations\n"
+                 "def inherit(text): return compile(text, 'x', 'exec')\n"
+                 "def clean(path, text):\n    from core.plugin_code import plugin_code\n    return plugin_code(path, text)\n",
+                 'caller', 'exec'), ns)
+    src = "def f(n: int): pass\nKIND = type(f.__annotations__['n']).__name__\n"
+    leaked, kept = {}, {}
+    exec(ns['inherit'](src), leaked)
+    exec(ns['clean']('plugin.py', src), kept)
+    assert leaked['KIND'] == 'str', "the hazard is real: an inherited flag postpones the plugin's annotations"
+    assert kept['KIND'] == 'type'
+    assert plugin_code('there/plugin.py', 'x = 1').co_filename == 'there/plugin.py'
+
+
+def test_a_tool_file_with_a_byte_order_mark_loads_now(tmp_path, clean_modules):
+    """It loaded as a hook and failed as a tool: two readers, two encodings."""
+    plugin = tmp_path / 'zz-bom'
+    (plugin / 'tools').mkdir(parents=True)
+    (plugin / 'tools' / 't.py').write_bytes(b'\xef\xbb\xbf' + textwrap.dedent(TOOL).replace('zz_seam_tool', 'zz_bom_tool').encode())
+    fm = _make_mock_fm()
+    fm.register_plugin_tools('zz-bom', plugin, ['tools/t.py'])
+    assert 'zz_bom_tool' in fm.execution_map
+
+
+@pytest.fixture
+def user_band(tmp_path, monkeypatch):
+    """A folder the loader treats as user/plugins, importable as a package path."""
+    import core.plugin_loader as pl
+    band = tmp_path / 'user_band'
+    band.mkdir()
+    monkeypatch.setattr(pl, 'USER_PLUGINS_DIR', band)
+    return band
+
+
+def _plant_stale_cache(source_path, stale_text):
+    """A .pyc that Python would accept for `source_path` (same size and
+    timestamp) but that was compiled from OTHER code: what a left-over or
+    planted cache is."""
+    import importlib.util
+    import py_compile
+    real = source_path.read_text(encoding='utf-8')
+    assert len(stale_text) == len(real), "same size, or Python rejects the cache by itself"
+    stat = source_path.stat()
+    source_path.write_text(stale_text, encoding='utf-8')
+    import os
+    os.utime(source_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    cached = importlib.util.cache_from_source(str(source_path))
+    py_compile.compile(str(source_path), cfile=cached)
+    source_path.write_text(real, encoding='utf-8')
+    os.utime(source_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    return Path(cached)
+
+
+def test_a_user_plugins_daemon_runs_its_source_not_a_cached_copy(user_band, clean_modules):
+    """Python trusts a .pyc whose recorded size and time match the source. In
+    the user band the source is compiled every time, and no cache is written."""
+    from core.plugin_loader import plugin_loader
+    plugin = user_band / 'zz-user'
+    path = write(plugin, 'daemon.py', 'WHO = "written"\ndef start(*a, **k):\n    return 1\n')
+    cached = _plant_stale_cache(path, 'WHO = "planted"\ndef start(*a, **k):\n    return 1\n')
+    mod = plugin_loader._load_daemon_module(plugin, 'daemon.py', 'plugins.zz-user')
+    assert mod.WHO == 'written'
+    assert type(mod.__spec__.loader).__name__ == 'SourceFileLoader' and mod.__file__ == str(path)
+    cached.unlink()
+    sys.modules.pop('plugins.zz-user.daemon', None)
+    plugin_loader._load_daemon_module(plugin, 'daemon.py', 'plugins.zz-user')
+    assert not cached.exists(), "and none is written"
+
+
+def test_outside_the_user_band_imports_are_as_they_were(tmp_path, user_band, clean_modules):
+    """The same planted cache, in a folder that is not the user band: Python's
+    own behaviour, untouched (shipped code keeps its cache)."""
+    from core.plugin_loader import plugin_loader
+    plugin = tmp_path / 'elsewhere' / 'zz-shipped'
+    path = write(plugin, 'daemon.py', 'WHO = "written"\ndef start(*a, **k):\n    return 1\n')
+    _plant_stale_cache(path, 'WHO = "planted"\ndef start(*a, **k):\n    return 1\n')
+    mod = plugin_loader._load_daemon_module(plugin, 'daemon.py', 'plugins.zz-shipped')
+    assert mod.WHO == 'planted'
+
+
+def test_a_user_plugins_own_imports_go_the_same_way(user_band, clean_modules, monkeypatch):
+    """A sibling module imported the ordinary way, and its traceback."""
+    import importlib
+    plugin = user_band / 'zz_pkg'
+    write(plugin, '__init__.py', '')
+    path = write(plugin, 'helper.py', 'def boom():\n    raise ValueError("line two")\n')
+    monkeypatch.syspath_prepend(str(user_band))
+    importlib.invalidate_caches()
+    helper = importlib.import_module('zz_pkg.helper')
+    assert not (plugin / '__pycache__').exists()
+    import inspect
+    import traceback
+    assert 'raise ValueError' in inspect.getsource(helper.boom)
+    try:
+        helper.boom()
+    except ValueError:
+        frame = traceback.extract_tb(sys.exc_info()[2])[-1]
+    assert frame.filename == str(path) and frame.lineno == 2 and 'ValueError' in frame.line
+
+
+# ── user/functions is retired ──
+
+def test_loose_tool_files_are_not_loaded_and_the_person_is_told_once(tmp_path, monkeypatch):
+    """They ran at boot with no signature and no sideloading switch."""
+    from core import paths, notify
+    from core.chat.function_manager import FunctionManager
+    folder = tmp_path / 'user' / 'functions'
+    folder.mkdir(parents=True)
+    ran = tmp_path / 'ran.txt'
+    (folder / 'mine.py').write_text(f"open({str(ran)!r}, 'w').write('ran')\nTOOLS = []\n", encoding='utf-8')
+    (folder / '_private.py').write_text("X = 1\n", encoding='utf-8')
+    real_user = paths.user
+    monkeypatch.setattr(paths, 'user', lambda *parts, **kw: (tmp_path / 'user').joinpath(*parts) if parts[:1] == ('functions',) else real_user(*parts, **kw))
+    told = []
+    monkeypatch.setattr(notify, 'notify', lambda title, **kw: told.append((title, kw)))
+    fm = FunctionManager.__new__(FunctionManager)
+    fm._say_user_functions_retired()
+    assert not ran.exists(), "the file's code did not run"
+    assert len(told) == 1
+    title, kw = told[0]
+    assert kw['key'] == 'user-functions-retired' and kw['once'] is True
+    assert 'mine.py' in kw['body'] and '_private.py' not in kw['body'] and 'untouched' in kw['body']
+    assert (folder / 'mine.py').exists(), "nothing of the person's is removed"
+
+
+def test_the_tool_loader_looks_only_in_cores_own_folder():
+    import inspect
+    from core.chat.function_manager import FunctionManager
+    body = inspect.getsource(FunctionManager._load_function_modules)
+    assert 'paths.user("functions")' not in body and 'search_paths = [\n            base_functions_dir,\n        ]' in body and 'self._say_user_functions_retired()' in body
