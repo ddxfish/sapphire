@@ -4,7 +4,7 @@
   "files": {
     "README.md": "sha256:712adb08f6377f03c16accf656fe097da3cfe37dee6cb3416574242c351487e0",
     "codec.py": "sha256:8bea0022c1fac3aa023ca275446a96ca647901217e28a4b0919c614a93f29abb",
-    "daemon.py": "sha256:d878c55a9c6dd6474f9d66206381bb89797c963429b0f133431a6c4cfdf25df6",
+    "daemon.py": "sha256:0da4dce3c9c47cff4cb0b09c6feb5989d7284772dc88ba27ef671f71ed99bfae",
     "hooks/hangup_sentinel.py": "sha256:0be92f34fb02d297449841a728ad73de9fdee9f5d95cb04a640d9bf586bd2da3",
     "hooks/phone_context.py": "sha256:0cdc659a3ad719966057f675ab1ca04f0bfcb5076285197dd7be5c060c8f8bd9",
     "plugin.json": "sha256:2d4df1cfef7c48b37218c64a5b573c4fd9f1837a9189f584f9eaf2147d7c4e9e",
@@ -20,5 +20,5 @@
     "twilio_source.py": "sha256:14150e3d1ac9acff08bc9d834723ecf79d08f5a6f041b9f137b3785c28fee89c",
     "web/index.js": "sha256:ccc6882ecc8a0d35db67dac0a22c39bc1612db3d9807995cbaa1f6bd480ac70d"
   },
-  "signature": "GjkBFZ2I6XDBjgp4T/Pfm3oxsqt8zVvMudZ2dlJ8NE6+GW59/QU3N0QkUWDHJuuJoEKxb2fQBMwTQ48pAd99DQ=="
+  "signature": "UkW3o0rjwdjiy3JiboaUj6bYkM5cyy7ES/wNOaVfnAeRwG53Ss+mRWYSX80SdwdiBMkzDc/k6p6ZLZBcNsSkDg=="
 }

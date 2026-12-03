@@ -366,7 +366,8 @@ class FunctionManager:
                           body=(f"{len(loose)} tool file(s) in user/functions/ stopped loading with this update: "
                                 f"{', '.join(loose)}. That folder ran code with no signature check. The files are "
                                 f"untouched. To keep one, make it a plugin in user/plugins/ (Toolmaker can read the "
-                                f"old file and build it). Toolsets that listed their tools are shorter now."),
+                                f"old file and build it). Toolsets that listed their tools are shorter now, and a chat or "
+                                f"a task set to one of these files by name has no tools until it is given a toolset."),
                           go={'view': 'settings', 'tab': 'plugins'})
         except Exception as e:
             logger.debug(f"[TOOLS] the user/functions notice was skipped: {e}")

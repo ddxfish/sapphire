@@ -20,18 +20,33 @@ from pathlib import Path
 KNOWN = 2
 MARKER = '.layout.json'
 UNREADABLE = -1
+UNSEEN = -2
+why = ''        # the system's own words when the marker could not be looked for
 
 
 def moved_to(user_dir) -> int:
     """The layout number a NEWER version left on this folder; 0 when there is
     no marker, or it names a layout this version knows; UNREADABLE when a
-    marker is there and is not a whole layout number. Anything but 0 = refuse."""
+    marker is there and is not a whole layout number; UNSEEN when the folder
+    could not be looked at (a mount that dropped, no permission): nothing says
+    a newer version was here, and nothing says it was not. Anything but 0 =
+    do not start; stop_code() says which of them is worth another try."""
+    global why
+    marker = Path(user_dir) / MARKER
     try:
-        raw = (Path(user_dir) / MARKER).read_text(encoding='utf-8-sig')
+        raw = marker.read_text(encoding='utf-8-sig')
     except FileNotFoundError:
         return 0
-    except (OSError, ValueError):       # a folder by that name, no permission, not text
+    except ValueError:                  # there, and not text
         return UNREADABLE
+    except OSError as e:
+        try:
+            if marker.is_dir():         # a folder by that name (Windows says PermissionError for it)
+                return UNREADABLE
+        except OSError:
+            pass
+        why = f"{type(e).__name__}: {e}"
+        return UNSEEN
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
@@ -42,7 +57,20 @@ def moved_to(user_dir) -> int:
     return n if n > KNOWN else 0
 
 
+def stop_code(n: int) -> int:
+    """The exit code for a start that moved_to() stopped. 44 = a newer
+    version's folder: never restarted. 1 = the folder could not be looked at:
+    an ordinary failed start, tried again like any other (a mount that comes
+    back heals itself; 44 here kept her down after it did)."""
+    return 1 if n == UNSEEN else 44
+
+
 def refusal(n: int) -> str:
+    if n == UNSEEN:
+        return (f"The data folder could not be read ({why or 'no reason given'}).\n"
+                f"Not starting: without user/{MARKER} this version cannot tell whether a newer Sapphire "
+                f"moved the folder.\nNothing was touched. Check that the folder is there and readable by "
+                f"this user; the start is tried again.")
     if n == UNREADABLE:
         return (f"This data folder has a layout marker (user/{MARKER}) that this version cannot read.\n"
                 f"Only a newer Sapphire writes that file, most likely while it was moving the folder.\n"

@@ -176,7 +176,7 @@ def _gather(config, secrets):
                 if name not in _SKIP_NOTIFY:
                     out.append({'id': f'notify.{name}', 'kind': 'notify', 'room': '',
                                 'name': name.replace('mobile_app_', '').replace('_', ' ').title()})
-    except Problem as e:
+    except (Problem, ValueError, TypeError, AttributeError) as e:       # an odd answer here must not lose the house
         logger.warning(f"[HA] phones to notify could not be listed: {e}")
     return sorted(out, key=lambda t: _ORDER[t['kind']])
 
@@ -336,14 +336,20 @@ def _told(config, secrets, who, things, action, value, answer, unit):
         changed = {s['entity_id']: s for s in answer.json() if isinstance(s, dict) and s.get('entity_id')}
     except (ValueError, TypeError, AttributeError):
         changed = {}
-    gone = []
+    gone, lost = [], []
     if any(t['id'] not in changed for t in things):
         try:
             now = {s.get('entity_id'): s.get('state') for s in _ask(config, secrets, 'GET', '/api/states').json()}
-            gone = [t for t in things if t['id'] not in changed and now.get(t['id']) == 'unavailable']
+            # not there at all: renamed or removed in Home Assistant since the list was read. It takes
+            # an order for a name it does not have and answers 200.
+            lost = [t for t in things if t['id'] not in changed and t['id'] not in now]
+            gone = lost + [t for t in things if t['id'] not in changed and now.get(t['id']) == 'unavailable']
         except (Problem, ValueError, TypeError, AttributeError):
             pass                                # it cannot be looked at: what was sent is still what is said
     order = f"{action} {value}".strip()
+    if things and len(lost) == len(things):
+        return (f"Home Assistant no longer has {who} under that name (renamed or removed there), so nothing "
+                "happened. Its list of things is read again within two minutes."), False
     if len(gone) == len(things):
         return (f"{who} is not answering Home Assistant right now (unavailable), so nothing happened. "
                 "It may be unplugged or out of reach."), False

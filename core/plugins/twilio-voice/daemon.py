@@ -612,7 +612,8 @@ def _on_call(scope, caller, session):
                                  session_id=sid, tuning=_call_tuning(),
                                  tts_split="sentence")
         if src is None:
-            logger.warning("[TWILIO] no conversation slot free — rejecting call")
+            logger.warning("[TWILIO] the conversation did not start (the [CONV] line above says why: "
+                           "no slot free, or the rule's chat is private or gone) - rejecting call")
             calls.pop(chat, None)
             session.stop()
             _call_ended(scope, caller, chat, ephemeral, "busy", 0.0, 0)

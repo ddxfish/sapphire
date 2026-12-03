@@ -1531,7 +1531,7 @@ def _reread(row, caps, capability, action, value, owner):
     """A hub call that does not fit as given, read again: the thing, the
     action and the value are looked for among ALL the words she sent, in
     whatever argument they came. Run only when exactly one reading fits: one
-    thing (a room said beside it is only where it is) or else one room, and
+    thing (its own room said beside it is only where it is) or else one room, and
     one of that kind's actions. The answer ends with the plain way to say
     it. None when nothing fits: the caller answers as it always did."""
     words = [w for part in (capability, action, value)
@@ -1542,6 +1542,8 @@ def _reread(row, caps, capability, action, value, owner):
     rooms = {i for i, w in enumerate(words) if any(t['room'] and _call_name(t['room']) == _call_name(w) for t in every)}
     if len(named) == 1:
         at, = named
+        if any(_call_name(words[i]) != _call_name(named[at]['room']) for i in rooms - {at}):
+            return None         # a room said beside it that is not its own ("porch lamp" is not the Lamp indoors): no one reading
         target, kind, skip = named[at]['call'], named[at]['kind'], {at} | rooms
     elif not named and len(rooms) == 1:
         at, = rooms

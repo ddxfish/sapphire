@@ -56,12 +56,16 @@ _plain_get_code = None
 
 
 def _in_user_band(path) -> bool:
+    """By the path as given OR by where it really is. As given: a plugin
+    folder that is a symlink to somewhere else is still that plugin. Where it
+    really is: a plugin that puts its own resolved folder on sys.path imports
+    its siblings by the real path, and they are the same files."""
     try:
-        here = os.path.normcase(os.path.abspath(path))
+        seen = {os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))}
         for band in _bands():
-            folder = os.path.normcase(os.path.abspath(str(band)))
-            if here.startswith(folder + os.sep):
-                return True
+            for folder in {os.path.normcase(os.path.abspath(str(band))), os.path.normcase(os.path.realpath(str(band)))}:
+                if any(here.startswith(folder + os.sep) for here in seen):
+                    return True
     except Exception:
         pass                                    # cannot tell: the ordinary way
     return False
@@ -73,7 +77,11 @@ def _get_code(self, fullname):
         return _plain_get_code(self, fullname)
     # the source as the import system reads it (a coding line is honoured, as
     # it always was on this path), then the one compile
-    return plugin_code(path, importlib.util.decode_source(self.get_data(path)))
+    try:
+        text = importlib.util.decode_source(self.get_data(path))
+    except SyntaxError as e:                    # bytes that are not text: decode_source names no file
+        raise SyntaxError(f"{e} ({path})") from None
+    return plugin_code(path, text)
 
 
 def watch_user_band(bands):

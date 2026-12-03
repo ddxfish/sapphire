@@ -22,7 +22,7 @@ if __name__ == "__main__":
     _moved = _layout.moved_to(_paths.user())
     if _moved:
         print(_layout.refusal(_moved), file=sys.stderr, flush=True)
-        sys.exit(44)
+        sys.exit(_layout.stop_code(_moved))
 
 # One Sapphire per user/ (2026-10-16): a bare `python sapphire.py` takes the
 # instance lock itself; under main.py the runner already holds it and says so

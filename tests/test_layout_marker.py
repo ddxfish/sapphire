@@ -124,3 +124,26 @@ def test_the_check_comes_before_the_lock_and_before_the_runners_first_core_impor
     child = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
     assert child.index('_layout.moved_to(') < child.index('_acquire_or_exit(Path')
 
+
+def test_a_folder_that_cannot_be_looked_at_is_a_failed_start_not_a_newer_versions_folder(tmp_path, monkeypatch):
+    """A mount that dropped, or no permission: reading the marker fails with
+    an error that is not "no such file". That was answered as a marker this
+    version cannot read: exit 44, which nothing restarts, and words that
+    blamed a newer Sapphire that was never there. It still does not start
+    (nothing says the folder was not moved), but as an ordinary failure that
+    is tried again once the folder is back."""
+    def dropped(self, *a, **k):
+        raise OSError(107, 'Transport endpoint is not connected')
+    monkeypatch.setattr(layout.Path, 'read_text', dropped)
+    n = layout.moved_to(tmp_path)
+    assert n == layout.UNSEEN and layout.stop_code(n) == 1
+    words = layout.refusal(n)
+    assert 'could not be read' in words and 'Transport endpoint' in words and 'newer Sapphire writes' not in words
+    words.encode('cp1252')
+    assert layout.stop_code(3) == 44 and layout.stop_code(layout.UNREADABLE) == 44
+
+
+def test_both_callers_take_the_exit_code_from_the_check():
+    for name in ('main.py', 'sapphire.py'):
+        src = (ROOT / name).read_text(encoding='utf-8')
+        assert 'stop_code(_moved)' in src and 'sys.exit(44)' not in src.split('stop_code(_moved)')[0][-400:], name

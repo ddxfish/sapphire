@@ -31,7 +31,7 @@
     ],
     "routes": [
       {"method": "GET", "path": "config", "handler": "routes/manage.py:get_config"},
-      {"method": "PUT", "path": "account", "handler": "routes/manage.py:put_account"},
+      {"method": "PUT", "path": "account", "handler": "routes/manage.py:put_account", "browser": true},
       {"method": "PUT", "path": "password", "handler": "routes/manage.py:put_password", "browser": true},
       {"method": "GET", "path": "status", "handler": "routes/manage.py:status"},
       {"method": "GET", "path": "download/{backup_id}", "handler": "routes/manage.py:download_blob"},

@@ -447,6 +447,7 @@ def call(system, name, args, where='', persona=None):
             from core.chat import stream_brain
             carried = stream_brain.set_override(sm.make_ephemeral_override({}))
     except Exception as e:
+        client.reset(token)
         return f"That tool could not be run right now ({type(e).__name__}).", False
     try:
         result, ok = fm.execute_function(name, args, allowed_tools=allowed, with_success=True)

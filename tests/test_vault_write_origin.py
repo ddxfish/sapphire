@@ -275,8 +275,13 @@ def test_c6_the_send_carries_where_the_draft_was_written():
     assert 'body.draft_chat = queueHooks.draftChat' in _src('api.js')
     send = _src('handlers/send-handlers.js')
     assert 'noteDraft(!!input.value.trim() || Images.hasPendingUploadImages(), getViewedChat())' in send
-    # a staged picture is a draft too: it stamps the chat it was staged in
-    assert 'if (pendingImgs.length) noteDraft(true, getViewedChat());' in send
+    # a staged picture is a draft too: it stamps the chat it was staged in. And
+    # the last picture leaving an empty box ends the draft: a send WITH a
+    # picture left the origin set (the box's input event fires while the
+    # picture is still staged), so the next message typed in an ordinary chat
+    # was refused as written in a private one (2026-12-03).
+    assert ('noteDraft(pendingImgs.length > 0 || !!getElements().input?.value.trim(), getViewedChat());'
+            in send.split('export function updateImagePreviewArea', 1)[1].split('\nexport ', 1)[0])
     assert "e.code === 'private_draft'" in send
     refused = send.split("e.code === 'private_draft'", 1)[1].split('if (statusCode === 409)', 1)[0]
     # locked: the words do not come back to the public chat's box. Open: the

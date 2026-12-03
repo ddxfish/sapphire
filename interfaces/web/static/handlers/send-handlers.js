@@ -520,7 +520,10 @@ export function updateImagePreviewArea() {
     // in. Only typed text used to stamp the origin: a photo pasted into a
     // private chat with no words stayed in the box through a lock and left
     // with the next message typed in an ordinary chat (rename scout, 2026-11-26).
-    if (pendingImgs.length) noteDraft(true, getViewedChat());
+    // And the last picture leaving an empty box ends the draft: a send with a
+    // picture left the origin set, so the next message typed in an ordinary
+    // chat was refused as "written in a private chat" (2026-12-03).
+    noteDraft(pendingImgs.length > 0 || !!getElements().input?.value.trim(), getViewedChat());
 
     if (pendingImgs.length === 0) {
         previewArea.style.display = 'none';

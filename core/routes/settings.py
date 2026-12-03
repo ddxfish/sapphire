@@ -226,6 +226,18 @@ def _refuse_token(request, keys):
             f"These settings can be changed from a signed-in browser only, not with an API token: {', '.join(closed)}"))
 
 
+def _refuse_shape(settings, items):
+    """An object under a key the file does not keep whole, or a section's name
+    used as a key: refused for every caller. Saved, either one is taken apart
+    into settings at the next load, so `{"anything": {"ALLOW_UNSIGNED_PLUGINS":
+    true}}` set a closed setting past _refuse_token, which reads key names
+    (bug hunt 2026-12-03)."""
+    for key, value in items.items():
+        why = settings.wrong_shape(key, value)
+        if why:
+            raise HTTPException(status_code=400, detail=f"{why}.")
+
+
 @router.put("/api/settings/batch")
 async def update_settings_batch(request: Request, _=Depends(require_login)):
     """Update multiple settings at once."""
@@ -235,7 +247,10 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
     if not data or 'settings' not in data:
         raise HTTPException(status_code=400, detail="Missing 'settings'")
     settings_dict = data['settings']
+    if not isinstance(settings_dict, dict):
+        raise HTTPException(status_code=400, detail="'settings' is an object of key: value")
     _refuse_token(request, settings_dict)
+    _refuse_shape(settings, settings_dict)
     persist = data.get('persist', True)
     # Skip masked values sent back by frontend (don't overwrite real secrets with dots)
     settings_dict = {k: v for k, v in settings_dict.items() if v != '••••••••'}
@@ -560,6 +575,7 @@ async def update_setting(key: str, request: Request, _=Depends(require_login)):
     if data is None or 'value' not in data:
         raise HTTPException(status_code=400, detail="Missing 'value'")
     value = data['value']
+    _refuse_shape(settings, {key: value})
     # Don't overwrite real secrets with masked placeholder
     if value == '••••••••':
         return {"status": "success", "key": key, "value": value, "tier": settings.validate_tier(key), "persisted": False}
@@ -601,6 +617,7 @@ async def delete_setting(key: str, request: Request, _=Depends(require_login)):
     from core.settings_manager import settings
     if settings.is_locked(key):
         raise HTTPException(status_code=403, detail=f"Setting '{key}' is locked in managed mode")
+    _refuse_shape(settings, {key: None})
     if settings.remove_user_override(key):
         default_value = settings.get(key)
         return {"status": "success", "key": key, "reverted_to": default_value}

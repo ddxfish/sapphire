@@ -258,9 +258,9 @@ def test_every_example_in_her_help_runs(ha):
     ('alarm', 'disarm', '1234', 'alarm_control_panel/alarm_disarm', {'code': '1234'}),
 ])
 def test_an_order_is_one_service_call(ha, kind, action, value, service, data):
-    result, ok = _run(kind, action, value, [_thing('x.one', 'One', kind)])
+    result, ok = _run(kind, action, value, [_thing('light.pole', 'One', kind)])      # a thing the house has: one it lacks is a failure
     assert ok is True, result
-    assert ha.sent() == [('/api/services/' + service, dict(data, entity_id=['x.one']))]
+    assert ha.sent() == [('/api/services/' + service, dict(data, entity_id=['light.pole']))]
 
 
 @pytest.mark.parametrize('kind,action,value,says', [
@@ -351,6 +351,9 @@ class FakeStore:
     def save(self, k, v):
         self.d[k] = v
 
+    def delete(self, k):
+        self.d.pop(k, None)
+
 
 @pytest.fixture
 def house(tmp_path, ha):
@@ -421,6 +424,9 @@ def test_the_old_setup_becomes_a_device_once(house):
     assert {'light.arm', 'switch.zap', 'cover.garage', 'lock.front'} <= locked         # the old blacklist, kept
     assert 'notify.mobile_app_pixel_7' not in locked and 'notify.mobile_app_tablet' in locked
     assert 'light.pole' not in locked
+    # what 1.x had no tool for starts unticked: she can use what she could before, no more
+    assert {'input_boolean.guest', 'fan.attic', 'media_player.tv'} <= locked
+    assert 'climate.main' not in locked and 'scene.dark' not in locked
     assert house.state.d == {'carried': True}
     engine.remove('homeassistant')
     ready.carry()                                           # the user deleted it: it does not come back
@@ -450,3 +456,66 @@ def test_the_proxy_bypass_names_every_houses_host(house):
     engine.add('home', 'Home', 'homeassistant', {'url': 'ha.local:8123', 'token': 'tok-secret-long'})
     engine.add('cabin', 'Cabin', 'homeassistant', {'url': 'https://cabin.example.com', 'token': 'tok-secret-long'})
     assert ready._hosts() == {'ha.local', 'cabin.example.com'}
+
+
+def test_the_carry_waits_when_the_house_is_there_but_its_things_or_rooms_are_not(house, monkeypatch):
+    """Home Assistant answered, so the device was online, but its list of
+    things could not be read: the carry kept the device with no ticks and
+    never ran again, and everything the old blacklist blocked was open. The
+    same when only the rooms were missing and the blacklist named a room."""
+    def no_things(config, secrets):
+        raise drv.Problem('Home Assistant did not answer in time.')
+    with patch.object(drv, '_gather', no_things):
+        ready.carry()
+    assert engine.rows() == {} and house.state.d == {}
+
+    real = house.ha.__call__
+
+    def no_rooms(method, url, **kw):
+        if url.endswith('/api/template'):
+            return Answer({'message': 'no such function'}, status=400)
+        return real(method, url, **kw)
+    drv._held.clear()
+    with patch.object(drv.net, 'request', no_rooms):
+        ready.carry()
+    assert engine.rows() == {} and house.state.d == {}      # 'area:back porch' cannot be matched without rooms
+
+    drv._held.clear()
+    ready.carry()                                           # the next start, with the house whole
+    assert 'switch.zap' in {t['id'] for t in engine.things(engine.get('homeassistant')) if t['locked']}
+
+
+def test_a_start_that_died_mid_carry_is_carried_again(house):
+    """The device was added, then the process was stopped before its ticks
+    were. The next start found a Home Assistant device, called the carry done
+    and never applied the blacklist."""
+    engine.add('homeassistant', 'Home Assistant', 'homeassistant', {'url': CONFIG['url'], 'token': 'tok-secret-long'})
+    house.state.d['carrying'] = 'homeassistant'
+    ready.carry()
+    locked = {t['id'] for t in engine.things(engine.get('homeassistant')) if t['locked']}
+    assert {'light.arm', 'switch.zap'} <= locked and house.state.d == {'carried': True}
+
+
+def test_a_room_in_the_old_blacklist_matches_as_core_keeps_room_names():
+    long = 'The Very Long Name Of A Room In A Large House'
+    assert ready._blocked({'id': 'light.x', 'room': long[:40]}, ['area:  ' + long.replace(' ', '  ')])
+    assert not ready._blocked({'id': 'light.x', 'room': 'Hall'}, ['area:Hallway'])
+
+
+def test_an_odd_answer_about_phones_does_not_lose_the_house(ha):
+    real = ha.__call__
+
+    def odd(method, url, **kw):
+        if url.endswith('/api/services'):
+            return Answer('<html>not json</html>')
+        return real(method, url, **kw)
+    with patch.object(drv.net, 'request', odd):
+        told = drv.status(DEVICE, CONFIG, SECRETS)
+    assert told['online'] is True and any(t['id'] == 'light.pole' for t in told['things'])
+
+
+def test_an_order_for_a_thing_home_assistant_no_longer_has_is_a_failure(ha):
+    """Renamed or removed there since the list was read: it takes the order,
+    answers 200 and does nothing. That came back as "sent"."""
+    result, ok = _run('light', 'on', '', [_thing('light.renamed_away', 'Old Name')])
+    assert ok is False and result.startswith('Home Assistant no longer has Old Name under that name')

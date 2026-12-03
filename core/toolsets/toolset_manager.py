@@ -150,6 +150,23 @@ class ToolsetManager:
         "trinity_write": ["agent_list", "agent_peek", "agent_spawn", "agent_action"],
         "trinity_list": ["agent_list", "agent_peek", "agent_spawn", "agent_action"],
         "trinity_close": ["agent_list", "agent_peek", "agent_spawn", "agent_action"],
+        # Home Assistant 2.0 (2026-11-26): the 13 ha_* tools became a hub
+        # device behind the three device tools. A toolset seeded before that
+        # listed only the old names, and they dropped silently at resolve
+        # time: a chat or a task set to it could no longer reach the house at
+        # all. A toolset gets back what it could do and no more: one that
+        # could change the house gets all three, one that could only look
+        # gets the two that look. The phone ping and the camera picture alone
+        # grant nothing: the only tool that does either now also switches
+        # every thing the person left ticked, and a toolset that held just
+        # ha_notify (one given to a Discord server, say) was never trusted
+        # with the lights. The person adds device_action there on purpose.
+        **{old: ["device_list", "device_status", "device_action"] for old in (
+            "ha_activate", "ha_area_light", "ha_area_color", "ha_set_thermostat", "ha_set_light", "ha_set_switch")},
+        **{old: ["device_list", "device_status"] for old in (
+            "ha_list_scenes_and_scripts", "ha_list_areas", "ha_get_thermostat", "ha_list_lights_and_switches",
+            "ha_house_status")},
+        "ha_notify": [], "ha_get_camera_image": [],
     }
 
     # Tools added to shipped toolsets after installs already seeded their own

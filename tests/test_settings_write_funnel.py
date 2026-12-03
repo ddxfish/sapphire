@@ -328,3 +328,33 @@ def _writers_of_the_settings_file():
 
 def test_nothing_but_the_manager_writes_the_settings_file():
     assert _writers_of_the_settings_file() == []
+
+
+# ── an object is a value only where the file keeps it whole (hunt 2026-12-03) ──
+
+def test_the_wizards_pending_picks_come_back_whole(tmp_path):
+    """SETUP_PENDING is an object. The loader took every object apart unless
+    its key was on a short list, and this one was not: after the restart it
+    was written for, the picks were plain settings (a provider named with no
+    switch run) and the resume found nothing."""
+    m = boot(tree(tmp_path))
+    pending = {'items': {'STT_PROVIDER': 'faster_whisper'}, 'tries': 1}
+    m.set('SETUP_PENDING', pending, persist=True)
+    again = SettingsManager(base_dir=tmp_path)
+    assert again.get('SETUP_PENDING') == pending
+    assert 'tries' not in again._user and 'STT_PROVIDER' not in again._user and 'items' not in again._user
+
+
+def test_an_object_or_a_sections_name_is_not_a_setting(tmp_path):
+    m = boot(tree(tmp_path))
+    assert m.wrong_shape('DEFAULT_USERNAME', 'Sam') == '' and m.wrong_shape('LLM_PROVIDERS', {'a': {}}) == ''
+    assert m.wrong_shape('PERSONA_FAVORITES', ['a']) == '' and m.wrong_shape('DEFAULT_USERNAME') == ''
+    assert 'object' in m.wrong_shape('ANYTHING', {'ALLOW_UNSIGNED_PLUGINS': True})
+    assert 'section' in m.wrong_shape('plugins', {'ALLOW_UNSIGNED_PLUGINS': True}) and 'section' in m.wrong_shape('backups')
+
+
+def test_a_sections_name_saved_as_a_key_does_not_replace_the_section(tmp_path):
+    m = boot(tree(tmp_path, {'plugins': {'ALLOW_UNSIGNED_PLUGINS': False}}))
+    m.set('plugins', {'ALLOW_UNSIGNED_PLUGINS': True}, persist=True)        # a caller that got past the doors
+    assert on_disk(tmp_path)['plugins'] == {'ALLOW_UNSIGNED_PLUGINS': False}
+    assert SettingsManager(base_dir=tmp_path).get('ALLOW_UNSIGNED_PLUGINS') is False

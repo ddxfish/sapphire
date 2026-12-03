@@ -96,6 +96,7 @@ BROWSER_ONLY = {
 # option there. Remembrance's three were a way around core's own: the backup
 # password, a restore over everything, and an offsite backup's deletion.
 PLUGIN_BROWSER_ONLY = {
+    ('remembrance', 'PUT', 'account'),          # the server address: a token pointed it elsewhere and "test" sent the vault's key there
     ('remembrance', 'PUT', 'password'),
     ('remembrance', 'POST', 'restore'),
     ('remembrance', 'DELETE', 'backup/{backup_id}'),
@@ -313,3 +314,26 @@ def test_a_plain_tokens_browser_lane_gets_no_login_to_this_sapphire(monkeypatch)
     assert engine.wants_login(engine.lane_name('client')) is False               # an API token speaking as no one
     monkeypatch.setattr(engine, 'settings', {'self_login': False})
     assert engine.wants_login(engine.lane_name(None)) is False
+
+
+def test_a_closed_setting_cannot_ride_inside_an_object(monkeypatch):
+    """`PUT /api/settings/ZZ {"value": {"ALLOW_UNSIGNED_PLUGINS": true}}`: the
+    key is not on the closed list, the value was saved as it came, and the
+    next load took it apart into settings. One request and a reload set every
+    closed key. An object under a key the file does not keep whole is refused
+    at all three doors, for a browser as well: it was never a value."""
+    import inspect as _inspect
+    sr, token = _core_setting_request(monkeypatch, headers=BEARER)
+    from core.settings_manager import settings
+    for items in ({'ZZ': {'ALLOW_UNSIGNED_PLUGINS': True}}, {'plugins': {'ALLOW_UNSIGNED_PLUGINS': True}},
+                  {'backups': None}):
+        with pytest.raises(HTTPException) as e:
+            sr._refuse_shape(settings, items)
+        assert e.value.status_code == 400
+    sr._refuse_shape(settings, {'DEFAULT_USERNAME': 'Sam', 'LLM_PROVIDERS': {'x': {}}, 'PERSONA_FAVORITES': ['a']})
+    for door in (sr.update_settings_batch, sr.update_setting, sr.delete_setting):
+        body = _inspect.getsource(door)
+        assert '_refuse_shape(settings' in body, door.__name__
+        for write in ('settings.set(', 'settings.persist(', 'settings.remove_user_override('):
+            if write in body:
+                assert body.index('_refuse_shape(settings') < body.index(write), (door.__name__, write)

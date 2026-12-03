@@ -342,3 +342,16 @@ def test_a_device_task_may_name_a_thing_or_a_room(hub):
                 {'capability': 'bug-zappers', 'action': 'set'}):
         with pytest.raises(ValueError):
             S._check_device_action({'device_action': dict(bad, device='home')})
+
+
+def test_a_room_said_beside_a_thing_that_is_not_in_it_is_no_reading(hub):
+    """"back-porch pole-lamp on": the one thing named is in the living room,
+    and the room said is another. The second reading skipped every room word
+    as "only where it is" and switched the lamp indoors. Two readings, so
+    neither: she is told what there is."""
+    for said in (('back-porch pole-lamp', 'on', ''), ('', 'on', 'kitchen pole-lamp'), ('light', 'set', 'back-porch pole-lamp 10')):
+        hub.ran.clear()
+        text, ok = core.run('home', *said)
+        assert ok is False and hub.ran == [], said
+    assert core.run('home', '', 'on', 'living-room pole-lamp')[1] is True       # its own room is still only where it is
+    assert hub.ran == [('light', 'on', '', ['light.pole'], '')]

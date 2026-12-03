@@ -173,6 +173,7 @@
     "VIDEO_GUIDE_CACHE_TTL_SECONDS": "system",
     "VIDEO_GUIDE_CHANNELS_DISABLED": "person",
     "SETUP_COMPLETE": "system",
+    "SETUP_PENDING": "system",
     "SETUP_STEP": "system",
     "SETUP_CONSENT": "system",
     "SETUP_MODE": "system",

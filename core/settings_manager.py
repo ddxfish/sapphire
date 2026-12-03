@@ -187,9 +187,28 @@ class SettingsManager:
         config_objects = {
             'LLM_PRIMARY', 'LLM_FALLBACK', 'GENERATION_DEFAULTS',
             'FASTER_WHISPER_VAD_PARAMETERS', 'LLM_PROVIDERS',
-            'LLM_CUSTOM_PROVIDERS', 'MODEL_GENERATION_PROFILES'
+            'LLM_CUSTOM_PROVIDERS', 'MODEL_GENERATION_PROFILES',
+            # the wizard's picks a restart may cut short: {'items', 'tries'}.
+            # Left out, the next load took it apart: the picks landed as plain
+            # settings with no switch run, and the resume found nothing.
+            'SETUP_PENDING',
         }
         return key in config_objects
+
+    _sections = frozenset()     # the section names of the defaults file, set when it is read
+
+    def wrong_shape(self, key, value=None):
+        """Why this key, or this value under it, cannot be written; '' when it
+        can. The file is read back by taking every object apart into settings
+        unless its key is one of the few kept whole. So an object saved under
+        any other key is not a value: at the next load its members become
+        settings of their own, whatever they are named. And a section's name
+        used as a key replaces that whole section."""
+        if key in self._sections:
+            return f"'{key}' is a section of the settings file, not a setting"
+        if isinstance(value, dict) and not self._is_config_object(key):
+            return f"'{key}' cannot hold an object"
+        return ''
     
     def _load_defaults(self):
         """Load core/settings_defaults.json"""
@@ -198,6 +217,8 @@ class SettingsManager:
             with open(defaults_path, 'r', encoding='utf-8-sig') as f:
                 nested = json.load(f)
             self._defaults = self._flatten_dict(nested)
+            self._sections = frozenset(k for k, v in nested.items()
+                                       if isinstance(v, dict) and not self._is_config_object(k))
             logger.info(f"Loaded default settings from {defaults_path}")
         except Exception as e:
             # Fatal: without defaults every subsystem limps on empty config
@@ -892,6 +913,9 @@ class SettingsManager:
         
         # Find which category each flat key belongs to
         for key, value in flat_updates.items():
+            if key in self._sections:       # never a setting: written at the root it would replace the section
+                logger.error(f"[SETTINGS] '{key}' is a section name, not a setting: not written")
+                continue
             category = self._find_category_for_key(defaults_nested, key)
             if category:
                 if category not in nested:

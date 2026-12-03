@@ -267,3 +267,41 @@ def test_the_tool_loader_looks_only_in_cores_own_folder():
     from core.chat.function_manager import FunctionManager
     body = inspect.getsource(FunctionManager._load_function_modules)
     assert 'paths.user("functions")' not in body and 'search_paths = [\n            base_functions_dir,\n        ]' in body and 'self._say_user_functions_retired()' in body
+
+
+def test_a_plugin_reached_by_its_real_path_is_still_in_the_user_band(tmp_path, monkeypatch, clean_modules):
+    """user/plugins (or one plugin in it) is a symlink, and the plugin puts
+    its own RESOLVED folder on sys.path: its siblings import by the real path,
+    which is not under the band as named. They are the same files."""
+    import importlib
+    import core.plugin_loader as pl
+    real = tmp_path / 'elsewhere' / 'plugins'
+    real.mkdir(parents=True)
+    band = tmp_path / 'user_band'
+    try:
+        band.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip('no symlinks here')
+    monkeypatch.setattr(pl, 'USER_PLUGINS_DIR', band)
+    write(real / 'zz_linked', '__init__.py', '')
+    write(real / 'zz_linked', 'helper.py', 'X = 1\n')
+    monkeypatch.syspath_prepend(str(real))                  # the real path, as Path(__file__).resolve() gives
+    importlib.invalidate_caches()
+    assert importlib.import_module('zz_linked.helper').X == 1
+    assert not (real / 'zz_linked' / '__pycache__').exists()
+    from core import plugin_code as pc
+    assert pc._in_user_band(str(band / 'zz_linked' / 'helper.py')) and pc._in_user_band(str(real / 'zz_linked' / 'helper.py'))
+    assert not pc._in_user_band(str(tmp_path / 'elsewhere' / 'other.py'))
+    assert not pc._in_user_band(str(tmp_path / 'user_band-old' / 'x.py'))
+
+
+def test_a_file_that_is_not_text_says_which_file(user_band, clean_modules, monkeypatch):
+    import importlib
+    plugin = user_band / 'zz_bad'
+    write(plugin, '__init__.py', '')
+    (plugin / 'helper.py').write_bytes(b'X = "\x93quoted\x94"\n')       # cp1252 smart quotes, no coding line
+    monkeypatch.syspath_prepend(str(user_band))
+    importlib.invalidate_caches()
+    with pytest.raises(SyntaxError) as e:
+        importlib.import_module('zz_bad.helper')
+    assert 'helper.py' in str(e.value)
