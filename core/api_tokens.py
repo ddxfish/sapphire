@@ -20,7 +20,6 @@ import os
 import secrets
 import shutil
 import sys
-import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +27,7 @@ from typing import List, Optional
 
 from core.setup import CONFIG_DIR
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, file_sig, FreshLock
 
 logger = logging.getLogger(__name__)
 
@@ -56,14 +55,39 @@ def _last4(token: str) -> str:
 class ApiTokensManager:
     """Singleton; matches the shape of credentials_manager."""
 
+    _seen = None          # the file as this manager last read or wrote it (core.fs_utils.file_sig)
+
     def __init__(self):
-        self._lock = threading.RLock()
         self._tokens: List[dict] = []
         self._load()
+        # Taking the lock re-reads the file when another Sapphire under this
+        # OS user changed it (core.fs_utils.FreshLock): a token made or
+        # revoked over there is known here at the next use, and a save here
+        # never writes an old copy over theirs.
+        self._lock = FreshLock(self._refresh, lambda: API_TOKENS_FILE.with_suffix('.lock'))
 
     # ─── Persistence ────────────────────────────────────────────────────────
 
+    def _refresh(self):
+        """With the lock just taken: follow the file if it changed on disk.
+        One that cannot be read changes nothing here."""
+        sig = file_sig(API_TOKENS_FILE)
+        if sig is None or sig == self._seen:
+            return                  # a missing file changes nothing here: the next save writes what is loaded
+        try:
+            with open(API_TOKENS_FILE, 'r', encoding='utf-8-sig') as f:
+                data = json.load(f)
+            tokens = (data.get('tokens') or []) if isinstance(data, dict) else data
+            if not isinstance(tokens, list):
+                raise ValueError("unexpected shape")
+        except Exception as e:
+            logger.error(f"api_tokens.json changed on disk and cannot be read ({e}); keeping the tokens already loaded")
+            return
+        self._tokens, self._seen = tokens, sig
+        logger.info(f"api_tokens.json was changed by another process: {len(tokens)} token(s) re-read")
+
     def _load(self):
+        self._seen = file_sig(API_TOKENS_FILE)      # before the read: a write in between is re-read later
         if not API_TOKENS_FILE.exists():
             self._tokens = []
             return
@@ -110,6 +134,7 @@ class ApiTokensManager:
                     os.chmod(tmp_path, 0o600)
                 replace_with_retry(tmp_path, API_TOKENS_FILE)
                 _fsync_dir(API_TOKENS_FILE.parent)
+                self._seen = file_sig(API_TOKENS_FILE)
                 return True
             except Exception as e:
                 logger.error(f"Failed to save api_tokens.json: {e}")

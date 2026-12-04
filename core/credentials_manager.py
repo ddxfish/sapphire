@@ -19,12 +19,11 @@ import getpass
 import logging
 import re
 import socket
-import threading
 from pathlib import Path
 from typing import Optional
 from core.setup import CONFIG_DIR, SOCKS_CONFIG_FILE, CLAUDE_API_KEY_FILE
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, file_sig, FreshLock
 from core import paths
 
 try:
@@ -139,16 +138,45 @@ class CredentialsManager:
 
     corrupt_error = None     # why the file can't be read; while set, every save is refused
 
+    _seen = None             # the file as this manager last read or wrote it (core.fs_utils.file_sig)
+
     def __init__(self):
         self._credentials = None
         self._scramble_key = None
-        self._lock = threading.RLock()
-        self._load()
+        # Every change here is made under this lock. Taking it re-reads the
+        # file when another Sapphire under this OS user changed it, and holds
+        # an OS lock for the change (core.fs_utils.FreshLock): a save never
+        # writes an old copy over what the other one saved.
+        self._lock = FreshLock(self._refresh, lambda: CREDENTIALS_FILE.with_suffix('.lock'))
+        with self._lock:
+            self._load()
+
+    def _refresh(self):
+        """With the lock just taken: follow the file if it changed on disk.
+        Not while it is unreadable (the person fixes it and restarts, or starts
+        fresh), and not during the first load."""
+        if self._credentials is None or self.corrupt_error:
+            return
+        sig = file_sig(CREDENTIALS_FILE)
+        if sig is None or sig == self._seen:
+            return
+        try:
+            with open(CREDENTIALS_FILE, 'r', encoding='utf-8-sig') as f:
+                loaded = json.load(f)
+            if not isinstance(loaded, dict):
+                raise ValueError("the file is not a JSON object")
+        except Exception:
+            self._load()             # the one place that handles an unreadable file: copy aside, refuse saves
+            return
+        self._credentials, self._seen = loaded, sig
+        self._fill_schema()          # in memory; the change about to be made saves it
+        logger.info("[CREDENTIALS] the file was changed by another process: re-read before this change")
     
     def _load(self):
         """Load credentials from file, migrating legacy files if needed."""
         logger.info(f"Loading credentials, checking {CREDENTIALS_FILE}")
-        
+        self._seen = file_sig(CREDENTIALS_FILE)     # before the read: a write in between is re-read later
+
         if CREDENTIALS_FILE.exists():
             try:
                 # utf-8-sig: a BOM from a Notepad edit must not make every key unreadable
@@ -208,8 +236,9 @@ class CredentialsManager:
         """Deep copy a nested dict."""
         return json.loads(json.dumps(d))
     
-    def _ensure_schema(self):
-        """Ensure all expected keys exist in loaded credentials."""
+    def _fill_schema(self) -> bool:
+        """Every section this version expects, added in memory. True when
+        something was added."""
         changed = False
         for section, defaults in DEFAULT_CREDENTIALS.items():
             if section not in self._credentials:
@@ -234,7 +263,11 @@ class CredentialsManager:
                 self._credentials["email_accounts"]["default"] = old
                 logger.info("Migrated single email credentials to email_accounts['default']")
             changed = True
-        if changed:
+        return changed
+
+    def _ensure_schema(self):
+        """Ensure all expected keys exist in loaded credentials."""
+        if self._fill_schema():
             if not self._save():
                 logger.warning("Schema update could not be saved to disk")
         # Always sweep stale api_keys from settings.json into credentials
@@ -443,6 +476,7 @@ class CredentialsManager:
 
                 replace_with_retry(tmp_path, CREDENTIALS_FILE)
                 _fsync_dir(CREDENTIALS_FILE.parent)
+                self._seen = file_sig(CREDENTIALS_FILE)
 
                 logger.info(f"Saved credentials to {CREDENTIALS_FILE}")
                 return True

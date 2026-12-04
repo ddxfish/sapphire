@@ -7,6 +7,8 @@ import logging
 import os
 import shutil
 import stat
+import sys
+import threading
 import time
 from pathlib import Path, PurePath
 from urllib.parse import quote
@@ -101,3 +103,101 @@ def move_db_aside(db_path, target) -> bool:
             except Exception as back:
                 logger.critical(f"Could not put {now} back at {was}: {back}")
         return False
+
+
+def file_sig(path):
+    """What a later look compares to tell that a file was replaced or
+    rewritten: (mtime in ns, size, inode). None when it is not there."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+class FreshLock:
+    """The lock of a store that keeps a file's content in memory while OTHER
+    processes may write the same file (two installs under one OS user share
+    the config dir). It is used like the RLock it replaces. Each time a thread
+    takes it from outside (not a nested take):
+      - an OS lock on lock_file() is held for the block, so another process's
+        read, change and save of the same file waits its turn;
+      - refresh() runs, where the store re-reads the file if it changed.
+    So the body of every `with store._lock:` works on what is on disk NOW, and
+    its save cannot wipe what another process saved since this one last read.
+    (Before 2026-12-04 each store read its file once and wrote its whole copy
+    back: one use of a token in install B removed a token just made in A.)
+
+    The OS lock is best effort. Where it cannot be had (a folder that is not
+    there or not writable, a filesystem without locks, WAIT seconds behind a
+    stuck holder) the block still runs, with the re-read and without the wait
+    in line: what the store did before, minus the stale copy."""
+    WAIT = 2.0
+
+    def __init__(self, refresh, lock_file):
+        self._lock = threading.RLock()
+        self._depth = 0             # changed only by the thread that holds _lock
+        self._refresh = refresh
+        self._lock_file = lock_file
+        self._fh = None
+
+    def __enter__(self):
+        self._lock.acquire()
+        self._depth += 1
+        if self._depth == 1:
+            self._fh = self._os_lock()
+            try:
+                self._refresh()
+            except Exception as e:
+                logger.error(f"a store could not re-read its file before a change ({e}); it goes on with what it had")
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        if self._depth == 0 and self._fh is not None:
+            fh, self._fh = self._fh, None
+            try:
+                if sys.platform == 'win32':
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass                # closing it lets go as well
+            try:
+                fh.close()
+            except Exception:
+                pass
+        self._lock.release()
+        return False
+
+    def _os_lock(self):
+        try:
+            fh = open(self._lock_file(), 'a+b')
+        except Exception:
+            return None
+        deadline = time.monotonic() + self.WAIT
+        while True:
+            try:
+                if sys.platform == 'win32':
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fh
+            except OSError:
+                if time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    continue
+                logger.warning(f"no turn at {getattr(fh, 'name', 'the lock file')} within {self.WAIT:g} s; going on without it")
+            except Exception:
+                pass
+            try:
+                fh.close()
+            except Exception:
+                pass
+            return None
