@@ -1032,10 +1032,18 @@ def test_a_set_is_made_song_by_song_then_stitched_and_a_second_run_only_stitches
     out = sets.final(name); assert out and abs(mv.lib.seconds(out) - (la + lb - sets.XF2)) < 0.3     # the crossfade overlaps them
     assert all(mv.lib.read_json(mv.lib.video_dir(x) / "made_plan.json")["fades"] is False for x in (a, b))     # songs of a set: no fade to black of their own
     assert v["video"]["url"].startswith(f"{mv.jobs.ROUTE}/setfile/{name}/") and mv.jobs.set_file(name, out.name) == out
+    ch = v["video"]["chapters"]                                                # the second song starts where the crossfade does
+    assert [c["name"] for c in ch] == [a, b] and ch[0]["at"] == 0 and abs(ch[1]["at"] - (la - sets.XF2)) < 0.05 and ch[1]["title"] == "Test Song"
+    tp = sets.thumb_path(name); assert v["thumb"] and mv.jobs.set_file(name, "thumbnail.jpg") == tp      # drawn from the first song's still
+    assert mv.jobs.set_file(name, "set.yaml") is None
+    was = tp.read_bytes(); mv.jobs.set_save(name, sets.path(name).read_text() + f"thumbnail: {{song: {b}, text: Late Lounge Live}}\n")
+    assert tp.read_bytes() != was                                              # a new thumbnail line is drawn when saved
+    with pytest.raises(mv.lib.Wrong, match="not a song of this set"): sets.parse(sets.path(name).read_text().replace(f"song: {b}", "song: nope"))
     runs = len(mv.c.runs); mv.jobs.set_edit(name, "join", a, join="fade 2")
     v = run_set(mv, name)
     assert v["state"]["status"] == "done" and len(mv.c.runs) == runs        # nothing filmed again: only the stitch
     assert abs(mv.lib.seconds(sets.final(name)) - (la + lb + 2)) < 0.3
+    assert abs(v["video"]["chapters"][1]["at"] - (la + 2)) < 0.05            # after a fade: past the silence
     assert any("made already" in l for l in v["state"]["log"])
 
 

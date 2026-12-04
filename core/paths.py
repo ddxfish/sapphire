@@ -87,6 +87,7 @@ HOMES = {
     'prompts': PERSON, 'toolsets': PERSON, 'spice_sets': PERSON, 'personas': PERSON,
     'settings': PERSON, 'backgrounds': PERSON, 'continuity': PERSON, 'backups': PERSON,
     'idle.json': PERSON, 'tool_images': PERSON, 'notepad': PERSON,
+    'person-id.json': PERSON,                                    # whose folder this is (core/person.py)
     'sapphire-workspace': PERSON, 'browser': PERSON, 'story_saves': PERSON,
     'webui/dashboard.json': PERSON, 'webui/apps_pins.json': PERSON, 'comfyui/outputs': PERSON,
     # shared by everyone

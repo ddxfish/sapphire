@@ -102,6 +102,11 @@ from core.setup import ensure_prompt_files, ensure_chat_defaults
 ensure_prompt_files()
 ensure_chat_defaults()
 
+# Whose data folder this is (core/person.py): the id is written here, once,
+# before anything below could want to stamp a row with it.
+from core import person as _person
+_person.ensure()
+
 # Run data migrations (e.g. persona -> character rename)
 from core.migration import run_all as run_migrations
 run_migrations()
