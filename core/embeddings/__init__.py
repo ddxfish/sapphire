@@ -740,17 +740,15 @@ def switch_embedding_provider(provider_name):
                 f"Embedding provider '{provider_name}' failed to initialize "
                 f"(fell back to null) — keeping the previous provider.")
         _embedder = _new
-    # Reset backfill flag so new provider can re-embed missing memories
-    try:
-        import plugins.memory.tools.memory_tools as mem
-        mem._backfill_done = False
-    except Exception:
-        pass
-    try:
-        import plugins.memory.tools.knowledge_tools as know
-        know._backfill_done = False
-    except Exception:
-        pass
+    # Reset the classic engine's backfill latches so the new provider can
+    # re-embed what is missing. Only where its modules are already loaded: an
+    # install that does not run classic memory has no latch, and importing the
+    # plugin here ran its code on every provider switch.
+    import sys as _sys
+    for _name in ('plugins.memory.tools.memory_tools', 'plugins.memory.tools.knowledge_tools'):
+        _mod = _sys.modules.get(_name)
+        if _mod is not None and hasattr(_mod, '_backfill_done'):
+            _mod._backfill_done = False
 
 
 def current_provenance():
@@ -791,6 +789,16 @@ def stamp_embedding(vector, embedder):
         arr = arr.reshape(-1)
     provider_id = getattr(embedder, 'provider_id', None) if embedder else None
     return arr.tobytes(), provider_id, int(arr.shape[0])
+
+
+def _classic_memory_on() -> bool:
+    """Is classic memory this install's engine (core.plugin_loader
+    classic_memory_on)? Cannot ask = no."""
+    try:
+        from core.plugin_loader import plugin_loader
+        return plugin_loader.classic_memory_on()
+    except Exception:
+        return False
 
 
 def integrity_report():
@@ -859,15 +867,21 @@ def integrity_report():
             'by_stamp': by_stamp,
         }
 
-    try:
-        from plugins.memory.tools import memory_tools as _mt
-        report['tables']['memories'] = _scan(_mt._get_connection, 'memories')
-    except Exception as e:
-        logger.debug(f"integrity_report: memories scan failed: {e}")
-        report['tables']['memories'] = {
-            'total': 0, 'matching_active': 0, 'legacy_unstamped': 0,
-            'other_stamps': 0, 'by_stamp': [],
-        }
+    def _none():
+        return {'total': 0, 'matching_active': 0, 'legacy_unstamped': 0, 'other_stamps': 0, 'by_stamp': []}
+
+    # memory.db and the people table are the classic engine's: counted only
+    # where classic memory is this install's engine. Asking its code on a Mind
+    # Palace install created an empty memory.db and ran its integrity check
+    # (which can move the file aside) on a store nothing there uses.
+    classic = _classic_memory_on()
+    report['tables']['memories'] = _none()
+    if classic:
+        try:
+            from plugins.memory.tools import memory_tools as _mt
+            report['tables']['memories'] = _scan(_mt._get_connection, 'memories')
+        except Exception as e:
+            logger.debug(f"integrity_report: memories scan failed: {e}")
 
     # Mind Palace's chunks, read-only on its file: the swap gate, the
     # integrity box and the re-embed count walked the classic tables only,
@@ -914,16 +928,21 @@ def integrity_report():
     except Exception as e:
         logger.debug(f"integrity_report: palace scan failed: {e}")
 
+    # knowledge_entries is core's table (core/knowledge_db.py): every chat's
+    # attached documents are rows of it on every install, beside the classic
+    # engine's knowledge tabs where that runs.
+    report['tables']['knowledge_entries'] = _none()
     try:
-        from plugins.memory.tools import knowledge_tools as _kt
-        report['tables']['knowledge_entries'] = _scan(_kt._get_connection, 'knowledge_entries')
-        report['tables']['people'] = _scan(_kt._get_connection, 'people')
+        from core import knowledge_db as _kdb
+        report['tables']['knowledge_entries'] = _scan(_kdb.connection, 'knowledge_entries')
     except Exception as e:
         logger.debug(f"integrity_report: knowledge scan failed: {e}")
-        for t in ('knowledge_entries', 'people'):
-            report['tables'].setdefault(t, {
-                'total': 0, 'matching_active': 0, 'legacy_unstamped': 0,
-                'other_stamps': 0, 'by_stamp': [],
-            })
+    report['tables']['people'] = _none()
+    if classic:
+        try:
+            from plugins.memory.tools import knowledge_tools as _kt
+            report['tables']['people'] = _scan(_kt._get_connection, 'people')
+        except Exception as e:
+            logger.debug(f"integrity_report: people scan failed: {e}")
 
     return report

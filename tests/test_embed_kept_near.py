@@ -122,6 +122,7 @@ def test_a_plugins_cloud_embedder_is_gated_like_the_built_in_ones():
 @pytest.fixture
 def memory(tmp_path, monkeypatch):
     e = Embedder(far=True)
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: True)   # its tables are walked only where classic is the engine
     monkeypatch.setattr(mt, '_db_path', tmp_path / 'memory.db')
     monkeypatch.setattr(mt, '_db_initialized', False)
     monkeypatch.setattr(mt, '_backfill_done', False)

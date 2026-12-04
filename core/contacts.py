@@ -45,5 +45,12 @@ def get_people(scope: str = 'default') -> list:
             # through (migration hunt 2026-11-01, D2).
             logger.warning(f"[CONTACTS] Provider '{name}' failed ({e}); no people this call")
             return []
+    # No engine has registered: the classic book, when classic memory IS this
+    # install's engine. With no engine at all there are no people to answer
+    # from (the same fail-closed rule as above), and the classic file is not
+    # opened by an install that does not run it.
+    from core.plugin_loader import plugin_loader
+    if not plugin_loader.classic_memory_on():
+        return []
     from plugins.memory.tools.knowledge_tools import get_people as classic_get_people
     return classic_get_people(scope)

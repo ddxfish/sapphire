@@ -189,20 +189,30 @@ def _count_pending(embedder):
         except _sql.OperationalError:
             return 0
 
+    # memories and people are the classic engine's tables: walked only where
+    # classic memory is this install's engine (core.embeddings
+    # _classic_memory_on). knowledge_entries is core's own on every install:
+    # the chunks of each chat's attached documents (core/knowledge_db.py).
+    from core.embeddings import _classic_memory_on
+    classic = _classic_memory_on()
+    counts.update(memories=0, knowledge_entries=0, people=0)
+    if classic:
+        try:
+            from plugins.memory.tools import memory_tools as _mt
+            counts['memories'] = _count(_mt._get_connection, 'memories')
+        except Exception as e:
+            logger.debug(f"reembed count memories failed: {e}")
     try:
-        from plugins.memory.tools import memory_tools as _mt
-        counts['memories'] = _count(_mt._get_connection, 'memories')
-    except Exception as e:
-        logger.debug(f"reembed count memories failed: {e}")
-        counts['memories'] = 0
-    try:
-        from plugins.memory.tools import knowledge_tools as _kt
-        counts['knowledge_entries'] = _count(_kt._get_connection, 'knowledge_entries')
-        counts['people'] = _count(_kt._get_connection, 'people')
+        from core import knowledge_db as _kdb
+        counts['knowledge_entries'] = _count(_kdb.connection, 'knowledge_entries')
     except Exception as e:
         logger.debug(f"reembed count knowledge failed: {e}")
-        counts.setdefault('knowledge_entries', 0)
-        counts.setdefault('people', 0)
+    if classic:
+        try:
+            from plugins.memory.tools import knowledge_tools as _kt
+            counts['people'] = _count(_kt._get_connection, 'people')
+        except Exception as e:
+            logger.debug(f"reembed count people failed: {e}")
     return counts
 
 
@@ -287,11 +297,11 @@ def _process_memories(embedder):
 
 
 def _process_knowledge_entries(embedder):
-    from plugins.memory.tools import knowledge_tools as kt
+    from core import knowledge_db as kt       # core's table on every install (chat documents live in it)
     from core.embeddings import stamp_embedding
     active_pid = getattr(embedder, 'provider_id', None)
 
-    with kt._get_connection() as conn:
+    with kt.connection() as conn:
         rows = conn.execute(
             'SELECT id, content FROM knowledge_entries WHERE (embedding_provider IS NOT ? '
             'OR embedding_provider IS NULL)' + _not_kept(embedder) + _not_private_docs(embedder),
@@ -309,7 +319,7 @@ def _process_knowledge_entries(embedder):
             _bump_error(f"embedder returned None on knowledge_entries batch starting at id {ids[0]}")
             return
         try:
-            with kt._get_connection() as conn:
+            with kt.connection() as conn:
                 cur = conn.cursor()
                 for row_id, emb in zip(ids, embs):
                     blob, pid, dim = stamp_embedding(emb, embedder)
@@ -414,13 +424,17 @@ def _run():
                 return True
             return False
 
-        _process_memories(embedder)
-        if _cancel_check() or _provenance_changed():
-            return
+        from core.embeddings import _classic_memory_on
+        classic = _classic_memory_on()          # the classic engine's tables only where it runs
+        if classic:
+            _process_memories(embedder)
+            if _cancel_check() or _provenance_changed():
+                return
         _process_knowledge_entries(embedder)
         if _cancel_check() or _provenance_changed():
             return
-        _process_people(embedder)
+        if classic:
+            _process_people(embedder)
 
         logger.info(f"Re-embed complete: {_state.done}/{_state.total} rows processed, "
                     f"{_state.errors} errors")

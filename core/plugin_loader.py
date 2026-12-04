@@ -703,6 +703,19 @@ class PluginLoader:
         info = self.get_plugin_info(name)
         return info is None or bool(info.get("enabled"))
 
+    def classic_memory_on(self) -> bool:
+        """Is the classic memory plugin this install's engine: there, and
+        switched on? False when this loader knows nothing of it (not scanned
+        yet, a script, a test, or the plugin is not installed).
+
+        The one question core asks before it touches memory.db, goals.db or the
+        people table. Those are the classic plugin's files, and its code checks
+        a file's integrity when it opens it and can move it aside: on a Mind
+        Palace install that ran from the embeddings page and the re-embed job,
+        on files nothing there uses (v3 rung 3, step 3B). Unknown means no."""
+        info = self.get_plugin_info('memory')
+        return bool(info and info.get("enabled"))
+
     def _read_plugins_json(self, key: str) -> list:
         """Read a list from user/webui/plugins.json; no file = the defaults. A
         corrupt file is quarantined at ERROR — silently reverting to defaults

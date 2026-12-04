@@ -139,7 +139,8 @@ def test_a_chats_documents_work_with_no_classic_plugin_to_import(db, tmp_path, m
 # ── core and the classic plugin ──
 
 STILL_IMPORTS_CLASSIC = {
-    # step 3B (core stops touching the classic files when classic is not the engine)
+    # since step 3B each of these imports it ONLY behind plugin_loader.classic_memory_on()
+    # (its own tables, where classic memory is the engine); they leave the list with 3I
     'core/embeddings/__init__.py', 'core/embeddings/reembed.py', 'core/contacts.py',
     # step 3I (the classic plugin leaves core): its routes. (core/mcp_persona.py reaches the
     # engine's tools by NAME through importlib, classic or palace: not an import this test sees.)
@@ -180,3 +181,87 @@ def test_a_test_that_points_the_old_name_at_a_file_is_told():
     src = (ROOT / 'conftest.py').read_text(encoding='utf-8')
     assert "assert not hasattr(knowledge_tools, '_db_path')" in src
     assert "monkeypatch.setattr('core.knowledge_db._db_path', here / 'knowledge.db')" in src
+
+
+# ── step 3B: an install that does not run classic memory never opens its files ──
+
+@pytest.fixture
+def no_classic(tmp_path, monkeypatch):
+    """A Mind Palace (or no-engine) install: the classic plugin is there but
+    is not the engine. Its three files would be made HERE if anything asked."""
+    from plugins.memory.tools import memory_tools, goals_tools, knowledge_tools
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
+    monkeypatch.setattr(kdb, '_db_path', tmp_path / 'knowledge.db')
+    monkeypatch.setattr(memory_tools, '_db_path', tmp_path / 'memory.db')
+    monkeypatch.setattr(goals_tools, '_db_path', tmp_path / 'goals.db')
+    for mod in (memory_tools, goals_tools, knowledge_tools):
+        monkeypatch.setattr(mod, '_ensure_db', lambda *a, **k: pytest.fail("classic code opened its store on an install that does not run it"))
+    return tmp_path
+
+
+class _Emb:
+    available, provider_id, dimension, is_far = True, 'local:test', 3, False     # near: text does not leave this machine
+
+    def embed(self, texts, prefix=None):
+        import numpy as np
+        return np.ones((len(texts), 3), dtype='float32')
+
+
+def _a_document(chat='desk'):
+    with kdb.connection() as conn:
+        conn.execute("INSERT OR IGNORE INTO knowledge_scopes (name) VALUES (?)", (f'__rag__:{chat}',))
+        cur = conn.execute("INSERT INTO knowledge_tabs (name, description, scope) VALUES ('notes.txt', '{}', ?)", (f'__rag__:{chat}',))
+        conn.executemany("INSERT INTO knowledge_entries (tab_id, content, chunk_index) VALUES (?, ?, ?)",
+                         [(cur.lastrowid, 'the kettle is blue', 0), (cur.lastrowid, 'the lamp is green', 1)])
+        conn.commit()
+
+
+def test_the_embeddings_report_counts_documents_and_opens_no_classic_file(no_classic, monkeypatch):
+    import core.embeddings as emb
+    _a_document()
+    with kdb.connection() as conn:
+        conn.execute("UPDATE knowledge_entries SET embedding = x'00', embedding_provider = 'local:test', embedding_dim = 3 WHERE chunk_index = 0")
+        conn.commit()
+    monkeypatch.setattr(emb, 'get_embedder', lambda: _Emb())
+    tables = emb.integrity_report()['tables']
+    assert tables['knowledge_entries']['total'] == 1                 # the document's embedded chunk: counted, through core
+    assert tables['memories']['total'] == 0 and tables['people']['total'] == 0
+    assert sorted(p.name for p in no_classic.iterdir() if p.suffix == '.db') == ['knowledge.db']
+
+
+def test_the_reembed_job_walks_documents_and_opens_no_classic_file(no_classic, monkeypatch):
+    from core.embeddings import reembed
+    _a_document()
+    e = _Emb()
+    assert reembed._count_pending(e) == {'memories': 0, 'knowledge_entries': 2, 'people': 0}
+    monkeypatch.setattr(reembed, '_publish', lambda: None)
+    reembed._process_knowledge_entries(e)
+    with kdb.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM knowledge_entries WHERE embedding_provider = 'local:test'").fetchone()[0] == 2
+    assert reembed._count_pending(e)['knowledge_entries'] == 0
+    assert sorted(p.name for p in no_classic.iterdir() if p.suffix == '.db') == ['knowledge.db']
+
+
+def test_a_provider_switch_imports_nothing_of_the_classic_plugin():
+    src = (ROOT / 'core' / 'embeddings' / '__init__.py').read_text(encoding='utf-8')
+    assert 'import plugins.memory.tools.memory_tools as mem' not in src
+    assert "_sys.modules.get(_name)" in src
+
+
+def test_contacts_ask_nobody_when_no_engine_runs(no_classic, monkeypatch):
+    from core import contacts
+    monkeypatch.setattr(contacts, '_providers', {})
+    assert contacts.get_people('default') == []
+
+
+def test_unknown_means_no():
+    """The loader that has scanned nothing (a script, a tool, a test) does not
+    claim classic memory is on."""
+    from core.plugin_loader import PluginLoader
+    fresh = PluginLoader.__new__(PluginLoader)
+    fresh.get_plugin_info = lambda name: None
+    assert fresh.classic_memory_on() is False
+    fresh.get_plugin_info = lambda name: {'enabled': False}
+    assert fresh.classic_memory_on() is False
+    fresh.get_plugin_info = lambda name: {'enabled': True}
+    assert fresh.classic_memory_on() is True

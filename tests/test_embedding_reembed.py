@@ -20,6 +20,7 @@ import pytest
 @pytest.fixture
 def isolated_stores(tmp_path, monkeypatch):
     from plugins.memory.tools import memory_tools, knowledge_tools
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: True)   # these tables are walked only where classic memory is the engine
     monkeypatch.setattr(memory_tools, '_db_path', tmp_path / 'mem.db')
     monkeypatch.setattr(memory_tools, '_db_initialized', False)
     monkeypatch.setattr(memory_tools, '_backfill_done', False)

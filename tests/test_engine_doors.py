@@ -46,8 +46,11 @@ def test_contacts_fail_closed_when_the_engine_provider_breaks(monkeypatch):
                         {'mindpalace': lambda scope: (_ for _ in ()).throw(RuntimeError('locked'))})
     monkeypatch.setattr(knowledge_tools, 'get_people', lambda scope: asked.append(scope) or [{'name': 'stale'}])
     assert contacts.get_people('default') == [] and asked == []
-    monkeypatch.setattr(contacts, '_providers', {})            # no engine provider: the classic book answers
-    assert contacts.get_people('default') == [{'name': 'stale'}] and asked == ['default']
+    monkeypatch.setattr(contacts, '_providers', {})            # no engine provider, and no engine at all: nobody
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
+    assert contacts.get_people('default') == [] and asked == []
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: True)
+    assert contacts.get_people('default') == [{'name': 'stale'}] and asked == ['default']     # classic IS the engine: its book answers
 
 
 def test_palace_goal_tools_follow_its_memory_scope(monkeypatch):
