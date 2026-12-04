@@ -583,6 +583,10 @@ async def list_toolsets(request: Request, _=Depends(require_login), system=Depen
                 continue
             func_list = [n for n in function_manager.function_modules[name]['available_functions']
                          if n not in hidden]
+            if not func_list:
+                # every tool in it is hidden (a call's passphrase tool):
+                # nothing to pick, and picking it gave a chat no tools
+                continue
             ts_type = "module"
         elif toolset_manager.toolset_exists(name):
             func_list = toolset_manager.get_toolset_functions(name)

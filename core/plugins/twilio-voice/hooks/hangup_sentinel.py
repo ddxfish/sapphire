@@ -32,10 +32,14 @@ def post_chat(event):
     calls = getattr(system, "_twilio_active_calls", None)
     if not calls:
         return
-    try:
-        current = system.llm_chat.session_manager._effective_chat_name()
-    except Exception:
-        return
+    # This turn's chat: the hook runner's stamp first (as phone_context reads
+    # it); the session walk only as fallback.
+    current = getattr(event, "chat_name", None)
+    if not current:
+        try:
+            current = system.llm_chat.session_manager._effective_chat_name()
+        except Exception:
+            return
     call = calls.get(current)
     if not call or call.get("session") is None:
         return

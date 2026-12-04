@@ -281,8 +281,12 @@ class ConversationDriver:
             from core.hooks import hook_runner, HookEvent
             if hook_runner.has_handlers("post_stt"):
                 import config as _config
+                # `lane` as on stt_audio: 'call' = a bound session (a phone
+                # call, a voice channel), one per chat - a plugin can tell its
+                # own caller's words from a desk mic's in the same chat.
                 stt_event = HookEvent(input=text, config=_config,
-                                      metadata={"system": self.system, "utterance": utterance})
+                                      metadata={"system": self.system, "utterance": utterance,
+                                                "lane": 'call' if self._chat_name else 'conversation'})
                 if self._chat_name:
                     # A call's own chat, not whatever the UI has open: privacy
                     # is resolved for the chat this turn runs in.

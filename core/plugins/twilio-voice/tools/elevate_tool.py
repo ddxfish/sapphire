@@ -9,9 +9,10 @@ them onto the live call record at setup.
 
 Security posture:
 - The tool schema reveals NOTHING: no toolset names, no capability hints. It is
-  `hidden: true` (out of the UI and the 'all' toolset) and reaches a call chat
-  only as the default lone tool on rules with elevation enabled (daemon
-  _resolve_chat), or by name in a saved toolset.
+  `hidden: true` (out of the UI and the 'all' toolset) and reaches a call's
+  chat one way: the daemon names it in the chat's `extra_tools` for the length
+  of a call whose rule allows elevation (daemon _arm_key_tool) - a per-caller
+  chat or a saved one, on top of whatever toolset the chat has.
 - Works only in a chat CURRENTLY hosting a live INBOUND call whose Realtime
   rule has "Allow elevation" checked and a key set. All failures — no call,
   rule not allowed, wrong key, attempts exhausted — return the same generic
@@ -22,8 +23,11 @@ Security posture:
   unlocks that toolset and nothing else — a caller-named toolset is overridden
   (the owner decided the destination in config, not mid-call over a noisy
   line). Only with no lock configured does the spoken toolset name count.
-- Elevation dies with the call: the daemon restores the chat's pre-call
-  toolset at hangup (elevated_from on the live-call record).
+- Elevation dies with the call: the daemon puts the chat's own toolset back
+  at hangup. The pre-call values live in the chat's settings (`twilio_hold`),
+  so a restart mid-call still restores them (daemon _restore_hold).
+- A good key also marks the call verified: the stranger rails come off and
+  the line stamp says so (hooks/phone_context.py, hooks/caller_stamp.py).
 """
 import difflib
 import logging
@@ -47,8 +51,8 @@ TOOLS = [
         "function": {
             "name": "elevate_toolset",
             "description": (
-                "Unlock tools for this phone call with the caller's spoken passphrase, when they ask to elevate and "
-                "give a key."
+                "Check a passphrase the caller speaks on this phone call. A correct one verifies them as your user "
+                "and unlocks the call's tools. Call it whenever they give a key or passphrase."
             ),
             "parameters": {
                 "type": "object",
@@ -121,6 +125,13 @@ def _key_matches(spoken, stored):
     return difflib.SequenceMatcher(None, sa, ta).ratio() >= 0.85
 
 
+def _verified(call):
+    """The caller knew the passphrase: this call is the owner's now. The
+    stranger rails come off and the line stamp says verified."""
+    call["verified"] = True
+    call["rails"] = ""
+
+
 def _elevate(key, toolset=None):
     from core.api_fastapi import get_system
 
@@ -153,27 +164,46 @@ def _elevate(key, toolset=None):
 
     # Key accepted — the caller is the owner now; errors past here can be honest.
     target, overrode = _resolve_target(toolset, call.get("elevate_toolset"))
-    if not target:
-        return "The key matched, but no default toolset is configured for this number and none was named.", False
-    from core.toolsets import toolset_manager
-    fm = system.llm_chat.function_manager
-    valid = (target in ("all", "none") or toolset_manager.toolset_exists(target)
-             or target in getattr(fm, "function_modules", {}))
-    if not valid:
+    if not target or target == "none":
+        # Nothing chosen to unlock (the rule's "Unlocks toolset" left on none):
+        # the key still proves who is calling. Her tools stay as the rule set
+        # them - switching to 'none' here took a rule's own toolset away.
+        _verified(call)
+        logger.info(f"[TWILIO] caller on chat '{chat}' verified by passphrase on "
+                    f"'{call.get('scope')}' (no toolset to unlock)")
+        return ("The key matched: this caller is verified as your user. No toolset is set to "
+                "unlock on this line, so your tools stay as they are."), True
+    # Known by THE toolset rule (function_manager.resolve_tool_names): what
+    # this accepts is exactly what the call's turns will resolve.
+    try:
+        _names, _label, dangling = system.llm_chat.function_manager.resolve_tool_names([target])
+    except Exception:
+        dangling = target
+    if dangling:
         return f"The key matched, but there's no toolset named '{target}'.", False
 
     try:
-        prior = (system.llm_chat.session_manager.read_chat_settings(chat) or {}).get("toolset") or "none"
-        if "elevated_from" not in call:
-            call["elevated_from"] = prior          # daemon restores this at hangup
-        system.llm_chat.session_manager.set_named_chat_settings(chat, {"toolset": target})
+        sm = system.llm_chat.session_manager
+        s = sm.read_chat_settings(chat) or {}
+        prior = s.get("toolset") or "none"
+        # The daemon's hold (set when the call began) keeps what the chat had;
+        # the first elevation adds the toolset to it. The key tool has done
+        # its job and comes off with this write.
+        hold = dict(s.get("twilio_hold") or {})
+        hold.setdefault("extra_tools", [n for n in (s.get("extra_tools") or [])
+                                        if isinstance(n, str) and n != "elevate_toolset"])
+        hold.setdefault("toolset", prior)
+        if not sm.set_named_chat_settings(chat, {"toolset": target, "twilio_hold": hold,
+                                                 "extra_tools": list(hold["extra_tools"])}):
+            raise RuntimeError("the chat's settings could not be written")
     except Exception as e:
         logger.error(f"[TWILIO] elevate write failed: {e}")
         return "The key matched, but the switch failed — check the logs.", False
+    _verified(call)
     logger.info(f"[TWILIO] call chat '{chat}' elevated to toolset '{target}' "
                 f"(was '{prior}') by passphrase on '{call.get('scope')}'")
-    msg = (f"Elevated — toolset '{target}' is active from your next message. "
-           "It lasts until this call ends.")
+    msg = (f"The key matched: this caller is verified as your user. Toolset '{target}' is "
+           "active from your next message and lasts until this call ends.")
     if overrode:
         msg += f" (This number is locked to '{target}'.)"
     return msg, True

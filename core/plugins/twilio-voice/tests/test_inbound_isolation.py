@@ -94,50 +94,31 @@ def test_ephemeral_rule_toolset_and_scope_honored():
     assert calls["patch"]["memory_scope"] == "shared_line"
 
 
-# ── elevate default vs the modal's explicit 'none' (2026-07-16) ──────────────
-# The Realtime modal always saves toolset='none' explicitly, which used to veto
-# the elevate default. 'none' falls through to the elevate default; a real
-# toolset still wins. Since the one-Jason consolidation, the key + allow switch
-# both live on the rule's trigger_config — no account involvement at all.
+# ── the passphrase tool is not a toolset (2026-12-03) ────────────────────────
+# "Allow elevation" used to make the bare tool name the chat's TOOLSET, which
+# the one toolset rule reads as "no tools" (dead from 2026-09-18). The tool now
+# rides on top of the rule's toolset for the call (_arm_key_tool, in _on_call):
+# tests/test_key_tool.py runs that through the real rule. Here: _resolve_chat
+# stamps the rule's toolset and nothing else, whatever the elevation fields say.
 
-def test_explicit_none_with_key_and_allowance_gets_elevate():
-    system = _system()
+def test_elevation_fields_never_change_the_stamped_toolset():
+    for toolset, want in (("none", "none"), ("phone_helpers", "phone_helpers"), ("", "none")):
+        system = _system()
+        calls = _capture_patch(system)
+        daemon._resolve_chat(system, "acct1", "+15551234567", {
+            "trigger_config": {"ephemeral": True, "allow_elevation": True,
+                               "elevate_key": "alligator3"},
+            "toolset": toolset})
+        assert calls["patch"]["toolset"] == want
+
+
+def test_every_call_starts_with_no_tool_left_over_from_the_last():
+    """A per-caller chat is reused: a call that died armed or elevated heals here."""
+    system = _system(existing_chats=("_phone_acct1_15551234567",))
     calls = _capture_patch(system)
-    daemon._resolve_chat(system, "acct1", "+15551234567", {
-        "trigger_config": {"ephemeral": True, "allow_elevation": True,
-                           "elevate_key": "alligator3"},
-        "toolset": "none"})
-    assert calls["patch"]["toolset"] == "elevate_toolset"
-
-
-def test_allowance_without_key_stays_none():
-    """Checkbox alone isn't enough — no passphrase, no elevate tool."""
-    system = _system()
-    calls = _capture_patch(system)
-    daemon._resolve_chat(system, "acct1", "+15551234567", {
-        "trigger_config": {"ephemeral": True, "allow_elevation": True},
-        "toolset": "none"})
-    assert calls["patch"]["toolset"] == "none"
-
-
-def test_key_without_allowance_stays_none():
-    """A key in config with the checkbox off is refused — the checkbox is the switch."""
-    system = _system()
-    calls = _capture_patch(system)
-    daemon._resolve_chat(system, "acct1", "+15551234567", {
-        "trigger_config": {"ephemeral": True, "elevate_key": "alligator3"},
-        "toolset": "none"})
-    assert calls["patch"]["toolset"] == "none"
-
-
-def test_real_toolset_beats_elevate_default():
-    system = _system()
-    calls = _capture_patch(system)
-    daemon._resolve_chat(system, "acct1", "+15551234567", {
-        "trigger_config": {"ephemeral": True, "allow_elevation": True,
-                           "elevate_key": "alligator3"},
-        "toolset": "phone_helpers"})
-    assert calls["patch"]["toolset"] == "phone_helpers"
+    daemon._resolve_chat(system, "acct1", "+15551234567", {"trigger_config": {"ephemeral": True}})
+    assert calls["patch"]["extra_tools"] == []
+    assert calls["patch"]["twilio_hold"] is None
 
 
 # ── call LLM timeout rides the ephemeral chat's settings (2026-07-16) ────────

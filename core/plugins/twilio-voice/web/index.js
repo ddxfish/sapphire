@@ -6,9 +6,16 @@
 
 import { registerPluginSettings } from '/static/shared/plugin-registry.js';
 import { createAccountManager } from '/static/shared/account-manager.js';
+import { renderSettingsForm, readSettingsForm } from '/static/shared/plugin-settings-renderer.js';
+import pluginsAPI from '/static/shared/plugins-api.js';
 
 const API = '/api/plugin/twilio-voice/accounts';
-const SETTINGS_API = '/api/webui/plugins/twilio-voice/settings';
+
+// The plugin's own settings (plugin.json capabilities.settings), drawn by the
+// shared form under the numbers. Read from the manifest, never listed again
+// here: a hand-kept copy of five of the eight left the public-line rails,
+// call cues and LLM timeout with no place to edit them.
+let schema = [];
 
 let _providers = null;          // [{key, display_name, enabled}] cache
 async function fetchProviders() {
@@ -39,68 +46,7 @@ const manager = createAccountManager({
     addLabel: '+ Add Number',
     addPrompt: 'Name for this number (e.g. "default", "work"):',
     renderEditor: renderNumberEditor,
-    listFooter: renderCallTuning,
 });
-
-// ── Call audio tuning (plugin-wide) ─────────────────────────────────────────
-// Phone-profile overrides for the conversation engine, applied to every call.
-// 0/blank = inherit the matching Settings > Conversation key.
-const TUNING_FIELDS = [
-    ['vad_threshold', 'VAD speech threshold', '0.6 rejects most line noise. 0 = inherit global.', '0.05'],
-    ['endpoint_silence_ms', 'End-of-speech silence (ms)', 'Pause before she decides the caller is done. 0 = inherit (700).', '50'],
-    ['min_speech_ms', 'Minimum utterance (ms)', 'Shorter speech is discarded as a blip. 0 = inherit (200).', '50'],
-    ['barge_hold_ms', 'Barge-in hold (ms)', 'Sustained caller speech before it cuts her off. 200 keeps line noise from clipping her. 0 = inherit (90).', '10'],
-    ['max_utterance_ms', 'Utterance hard cap (ms)', 'Backstop when noise pins the VAD open. 0 = inherit (30000). Try 15000-20000 on noisy lines.', '1000'],
-];
-
-async function renderCallTuning(footer, { csrfHeaders }) {
-    let s = {};
-    try {
-        const r = await fetch(SETTINGS_API);
-        s = r.ok ? (await r.json()).settings || {} : {};
-    } catch { /* defaults below */ }
-    const rows = TUNING_FIELDS.map(([key, label, hint, step]) => `
-        <div class="am-group">
-            <label for="twvt-${key}">${label}</label>
-            <input type="number" id="twvt-${key}" value="${s[key] ?? 0}" min="0" step="${step}">
-            <div class="am-hint">${hint}</div>
-        </div>`).join('');
-    footer.innerHTML = `
-        <div style="border-top:1px solid var(--border);padding-top:16px;margin-top:16px">
-            <div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px">Call audio tuning</div>
-            <div class="am-hint" style="margin-bottom:12px">Phone lines hear differently than your desk mic — these override Settings > Conversation for calls only (all numbers). Applies from the next call.</div>
-            ${rows}
-            <button type="button" class="am-action-btn" id="twvt-save">Save Tuning</button>
-        </div>`;
-    footer.querySelector('#twvt-save').addEventListener('click', async () => {
-        const btn = footer.querySelector('#twvt-save');
-        const settings = {};
-        for (const [key] of TUNING_FIELDS) {
-            settings[key] = parseFloat(footer.querySelector(`#twvt-${key}`).value) || 0;
-        }
-        btn.disabled = true;
-        btn.textContent = 'Saving...';
-        try {
-            const res = await fetch(SETTINGS_API, {
-                method: 'PUT',
-                headers: csrfHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({ settings }),
-            });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            btn.textContent = 'Saved';
-            btn.className = 'am-action-btn success';
-        } catch (e) {
-            btn.textContent = 'Error';
-            btn.className = 'am-action-btn error';
-        }
-        setTimeout(() => {
-            btn.textContent = 'Save Tuning';
-            btn.className = 'am-action-btn';
-            btn.disabled = false;
-        }, 3000);
-    });
-}
-
 
 function renderNumberEditor(body, scope, item, helpers) {
     const s = item || {};
@@ -241,8 +187,34 @@ export default {
             helpText: 'Phone numbers Sapphire can answer, one entry per Twilio SIP '
                 + 'credential set. To make her actually answer a number, enable a '
                 + 'rule for it in Triggers > Realtime.',
-            render: (c) => manager.renderList(c),
-            load: async () => { await manager.loadItems(); return {}; },
+            load: async () => {
+                await manager.loadItems();
+                try {
+                    const [list, values] = await Promise.all([
+                        pluginsAPI.listPlugins(), pluginsAPI.getSettings('twilio-voice')]);
+                    schema = (list.plugins || []).find(p => p.name === 'twilio-voice')?.settings_schema || [];
+                    return values || {};
+                } catch {                    // the numbers are still worth showing
+                    schema = [];
+                    return {};
+                }
+            },
+            render: (c, settings) => {
+                c.innerHTML = `<div class="twv-numbers"></div>
+                    <div style="border-top:1px solid var(--border);padding-top:16px;margin-top:16px">
+                        <div style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px">Call settings</div>
+                        <div style="font-size:0.6875rem;color:var(--text-muted);margin-bottom:12px">For every number, from the next call. Numbers above save with their own button; "Save Changes" at the bottom of this page saves these.</div>
+                        <div class="twv-settings"></div>
+                    </div>`;
+                manager.renderList(c.querySelector('.twv-numbers'));
+                renderSettingsForm(c.querySelector('.twv-settings'), schema, settings || {});
+            },
+            getSettings: (box) => {
+                const form = box.querySelector('.twv-settings');
+                return form ? readSettingsForm(form, schema) : {};
+            },
+            save: (s) => (schema.length ? pluginsAPI.saveSettings('twilio-voice', s) : Promise.resolve()),
+            reset: () => pluginsAPI.resetSettings('twilio-voice'),
         });
     },
 

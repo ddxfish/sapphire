@@ -2,7 +2,7 @@
   "name": "twilio-voice",
   "privacy_aware": true,
   "short_display_name": "Twilio Voice",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Sapphire answers real phone calls over Twilio SIP — no open ports (outbound SIP registration). Multi-account; per-number on/off via Triggers > Daemon.",
   "author": "Sapphire Trinity",
   "icon": "📞",
@@ -95,7 +95,8 @@
     ],
     "hooks": {
       "ghost_inject": "hooks/phone_context.py",
-      "post_chat": "hooks/hangup_sentinel.py"
+      "post_chat": "hooks/hangup_sentinel.py",
+      "post_stt": "hooks/caller_stamp.py"
     }
   }
 }

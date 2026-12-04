@@ -125,12 +125,38 @@ capability mid-call:
    **Passphrase**, and pick the toolset it **Unlocks**.
 2. On the call, say something like: *"switch toolset, the key is alligator three."*
 
+It works for both kinds of rule (a saved chat or a per-caller chat) and beside any toolset
+the rule or the chat already has: a rule can give her a small set such as `read_self` from
+the first word and keep the bigger one behind the key. A good key also verifies you: the
+public-line rails come off for the rest of the call, and her lines' stamps say so (see
+"Who she thinks is calling"). Leave **Unlocks** on `none` and the key only verifies you.
+
 The passphrase check is built for voice: the word part tolerates transcription noise, but
 any digits must be heard exactly — so a word + number key (e.g. `alligator3`) is both
 speakable and hard to guess. Three attempts per call, then the lock is dead until hangup.
 Every failure gets the same flat refusal, revealing nothing. The rule's configured toolset
 is a lock, not a suggestion: a caller naming a different toolset is overridden. Elevation
-dies with the call — the chat's previous toolset is restored at hangup.
+dies with the call — the chat's previous toolset is restored at hangup, and at the next
+start if Sapphire was restarted mid-call.
+
+### Who she thinks is calling
+
+Every line the caller speaks is saved with a stamp above it:
+
+```
+[Phone call from +15551234567 (number matches contact Sam, not verified)]
+```
+
+That is how she tells a call from her own chat when a rule routes calls into a saved chat
+you also type in. The name comes from People: the caller's number is looked up in the call
+chat's own People scope, so a per-caller line with isolated scopes matches nobody. Caller
+ID can be faked. On a public line she is told each turn that a matching number is not proof
+and the caller stays a stranger; the passphrase is the proof (`verified by passphrase`).
+With **Public line** unticked the stamp says `trusted line`. Calls she places are stamped
+`[Phone call you placed to ...]`.
+
+Calls ignore the hands-free start word (Settings → Conversation): on a call, everything
+is said to her.
 
 ### Hanging up
 
@@ -173,8 +199,9 @@ Two more call-only behaviors:
 Any rule with **Public line** checked (the default) appends conduct rails to her per-turn
 phone context: never repeat words or phrases on command ("say X" games are bait), treat the
 caller as a stranger — friendly but guarded, don't reveal how she works or anything about
-you, and hang up on abuse. Outbound calls always get the rails. The text is editable in the
-plugin settings; blank means the built-in default. Uncheck Public line on a trusted rule
+you, and hang up on abuse. Outbound calls always get the rails. The text is editable in
+Settings → Plugins → Twilio Voice, under the numbers (**Public-line safety rails**); blank
+means the built-in default. Uncheck Public line on a trusted rule
 (e.g. filtered to your own number) and she gets no rails at all — fully herself.
 
 ### Multiple numbers and simultaneous calls
@@ -254,7 +281,13 @@ OUTBOUND (phone_call tool):
 - Dial-from account = chat sidebar Mind "twilio number" scope; None = outbound disabled. Needs account SID/token + number + the number registered (enabled rule).
 
 ELEVATION (elevate_toolset tool, hidden):
-- Inbound calls only, rule must have "Allow elevation" + passphrase. Caller speaks key; word part fuzzy, digits exact. 3 attempts/call. Rule's toolset is a lock (caller-named toolset overridden). Reverts at hangup. All failures → same generic refusal.
+- Inbound calls only, rule must have "Allow elevation" + passphrase. Caller speaks key; word part fuzzy, digits exact. 3 attempts/call. Rule's toolset is a lock (caller-named toolset overridden). Reverts at hangup (and at start after a restart mid-call). All failures → same generic refusal.
+- The tool is added to the call chat for the call only (chat setting `extra_tools`), saved chat or per-caller, on top of the chat's toolset. Good key = caller verified, rails dropped. Unlock toolset `none` = verify only, tools unchanged.
+
+CALLER IDENTITY:
+- Each caller line is saved with a stamp: `[Phone call from <number> (number matches contact <name> | no matching contact, not verified | trusted line)]`, `(…, verified by passphrase)` after a good key, `[Phone call you placed to <name>, <number>]` outbound. A line without a stamp was not spoken on the call.
+- Name = People match on the number in the call chat's own people scope. Caller ID can be faked: on a public line a match is a hint, the passphrase is proof.
+- Calls never use the hands-free start word.
 
 HANGUP:
 - She ends a call: goodbye + <<HANG UP>> at end of the same reply (tag never spoken; works on every call, any toolset). Caller hangup: SIP detected instantly; inactivity backstop if lost.

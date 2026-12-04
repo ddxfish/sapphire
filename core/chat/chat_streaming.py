@@ -510,7 +510,8 @@ class StreamingChat:
                         sess["system_prompt"] = (_pd.get("content", "") if isinstance(_pd, dict) else "") or ""
                         sess["tools"] = self.main_chat._resolve_toolset_tools(
                             sess["settings"].get("toolset", "all"),
-                            sess["settings"].get("extra_toolsets"))
+                            sess["settings"].get("extra_toolsets"),
+                            sess["settings"].get("extra_tools"))
                     if sess:
                         _brain_token = stream_brain.set_override(sess)
                         _installed = True

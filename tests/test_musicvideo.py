@@ -340,6 +340,36 @@ def test_stop_ends_the_job_and_shutdown_leaves_it_to_go_on_later(mv):
     assert [j["video"] for j in mv.jobs._queue()] == [name]
 
 
+def _pause_mid(mv, target, job, monkeypatch):
+    """Run a job on a thread, pause once ComfyUI is working on it, and return what pause() said."""
+    monkeypatch.setattr(mv.jobs, "_start", lambda: None); mv.c.gate = threading.Event(); mv.jobs._now[0] = job
+    def go():
+        try: target(job)
+        finally: mv.jobs._now[0] = None
+    t = threading.Thread(target=go); t.start()
+    for _ in range(200):
+        if mv.comfy._pid[0]: break
+        threading.Event().wait(0.05)
+    threading.Timer(0.5, mv.c.gate.set).start(); r = mv.jobs.pause(); t.join(30)
+    return r
+
+
+def test_pause_puts_the_job_back_holds_the_queue_and_frees_the_card_resume_lets_it_go_on(mv, monkeypatch):
+    name = new(mv); mv.jobs.queue(name, shots_again=()); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([])
+    r = _pause_mid(mv, mv.jobs._run, job, monkeypatch)
+    assert r["words"].startswith("Paused") and mv.jobs.paused() and mv.jobs.state(name)["status"] == "paused"
+    q = mv.jobs._queue(); assert q == [{k: v for k, v in job.items() if k not in ("stop", "pause")}] and q[0]["id"] == job["id"]
+    with pytest.raises(mv.lib.Wrong, match="already being made"): mv.jobs.queue(name)
+    mv.jobs.resume_queue(); assert not mv.jobs.paused(); mv.jobs.stop(name); assert mv.jobs._queue() == []
+    # a set: the set goes back, its song does not (it goes on with the set); Stop on the paused set clears the song's pause
+    a = new(mv); sname, sets = make_set(mv, a); mv.jobs.set_queue(sname); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([])
+    _pause_mid(mv, mv.jobs._run_set, job, monkeypatch)
+    assert sets.state(sname)["status"] == "paused" and mv.jobs.state(a)["status"] == "paused"
+    assert mv.jobs._queue() == [{"set": sname, "id": job["id"]}]
+    mv.jobs.set_stop(sname); assert mv.jobs._queue() == [] and mv.jobs.state(a)["status"] == "stopped"
+    mv.jobs.resume_queue()
+
+
 def test_deleting_takes_the_file_and_everything_made_for_it(mv):
     name = new(mv); run(mv, name, "stills")
     mv.jobs.delete(name)
@@ -918,3 +948,127 @@ def test_takes_and_drafts_not_written_are_fewer_on_a_small_slow_card(mv, monkeyp
     monkeypatch.setattr(mv.c, "stats", lambda: {"system": {}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": 15 * 2 ** 30}]})
     assert mv.comfy.counts() == (2, 1)
     assert spec.parse("drafts: 3\nsong:\n  takes: 5\n  lyrics: |\n" + LYRICS, "bare")["drafts"] == 3
+
+
+# -- sets: several videos as one long one --------------------------------------------------------------------------
+
+SET = """title: Late Lounge
+join: crossfade
+style: Late-night jazz lounge, brushed drums, upright bass, female lead vocal
+film: Warm lounge light, red velvet
+cast:
+  her:
+    ref: her
+    who: a grown woman
+    look: a sequin gown
+  band:
+    who: a grown man
+    look: a black suit
+places:
+  stage: a small round stage in a lounge
+songs: []
+"""
+
+
+def make_set(mv, *videos, text=SET):
+    from plugins.musicvideo.engine import sets
+    name = mv.jobs.set_create("Late Lounge"); mv.jobs.set_save(name, text)
+    for v in videos: mv.jobs.set_edit(name, "add", v)
+    return name, sets
+
+
+def run_set(mv, name):
+    mv.jobs.set_queue(name); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    try: mv.jobs._run_set(job)
+    finally: mv.jobs._now[0] = None
+    return mv.jobs.set_view(name)
+
+
+def test_a_song_of_a_set_takes_the_sets_look_for_what_it_leaves_out_and_its_own_wins(mv):
+    from plugins.musicvideo.engine import spec
+    name, _ = make_set(mv)
+    song = new(mv, FILE.replace("film: Plain test look\n", "").replace("title: Test Song\n", f"title: Test Song\nset: {name}\n"))
+    sp = spec.load(song)
+    assert sp["film"] == "Warm lounge light, red velvet" and sp["cast"]["her"]["look"] == "a blue dress"      # its own her, the set's band
+    assert sp["cast"]["band"]["look"] == "a black suit" and sp["places"]["room"] == "a white room" and "stage" in sp["places"]
+    plain = spec.parse("song:\n  lyrics: |\n    [Verse]\n    la la\n", "bare")
+    lent = spec.parse(f"set: {name}\nsong:\n  lyrics: |\n    [Verse]\n    la la\n", "bare")
+    assert lent["song"]["style"].startswith("Late-night jazz") and not plain["song"]["style"].startswith("Late-night")
+    with pytest.raises(mv.lib.Wrong, match="no set named 'nowhere'"): spec.parse("set: nowhere\nsong:\n  lyrics: |\n    la\n", "bare")
+    made = mv.jobs.set_edit(name, "new", title="Second Song")                # a new song of the set says so and leaves the film to it
+    text = spec.path(made).read_text()
+    assert f"set: {name}" in text and "film:" not in text and spec.parse(text.replace("[Verse]", "[Verse]\n    la la"), made)["film"].startswith("Warm lounge")
+
+
+def test_joins_are_read_and_the_list_of_songs_is_changed_one_step_at_a_time(mv):
+    a, b, c = new(mv), new(mv), new(mv)
+    name, sets = make_set(mv, a, b, c)
+    assert sets.join_of("fade 3") == ("fade", 3.0) and sets.join_of("fade") == ("fade", sets.GAP) and sets.join_of("cut") == ("fade", 0.0) and sets.join_of(None)[0] == "crossfade"
+    with pytest.raises(mv.lib.Wrong, match="not a join"): sets.join_of("wipe")
+    with pytest.raises(mv.lib.Wrong, match="not a join"): sets.join_of("fade 30")
+    mv.jobs.set_edit(name, "move", c, by=-1); mv.jobs.set_edit(name, "join", a, join="fade 2")
+    v = mv.jobs.set_view(name)
+    assert [s["name"] for s in v["songs"]] == [a, c, b] and [s["join"] for s in v["songs"]] == ["fade 2", "crossfade", "crossfade"] and v["songs"][0]["own"]
+    mv.jobs.set_edit(name, "join", a, join=""); mv.jobs.set_edit(name, "remove", c)
+    assert [(s["name"], s["join"]) for s in mv.jobs.set_view(name)["songs"]] == [(a, "crossfade"), (b, "crossfade")]
+    with pytest.raises(mv.lib.Wrong, match="in the set already"): mv.jobs.set_edit(name, "add", a)
+    with pytest.raises(mv.lib.Wrong, match="no video named"): mv.jobs.set_edit(name, "add", "ghost")
+    assert [(x["name"], x["join"]) for x in sets.parse("songs:\n  - one: fade 3\n  - two\n")["songs"]] == [("one", ("fade", 3.0)), ("two", ("crossfade", sets.XF))]
+    mv.jobs.delete(b)
+    assert "no video named" in mv.jobs.set_view(name)["error"]
+    with pytest.raises(mv.lib.Wrong, match="no video named"): mv.jobs.set_queue(name)
+
+
+def test_a_set_is_made_song_by_song_then_stitched_and_a_second_run_only_stitches(mv):
+    a, b = new(mv, secs=20), new(mv, secs=20)
+    name, sets = make_set(mv, a, b)
+    mv.jobs.set_queue(name)
+    with pytest.raises(mv.lib.Wrong, match="song of the set"): mv.jobs.queue(a)      # its songs are made there, not twice
+    mv.jobs.set_stop(name)
+    assert mv.jobs._queue() == [] and sets.state(name)["status"] == "stopped"
+    v = run_set(mv, name)
+    assert v["state"]["status"] == "done", v["state"]["error"]
+    la, lb = (mv.lib.seconds(mv.lib.final(x)) for x in (a, b))
+    out = sets.final(name); assert out and abs(mv.lib.seconds(out) - (la + lb - sets.XF2)) < 0.3     # the crossfade overlaps them
+    assert all(mv.lib.read_json(mv.lib.video_dir(x) / "made_plan.json")["fades"] is False for x in (a, b))     # songs of a set: no fade to black of their own
+    assert v["video"]["url"].startswith(f"{mv.jobs.ROUTE}/setfile/{name}/") and mv.jobs.set_file(name, out.name) == out
+    runs = len(mv.c.runs); mv.jobs.set_edit(name, "join", a, join="fade 2")
+    v = run_set(mv, name)
+    assert v["state"]["status"] == "done" and len(mv.c.runs) == runs        # nothing filmed again: only the stitch
+    assert abs(mv.lib.seconds(sets.final(name)) - (la + lb + 2)) < 0.3
+    assert any("made already" in l for l in v["state"]["log"])
+
+
+def test_a_set_running_when_sapphire_stopped_goes_on_and_its_song_is_not_queued_twice(mv):
+    a = new(mv); name, sets = make_set(mv, a)
+    sets.put(name, status="running", id="x1"); mv.jobs.put(a, status="running", job={"upto": "video", "set": name})
+    mv.jobs.resume()
+    assert mv.jobs._queue() == [{"set": name, "id": "x1"}]
+
+
+def test_a_made_video_that_names_no_set_is_stitched_as_it_is_and_one_that_does_is_remade_when_the_look_changes(mv):
+    name, sets = make_set(mv)
+    a, b = new(mv), new(mv, FILE.replace("title: Test Song\n", f"title: Test Song\nset: {name}\n"))
+    for v in (a, b): run(mv, v); mv.jobs.set_edit(name, "add", v)
+    runs = len(mv.c.runs); v = run_set(mv, name)
+    assert v["state"]["status"] == "done", v["state"]["error"]
+    assert not any("made already" in l for l in v["state"]["log"])       # both made on their own, with fades: made again (no filming) without
+    assert len(mv.c.runs) == runs
+    v = run_set(mv, name); assert sum("made already" in l for l in v["state"]["log"]) == 2, v["state"]["log"]
+    mv.jobs.set_save(name, sets.path(name).read_text().replace("red velvet", "blue velvet")); v = run_set(mv, name)
+    assert any(f"{a}: made already" in l for l in v["state"]["log"]) and not any(f"{b}: made already" in l for l in v["state"]["log"])
+
+
+
+def test_a_bridge_is_filmed_from_the_end_of_one_song_to_the_start_of_the_next_and_kept(mv):
+    a, b = new(mv, secs=20), new(mv, secs=20)
+    name, sets = make_set(mv, a, b, text=SET.replace("join: crossfade", "join: bridge\nbridge_secs: 4\nbridge: She bows."))
+    v = run_set(mv, name)
+    assert v["state"]["status"] == "done", v["state"]["error"]
+    g = mv.c.runs[-1]; guides = sorted(n["inputs"]["frame_idx"] for n in g.values() if n["class_type"] == "LTXVAddGuide")
+    assert guides == [-1, -1, 0, 0] and "She bows." in g["pos"]["inputs"]["text"] and "snd" in g      # both ends held, its sound kept
+    la, lb = (mv.lib.seconds(mv.lib.final(x)) for x in (a, b))
+    assert abs(mv.lib.seconds(sets.final(name)) - (la + 4 + lb)) < 0.4                              # cut onto it and off it: nothing overlaps
+    runs = len(mv.c.runs); run_set(mv, name); assert len(mv.c.runs) == runs                         # kept
+    mv.jobs.set_save(name, sets.path(name).read_text().replace("She bows.", "She waves.")); run_set(mv, name)
+    assert len(mv.c.runs) == runs + 1                                                                # new words: filmed again

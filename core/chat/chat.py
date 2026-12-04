@@ -661,17 +661,22 @@ class LLMChat:
 
         return prompt, username, None
 
-    def _resolve_toolset_tools(self, toolset_name, extra_toolsets=None):
+    def _resolve_toolset_tools(self, toolset_name, extra_toolsets=None, extra_tools=None):
         """Toolset name -> tool-schema list, READ-ONLY (mirrors
         ExecutionContext._resolve_tools; no function_manager mutation).
         extra_toolsets unions module/toolset function sets on top — same
         semantics as update_enabled_functions (chat setting `extra_toolsets`;
-        'none' + extras is the story engine's default)."""
+        'none' + extras is the story engine's default).
+        extra_tools: single function NAMES on top (chat setting `extra_tools`),
+        whatever the toolset says and hidden ones included: how a plugin hands
+        a stream-brain chat one tool for a while (a phone call's passphrase
+        tool, 2026-12-03). The mode filter and the settings gate still apply."""
         # ONE rule, in the manager (broadsword H12): this mirror skipped the
         # hidden-tool filter, so every stream-brain lane with toolset "all"
         # offered the librarian ritual verbs + elevate_toolset to the model.
         try:
-            return self.function_manager.resolve_tools(toolset_name, extra_toolsets)
+            add = [n for n in extra_tools if isinstance(n, str)] if isinstance(extra_tools, (list, tuple)) else None
+            return self.function_manager.resolve_tools(toolset_name, extra_toolsets, add_tools=add or None)
         except Exception as e:
             logger.warning(f"_resolve_toolset_tools('{toolset_name}') failed: {e}")
             return None

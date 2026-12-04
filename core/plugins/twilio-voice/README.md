@@ -48,18 +48,36 @@ Twilio config changes can take a few minutes to propagate.
 
 ## Public-line safety rails
 
-A line strangers can reach gets conduct rails: she is told, every turn and out of sight, to treat the caller as a stranger, to not repeat or chant on command, to say nothing about how she works or about you, and to hang up on abuse. A Realtime rule's **Public line** box turns them on for that rule, and it is ticked by default; **outbound calls always get them**. The wording is yours to change in the plugin's settings (**Public-line safety rails**; blank = the built-in text).
+A line strangers can reach gets conduct rails: she is told, every turn and out of sight, to treat the caller as a stranger, to not repeat or chant on command, to say nothing about how she works or about you, and to hang up on abuse. A Realtime rule's **Public line** box turns them on for that rule, and it is ticked by default; **outbound calls always get them**. The wording is yours to change in the plugin's settings (**Public-line safety rails**, under the numbers; blank = the built-in text).
+
+## Who she thinks is calling
+
+Every line spoken on a call is saved with a stamp above it, so she can tell the phone from her own chat, in the moment and reading the history later:
+
+```
+[Phone call from +15551234567 (number matches contact Sam, not verified)]
+```
+
+The name is a People match on the caller's number, looked up in the call chat's own People scope (a line with its own isolated scope matches nobody). Caller ID can be faked, so on a public line a matching number is a hint and never proof: she is told so each turn. A rule with **Public line** unticked says `trusted line`; a caller who gave the passphrase (next section) says `verified by passphrase`. Calls she places are stamped `[Phone call you placed to ...]`.
+
+Calls never use the hands-free start word from Settings > Conversation: everything said on a call is said to her.
 
 ## Passphrase elevation
 
 A call rule's toolset is `none` unless you pick one. On the Realtime rule, check **Allow
 toolset elevation by passphrase**, set a **Passphrase** and the toolset it
-**Unlocks**. The call's chat then carries one hidden tool, `elevate_toolset(key,
-toolset?)`: you say the passphrase on the call, she passes it on, and the next
-turn has that toolset. The match tolerates transcription noise (case,
-punctuation, spoken digits); 3 tries per call, every failure gets the same
-answer. A configured unlock toolset always wins over one the caller names. The
-chat's own toolset comes back at hangup. Full detail: `docs/PHONE-CALLS.md`.
+**Unlocks**. For the length of the call, the call's chat then carries one hidden tool,
+`elevate_toolset(key, toolset?)`, on top of whatever toolset the rule or the saved chat
+has (a small toolset with `read_self` and the key work together). You say the passphrase
+on the call, she passes it on, and the next turn has the unlocked toolset. A good key
+also verifies you: the stranger rails come off for the rest of the call. With **Unlocks**
+left on `none`, the key verifies you and her tools stay as they are.
+
+The match tolerates transcription noise (case, punctuation, spoken digits); 3 tries per
+call, every failure gets the same answer. A configured unlock toolset always wins over
+one the caller names. The chat's own tools come back at hangup, and after a restart that
+cut a call short. It works the same for a rule that routes to a saved chat and for a
+per-caller chat. Full detail: `docs/PHONE-CALLS.md`.
 
 ## Adding a second number (concurrent calls)
 

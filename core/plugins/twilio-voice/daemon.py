@@ -29,6 +29,8 @@ _RECONCILE_SEC = 12
 _SIP_PORT_BASE = 5062
 _RTP_PORT_BASE = 10080
 _OUTBOUND_TTL = 90              # secs an originated call may take to bridge back
+_KEY_TOOL = "elevate_toolset"   # the passphrase tool (tools/elevate_tool.py)
+_HOLD = "twilio_hold"           # chat setting: what a live call changed, for the restore
 
 _plugin_loader = None
 _endpoints = {}                 # scope -> {"endpoint": SipEndpoint, "thread": Thread, "started": ts}
@@ -105,6 +107,7 @@ def _reconcile_loop():
         if _stop.is_set():
             return
         time.sleep(1)
+    _heal_holds()
     while not _stop.is_set():
         try:
             _reconcile_once()
@@ -414,6 +417,10 @@ def _call_tuning():
             v = 0
         if v > 0:
             tuning[k] = max(lo, min(v, hi))
+    # Everything said on a call is said to her: the hands-free start word
+    # (Settings > Conversation) is for a room mic. Inherited, it dropped every
+    # caller line that did not begin with it.
+    tuning["start_word"] = ""
     return tuning
 
 
@@ -460,6 +467,104 @@ def _safety_rails():
         return (s.get("safety_rails") or "").strip() or _DEFAULT_RAILS
     except Exception:
         return _DEFAULT_RAILS
+
+
+def _arm_key_tool(system, chat):
+    """Hand the call's chat the passphrase tool for this call. Its name goes in
+    the chat's `extra_tools` (single tools on top of whatever toolset the chat
+    has, hidden ones included: core/chat/chat.py _resolve_toolset_tools), in
+    both routing modes. What was there before is kept in the chat's own
+    settings (`twilio_hold`), so the restore survives a crash. True = armed."""
+    sm = system.llm_chat.session_manager
+    _restore_hold(system, chat)                 # a call that died without its hangup
+    s = sm.read_chat_settings(chat) or {}
+    before = [n for n in (s.get("extra_tools") or []) if isinstance(n, str) and n != _KEY_TOOL]
+    return bool(sm.set_named_chat_settings(
+        chat, {"extra_tools": before + [_KEY_TOOL], _HOLD: {"extra_tools": before}}))
+
+
+def _restore_hold(system, chat):
+    """Put back what a call changed on its chat: the passphrase tool, and the
+    toolset if the caller elevated. True when there was something to put back."""
+    sm = system.llm_chat.session_manager
+    hold = (sm.read_chat_settings(chat) or {}).get(_HOLD)
+    if not isinstance(hold, dict):
+        return False
+    patch = {"extra_tools": [n for n in (hold.get("extra_tools") or []) if isinstance(n, str)],
+             _HOLD: None}
+    if "toolset" in hold:
+        patch["toolset"] = hold["toolset"] or "none"
+    sm.set_named_chat_settings(chat, patch)
+    return True
+
+
+def _release(system, chat):
+    """A call is over (or never started): its chat goes back to what it was."""
+    try:
+        if _restore_hold(system, chat):
+            logger.info(f"[TWILIO] chat '{chat}' is back to its own tools after the call")
+    except Exception as e:
+        logger.warning(f"[TWILIO] could not put chat '{chat}' back after the call: {e}")
+
+
+def _heal_holds():
+    """Once, at start: a crash or restart mid-call left a saved chat holding
+    the passphrase tool, or the toolset a caller unlocked. Put each back.
+    (A per-caller chat is re-stamped on every call and needs no heal.)"""
+    try:
+        from core.api_fastapi import get_system
+        system = get_system()
+        live = set((getattr(system, "_twilio_active_calls", None) or {}).keys())
+        for c in system.llm_chat.list_chats():
+            name = c.get("name")
+            if name and name not in live and _restore_hold(system, name):
+                logger.warning(f"[TWILIO] chat '{name}' was left as a call had it (a restart "
+                               "mid-call) - put back to its own tools")
+    except Exception as e:
+        logger.warning(f"[TWILIO] start-up check of call chats skipped: {e}")
+
+
+def _digits(s):
+    return "".join(c for c in str(s or "") if c.isdigit())
+
+
+def _same_number(a, b):
+    """+15551234567 and (555) 123-4567 are one number: equal digits, or a
+    national number (10+ digits) that the longer one ends with."""
+    a, b = _digits(a), _digits(b)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 10 and long_.endswith(short)
+
+
+def _caller_contact(system, chat, caller):
+    """Name of the contact whose number is calling, looked up in the CALL
+    CHAT's own People scope: an isolated line sees nobody, a rule on her real
+    scope sees her people. '' = no match, or the scope is off or unreadable.
+    Caller ID can be faked: this is a hint for her, never a proof."""
+    try:
+        from core.chat.function_manager import SCOPE_REGISTRY
+        reg = SCOPE_REGISTRY.get("people")
+        if not reg or not _digits(caller):
+            return ""
+        val = (system.llm_chat.session_manager.read_chat_settings(chat) or {}).get(
+            reg.get("setting") or "people_scope", "")
+        if val is None or val == "none":
+            return ""                                   # People is off in this chat
+        scope = val or reg.get("default")
+        if not scope or not isinstance(scope, str):
+            return ""
+        from core.contacts import get_people
+        import re
+        for p in get_people(scope) or []:
+            if any(_same_number(caller, part) for part in re.split(r"[,;/|]", str(p.get("phone") or ""))):
+                return " ".join(str(p.get("name") or "").replace("[", "(").replace("]", ")").split())[:60]
+    except Exception as e:
+        logger.warning(f"[TWILIO] contact lookup for the caller skipped: {e}")
+    return ""
 
 
 def _rule_for(scope, caller):
@@ -537,6 +642,9 @@ def _on_call(scope, caller, session):
     # Elevation key + lock live on the rule; stamped here so the elevate tool
     # reads the live call record only (no credentials lookups mid-call).
     _elev_key = (_tc.get("elevate_key") or "").strip() if _allow_elev else ""
+    # Who the number belongs to, for the line stamp and the ghost: the callee's
+    # name on a call she placed, else a People match in the call chat's scope.
+    _who = (ob.get("to_name") or "") if ob else _caller_contact(system, chat, caller)
     with _lock:
         calls = getattr(system, "_twilio_active_calls", None)
         if calls is None:
@@ -549,6 +657,7 @@ def _on_call(scope, caller, session):
                            "session": session, "direction": direction,
                            "scope": scope, "session_id": sid,
                            "rails": _safety_rails() if _public else "",
+                           "public": _public, "caller_name": _who, "verified": False,
                            "allow_elevation": _allow_elev and bool(_elev_key),
                            "elevate_key": _elev_key,
                            "elevate_toolset": (_tc.get("elevate_toolset") or "").strip(),
@@ -558,6 +667,20 @@ def _on_call(scope, caller, session):
         session.stop()
         _call_ended(scope, caller, chat, ephemeral, "busy", 0.0, 0)
         return
+
+    if calls[chat]["allow_elevation"]:
+        # The key tool reaches the call's chat here, whichever chat that is
+        # and whatever toolset it has. Not armed = no tool this call: the
+        # record says so, so the ghost never promises a passphrase.
+        try:
+            armed = _arm_key_tool(system, chat)
+        except Exception as e:
+            logger.warning(f"[TWILIO] passphrase tool setup raised: {e}")
+            armed = False
+        if not armed:
+            logger.warning(f"[TWILIO] passphrase tool could not be set on chat '{chat}' - "
+                           "no elevation on this call")
+            calls[chat]["allow_elevation"] = False
 
     # Greeting text: inbound = the Realtime rule's (fallback: the account's);
     # outbound = the tool's opening_line. BLANK = greeting off — she stays quiet
@@ -615,6 +738,7 @@ def _on_call(scope, caller, session):
             logger.warning("[TWILIO] the conversation did not start (the [CONV] line above says why: "
                            "no slot free, or the rule's chat is private or gone) - rejecting call")
             calls.pop(chat, None)
+            _release(system, chat)
             session.stop()
             _call_ended(scope, caller, chat, ephemeral, "busy", 0.0, 0)
             return
@@ -668,22 +792,17 @@ def _on_call(scope, caller, session):
         except Exception:
             pass
         calls.pop(chat, None)
+        _release(system, chat)
         _call_ended(scope, caller, chat, ephemeral, "error", 0.0, 0)
         return
     try:
         mgr.stop_external(sid)
     except Exception as e:
         logger.warning(f"[TWILIO] conversation stop error: {e}")
-    rec = calls.pop(chat, None) or {}
-    if rec.get("elevated_from") is not None:
-        # The caller elevated this chat's toolset mid-call (elevate_toolset) —
-        # elevation dies with the call, restore the pre-call value.
-        try:
-            system.llm_chat.session_manager.set_named_chat_settings(
-                chat, {"toolset": rec["elevated_from"]})
-            logger.info(f"[TWILIO] restored chat '{chat}' toolset after elevated call")
-        except Exception as e:
-            logger.warning(f"[TWILIO] toolset restore failed: {e}")
+    calls.pop(chat, None)
+    # Elevation dies with the call: the passphrase tool comes off, and the
+    # toolset the caller unlocked goes back to the chat's own.
+    _release(system, chat)
     duration = round(time.time() - started, 1)
     if ob and ob["origin_chat"] != chat:
         # Report back to the chat that placed the call — as a TRIGGERED TURN,
@@ -695,6 +814,10 @@ def _on_call(scope, caller, session):
             lines = []
             for m in (system.llm_chat.session_manager.read_chat_messages(chat) or []):
                 role, txt = m.get("role"), (m.get("content") or "").strip()
+                if role == "user" and txt.startswith("[Phone call"):
+                    # the line stamp (hooks/caller_stamp.py): the report
+                    # already names the speaker on every line
+                    txt = txt.partition("\n")[2].strip()
                 if role in ("user", "assistant") and txt:
                     lines.append(f"{ob['to_name'] if role == 'user' else 'Me'}: {txt}")
             transcript = "\n".join(lines)
@@ -807,6 +930,11 @@ def _resolve_chat(system, scope, caller, task):
     digits = "".join(c for c in (caller or "") if c.isalnum()) or "unknown"
     name = f"_phone_{scope}_{digits}"
     safe = "".join(c for c in name if c.isalnum() or c in (" ", "-", "_")).strip().replace(" ", "_").lower()
+    if safe in (getattr(system, "_twilio_active_calls", None) or {}):
+        # The same number, calling again while its first call is live: this
+        # call is turned away as busy (_on_call). Re-stamping the chat first
+        # took the live call's toolset and passphrase tool from under it.
+        return safe, True
     try:
         existing = {c.get("name") for c in system.llm_chat.list_chats()}
         if safe not in existing:
@@ -834,19 +962,14 @@ def _resolve_chat(system, scope, caller, task):
         # 'none' (not the 'all' create_chat inherits); every scope falls back to an
         # isolated per-caller value (the throwaway chat name), never the owner's
         # 'default'. The rule opts INTO capability/memory by setting these itself.
-        # One exception: a rule with "Allow elevation" checked (and a passphrase
-        # set — both live on the rule since 2026-07-16, one config surface)
-        # defaults to the (hidden) elevate_toolset tool ALONE — still zero
-        # capability until the caller speaks the key (tools/elevate_tool.py).
-        _default_ts = ("elevate_toolset"
-                       if bool(tc.get("allow_elevation")) and (tc.get("elevate_key") or "").strip()
-                       else "none")
-        # The Realtime modal always saves an explicit toolset ('none' by default),
-        # so 'none' must not veto the elevate default: 'none' means "no capability",
-        # and the lone hidden elevate tool grants none until the number's passphrase
-        # is spoken. Only a rule naming a REAL toolset overrides it.
-        _task_ts = ((task or {}).get("toolset") or "").strip()
-        patch["toolset"] = _task_ts if _task_ts and _task_ts != "none" else _default_ts
+        # The passphrase tool ("Allow elevation" on the rule) is NOT a toolset:
+        # _on_call puts it on top of this one for the call (_arm_key_tool), so
+        # a rule can carry a real toolset AND the key. A toolset setting that
+        # named the bare tool resolved to no tools at all (2026-09 to 2026-12).
+        # Written fresh each call: a call that died elevated heals here.
+        patch["toolset"] = ((task or {}).get("toolset") or "").strip() or "none"
+        patch["extra_tools"] = []
+        patch[_HOLD] = None
         try:
             from core.chat.function_manager import scope_setting_keys
             for _sk in scope_setting_keys():

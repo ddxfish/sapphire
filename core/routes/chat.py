@@ -2061,7 +2061,8 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
                     pd = prompts.get_prompt("default")
             sess["system_prompt"] = (pd.get("content", "") if isinstance(pd, dict) else "") or ""
             sess["tools"] = llm._resolve_toolset_tools(
-                sess["settings"].get("toolset", "all"), sess["settings"].get("extra_toolsets"))
+                sess["settings"].get("toolset", "all"), sess["settings"].get("extra_toolsets"),
+                sess["settings"].get("extra_tools"))
             token = stream_brain.set_override(sess)
         settings = sm.get_chat_settings()
         prompt, _user, _ = llm._get_system_prompt()
