@@ -172,7 +172,7 @@ def test_delete_memory_fires_mind_changed(isolated_memory, event_bus_capture):
 @pytest.fixture
 def isolated_knowledge(tmp_path, monkeypatch):
     from plugins.memory.tools import knowledge_tools
-    monkeypatch.setattr(knowledge_tools, '_db_path', tmp_path / 'knowledge.db')
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
     monkeypatch.setattr(knowledge_tools, '_db_initialized', False)
     return knowledge_tools
 

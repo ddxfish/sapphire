@@ -48,7 +48,7 @@ def docs(monkeypatch):
     import core.documents as d
     import core.api_fastapi as af
     emb = _Embedder()
-    monkeypatch.setattr(d, '_kb', lambda: types.SimpleNamespace(_get_embedder=lambda: emb))
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: emb)       # documents ask core for the embedder (v3 rung 3)
     chats = {'secret': {'private_chat': True}, 'desk': {'private_chat': False}}
     sm = types.SimpleNamespace(get_settings_for=lambda name: chats.get(name))
     monkeypatch.setattr(af, 'get_system', lambda: types.SimpleNamespace(

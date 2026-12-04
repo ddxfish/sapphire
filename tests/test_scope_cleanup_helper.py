@@ -221,7 +221,7 @@ def test_goals_delete_scope_triggers_sweep(session_manager_with_chats, tmp_path,
 def test_knowledge_delete_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
     from plugins.memory.tools import knowledge_tools
     db_path = tmp_path / "knowledge.db"
-    monkeypatch.setattr(knowledge_tools, "_db_path", db_path, raising=False)
+    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
     monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
     knowledge_tools._ensure_db()
     knowledge_tools.create_scope('work')
@@ -242,7 +242,7 @@ def test_knowledge_delete_scope_triggers_sweep(session_manager_with_chats, tmp_p
 def test_knowledge_delete_people_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
     from plugins.memory.tools import knowledge_tools
     db_path = tmp_path / "knowledge.db"
-    monkeypatch.setattr(knowledge_tools, "_db_path", db_path, raising=False)
+    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
     monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
     knowledge_tools._ensure_db()
     knowledge_tools.create_people_scope('family')

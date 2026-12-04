@@ -145,12 +145,12 @@ class TestStats:
 
 @pytest.fixture
 def kt_tmp(tmp_path, monkeypatch):
-    """knowledge_tools pointed at a THROWAWAY db. The path lives in the
-    module-global `_db_path` cache (via _get_db_path) — patch THAT, not an
+    """knowledge_tools pointed at a THROWAWAY db. The file is core's since
+    v3 rung 3 (core/knowledge_db.py `_db_path`) — patch THAT, not an
     invented constant: a raising=False patch of a wrong name silently runs
-    the test against the REAL user knowledge.db (burned 2026-07-10)."""
+    the test against another knowledge.db (burned 2026-07-10)."""
     from plugins.memory.tools import knowledge_tools as kt
-    monkeypatch.setattr(kt, "_db_path", tmp_path / "knowledge.db")
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / "knowledge.db")
     # _ensure_db latches _db_initialized after the FIRST init — a second
     # test's fresh tmp DB would never get schema. Reset it alongside.
     monkeypatch.setattr(kt, "_db_initialized", False)

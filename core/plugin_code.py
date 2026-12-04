@@ -17,14 +17,27 @@
 #
 # And what it is for: when the data folder is laid out by person, old plugins
 # that build `user/...` paths by hand are rewritten here, on their way to
-# becoming code. That rewrite is not in this file yet.
+# becoming code (core/legacy_paths.py). The rewrite is DARK: on under the
+# test suite and where SAPPHIRE_LEGACY_PATHS is set (the dev box, the lab),
+# off for everyone else. Today its helpers change nothing, so switching it on
+# proves exactly that on real plugins before the day it has to move a path.
+# User band only: what ships was converted by hand (a test holds it there).
 #
 # Standard library only.
 import importlib.machinery
 import importlib.util
+import logging
 import os
+import sys
 
-__all__ = ['plugin_code', 'watch_user_band']
+__all__ = ['plugin_code', 'watch_user_band', 'rewritten']
+
+logger = logging.getLogger(__name__)
+
+# Not SAPPHIRE_DEV: plugin authors are told to set that one, and they are not
+# the ones to find out first whether a rewrite of their source is harmless.
+_REWRITE = bool(os.environ.get('SAPPHIRE_LEGACY_PATHS')) or 'pytest' in sys.modules
+rewritten = {}              # file -> [(line, kind)]: the user-band files with hand-built paths, as last compiled
 
 
 def plugin_code(path, text=None):
@@ -37,6 +50,18 @@ def plugin_code(path, text=None):
     if text is None:
         with open(path, 'r', encoding='utf-8-sig') as f:
             text = f.read()
+    if _REWRITE and _bands is not None and _in_user_band(path):
+        from core import legacy_paths
+        code, hits = legacy_paths.code(text, path)
+        if hits:
+            if path not in rewritten:
+                logger.info(f"[PLUGINS] {path} builds {len(hits)} user/ path(s) by hand, at line(s) "
+                            f"{', '.join(str(n) for n in sorted({n for n, _k in hits}))}: compiled through "
+                            f"the legacy-path rewrite (it changes nothing on this layout)")
+            rewritten[path] = hits
+        else:
+            rewritten.pop(path, None)
+        return code
     # dont_inherit: compile() otherwise takes on the __future__ flags of the
     # module that calls it. Nothing here has one today; the day this file
     # gained `from __future__ import annotations`, every plugin would have had

@@ -36,7 +36,7 @@ def isolated_memory(tmp_path, monkeypatch):
 def isolated_knowledge(tmp_path, monkeypatch):
     from plugins.memory.tools import knowledge_tools
     db_path = tmp_path / "knowledge.db"
-    monkeypatch.setattr(knowledge_tools, "_db_path", db_path, raising=False)
+    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
     monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
     knowledge_tools._ensure_db()
     yield knowledge_tools, db_path

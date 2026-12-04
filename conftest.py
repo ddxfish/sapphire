@@ -501,34 +501,49 @@ _classic_n = [0]
 try:
     # Pinned for the whole process too (see the metrics pin above): between tests
     # these went back to None, which means the real file.
-    from plugins.memory.tools import knowledge_tools as _ck, memory_tools as _cm, goals_tools as _cg
-    for _mod, _name in ((_ck, 'knowledge.db'), (_cm, 'memory.db'), (_cg, 'goals.db')):
+    from plugins.memory.tools import memory_tools as _cm, goals_tools as _cg
+    for _mod, _name in ((_cm, 'memory.db'), (_cg, 'goals.db')):
         _mod._db_path = _SESSION_TMP / 'classic' / '0' / _name
 except Exception:
     pass
+# knowledge.db is core's own (core/knowledge_db.py): every chat's attached
+# documents, with the classic plugin or without it. Pinned outside the try.
+import core.knowledge_db as _kdb
+_kdb._db_path = _SESSION_TMP / 'classic' / '0' / 'knowledge.db'
 
 
 @pytest.fixture(autouse=True)
 def _no_real_classic_stores(monkeypatch):
-    """The three classic stores (core/plugins/memory) find their file once and keep
-    it in a module global. core/documents.py keeps every chat's attached documents
-    in the classic knowledge store, so ANY test that deleted or renamed a chat was
-    deleting or renaming that chat's documents in the dev box's real
-    user/knowledge.db (the path guard found more than 25 such tests, 2026-12-01).
-    Every test gets its own empty files; a test that sets the path itself still wins."""
-    try:
-        from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
-    except Exception:
-        return
+    """knowledge.db (core/knowledge_db.py) holds every chat's attached documents,
+    so ANY test that deleted or renamed a chat was deleting or renaming that chat's
+    documents in the dev box's real user/knowledge.db (the path guard found more
+    than 25 such tests, 2026-12-01). The classic stores (core/plugins/memory) keep
+    their file in a module global the same way. Every test gets its own empty
+    files; a test that sets the path itself still wins.
+
+    The knowledge file's path is core's since v3 rung 3. A test that still sets
+    `_db_path` on the classic knowledge module would be pointing at nothing, and
+    with raising=False it would not even say so: that is refused here."""
     # A folder of its own, outside the test's tmp_path (a test that lists its
     # tmp_path must not find ours), and not created until a store opens.
     _classic_n[0] += 1
     here = _SESSION_TMP / 'classic' / str(_classic_n[0])
-    for mod, name in ((knowledge_tools, 'knowledge.db'), (memory_tools, 'memory.db'), (goals_tools, 'goals.db')):
+    monkeypatch.setattr('core.knowledge_db._db_path', here / 'knowledge.db')
+    try:
+        from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
+    except Exception:
+        yield
+        return
+    for mod, name in ((memory_tools, 'memory.db'), (goals_tools, 'goals.db')):
         monkeypatch.setattr(mod, '_db_path', here / name)
+    for mod in (knowledge_tools, memory_tools, goals_tools):
         monkeypatch.setattr(mod, '_db_initialized', False)
         if hasattr(mod, '_backfill_done'):
             monkeypatch.setattr(mod, '_backfill_done', False)
+    yield
+    assert not hasattr(knowledge_tools, '_db_path'), (
+        "this test set _db_path on plugins.memory.tools.knowledge_tools; the file is core's now: "
+        "monkeypatch.setattr('core.knowledge_db._db_path', path)")
 
 
 @pytest.fixture(autouse=True)

@@ -204,7 +204,10 @@ def test_palace_library_docs(palace):
 def _classic(monkeypatch, modname, path):
     import importlib
     mod = importlib.import_module(f"plugins.memory.tools.{modname}")
-    monkeypatch.setattr(mod, "_db_path", path, raising=False)
+    if modname == "knowledge_tools":       # the knowledge file is core's (core/knowledge_db.py)
+        monkeypatch.setattr("core.knowledge_db._db_path", path)
+    else:
+        monkeypatch.setattr(mod, "_db_path", path)
     monkeypatch.setattr(mod, "_db_initialized", False, raising=False)
     monkeypatch.setattr(mod, "_get_embedder", lambda: _NoEmbedder(), raising=False)
     return mod

@@ -20,7 +20,7 @@ def isolated_stores(tmp_path, monkeypatch):
     monkeypatch.setattr(memory_tools, '_db_path', tmp_path / 'mem.db')
     monkeypatch.setattr(memory_tools, '_db_initialized', False)
     monkeypatch.setattr(memory_tools, '_backfill_done', False)
-    monkeypatch.setattr(knowledge_tools, '_db_path', tmp_path / 'know.db')
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'know.db')
     monkeypatch.setattr(knowledge_tools, '_db_initialized', False)
     monkeypatch.setattr(knowledge_tools, '_backfill_done', False)
     memory_tools._ensure_db()

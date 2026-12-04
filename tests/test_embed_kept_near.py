@@ -178,10 +178,11 @@ def test_an_ordinary_save_is_untouched(memory):
 @pytest.fixture
 def knowledge(tmp_path, monkeypatch):
     e = Embedder(far=True)
-    monkeypatch.setattr(kb, '_db_path', tmp_path / 'knowledge.db')
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
     monkeypatch.setattr(kb, '_db_initialized', False)
     monkeypatch.setattr(kb, '_backfill_done', False)
     monkeypatch.setattr(kb, '_get_embedder', lambda: e)
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: e)
     return e
 
 

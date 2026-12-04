@@ -388,9 +388,10 @@ class TestLayer4FullCRUDGauntlet:
 
         # Knowledge DB (also has people table)
         know_db = tmp_path / "bleed_knowledge.db"
-        orig_know_path = knowledge_tools._db_path
+        import core.knowledge_db as _kdb     # the knowledge file is core's
+        orig_know_path = _kdb._db_path
         orig_know_init = knowledge_tools._db_initialized
-        knowledge_tools._db_path = know_db
+        _kdb._db_path = know_db
         knowledge_tools._db_initialized = False
         knowledge_tools._ensure_db()
 
@@ -398,7 +399,7 @@ class TestLayer4FullCRUDGauntlet:
 
         memory_tools._db_path = orig_mem_path
         memory_tools._db_initialized = orig_mem_init
-        knowledge_tools._db_path = orig_know_path
+        _kdb._db_path = orig_know_path
         knowledge_tools._db_initialized = orig_know_init
 
     def test_10_thread_full_crud_no_bleed(self, isolated_dbs):

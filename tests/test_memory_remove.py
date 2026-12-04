@@ -16,7 +16,10 @@ def user_dir(tmp_path, monkeypatch):
     from plugins.memory.tools import goals_tools, knowledge_tools, memory_tools
     for mod, name in ((memory_tools, 'memory.db'), (knowledge_tools, 'knowledge.db'),
                       (goals_tools, 'goals.db')):
-        monkeypatch.setattr(mod, '_db_path', tmp_path / name)
+        if mod is knowledge_tools:          # the knowledge file is core's (core/knowledge_db.py)
+            monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / name)
+        else:
+            monkeypatch.setattr(mod, '_db_path', tmp_path / name)
         monkeypatch.setattr(mod, '_db_initialized', False)
         mod._ensure_db()
     with sqlite3.connect(tmp_path / 'memory.db') as c:

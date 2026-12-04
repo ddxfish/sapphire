@@ -21,7 +21,7 @@ def isolated_knowledge(tmp_path, monkeypatch):
     """Point knowledge_tools at a fresh temp DB. Each test gets its own."""
     from plugins.memory.tools import knowledge_tools
     db_path = tmp_path / "knowledge_test.db"
-    monkeypatch.setattr(knowledge_tools, "_db_path", db_path, raising=False)
+    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
     monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
     # Force re-init against the new path
     knowledge_tools._ensure_db()

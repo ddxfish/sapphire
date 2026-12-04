@@ -22,9 +22,10 @@ SECRET = "PRIVATE-WORDS from a document attached to a private chat"
 def world(client, tmp_path, monkeypatch):
     """A sealed chat 'secret' and an ordinary chat 'desk', each with one
     document chunk, and an ordinary knowledge tab in scope 'default'."""
-    monkeypatch.setattr(kb, '_db_path', tmp_path / 'knowledge.db')
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
     monkeypatch.setattr(kb, '_db_initialized', False)
     monkeypatch.setattr(kb, '_get_embedder', lambda: types.SimpleNamespace(available=False))
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: types.SimpleNamespace(available=False))
     monkeypatch.setattr(kb, '_backfill_done', True)
     readable = {'desk': {'private_chat': False}}
     sm = types.SimpleNamespace(read_chat_settings=lambda name: readable.get(name))

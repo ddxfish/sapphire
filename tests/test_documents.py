@@ -30,10 +30,11 @@ class FakeEmbedder:
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(kb, '_db_path', tmp_path / 'knowledge.db')
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
     monkeypatch.setattr(kb, '_db_initialized', False)
     monkeypatch.setattr(kb, '_backfill_done', True)
     monkeypatch.setattr(kb, '_get_embedder', lambda: FakeEmbedder())
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: FakeEmbedder())
     monkeypatch.setattr(docs, '_dir', lambda: tmp_path / 'documents')
     monkeypatch.setattr(docs, '_heal_later', lambda chat: None)
     monkeypatch.setattr(docs, '_changed', lambda chat: None)
@@ -106,6 +107,7 @@ def test_crlf_file_splits_into_paragraphs(store):
 
 def test_no_embedder_still_stores_says_keyword_and_keyword_finds(store, monkeypatch):
     monkeypatch.setattr(kb, '_get_embedder', lambda: None)
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: None)
     docs.add('c', 'n.txt', _long_text(needle="the widget serial is XK-4471 today"))
     assert docs.listing('c')[0]['status'] == 'keyword'
     assert 'XK-4471' in docs.search('c', 'XK-4471')
@@ -116,13 +118,16 @@ def test_other_providers_vectors_read_as_keyword(store, monkeypatch):
     other = FakeEmbedder()
     other.provider_id = 'other'
     monkeypatch.setattr(kb, '_get_embedder', lambda: other)
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: other)
     assert docs.listing('c')[0]['status'] == 'keyword'
 
 
 def test_heal_embeds_what_was_missing(store, monkeypatch):
     monkeypatch.setattr(kb, '_get_embedder', lambda: None)
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: None)
     docs.add('c', 'a.txt', b'hello world')
     monkeypatch.setattr(kb, '_get_embedder', lambda: FakeEmbedder())
+    monkeypatch.setattr('core.knowledge_db.embedder', lambda: FakeEmbedder())
     docs._healing.add('c')
     docs._heal('c')
     assert docs.listing('c')[0]['status'] == 'searchable'

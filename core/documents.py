@@ -1,6 +1,8 @@
 # core/documents.py - files a person gives one chat (tmp/documents-plan.md). The one
 # owner: routes, the turn, her tools and the row above the composer all come through
-# here, and it works with Mind Palace or the classic memory engine, on or off.
+# here, and it works with Mind Palace, the classic memory engine or neither. The
+# file and its tables are core's own (core/knowledge_db.py): nothing here imports a
+# plugin.
 #
 # Rows live in knowledge.db as they always have: one tab per file in scope
 # `__rag__:<chat>`, chunks as entries, no overlap so joining them rebuilds the text.
@@ -27,6 +29,7 @@ from core import text_extract as tx
 from core.fs_utils import replace_with_retry
 from core import paths
 from core import acting
+from core import knowledge_db as kb
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +51,6 @@ _STOP = frozenset("a an and are as at be but by do does for from had has have ho
 
 class Refused(Exception):
     """Words for the person: why this file wasn't taken."""
-
-
-def _kb():
-    from plugins.memory.tools import knowledge_tools
-    return knowledge_tools
 
 
 def scope_of(chat) -> str:
@@ -199,7 +197,7 @@ def _embed(chunks, report=None):
     isn't possible: the document is stored anyway and keyword search still finds it.
     Call it inside _for_chat(chat)."""
     empty = (None, None, None)
-    embedder = _kb()._get_embedder()
+    embedder = kb.embedder()
     if not chunks or not embedder or not embedder.available:
         return [empty] * len(chunks)
     from core.embeddings import stamp_embedding, kept_stamp
@@ -232,8 +230,7 @@ def add(chat, filename, raw, still_there=None) -> dict:
         raise Refused(f"That file is too large (max {MAX_BYTES // (1024 * 1024)}MB).")
     name = _clean_name(filename)
     text, meta = _read_file(name, raw)
-    kb = _kb()
-    chunks = kb._chunk_text(text, overlap_tokens=0) if text else []
+    chunks = kb.chunk_text(text, overlap_tokens=0) if text else []
     if len(chunks) > EMBED_BATCH:
         from core.notify import progress
         with progress(f"Reading {name}", source='core', key=f'document-{name}', done_title=f"{name} is ready") as p:
@@ -262,7 +259,7 @@ def add(chat, filename, raw, still_there=None) -> dict:
             if still_there and not still_there():
                 raise Refused("That chat was renamed or deleted while the file was being read. Attach it again.")
             kb.create_scope(scope)
-            with kb._get_connection() as conn:
+            with kb.connection() as conn:
                 cur = conn.cursor()
                 cur.execute('SELECT id FROM knowledge_tabs WHERE name = ? AND scope = ?', (name, scope))
                 row = cur.fetchone()
@@ -303,7 +300,7 @@ def add(chat, filename, raw, still_there=None) -> dict:
 
 
 def _tabs(chat):
-    with _kb()._get_connection() as conn:
+    with kb.connection() as conn:
         cur = conn.cursor()
         cur.execute('SELECT id, name, description FROM knowledge_tabs WHERE scope = ? ORDER BY id', (scope_of(chat),))
         return cur.fetchall()
@@ -316,11 +313,10 @@ def listing(chat) -> list:
     tabs = _tabs(chat)
     if not tabs:
         return []
-    kb = _kb()
-    embedder = kb._get_embedder()
+    embedder = kb.embedder()
     active = getattr(embedder, 'provider_id', None) if embedder and embedder.available else None
     out, stale = [], False
-    with kb._get_connection() as conn:
+    with kb.connection() as conn:
         cur = conn.cursor()
         for tab_id, name, description in tabs:
             cur.execute('SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0), '
@@ -359,7 +355,7 @@ def _heal_later(chat):
             # search is its steady state, not something to retry every turn
             # (a different embedder gets its one try)
             try:
-                if _kept_near[chat] == getattr(_kb()._get_embedder(), 'provider_id', None):
+                if _kept_near[chat] == getattr(kb.embedder(), 'provider_id', None):
                     return
             except Exception:
                 return
@@ -372,8 +368,7 @@ _kept_near = {}     # chat → the embedder (provider id) that was refused its t
 
 def _heal(chat):
     try:
-        kb = _kb()
-        embedder = kb._get_embedder()
+        embedder = kb.embedder()
         if not embedder or not embedder.available:
             return
         active = getattr(embedder, 'provider_id', None)
@@ -382,7 +377,7 @@ def _heal(chat):
         # is NOW (_for_chat). A stamp from an upload whose chat could not be
         # read, or was private then, must not keep the document out of search
         # by meaning for good (bug hunt 2026-11-26).
-        with kb._get_connection() as conn:
+        with kb.connection() as conn:
             cur = conn.cursor()
             cur.execute('SELECT e.id, e.content FROM knowledge_entries e JOIN knowledge_tabs t ON e.tab_id = t.id '
                         'WHERE t.scope = ? AND (e.embedding IS NULL OR e.embedding_provider IS NOT ?)',
@@ -399,7 +394,7 @@ def _heal(chat):
             else:
                 _kept_near.pop(chat, None)
         if done:
-            with kb._get_connection() as conn:
+            with kb.connection() as conn:
                 conn.executemany('UPDATE knowledge_entries SET embedding = ?, embedding_provider = ?, '
                                  'embedding_dim = ? WHERE id = ?', done)
                 conn.commit()
@@ -412,10 +407,9 @@ def _heal(chat):
 
 
 def remove(chat, filename) -> bool:
-    kb = _kb()
     scope = scope_of(chat)
     with _lock:
-        with kb._get_connection() as conn:
+        with kb.connection() as conn:
             cur = conn.cursor()
             cur.execute('SELECT id FROM knowledge_tabs WHERE scope = ? AND name = ?', (scope, filename))
             ids = [r[0] for r in cur.fetchall()]
@@ -439,7 +433,7 @@ def delete_chat(chat):
     """The chat is going: its documents and their PDFs go with it."""
     with _lock:
         ids = [t[0] for t in _tabs(chat)]
-        _kb().delete_scope(scope_of(chat))
+        kb.delete_scope(scope_of(chat))
         for tab_id in ids:
             _unlink(tab_id)
 
@@ -449,15 +443,14 @@ def rename_chat(old, new):
     chat, so anything already under it belongs to no one: it would block the move."""
     with _lock:
         delete_chat(new)
-        if not _kb().rename_scope(scope_of(old), scope_of(new)):
+        if not kb.rename_scope(scope_of(old), scope_of(new)):
             logger.warning(f"[Documents] a renamed chat's documents didn't move")
 
 
 def sweep_orphans(valid_chats):
     """At boot: documents of chats that no longer exist, then any PDF or temp file with
     no document. valid_chats must include sealed chats, or this would delete theirs."""
-    kb = _kb()
-    with kb._get_connection() as conn:
+    with kb.connection() as conn:
         cur = conn.cursor()
         cur.execute("SELECT DISTINCT scope FROM knowledge_tabs WHERE scope LIKE '\\_\\_rag\\_\\_:%' ESCAPE '\\'")
         scopes = [r[0] for r in cur.fetchall()]
@@ -468,7 +461,7 @@ def sweep_orphans(valid_chats):
             logger.info(f"[Documents] removed the documents of a chat that no longer exists")
     if not _dir().is_dir():
         return
-    with kb._get_connection() as conn:
+    with kb.connection() as conn:
         cur = conn.cursor()
         cur.execute("SELECT id FROM knowledge_tabs WHERE scope LIKE '\\_\\_rag\\_\\_:%' ESCAPE '\\'")
         keep = {f'{r[0]}.pdf' for r in cur.fetchall()}
@@ -493,7 +486,7 @@ def _find(chat, filename):
 
 
 def _parts(tab_id):
-    with _kb()._get_connection() as conn:
+    with kb.connection() as conn:
         cur = conn.cursor()
         cur.execute('SELECT content FROM knowledge_entries WHERE tab_id = ? ORDER BY chunk_index, id', (tab_id,))
         return [r[0] for r in cur.fetchall()]
@@ -547,7 +540,7 @@ def _read_page(tab_id, name, meta, parts, page):
 
 def _rows(chat, filename=None):
     """Every text chunk: (id, content, name, index, blob, provider, dim, total)."""
-    with _kb()._get_connection() as conn:
+    with kb.connection() as conn:
         cur = conn.cursor()
         sql = ('SELECT e.id, e.content, t.name, e.chunk_index, e.embedding, e.embedding_provider, e.embedding_dim '
                'FROM knowledge_entries e JOIN knowledge_tabs t ON e.tab_id = t.id WHERE t.scope = ?')
@@ -594,7 +587,7 @@ def _keyword_rank(rows, query) -> list:
 
 def _vector_rank(rows, query) -> list:
     import numpy as np
-    embedder = _kb()._get_embedder()
+    embedder = kb.embedder()
     if not embedder or not embedder.available or not rows:
         return []
     try:

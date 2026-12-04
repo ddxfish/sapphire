@@ -123,7 +123,7 @@ def isolated_memory(tmp_path, monkeypatch):
 @pytest.fixture
 def isolated_knowledge(tmp_path, monkeypatch):
     from plugins.memory.tools import knowledge_tools
-    monkeypatch.setattr(knowledge_tools, '_db_path', tmp_path / 'know.db')
+    monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'know.db')
     monkeypatch.setattr(knowledge_tools, '_db_initialized', False)
     monkeypatch.setattr(knowledge_tools, '_backfill_done', False)
     knowledge_tools._ensure_db()

@@ -283,15 +283,18 @@ def test_the_stores_that_open_by_themselves_are_pinned_for_the_whole_run(guard):
     test, or a plugin's own tests, then found the real file."""
     import core.metrics as m
     assert not str(m.DB_PATH).startswith(str(REAL))
-    from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
-    for mod in (knowledge_tools, memory_tools, goals_tools):
+    import core.knowledge_db as knowledge_db            # chat documents: every install, with or without the classic plugin
+    from plugins.memory.tools import memory_tools, goals_tools
+    for mod in (knowledge_db, memory_tools, goals_tools):
         assert mod._db_path is not None and not str(mod._db_path).startswith(str(REAL))
 
 
 def test_the_classic_stores_never_point_at_the_real_install():
-    """core/documents.py keeps chat attachments in the classic knowledge store:
-    a chat delete in a test was a delete in the real user/knowledge.db."""
+    """core/documents.py keeps chat attachments in knowledge.db: a chat delete
+    in a test was a delete in the real user/knowledge.db."""
+    import core.knowledge_db as knowledge_db
     from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
+    assert REAL not in Path(knowledge_db.path()).resolve().parents
     for mod in (knowledge_tools, memory_tools, goals_tools):
         assert REAL not in Path(mod._get_db_path()).resolve().parents
 
