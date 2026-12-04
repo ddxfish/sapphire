@@ -657,19 +657,28 @@ def execute(function_name, arguments, config):
         if scope == 'global' and function_name != 'list_goals':
             return "The global overlay is read-only for the AI.", False
 
+        # The ids she types, read in one place (handles.py). A goal id is
+        # needed to change or delete one; listing and creating take it or not.
+        from plugins.mindpalace.tools import handles
+        goal_id, err = handles.parse(arguments.get('goal_id'), 'goal',
+                                     required=function_name in ('update_goal', 'delete_goal'))
+        parent_id, perr = handles.parse(arguments.get('parent_id'), 'goal', param='parent_id', required=False)
+        if err or perr:
+            return err or perr, False
+
         if function_name == 'create_goal':
             return _create(scope, arguments.get('title'),
                            description=arguments.get('description'),
                            priority=arguments.get('priority', 'medium'),
-                           parent_id=arguments.get('parent_id'),
+                           parent_id=parent_id,
                            permanent=bool(arguments.get('permanent', False)),
                            instructions=arguments.get('instructions'),
                            due=arguments.get('due'))
         if function_name == 'list_goals':
-            return _list(scope, goal_id=arguments.get('goal_id'),
+            return _list(scope, goal_id=goal_id,
                          status=arguments.get('status', 'active'))
         if function_name == 'update_goal':
-            return _update(scope, arguments.get('goal_id'),
+            return _update(scope, goal_id,
                            title=arguments.get('title'),
                            description=arguments.get('description'),
                            priority=arguments.get('priority'),
@@ -678,7 +687,7 @@ def execute(function_name, arguments, config):
                            instructions=arguments.get('instructions'),
                            due=arguments.get('due'))
         if function_name == 'delete_goal':
-            return _delete(scope, arguments.get('goal_id'))
+            return _delete(scope, goal_id)
         return f"Unknown goal function: {function_name}", False
     except Exception as e:
         logger.error(f"[GOALS] {function_name} error: {e}", exc_info=True)

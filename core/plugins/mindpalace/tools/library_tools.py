@@ -188,7 +188,10 @@ def _memory_view_image(arguments):
         if not image_id.startswith('img:'):
             return f"image_id takes an img:<id> handle from this chat, not {image_id!r}.", False
         return _view_one(image_id)
-    did = arguments.get('document_id')
+    from plugins.mindpalace.tools import handles
+    did, err = handles.parse(arguments.get('document_id'), 'document', required=False)
+    if err:
+        return err, False
     query = (arguments.get('query') or '').strip()
     if not did and not query:
         return "Give me a query (what to look for), a document_id, or an image_id.", False
@@ -334,8 +337,12 @@ def execute(function_name, arguments, config):
         if function_name == 'library':
             return lib.catalog_text(scope)
         if function_name == 'read_document':
+            from plugins.mindpalace.tools import handles      # the one reading of an id she types
+            document_id, err = handles.parse(arguments.get('document_id'), 'document')
+            if err:
+                return err, False
             return lib.read_document_text(
-                scope, arguments.get('document_id'),
+                scope, document_id,
                 page=arguments.get('page'),
                 around=arguments.get('around'),
                 start=arguments.get('start'),

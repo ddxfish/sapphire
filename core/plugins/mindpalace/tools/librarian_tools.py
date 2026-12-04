@@ -1600,25 +1600,36 @@ def execute(function_name, arguments, config):
     try:
         if function_name != 'run_librarian':
             _note_attempt()
+        # The ids she types, read in one place (handles.py): a verb that takes
+        # one memory needs it, a verb that takes several gets a list of numbers.
+        from plugins.mindpalace.tools import handles
+        if function_name in ('atomize_memory', 'promote_memory', 'prune_memory', 'mark_processed'):
+            memory_id, err = handles.parse(arguments.get('memory_id'), 'memory')
+            if err:
+                return err, False
+        if function_name in ('merge_memories', 'keep_separate'):
+            memory_ids, err = handles.parse_many(arguments.get('memory_ids'), 'memory')
+            if err:
+                return err, False
         if function_name == 'atomize_memory':
-            return _atomize(arguments.get('memory_id'), arguments.get('parts'))
+            return _atomize(memory_id, arguments.get('parts'))
         if function_name == 'merge_memories':
-            return _merge(arguments.get('memory_ids'),
+            return _merge(memory_ids,
                           content=arguments.get('content'),
                           keep=arguments.get('keep'))
         if function_name == 'keep_separate':
-            return _keep_separate(arguments.get('memory_ids'))
+            return _keep_separate(memory_ids)
         if function_name == 'promote_memory':
-            return _promote(arguments.get('memory_id'), arguments.get('layer'),
+            return _promote(memory_id, arguments.get('layer'),
                             entity=arguments.get('entity'),
                             content=arguments.get('content'),
                             kind=arguments.get('kind'))
         if function_name == 'prune_memory':
-            return _prune(arguments.get('memory_id'), reason=arguments.get('reason'))
+            return _prune(memory_id, reason=arguments.get('reason'))
         if function_name == 'set_links':
             return _set_links(arguments.get('entries'))
         if function_name == 'mark_processed':
-            return _mark(arguments.get('memory_id'),
+            return _mark(memory_id,
                          importance=arguments.get('importance'),
                          favorite=arguments.get('favorite'))
         if function_name == 'set_event_dates':

@@ -2942,17 +2942,8 @@ def _parse_memory_id(raw):
     as [N], library documents as [doc N] — are both small integers, so a
     doc id passed here would silently hit an UNRELATED memory row. Catch
     the copyable form ('doc 5') at the gate; _doc_id_hint covers the rest."""
-    if raw is None:
-        return None, "Missing memory_id parameter."
-    if isinstance(raw, str) and re.search(r'doc', raw, re.IGNORECASE):
-        return None, ("That's a library DOCUMENT id ([doc N]) — this tool "
-                      "only edits memories shown as [N]. Documents aren't "
-                      "editable here: read_document views them, "
-                      "update_image_meta annotates images.")
-    try:
-        return int(raw), None
-    except (TypeError, ValueError):
-        return None, "Invalid memory ID. Use the number shown in brackets [N]."
+    from plugins.mindpalace.tools import handles      # the one reading of an id she types (handles.py)
+    return handles.parse(raw, 'memory')
 
 
 def _doc_id_hint(memory_id, scope):
@@ -3362,13 +3353,17 @@ def execute(function_name: str, arguments: dict, config) -> tuple:
                                 private_key=arguments.get("private_key"),
                                 when=arguments.get("when"))
         elif function_name == "search_memory":
+            from plugins.mindpalace.tools import handles
+            doc, err = handles.parse(arguments.get("document_id"), 'document', required=False)
+            if err:
+                return err, False
             return _search_memory(arguments.get("query", ""), scope,
                                   limit=arguments.get("limit", 10),
                                   label=arguments.get("label"),
                                   layer=arguments.get("layer"),
                                   private_key=arguments.get("private_key"),
                                   depth=arguments.get("depth", 0),
-                                  doc=arguments.get("document_id"),
+                                  doc=doc,
                                   day=arguments.get("day"))
         elif function_name == "get_recent_memories":
             return _get_recent_memories(scope, count=arguments.get("count", 10),

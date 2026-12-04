@@ -1130,16 +1130,8 @@ def _wake_important(pt, cursor, scope, depth, seen, seen_ents=None):
 def _parse_ledger_ids(raw):
     """The id argument → list of ints (max 10) or None. Accepts whatever the
     model sends: 1234, '1234', '1234,1235', [1234, '1235']."""
-    if raw is None:
-        return None
-    parts = raw if isinstance(raw, (list, tuple)) else str(raw).replace(' ', '').split(',')
-    ids = []
-    for p in parts:
-        try:
-            ids.append(int(p))
-        except (TypeError, ValueError):
-            continue
-    return ids[:10] or None
+    from plugins.mindpalace.tools import handles      # the one reading of an id she types
+    return handles.parse_many(raw, 'ledger', limit=10, skip_bad=True)[0]
 
 
 def _read_ledger(scope, count=20, new_only=False, ids=None):
