@@ -155,6 +155,29 @@ def _ext_to_lang(filename: str) -> str:
 
 
 class LLMChat:
+
+    # ── the history manager: ONE door ──
+    # About 370 places reach the chat store as `llm_chat.session_manager`.
+    # Today there is one store. With a store per person this property is where
+    # "whose" is answered, and none of those places changes (v3 rung 3). It can
+    # be set: the boot does, and tests hand in their own.
+    @property
+    def session_manager(self):
+        return self._session_manager
+
+    @session_manager.setter
+    def session_manager(self, manager):
+        self._session_manager = manager
+
+    @property
+    def history(self):
+        """The manager's old second name. The same object, always."""
+        return self._session_manager
+
+    @history.setter
+    def history(self, manager):
+        self._session_manager = manager
+
     def __init__(self, history=None, system=None):
         logger.info("LLMChat.__init__ starting...")
         self.system = system
@@ -174,8 +197,7 @@ class LLMChat:
         else:
             self.session_manager = ChatSessionManager(max_history=config.LLM_MAX_HISTORY)
         
-        self.history = self.session_manager
-        
+
         self.current_system_prompt = None
         self.function_manager = FunctionManager()
         # Notices to surface to the user as toasts (e.g. dangling toolset

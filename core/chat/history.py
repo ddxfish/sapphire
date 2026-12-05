@@ -1299,7 +1299,7 @@ class ChatSessionManager:
         # that names a sealed chat is never published (core/event_bus.py).
         try:
             from core import event_bus as _bus
-            _bus.set_hidden_chat_probe(self.names_sealed_chat)
+            _bus.add_hidden_chat_probe(self.names_sealed_chat)     # beside any other store's: every store is asked
         except Exception as e:
             logger.warning(f"hidden-chat probe registration failed: {e}")
 

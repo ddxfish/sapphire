@@ -267,28 +267,48 @@ class EventBus:
 # turn that would not stop when the vault locked kept publishing its
 # message_added and ai_typing_end with the private chat's name after the seal
 # had emptied the ring (leak hunt, 2026-11-26).
-_hidden_chat_probe = None
+#
+# EVERY chat store is asked (v3 rung 3): there was one slot, taken by whichever
+# store was built last, so a second store (one per person) took the first
+# one's sealed chats off the list and their events went out. Any store that
+# hides the name hides the event. A store is held weakly: one that is gone is
+# no longer asked, and the bus keeps none alive.
+_hidden_chat_probe = None       # the last one SET by hand (a test saves and restores it)
+_hidden_chat_probes = []        # each a callable giving the probe, or None once its store is gone
 
 
 def set_hidden_chat_probe(fn):
+    """ONE answer, replacing every other: for a test, or a tool with no chat
+    store. None clears them all."""
     global _hidden_chat_probe
     _hidden_chat_probe = fn
+    _hidden_chat_probes[:] = [(lambda: fn)] if fn is not None else []
+
+
+def add_hidden_chat_probe(fn):
+    """A chat store adds its own answer beside the others."""
+    import weakref
+    ref = weakref.WeakMethod(fn) if hasattr(fn, '__self__') else (lambda: fn)
+    _hidden_chat_probes[:] = [r for r in _hidden_chat_probes if r() is not None] + [ref]
 
 
 def _names_hidden_chat(data) -> bool:
-    probe = _hidden_chat_probe
-    if probe is None or not isinstance(data, dict):
+    if not _hidden_chat_probes or not isinstance(data, dict):
         return False
     for key in ('chat', 'chat_name', 'scope'):
         name = data.get(key)
         if key == 'scope':       # a chat's documents: '__rag__:<chat>' (core/documents.py)
             name = name[8:] if isinstance(name, str) and name.startswith('__rag__:') else None
         if isinstance(name, str) and name:
-            try:
-                if probe(name):
-                    return True
-            except Exception:
-                pass      # an unreadable store is not a reason to stop the bus
+            for ref in list(_hidden_chat_probes):
+                probe = ref()
+                if probe is None:
+                    continue
+                try:
+                    if probe(name):
+                        return True
+                except Exception:
+                    pass      # an unreadable store is not a reason to stop the bus
     return False
 
 

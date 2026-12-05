@@ -197,13 +197,14 @@ class VoiceChatSystem:
         # effective chat + privacy through the session manager; private turns
         # then reach only privacy_aware plugins.
         from core.hooks import hook_runner as _hr
-        _sm = self.llm_chat.session_manager
+        _llm = self.llm_chat                    # asked for its manager at each call: the manager is a door, not a thing to keep
 
         def _resolve_privacy(name=None):
             # name given (a fire site pre-stamped it — stream-brain override
             # lane): resolve THAT chat's privacy; an unknown name fails
             # CLOSED. No name: the active/override chat as before.
             # (S1 #7 / wave-3 B2, 2026-08-31)
+            _sm = _llm.session_manager
             if name is not None:
                 s = _sm.get_settings_for(name)
                 return (name, True if s is None else bool(s.get('private_chat')))

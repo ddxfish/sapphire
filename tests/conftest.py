@@ -105,17 +105,20 @@ def _no_stale_sealed_rows_probe():
     built on tmp dirs leak that probe across test files — a later REAL
     chat_data_key() mint then probes a dead DB and refuses. Reset around
     every test; a test's own manager re-registers when it constructs."""
-    try:
-        from core import prompt_vault as _pv
-        _pv.set_sealed_rows_probe(None)
-    except Exception:
-        pass
+    def _reset():
+        try:
+            from core import prompt_vault as _pv
+            _pv.set_sealed_rows_probe(None)
+        except Exception:
+            pass
+        try:        # the bus asks EVERY live chat store "is this chat hidden": an earlier test's is not this test's
+            from core import event_bus as _bus
+            _bus.set_hidden_chat_probe(None)
+        except Exception:
+            pass
+    _reset()
     yield
-    try:
-        from core import prompt_vault as _pv
-        _pv.set_sealed_rows_probe(None)
-    except Exception:
-        pass
+    _reset()
 
 
 @pytest.fixture(autouse=True)
