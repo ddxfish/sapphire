@@ -127,6 +127,7 @@
   "core/event_bus.py::EventBus._hooks": "UNSORTED",
   "core/event_bus.py::EventBus._replay_buffer": "PERSON events that name chats, replayed to whoever asks (rung 4: goes)",
   "core/event_bus.py::EventBus._subscribers": "PERSON each browser subscriber has to learn who it is (rung 4)",
+  "core/event_bus.py::_hidden_chat_probes": "HOUSE one weak entry per chat store: every store is asked whether a chat is hidden (v3 rung 3F)",
   "core/games_registry.py::_games": "UNSORTED",
   "core/ghost_messages.py::_last": "PERSON chat name",
   "core/hf_fetch.py::_locks": "UNSORTED",
