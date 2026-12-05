@@ -90,7 +90,7 @@ class PersonaManager:
         self._load_own()
         laid = sorted(self._beneath.laid)
         for name in laid:
-            self._seed_avatar(self._personas[name].get('avatar'))
+            self._seed_avatar((self._personas.get(name) or {}).get('avatar'))
         if laid:
             logger.info(f"{len(laid)} shipped personas shown beneath the person's own: {laid}")
 
@@ -353,6 +353,10 @@ class PersonaManager:
             ok = self._save_to_user()
             if ok:
                 self._unlink_avatar_if_orphan(persona.get("avatar"))
+            else:
+                self._personas[name] = persona      # it said no: then it is still there (and the layer hides nothing later)
+        if not ok:
+            return False
         self._vault_ref_sync(None, old_prompt)
         if ok:
             # Chats, defaults, favorites, API keys — core/referrers.py. Runs

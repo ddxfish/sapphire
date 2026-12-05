@@ -27,7 +27,7 @@ from typing import List, Optional
 
 from core.setup import CONFIG_DIR
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry, file_sig, FreshLock
+from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ class ApiTokensManager:
     def __init__(self):
         self._tokens: List[dict] = []
         self._load()
+        sweep_temps(API_TOKENS_FILE)
         # Taking the lock re-reads the file when another Sapphire under this
         # OS user changed it (core.fs_utils.FreshLock): a token made or
         # revoked over there is known here at the next use, and a save here
@@ -135,9 +136,9 @@ class ApiTokensManager:
                 API_TOKENS_FILE.parent.mkdir(parents=True, exist_ok=True)
                 # this process's own temp name, and the mark of what THIS save
                 # wrote: both as in credentials_manager._save()
-                tmp_path = API_TOKENS_FILE.with_name(f'{API_TOKENS_FILE.stem}.{os.getpid()}.tmp')
                 payload = {"version": 1, "tokens": self._tokens}
-                with open(tmp_path, 'w', encoding='utf-8') as f:
+                tmp_path, f = private_temp(API_TOKENS_FILE)
+                with f:
                     json.dump(payload, f, indent=2)
                     _fsync_file(f)
                 if sys.platform != 'win32':

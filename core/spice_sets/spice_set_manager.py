@@ -207,8 +207,11 @@ class SpiceSetManager:
         if name not in self._sets or self.corrupt_error:
             return False
         with self._lock:
-            del self._sets[name]
-            return self._save_to_user()
+            was = self._sets.pop(name)
+            if self._save_to_user():
+                return True
+            self._sets[name] = was          # it said no: then it is still there (and the layer hides nothing later)
+            return False
 
     def rename_category(self, old: str, new: str) -> bool:
         """A spice category was renamed: every set that held it holds the new name."""

@@ -708,6 +708,8 @@ async def save_custom_toolset(request: Request, _=Depends(require_login), system
         # server-side toolset didn't include them. 2026-05-20.
         accepted = toolset_manager.get_toolset_functions(name) or functions
         return {"status": "success", "name": name, "functions": accepted}
+    elif toolset_manager.corrupt_error:
+        raise HTTPException(status_code=409, detail=toolset_manager.corrupt_error)
     else:
         raise HTTPException(status_code=500, detail="Failed to save toolset")
 

@@ -15,6 +15,7 @@ class ToolsetManager:
     """Manages toolset definitions with hot-reload and user overrides."""
 
     _beneath = layers.NoLayer()
+    corrupt_error = None         # why the user file can't be read; saves are refused while set
     
     def __init__(self):
         self.BASE_DIR = Path(__file__).parent
@@ -60,7 +61,10 @@ class ToolsetManager:
             try:
                 with open(user_path, 'r', encoding='utf-8-sig') as f:
                     data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError("the file is not a JSON object")
                 self._toolsets = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
+                self._readable(True)
                 # The ledger first: any save below writes it back, and a save
                 # before it was read dropped it - the once-adds then re-ran.
                 self._migrations = [m for m in (data.get('_migrations') or []) if isinstance(m, str)]
@@ -79,6 +83,10 @@ class ToolsetManager:
                 else:
                     logger.error(f"Failed to load user toolsets: {e} — no toolsets "
                                  f"available; file left untouched for recovery")
+                # "Left untouched" was a promise nothing kept: the next save
+                # (the librarian adds its own toolsets when they are missing,
+                # and here they all are) wrote that ONE toolset over the file.
+                self._readable(False, e)
                 return
             # Targeted migration: ensure load-bearing toolsets exist. 'default'
             # is referenced by the agent persona (core/personas/personas.json)
@@ -136,6 +144,24 @@ class ToolsetManager:
         if self._toolsets:
             self._save_to_user()
             logger.info(f"First run — seeded {len(self._toolsets)} toolsets from defaults")
+
+    def _readable(self, ok, why=None):
+        """Set or clear corrupt_error, and say it once per change (as spice sets do)."""
+        was = self.corrupt_error
+        self.corrupt_error = None if ok else (
+            f"Your toolsets file (user/toolsets/toolsets.json) can't be read ({why}). "
+            f"Sapphire won't save toolsets over it. Fix the file, or delete it to start from the defaults.")
+        if bool(was) == bool(self.corrupt_error):
+            return
+        try:
+            from core import notify
+            if self.corrupt_error:
+                notify.notify("Toolsets can't be read", 'error', self.corrupt_error,
+                              source='toolsets', key='toolsets-corrupt')
+            else:
+                notify.forget('toolsets-corrupt')
+        except Exception as e:
+            logger.debug(f"toolsets notice skipped: {e}")
 
     # Old -> new names for meta tools renamed in a365e37. The four *_piece tools
     # collapse into the single action-based prompt_pieces (deduped below).
@@ -396,8 +422,11 @@ class ToolsetManager:
             return False
 
         with self._lock:
-            del self._toolsets[name]
-            return self._save_to_user()
+            was = self._toolsets.pop(name)
+            if self._save_to_user():
+                return True
+            self._toolsets[name] = was      # it said no: then it is still there (and the layer hides nothing later)
+            return False
     
     def repair_engine_drift(self, engine: str) -> list:
         """Bring every toolset in step with the memory engine that runs
@@ -417,6 +446,9 @@ class ToolsetManager:
     def _save_to_user(self) -> bool:
         """Save all toolsets to user file."""
         user_path = self.USER_DIR / "toolsets.json"
+        if self.corrupt_error:
+            logger.error("Toolsets save refused: the user file is unreadable")
+            return False
 
         try:
             self.USER_DIR.mkdir(parents=True, exist_ok=True)

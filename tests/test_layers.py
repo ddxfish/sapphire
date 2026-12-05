@@ -206,6 +206,19 @@ def test_with_what_really_ships_today_nothing_is_laid(rel, make, file, tmp_path,
     m = make(tmp_path, shipped, own)
     table = {'toolsets.json': '_toolsets', 'spice_sets.json': '_sets', 'personas.json': '_personas'}[file]
     assert set(getattr(m, table)) == set(own) and m._beneath.laid == {}
+    # ...and it WRITES exactly what it wrote before layers existed: the same items in the same order, and no
+    # list of deletions. (toolsets: the once-only seeds may add shipped ones at this first load, as ever.)
+    assert m._save_to_user()
+    after = json.loads((m.USER_DIR / file).read_text(encoding='utf-8'))
+    assert [k for k in after if not k.startswith('_')] == list(getattr(m, table))
+    assert {k: v for k, v in after.items() if not k.startswith('_')} == dict(getattr(m, table))
+    assert not hidden_file.exists()
+    first = sorted(getattr(m, table))[0]
+    if file == 'toolsets.json':
+        assert m.delete_toolset(first)
+    elif file == 'spice_sets.json':
+        assert m.delete_set(first)
+    assert not hidden_file.exists(), "deleting an item that shipped before the layer wrote a list of deletions"
 
 
 # ── what the rung-3 hunt found (2026-12-04)
@@ -241,12 +254,13 @@ def test_a_write_that_fails_remembers_nothing_as_deleted(kind, hidden_file, monk
 
     def no_disk(*a, **kw):
         raise OSError("disk full")
-    monkeypatch.setattr(sys.modules[type(m).__module__], 'replace_with_retry', no_disk)
-    k['delete'](m, 'later')
+    with monkeypatch.context() as broken:
+        broken.setattr(sys.modules[type(m).__module__], 'replace_with_retry', no_disk)
+        assert not k['delete'](m, 'later')
     assert not hidden_file.exists()
-    monkeypatch.undo()
-    monkeypatch.setattr(layers, '_file', lambda: hidden_file)
-    monkeypatch.setattr(layers, '_pre', {k['name']: frozenset({k['old'], 'kept'})})
+    assert 'later' in k['names'](m), "it said no, and the item was gone from the table all the same"
+    assert k['change'](m, 'kept')                                  # the next save, of something else, that works
+    assert not hidden_file.exists(), "the failed delete was remembered by the save after it"
     m._load()
     assert 'later' in k['names'](m)
 
@@ -318,3 +332,51 @@ def test_the_old_scope_pin_leaves_a_laid_persona_as_it_shipped(tmp_path, hidden_
     assert changed and set(changed) == {'kept'}
     assert m._personas['later'] == item and m._beneath.is_laid('later', m._personas['later'])
     assert set(_on_disk(m, 'personas.json')) == {'kept'}
+
+
+# ── what the second read of those fixes found (2026-12-04)
+
+def test_a_kind_the_frozen_list_does_not_name_shows_nothing_by_itself(hidden_file, monkeypatch):
+    """It failed OPEN: no list for a kind read as "nothing shipped before",
+    and every shipped item the person had deleted would have come back."""
+    monkeypatch.setattr(layers, '_pre', {'personas': frozenset({'ada'})})
+    assert layers.pre('toolsets') is None
+    assert layers.beneath('toolsets', {'work': {}, 'play': {}}, {}) == {}
+
+
+def test_a_toolsets_file_that_cannot_be_read_is_never_saved_over(tmp_path, hidden_file, monkeypatch):
+    """Older than layers: the log said "file left untouched for recovery",
+    and the next save (the librarian adds its own toolsets when they are
+    missing, and with nothing loaded they all are) wrote ONE toolset over it."""
+    monkeypatch.setattr(layers, '_pre', {'toolsets': frozenset({'work'})})
+    from core import notify
+    said = []
+    monkeypatch.setattr(notify, 'notify', lambda *a, **k: said.append(k.get('key')))
+    monkeypatch.setattr(notify, 'forget', lambda key: said.append(('forget', key)))
+    m = _toolsets(tmp_path, {'work': {'functions': ['web_search']}}, {'mine': {'functions': ['a']}, 'work': {'functions': ['b']}})
+    path = m.USER_DIR / 'toolsets.json'
+    good = path.read_text(encoding='utf-8')
+    broken = good[:-20]
+    path.write_text(broken, encoding='utf-8')
+    fresh = _toolsets(tmp_path, {'work': {'functions': ['web_search']}})        # a boot on the broken file
+    assert fresh.corrupt_error and said == ['toolsets-corrupt']
+    assert fresh.save_toolset('librarian', ['x']) is False
+    assert path.read_text(encoding='utf-8') == broken, "the unreadable file was written over"
+    path.write_text(good, encoding='utf-8')                                     # mended by hand
+    fresh._load()
+    assert fresh.corrupt_error is None and said[-1] == ('forget', 'toolsets-corrupt')
+    assert fresh.save_toolset('librarian', ['x']) and set(_on_disk(fresh, 'toolsets.json')) == {'mine', 'work', 'librarian'}
+
+
+def test_a_delete_that_could_not_be_saved_did_not_happen(kind, monkeypatch):
+    import sys
+    k = kind
+    m = k['make']({'kept': dict(k['item'])}, {'kept': dict(k['item']), 'mine': dict(k['item'])})
+
+    def no_disk(*a, **kw):
+        raise OSError("disk full")
+    with monkeypatch.context() as broken:
+        broken.setattr(sys.modules[type(m).__module__], 'replace_with_retry', no_disk)
+        assert not k['delete'](m, 'mine')
+    assert k['exists'](m, 'mine') and set(_on_disk(m, k['file'])) == {'kept', 'mine'}
+    assert k['change'](m, 'kept') and set(_on_disk(m, k['file'])) == {'kept', 'mine'}, "the next save deleted it after all"

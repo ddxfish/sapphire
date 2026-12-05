@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Optional
 from core.setup import CONFIG_DIR, SOCKS_CONFIG_FILE, CLAUDE_API_KEY_FILE
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry, file_sig, FreshLock
+from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps
 from core import paths
 
 try:
@@ -149,7 +149,7 @@ class CredentialsManager:
         and saved it put the other install's new password back to the old
         one. One stat per read. The re-read itself is the lock's: taking it
         from outside is what follows the file."""
-        if self._held is not None and not self.corrupt_error:
+        if self._held is not None:
             sig = file_sig(CREDENTIALS_FILE)
             if sig is not None and sig != self._seen:
                 with self._lock:
@@ -170,12 +170,18 @@ class CredentialsManager:
         self._lock = FreshLock(self._refresh, lambda: CREDENTIALS_FILE.with_suffix('.lock'))
         with self._lock:
             self._load()
+            sweep_temps(CREDENTIALS_FILE)
 
     def _refresh(self):
         """With the lock just taken: follow the file if it changed on disk.
-        Not while it is unreadable (the person fixes it and restarts, or starts
-        fresh), and not during the first load."""
-        if self._held is None or self.corrupt_error:
+        Not during the first load. Each version of the file is looked at ONCE
+        (`_seen` is set whatever comes of it): a reader comes through here on
+        every read, and a file that kept failing was opened, parsed and logged
+        on every one of them.
+        This never goes through _load(): a file that is gone for the moment an
+        editor takes to replace it is not a first run (that branch writes an
+        empty file), and the migrations there take the settings lock."""
+        if self._held is None:
             return
         sig = file_sig(CREDENTIALS_FILE)
         if sig is None or sig == self._seen:
@@ -185,12 +191,20 @@ class CredentialsManager:
                 loaded = json.load(f)
             if not isinstance(loaded, dict):
                 raise ValueError("the file is not a JSON object")
-        except Exception:
-            self._load()             # the one place that handles an unreadable file: copy aside, refuse saves
+        except FileNotFoundError:
+            return                   # it was there a moment ago: the next look finds what replaced it
+        except Exception as e:
+            self._seen = sig
+            self._unreadable(e)      # copied aside, saves refused; she keeps what she had
             return
-        self._fill_schema(loaded)    # in memory, and BEFORE a reader can see it; the change about to be made saves it
-        self._held, self._seen = loaded, sig
-        logger.info("[CREDENTIALS] the file was changed by another process: re-read before this change")
+        try:
+            self._fill_schema(loaded)    # in memory, and BEFORE a reader can see it; the change about to be made saves it
+        except Exception as e:           # readable, with a section of the wrong shape: as a boot takes it
+            logger.error(f"Credentials re-read, but the schema pass failed (file left as it is): {e}")
+        was_unreadable = self.corrupt_error
+        self._held, self._seen, self.corrupt_error = loaded, sig, None
+        logger.info("[CREDENTIALS] the file was changed by another process: re-read"
+                    + (" (it can be read again: saves are allowed again)" if was_unreadable else ""))
     
     def _load(self):
         """Load credentials from file, migrating legacy files if needed."""
@@ -205,28 +219,7 @@ class CredentialsManager:
                 if not isinstance(loaded, dict):
                     raise ValueError("the file is not a JSON object")
             except Exception as e:
-                # Never written over: the file is the person's keys. She keeps
-                # what was loaded before (a reload), or runs with none (boot),
-                # and refuses every save until it is fixed or start_fresh().
-                logger.critical(f"Credentials file can't be read: {e}")
-                backup = ''
-                try:
-                    from datetime import datetime
-                    import shutil
-                    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                    backup = CREDENTIALS_FILE.with_suffix(f'.json.corrupt.{timestamp}')
-                    shutil.copy2(CREDENTIALS_FILE, backup)
-                    logger.critical(f"Unreadable credentials copied to {backup}")
-                except Exception as backup_err:
-                    logger.error(f"Could not copy the unreadable credentials: {backup_err}")
-                kept = self._credentials is not None
-                if not kept:
-                    self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)
-                self.corrupt_error = (
-                    f"Your saved keys and passwords ({CREDENTIALS_FILE}) can't be read ({e}). Sapphire is "
-                    + ("keeping the ones she already had" if kept else "running without them")
-                    + " and won't save over the file. Fix the file and restart, or start fresh"
-                    + (f" (a copy is kept at {backup})." if backup else "."))
+                self._unreadable(e)
                 return
             self._credentials = loaded
             self.corrupt_error = None
@@ -242,6 +235,30 @@ class CredentialsManager:
             if not self._save():
                 logger.warning("Could not save initial credentials file - will operate in memory only")
     
+    def _unreadable(self, e):
+        """Never written over: the file is the person's keys. She keeps what
+        was loaded before (a re-read), or runs with none (boot), and refuses
+        every save until the file can be read again or start_fresh()."""
+        logger.critical(f"Credentials file can't be read: {e}")
+        backup = ''
+        try:
+            from datetime import datetime
+            import shutil
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            backup = CREDENTIALS_FILE.with_suffix(f'.json.corrupt.{timestamp}')
+            shutil.copy2(CREDENTIALS_FILE, backup)
+            logger.critical(f"Unreadable credentials copied to {backup}")
+        except Exception as backup_err:
+            logger.error(f"Could not copy the unreadable credentials: {backup_err}")
+        kept = self._held is not None
+        if not kept:
+            self._held = self._deep_copy(DEFAULT_CREDENTIALS)
+        self.corrupt_error = (
+            f"Your saved keys and passwords ({CREDENTIALS_FILE}) can't be read ({e}). Sapphire is "
+            + ("keeping the ones she already had" if kept else "running without them")
+            + " and won't save over the file. Fix the file (she reads it again by herself), or start fresh"
+            + (f" (a copy is kept at {backup})." if backup else "."))
+
     def start_fresh(self) -> str:
         """The repair for an unreadable file: begin again with no saved keys.
         The unreadable file was already copied aside by _load()."""
@@ -486,11 +503,11 @@ class CredentialsManager:
             try:
                 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
-                # A temp name of this process's own: two installs that both
+                # A temp file of this save's own: two installs that both
                 # missed the OS lock wrote ONE credentials.tmp, and a rename
                 # could put half a file in place of everyone's keys.
-                tmp_path = CREDENTIALS_FILE.with_name(f'{CREDENTIALS_FILE.stem}.{os.getpid()}.tmp')
-                with open(tmp_path, 'w', encoding='utf-8') as f:
+                tmp_path, f = private_temp(CREDENTIALS_FILE)
+                with f:
                     json.dump(self._held, f, indent=2)
                     _fsync_file(f)
 

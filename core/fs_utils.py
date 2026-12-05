@@ -6,6 +6,7 @@ prompt_manager singleton loads, so this module must not pull in core state.
 import errno
 import logging
 import os
+import secrets
 import shutil
 import stat
 import sys
@@ -114,6 +115,34 @@ def file_sig(path):
     except OSError:
         return None
     return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def private_temp(path):
+    """(temp path, a text file open for writing) beside `path`, for a file of
+    secrets that is written whole and renamed into place. The name is no other
+    writer's (two containers sharing a folder can have the same pid, so the
+    pid alone is not enough), and the file is made 0600: it used to be made
+    at the umask and tightened after every key was already in it."""
+    path = Path(path)
+    tmp = path.with_name(f'{path.stem}.{os.getpid()}.{secrets.token_hex(3)}.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    return tmp, os.fdopen(fd, 'w', encoding='utf-8')
+
+
+def sweep_temps(path, older=60.0):
+    """Remove what a save that died left beside `path`: private_temp()'s
+    files, and the one shared `<stem>.tmp` of versions before it. Each is a
+    whole copy of the secrets. Old ones only: another process may be saving."""
+    path = Path(path)
+    try:
+        for old in [*path.parent.glob(f'{path.stem}.*.tmp'), path.with_suffix('.tmp')]:
+            try:
+                if time.time() - old.stat().st_mtime > older:
+                    old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
 
 
 _BUSY = {errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES, errno.EDEADLK}     # a lock that is HELD (EACCES, EDEADLK: msvcrt)

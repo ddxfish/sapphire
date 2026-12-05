@@ -50,7 +50,12 @@ def pre(kind) -> frozenset:
             # name is treated as an old one. Too little, never too much.
             logger.error(f"[LAYERS] {FROZEN.name} could not be read ({e}): no shipped item shows beneath a person's own")
             return None
-    return _pre.get(kind, frozenset())
+    if kind not in _pre:
+        # Fail closed, as above: "no list for this kind" read as "nothing
+        # shipped before" would lay every shipped item the person ever deleted.
+        logger.error(f"[LAYERS] {FROZEN.name} has no list for '{kind}': no shipped {kind} show beneath a person's own")
+        return None
+    return _pre[kind]
 
 
 def _file() -> Path:

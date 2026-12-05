@@ -118,7 +118,7 @@ def test_the_first_load_and_an_unchanged_file_cost_no_second_read(creds, monkeyp
     mod, _f = creds
     a = mod.CredentialsManager()
     calls = []
-    monkeypatch.setattr(a, '_fill_schema', lambda: calls.append(1) or False)
+    monkeypatch.setattr(a, '_fill_schema', lambda table=None: calls.append(1) or False)
     assert a.set_llm_api_key('alpha', 'k') and a.set_llm_api_key('beta', 'k')
     assert calls == []                         # only a change by someone ELSE is re-read
 
@@ -239,7 +239,8 @@ def test_each_save_writes_through_a_temp_file_of_its_own_and_knows_what_it_wrote
     monkeypatch.setattr(mod, 'replace_with_retry', other_install_saves_right_after)
     assert a.set_llm_api_key('mine', 'my-key')
     monkeypatch.setattr(mod, 'replace_with_retry', real)
-    assert used == [f'credentials.{os.getpid()}.tmp'] and not list(f.parent.glob('*.tmp'))
+    assert len(used) == 1 and used[0].startswith(f'credentials.{os.getpid()}.') and used[0].endswith('.tmp')
+    assert not list(f.parent.glob('*.tmp'))
     assert a.set_llm_api_key('mine-too', 'k')   # the next save here re-reads theirs first
     assert set(json.loads(f.read_text(encoding='utf-8'))['llm']) >= {'mine', 'mine-too', 'theirs'}
 
@@ -249,7 +250,7 @@ def test_each_save_writes_through_a_temp_file_of_its_own_and_knows_what_it_wrote
     treal = tmod.replace_with_retry
     monkeypatch.setattr(tmod, 'replace_with_retry', lambda tmp, dst: (names.append(tmp.name), treal(tmp, dst))[1])
     t.create('one')
-    assert names == [f'api_tokens.{os.getpid()}.tmp']
+    assert len(names) == 1 and names[0].startswith(f'api_tokens.{os.getpid()}.') and names[0].endswith('.tmp')
 
 
 def test_a_tokens_file_broken_by_hand_is_kept_aside_and_read_once(token_file, caplog):
@@ -292,3 +293,100 @@ def test_an_interrupt_while_taking_the_lock_does_not_leave_it_held(tmp_path):
     t.start()
     t.join(5)
     assert got == [True], "another thread could never take the store again"
+
+
+# ── what the second read of those fixes found (2026-12-04)
+
+def test_a_file_with_a_section_of_the_wrong_shape_is_read_once_not_on_every_read(creds, monkeypatch):
+    """Filling the sections ran before the file was marked as seen, and it
+    raises on `"llm": null`: every read of a key then opened, parsed and
+    logged the file again, until a save wrote the old table over the edit."""
+    mod, f = creds
+    a = mod.CredentialsManager()
+    assert a.set_llm_api_key('alpha', 'key-a')
+    raw = json.loads(f.read_text(encoding='utf-8'))
+    raw['socks'] = None
+    raw['llm']['beta'] = {'api_key': 'edited-by-hand'}
+    f.write_text(json.dumps(raw), encoding='utf-8')
+    opened = []
+    real = open
+    monkeypatch.setattr('builtins.open', lambda p, *args, **kw: (opened.append(str(p)), real(p, *args, **kw))[1])
+    for _ in range(5):
+        assert a.get_llm_api_key('beta') == 'edited-by-hand'
+    assert opened.count(str(f)) == 1, f"the file was read {opened.count(str(f))} times"
+
+
+def test_a_file_that_is_gone_for_a_moment_is_not_a_first_run(creds, monkeypatch):
+    """An editor renames the file away and writes a new one. A re-read that
+    met the gap went through the boot path: no file = first run = write the
+    empty defaults. Every key on disk was gone."""
+    mod, f = creds
+    a = mod.CredentialsManager()
+    assert a.set_llm_api_key('alpha', 'key-a')
+    theirs = json.loads(f.read_text(encoding='utf-8'))
+    theirs['llm']['beta'] = {'api_key': 'key-b'}
+    real_sig, real_open = mod.file_sig, open
+
+    def gone_at_the_open(p, *args, **kw):
+        if str(p) == str(f) and 'r' in (args[0] if args else kw.get('mode', 'r')):
+            raise FileNotFoundError(str(p))
+        return real_open(p, *args, **kw)
+    monkeypatch.setattr(mod, 'file_sig', lambda p: ('changed',) if str(p) == str(f) else real_sig(p))
+    monkeypatch.setattr('builtins.open', gone_at_the_open)
+    loads = []
+    monkeypatch.setattr(a, '_load', lambda: loads.append(1))
+    assert a.get_llm_api_key('alpha') == 'key-a'          # she keeps what she had
+    monkeypatch.undo()
+    monkeypatch.setattr(mod, 'CREDENTIALS_FILE', f)
+    assert loads == [], "a re-read must never take the boot path"
+    assert not a.corrupt_error and json.loads(f.read_text(encoding='utf-8'))['llm']['alpha']['api_key'] == 'key-a'
+    f.write_text(json.dumps(theirs), encoding='utf-8')    # the editor's new file lands
+    assert a.get_llm_api_key('beta') == 'key-b'
+
+
+def test_a_file_broken_by_hand_and_then_mended_is_read_again_without_a_restart(creds):
+    mod, f = creds
+    a = mod.CredentialsManager()
+    assert a.set_llm_api_key('alpha', 'key-a')
+    good = json.loads(f.read_text(encoding='utf-8'))
+    f.write_text('{ half an edit', encoding='utf-8')
+    assert a.get_llm_api_key('alpha') == 'key-a' and a.corrupt_error
+    assert a.set_llm_api_key('gamma', 'k') is False       # never saved over
+    assert len(list(f.parent.glob('credentials.json.corrupt.*'))) == 1
+    for _ in range(3):
+        a.get_llm_api_key('alpha')
+    assert len(list(f.parent.glob('credentials.json.corrupt.*'))) == 1, "copied aside again on every read"
+    good['llm']['beta'] = {'api_key': 'key-b'}
+    f.write_text(json.dumps(good), encoding='utf-8')      # the person finishes the edit
+    assert a.get_llm_api_key('beta') == 'key-b' and a.corrupt_error is None
+    assert a.set_llm_api_key('gamma', 'key-c')
+
+
+def test_a_save_s_temp_file_is_private_from_its_first_byte_and_old_ones_are_cleared(creds, token_file, tmp_path):
+    import os
+    import stat
+    import sys
+    from core.fs_utils import private_temp, sweep_temps
+    target = tmp_path / 'secrets.json'
+    one, fh = private_temp(target)
+    two, fh2 = private_temp(target)
+    try:
+        assert one != two and one.parent == target.parent     # the same pid twice (two containers) is still two names
+        if sys.platform != 'win32':
+            assert stat.S_IMODE(os.stat(one).st_mode) == 0o600, "made at the umask, with every key about to go in"
+    finally:
+        fh.close()
+        fh2.close()
+    old_shared = target.with_suffix('.tmp')
+    old_shared.write_text('{}', encoding='utf-8')
+    for p in (one, old_shared):
+        os.utime(p, (1, 1))
+    sweep_temps(target)
+    assert not one.exists() and not old_shared.exists() and two.exists(), "a save in flight must be left alone"
+    mod, f = creds
+    left = f.with_name('credentials.4242.abcdef.tmp')
+    left.parent.mkdir(parents=True, exist_ok=True)
+    left.write_text('{"every": "key"}', encoding='utf-8')
+    os.utime(left, (1, 1))
+    mod.CredentialsManager()
+    assert not left.exists(), "a copy of every key left by a save that died"
