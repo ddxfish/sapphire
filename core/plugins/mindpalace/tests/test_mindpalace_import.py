@@ -985,3 +985,147 @@ def test_import_drops_her_today_stamp(palace_env):
                        "FROM chunks WHERE content LIKE '%fixed the bug%'").fetchone()
     conn.close()
     assert row == ('today we fixed the bug', None, None, None)
+
+
+# ─── v3 rung 3I-2: the import is the ONE door out of classic memory ──────────
+
+def _edit_classic(env, sql, args=()):
+    src = sqlite3.connect(env.user_dir / 'memory.db')
+    src.execute(sql, args)
+    src.commit()
+    src.close()
+
+
+def _events(env):
+    conn = _mind_conn(env)
+    rows = [r[0] for r in conn.execute("SELECT content FROM chunks WHERE layer = 'events' ORDER BY id")]
+    conn.close()
+    return rows
+
+
+def test_a_row_changed_in_the_old_database_after_its_import_comes_in_again_beside_the_copy(palace_env):
+    """'Imported' was the key alone. An install that tried the palace, went
+    back to classic and kept writing lost every later edit: the row read as
+    imported and was skipped, with no word said."""
+    env = palace_env
+    env.import_tools.start(env.config, sync=True)
+    assert len(_events(env)) == 6 and env.import_tools.preview(env.config)['verified']
+    _edit_classic(env, "UPDATE memories SET content = 'space-format memory, and the kettle is blue now' WHERE id = 1")
+    p = env.import_tools.preview(env.config)
+    assert (p['changed'], p['pending'], p['verified']) == (1, 1, False)
+    env.import_tools.start(env.config, sync=True)
+    text = env.import_tools.status()['result']
+    assert '1 had changed in the old database' in text and 'nothing here was overwritten' in text
+    rows = _events(env)
+    assert len(rows) == 7 and 'space-format memory' in rows
+    assert 'space-format memory, and the kettle is blue now' in rows
+    p = env.import_tools.preview(env.config)
+    assert (p['changed'], p['pending'], p['verified']) == (0, 0, True)
+    env.import_tools.start(env.config, sync=True)                   # and only once
+    assert len(_events(env)) == 7
+    _edit_classic(env, "UPDATE memories SET content = 'space-format memory, and the kettle is red' WHERE id = 1")
+    env.import_tools.start(env.config, sync=True)                   # a second edit is a third row
+    assert len(_events(env)) == 8
+
+
+def test_another_database_whose_ids_repeat_is_not_read_as_already_imported(palace_env):
+    """A restored older classic database, or a different one put in its place."""
+    env = palace_env
+    env.import_tools.start(env.config, sync=True)
+    (env.user_dir / 'memory.db').unlink()
+    src = sqlite3.connect(env.user_dir / 'memory.db')
+    src.execute('CREATE TABLE memories (id INTEGER PRIMARY KEY, content TEXT NOT NULL, '
+                "timestamp DATETIME, scope TEXT NOT NULL DEFAULT 'default')")
+    src.executemany('INSERT INTO memories (id, content, timestamp) VALUES (?, ?, ?)',
+                    [(i, f'a different memory {i}', '2026-04-01 10:00:00') for i in (1, 2, 3)])
+    src.commit()
+    src.close()
+    assert env.import_tools.preview(env.config)['changed'] == 3
+    env.import_tools.start(env.config, sync=True)
+    rows = _events(env)
+    assert len(rows) == 9 and all(f'a different memory {i}' in rows for i in (1, 2, 3))
+    assert 'space-format memory' in rows                            # what was here stays
+
+
+def test_a_private_turns_memory_stays_private(palace_env):
+    """Classic kept one mark of a private turn: no vector, on purpose
+    (KEPT_NEAR). Every imported row was stamped public, so a cloud model
+    was shown what a private model had written."""
+    from core.embeddings import KEPT_NEAR
+    env = palace_env
+    _edit_classic(env, "INSERT INTO memories (content, timestamp, scope, embedding_provider) "
+                       "VALUES ('said to the private model only', '2026-03-09 10:00:00', 'default', ?)", (KEPT_NEAR,))
+    env.import_tools.start(env.config, sync=True)
+    conn = _mind_conn(env)
+    marks = dict(conn.execute("SELECT content, wr_private FROM chunks WHERE layer = 'events'"))
+    conn.close()
+    assert marks.pop('said to the private model only') == 1
+    assert set(marks.values()) == {0}
+
+
+def test_nothing_a_classic_row_held_is_dropped(palace_env):
+    env = palace_env
+    env.import_tools.start(env.config, sync=True)
+    conn = _mind_conn(env)
+    meta = json.loads(conn.execute("SELECT meta FROM chunks WHERE content = 'space-format memory'").fetchone()[0])
+    assert meta['classic'] == {'context': 'ctx', 'importance': 5, 'keywords': 'kw'}
+    assert conn.execute("SELECT importance FROM chunks WHERE content = 'space-format memory'").fetchone()[0] is None, \
+        "classic's 1-10 number was put on the palace's own scale"
+    conn.close()
+
+
+def test_who_may_reach_her_by_email_and_phone_survives_the_import(palace_env):
+    """Through the door email and Twilio use (core.contacts), not the chunk's
+    meta: the provider reads entities.meta.fields."""
+    env = palace_env
+    src = sqlite3.connect(env.user_dir / 'knowledge.db')
+    src.execute("INSERT INTO people (name, email, phone, scope, email_whitelisted, call_whitelisted) "
+                "VALUES ('Ada Example', 'ada@example.com', '+15550100', 'default', 1, 1)")
+    src.execute("INSERT INTO people (name, email, scope, email_whitelisted, call_whitelisted) "
+                "VALUES ('Bo Example', 'bo@example.com', 'default', 0, 0)")
+    src.commit()
+    src.close()
+    env.import_tools.start(env.config, sync=True)
+    from core import contacts
+    contacts.register_provider('mindpalace', env.palace_tools._get_people_provider)
+    try:
+        people = {p['name']: p for p in contacts.get_people('default')}
+    finally:
+        contacts.unregister_provider('mindpalace') if hasattr(contacts, 'unregister_provider') else None
+    assert (people['Ada Example']['email_whitelisted'], people['Ada Example']['call_whitelisted']) == (True, True)
+    assert people['Ada Example']['email'] == 'ada@example.com' and people['Ada Example']['phone'] == '+15550100'
+    assert (people['Bo Example']['email_whitelisted'], people['Bo Example']['call_whitelisted']) == (False, False)
+
+
+def test_the_old_databases_are_not_scrubbed_while_rows_in_them_still_wait(palace_env):
+    env = palace_env
+    from plugins.mindpalace.routes import import_routes
+    env.import_tools.start(env.config, sync=True)
+    conn = _mind_conn(env)
+    conn.execute("DELETE FROM chunks WHERE content = 'space-format memory'")       # removed here: scrub has something to do
+    conn.commit()
+    conn.close()
+    _edit_classic(env, "INSERT INTO memories (content, timestamp, scope) VALUES ('not brought across yet', '2026-05-01 10:00:00', 'default')")
+    out = import_routes.scrub(body={'scope': 'default', 'confirm': 'default'})
+    assert out[1] == 409 and 'import them first' in out[0]['error']
+    src = sqlite3.connect(env.user_dir / 'memory.db')
+    assert src.execute("SELECT COUNT(*) FROM memories WHERE content = 'space-format memory'").fetchone()[0] == 1
+    src.close()
+    env.import_tools.start(env.config, sync=True)
+    assert import_routes.scrub(body={'scope': 'default', 'confirm': 'default'})['success']
+
+
+def test_the_library_files_classic_knowledge_before_the_import_copies_it(palace_env, monkeypatch):
+    """The one-click import starts the moment the palace is on; the Library's
+    own migration ran 15 s later and filed the same knowledge a second time."""
+    env = palace_env
+    from plugins.mindpalace.tools import library
+    order = []
+    monkeypatch.setattr(library, 'migrate_all', lambda force=False: order.append('library'))
+    real = library._existing_import_keys
+    monkeypatch.setattr(library, '_existing_import_keys', lambda: (order.append('keys'), real())[1])
+    env.import_tools.start(env.config, what='knowledge', sync=True)
+    assert order[:2] == ['library', 'keys']
+    order.clear()
+    env.import_tools.start(env.config, what='memories', sync=True)
+    assert 'library' not in order

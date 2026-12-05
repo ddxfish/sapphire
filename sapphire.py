@@ -352,8 +352,8 @@ class VoiceChatSystem:
                     _err = ("Memory (legacy) is no longer part of Sapphire, so she has no memory engine right now. "
                             + (f"The {_n} memories, people and goals it kept are" if _n else "What it kept is")
                             + " safe on disk, and nothing has been changed")
-                    _hint = "Settings › Plugins turns Mind Palace on; Mind › Import then brings them in"
-                    _title = "Her memories are waiting to be imported"
+                    _hint = "one button brings them into Mind Palace: Notifications, or the Mind page"
+                    _title = None       # said by its own row, the one with the button (core/memory_waiting.py)
                     logger.warning(f"{_err}. {_hint}.")
                 else:
                     _off = f"{_titles} is off" if len(_rows) == 1 else f"{_titles} are both off"
@@ -364,7 +364,7 @@ class VoiceChatSystem:
                     logger.warning(f"{_err}. {_hint}.")
                 try:   # keyed by the group, not a member's id (classic's id IS the group word)
                     _key = f"{_group} engine"
-                    if not any(e.get('plugin') == _key for e in _pl._load_errors):
+                    if _title and not any(e.get('plugin') == _key for e in _pl._load_errors):
                         _pl.report_load_error({'plugin': _key, 'error': _err, 'hint': _hint, 'title': _title})
                 except Exception:
                     pass
@@ -377,6 +377,13 @@ class VoiceChatSystem:
                     pass
         except Exception as _e:
             logger.warning(f"Essential-plugin check failed: {_e}")
+        # Classic memory waiting for its import: the row with the one button,
+        # or that row taken away when nothing waits (v3 rung 3I).
+        try:
+            from core import memory_waiting
+            memory_waiting.offer()
+        except Exception as _e:
+            logger.warning(f"Memory import offer skipped: {_e}")
 
         # Apply the toolset now that plugin tools are registered — this is the
         # ONE boot apply for the toolset leg (_apply_initial_chat_settings

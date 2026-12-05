@@ -150,6 +150,7 @@ function paint(p) {
         </table>` : `<div class="ui-empty">${anyStore ? 'The classic databases are empty.' : 'No Memory (legacy) databases found — nothing to import. A fresh install starts in the palace.'}</div>`;
 
     const notes = [];
+    if (p.changed) notes.push(`<b>${p.changed}</b> of the rows coming across were imported before and have <b>changed in the old database since</b>. Each comes in beside its older copy; nothing in the palace is overwritten.`);
     if (p.pending_muted) notes.push(`<b>${p.pending_muted}</b> more sit in scopes you deleted from the palace: Import all and the reminder leave them out; a scope's own Import button brings it back.`);
     notes.push('<b>+N</b> = rows coming across. <b>Skipped</b> = imported once and deleted from the palace since; those stay out unless you bring them back below. Deleting a palace memory now keeps its key as a tombstone, so it never comes back.');
     if (p.rag_rows) notes.push(`${p.rag_rows} row${p.rag_rows === 1 ? '' : 's'} in per-chat attachment tabs stay with their chats — core keeps those under either engine.`);
@@ -171,7 +172,7 @@ function paint(p) {
                     </select>
                     <button class="mind-btn-sm" id="pal-import-rm-show">Show them</button>
                     <button class="mind-btn-sm" id="pal-import-rm-back" ${p.running ? 'disabled' : ''}>Bring back…</button>
-                    <button class="mind-btn-sm" id="pal-import-rm-scrub" style="color:var(--error,#f44)" ${p.running ? 'disabled' : ''}>Scrub from the old database…</button>
+                    <button class="mind-btn-sm" id="pal-import-rm-scrub" style="color:var(--error,#f44)" ${(p.running || !p.verified) ? 'disabled' : ''} title="${p.verified ? '' : 'Import what is still waiting first: the old database is the only full copy until then'}">Scrub from the old database…</button>
                 </div>
                 <div class="ui-meta-text" style="margin-top:6px">Bring back re-imports them into the palace. Scrub deletes them from Memory (legacy) for good and tombstones them — the only time the palace ever writes to the old database, and only on your typed confirm.</div>
                 <div id="pal-import-rm-list" style="margin-top:8px"></div>

@@ -70,6 +70,14 @@ def scrub(body=None, **_):
     with_state = _it().status()
     if with_state.get('running'):
         return {'error': 'an import is running — scrub after it finishes'}, 409
+    # The one write to the old databases waits until everything in them is
+    # here: a scrub in the middle of a move deletes from the only full copy.
+    try:
+        if not _it().preview(_config()).get('verified'):
+            return {'error': 'the old databases still hold rows that are not in the Mind Palace: import them first'}, 409
+    except Exception as e:
+        logger.error(f"[MINDPALACE] scrub refused, the import could not be checked: {e}", exc_info=True)
+        return {'error': f'the import could not be checked: {e}'}, 500
     try:
         counts = _it().scrub_removed(_config(), scope=scope)
     except Exception as e:

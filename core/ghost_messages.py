@@ -168,6 +168,17 @@ def build_ghost_message(
     if idle_line:
         contributions.append(("(core)", idle_line))
 
+    # Built-in: she has no memory engine because her memories wait for an
+    # import (classic memory left core, v3 rung 3I). Said every turn until
+    # the import: otherwise she does not remember and does not know why.
+    try:
+        from core import memory_waiting
+        waiting_line = memory_waiting.line_for_her()
+    except Exception:
+        waiting_line = None
+    if waiting_line:
+        contributions.append(("(core)", waiting_line))
+
     # Built-in: spice — unless SPICE_DELIVERY routes it into the system prompt
     # instead (unattributed there; here it's labeled app context, which some
     # models narrate as "my app told me to"). See _get_system_prompt.

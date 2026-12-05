@@ -197,15 +197,31 @@ def _insert_chunk(cursor, *, layer, scope, content, created, updated,
          source, label, private_key, meta, importance, created, updated,
          embedding, embedding_provider, embedding_dim)
     )
-    # The classic stores recorded no writer: public, no model, this Sapphire.
+    # The classic stores recorded no writer: no model, this Sapphire. Public,
+    # with one exception: the one mark classic kept of a private turn is
+    # "these words were held back from a far embedder" (KEPT_NEAR). Here that
+    # turn's rows are private-model rows, hidden from a cloud model; copied as
+    # public they were shown to one. Closed side: the person can release them.
     from plugins.mindpalace.tools import palace_tools
-    palace_tools._stamp_writer(cursor, cursor.lastrowid, imported=True)
+    from core.embeddings import KEPT_NEAR
+    palace_tools._stamp_writer(cursor, cursor.lastrowid, imported=True,
+                               private=True if embedding_provider == KEPT_NEAR else None)
 
 
 # ─── Per-store importers ──────────────────────────────────────────────────────
+# redo: {a classic row's key: the key it is copied under THIS time}. A row that
+# was copied before and has CHANGED in the old database since (see _classify)
+# comes in again as a row of its own, beside the older copy: additive, never
+# an overwrite of what the palace holds, and never a silent skip.
 
-def _import_memories(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset()):
+
+def _again_key(key, fp):
+    return f"{key}~{fp}"
+
+
+def _import_memories(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset(), redo=None):
     """memories → chunks(layer='events'). Returns (copied, skipped, failed)."""
+    redo = redo or {}
     path = _source_path(config, "memory.db")
     if not path.exists():
         return None  # signals "source absent"
@@ -218,11 +234,12 @@ def _import_memories(config, dest_cursor, existing_keys, scopes_seen, skip_keys=
         if not cols:
             return (0, 0, 0)
 
-        select_cols = [c for c in (
-            'id', 'content', 'timestamp', 'scope', 'label', 'private_key',
-            'embedding', 'embedding_provider', 'embedding_dim'
-        ) if c in cols]
-        scur.execute(f"SELECT {', '.join(select_cols)} FROM memories")
+        # Every column: what the palace has no place for (classic's
+        # importance, keywords, context) rides in meta.classic. Nothing a row
+        # held is dropped, and nothing is guessed onto the palace's own scale.
+        handled = {'id', 'content', 'timestamp', 'scope', 'label', 'private_key',
+                   'embedding', 'embedding_provider', 'embedding_dim'}
+        scur.execute("SELECT * FROM memories")
 
         from plugins.mindpalace.tools import temporal
         from plugins.mindpalace.tools.palace_tools import _strip_stamps_enabled
@@ -234,6 +251,7 @@ def _import_memories(config, dest_cursor, existing_keys, scopes_seen, skip_keys=
             key = f"v2:memories:{old_id}"
             if key in skip_keys:
                 continue
+            key = redo.get(key, key)
             if key in existing_keys:
                 skipped += 1
                 continue
@@ -261,6 +279,9 @@ def _import_memories(config, dest_cursor, existing_keys, scopes_seen, skip_keys=
             meta = {"import_key": key}
             if original is not None:
                 meta["original_timestamp"] = original
+            kept = {c: row[c] for c in sorted(cols - handled) if row.get(c) not in (None, '')}
+            if kept:
+                meta["classic"] = kept
 
             try:
                 _insert_chunk(
@@ -285,11 +306,12 @@ def _import_memories(config, dest_cursor, existing_keys, scopes_seen, skip_keys=
     return (copied, skipped, failed)
 
 
-def _import_people(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset()):
+def _import_people(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset(), redo=None):
     """people → entities row + one tier-1 entities-layer chunk each.
     Returns (copied, skipped, failed)."""
     from plugins.mindpalace.tools import palace_tools
 
+    redo = redo or {}
     path = _source_path(config, "knowledge.db")
     if not path.exists():
         return None
@@ -310,6 +332,7 @@ def _import_people(config, dest_cursor, existing_keys, scopes_seen, skip_keys=fr
             key = f"v2:people:{old_id}"
             if key in skip_keys:
                 continue
+            key = redo.get(key, key)
             if key in existing_keys:
                 skipped += 1
                 continue
@@ -394,10 +417,11 @@ def _import_people(config, dest_cursor, existing_keys, scopes_seen, skip_keys=fr
     return (copied, skipped, failed)
 
 
-def _import_knowledge(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset()):
+def _import_knowledge(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset(), redo=None):
     """knowledge_entries → chunks(layer='knowledge'). Preserves the sub-chunk
     group identity (label, source, chunk_index) for future neighbor-stitching.
     Returns (copied, skipped, failed)."""
+    redo = redo or {}
     path = _source_path(config, "knowledge.db")
     if not path.exists():
         return None
@@ -435,6 +459,7 @@ def _import_knowledge(config, dest_cursor, existing_keys, scopes_seen, skip_keys
                     'name': _get(trow, 'name'),
                     'type': _get(trow, 'type'),
                     'scope': _get(trow, 'scope'),
+                    'description': _get(trow, 'description'),
                 }
 
         scur.execute("SELECT * FROM knowledge_entries")
@@ -445,6 +470,7 @@ def _import_knowledge(config, dest_cursor, existing_keys, scopes_seen, skip_keys
             key = f"v2:knowledge:{old_id}"
             if key in skip_keys:
                 continue
+            key = redo.get(key, key)
             if key in existing_keys:
                 skipped += 1
                 continue
@@ -474,6 +500,8 @@ def _import_knowledge(config, dest_cursor, existing_keys, scopes_seen, skip_keys
 
             created, original = _normalize_ts(_get(row, 'created_at', 'updated_at'))
             meta = {"import_key": key, "tab": tab_name, "tab_type": tab_type}
+            if tab.get('description'):
+                meta["tab_description"] = tab['description']
             if f"libmig:v1:{scope}:{row.get('tab_id')}:{source or f'entry:{old_id}'}" in lib_keys:
                 meta["library_migrated"] = "v1-boot"
             if original is not None:
@@ -504,11 +532,12 @@ def _import_knowledge(config, dest_cursor, existing_keys, scopes_seen, skip_keys
     return (copied, skipped, failed)
 
 
-def _import_goals(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset()):
+def _import_goals(config, dest_cursor, existing_keys, scopes_seen, skip_keys=frozenset(), redo=None):
     """goals.db → chunks(layer='goals') + subtask_of / progress_of edges.
     Two-pass so subtasks map to their parents' NEW ids. Permanent goals land
     in the never-fades band (importance 0.95). Returns (copied, skipped,
     failed)."""
+    redo = redo or {}
     path = _source_path(config, "goals.db")
     if not path.exists():
         return None
@@ -534,6 +563,7 @@ def _import_goals(config, dest_cursor, existing_keys, scopes_seen, skip_keys=fro
         key = f"v2:goal:{old_id}"
         if key in skip_keys:
             return 'left'
+        key = redo.get(key, key)
         if key in existing_keys:
             return 'skipped'
         title = (row.get('title') or '').strip()
@@ -595,6 +625,7 @@ def _import_goals(config, dest_cursor, existing_keys, scopes_seen, skip_keys=fro
         key = f"v2:goalnote:{n.get('id')}"
         if key in skip_keys:
             continue
+        key = redo.get(key, key)
         if key in existing_keys:
             skipped += 1
             continue
@@ -900,7 +931,14 @@ def _classify(config):
         if not r['valid']:
             r['cls'] = 'invalid'
         elif r['key'] in have:
-            r['cls'] = 'imported'
+            # Copied before. "Imported" used to be the key alone: a row edited
+            # in the old database after that copy (an install that tried the
+            # palace, went back to classic and kept writing), or another
+            # database whose ids repeat, read as imported and was skipped for
+            # good. import_seen holds the text's fingerprint as it was copied.
+            was = seen.get(r['key'])
+            r['cls'] = ('changed' if was not in (None, r['fp']) and _again_key(r['key'], r['fp']) not in have
+                        else 'imported')
         elif r['key'] in tomb:
             r['cls'] = 'tombstoned'
         elif r['key'] in seen and seen[r['key']] in (r['fp'], None):
@@ -929,7 +967,7 @@ def preview(config) -> dict:
             v = scopes.setdefault(r['scope'], {'total': 0, 'imported': 0, 'pending': 0,
                                                'removed': 0, 'tombstoned': 0})
             v['total'] += 1
-            v[{'imported': 'imported', 'new': 'pending', 'removed': 'removed',
+            v[{'imported': 'imported', 'new': 'pending', 'changed': 'pending', 'removed': 'removed',
                'tombstoned': 'tombstoned'}[r['cls']]] += 1
         stores[s] = {'absent': not _source_path(config, {'memories': 'memory.db',
                                                          'people': 'knowledge.db',
@@ -947,9 +985,16 @@ def preview(config) -> dict:
                        if p.exists() else {'present': False})
     with _state_lock:
         st = dict(_run_state)
+    pending = sum(stores[s]['pending'] for s in STORES)                      # scopes deleted from the palace excluded
     return {'stores': stores, 'files': files, 'rag_rows': rag,
             'muted': sorted({r['scope'] for r in rows if r.get('muted')}),
-            'pending': sum(stores[s]['pending'] for s in STORES),          # scopes deleted from the palace excluded
+            'pending': pending,
+            # of the pending: copied once, and different in the old database now
+            'changed': sum(1 for r in rows if r['cls'] == 'changed' and not r.get('muted')),
+            # Everything the old databases hold is here (or was removed here on
+            # purpose). Asked live, never remembered: a flag written at the end
+            # of a run would still say yes after the old database grew.
+            'verified': pending == 0 and not st['running'],
             'pending_muted': sum(stores[s]['pending_muted'] for s in STORES),
             'removed': sum(stores[s]['removed'] for s in STORES),
             'tombstoned': sum(stores[s]['tombstoned'] for s in STORES),
@@ -1195,6 +1240,8 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
             # that scope's own Import button brings it back (hunt H14).
             skip_keys.add(r['key']); left['deleted scopes'] += 1
     skip_keys = frozenset(skip_keys)
+    again = [r for r in cls if r['cls'] == 'changed' and r['key'] not in skip_keys]
+    redo = {r['key']: _again_key(r['key'], r['fp']) for r in again}
 
     # Totals first so the bar has a denominator.
     source = {s: {} for s in STORES}
@@ -1227,10 +1274,21 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
             'knowledge': _import_knowledge,
             'goals': _import_goals,
         }
+        if 'knowledge' in targets:
+            # The Library files classic knowledge as documents ONCE, 15 s after
+            # the palace first loads. An import started sooner (the one-click
+            # import turns the palace on and starts at once) copied the
+            # knowledge unflagged, and the migration then filed it a second
+            # time from the palace's copy. Run it first: a no-op when it has.
+            try:
+                from plugins.mindpalace.tools import library
+                library.migrate_all()
+            except Exception as e:
+                logger.warning(f"[IMPORT] the Library's own migration did not run first ({e}); knowledge may show twice")
         for store in targets:
             tick(store, 0)
             res = importers[store](config, cursor, existing_keys, scopes_seen,
-                                   skip_keys=skip_keys)
+                                   skip_keys=skip_keys, redo=redo)
             results[store] = res
             if res is not None and res[0] > 0:
                 any_copied = True
@@ -1247,6 +1305,12 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
                 "SELECT json_extract(meta, '$.import_key') FROM chunks "
                 "WHERE json_extract(meta, '$.import_key') LIKE 'v2:%'")}
             record_seen(cursor, [r for r in cand if r['key'] in now_have])
+        if again:       # each under the key it came in as this time, with the text as it reads now
+            now_have = {row[0] for row in cursor.execute(
+                "SELECT json_extract(meta, '$.import_key') FROM chunks "
+                "WHERE json_extract(meta, '$.import_key') LIKE 'v2:%'")}
+            record_seen(cursor, [dict(r, key=redo[r['key']]) for r in again
+                                 if r['store'] in targets and redo[r['key']] in now_have])
         unmute_scopes(cursor, sorted(scopes_seen))      # asked for again: the nudge may speak of it
         # Register every distinct scope so the UI dropdown lists it. create_scope
         # opens its own connection; call after our writes are in the cursor but
@@ -1337,6 +1401,10 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
         else:
             lines.append(f"  • metadata: {md_result.get('stamped', 0)} chunks stamped, "
                          f"{md_result.get('edges', 0)} entity links seeded.")
+    came_again = sum(1 for r in again if r['store'] in targets and redo[r['key']] in existing_keys)
+    if came_again:
+        lines.append(f"  • {came_again} had changed in the old database since they were first imported: "
+                     f"brought in beside the older copy (nothing here was overwritten).")
     out = [f"{n} {k}" for k, n in left.items() if n]
     if out:
         lines.append("  • left out: " + ", ".join(out)

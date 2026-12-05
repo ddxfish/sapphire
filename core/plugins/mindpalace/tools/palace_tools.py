@@ -1391,8 +1391,8 @@ def _stamp_writer(cursor, row_id, table='chunks', private=None, imported=False, 
     every INSERT: tests/test_private_model.py fails on an INSERT INTO chunks
     without it."""
     key, model = (None, None) if imported else (writer or _turn_writer())
-    if imported:
-        private = False
+    if imported and private is None:
+        private = False     # no writer was recorded: public, unless the importer says the row was a private turn's
     private = int(bool(_provider_private(key) if private is None else private))
     st = _store()
     if _instance_name() != st.name_seen:

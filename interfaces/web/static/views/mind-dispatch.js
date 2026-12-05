@@ -59,11 +59,58 @@ async function palaceActive() {
     return active;
 }
 
+// Her engine was Memory (legacy), which left core: no engine runs, her rows
+// are on disk untouched, and nothing changes until the person asks. One
+// button here, the same one the notification row wears (core/memory_waiting.py).
+async function waitingOffer() {
+    try {
+        const r = await fetch('/api/memory-engine', { credentials: 'same-origin' });
+        const d = r.ok ? await r.json() : null;
+        return d && d.state === 'classic-waiting' ? d : null;
+    } catch { return null; }
+}
+
+function showOffer(offer, self) {
+    const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    container.innerHTML = `<div class="view-placeholder">
+        <h2>\u{1F9E0} ${esc(offer.title)}</h2>
+        <p style="color:var(--text-muted);font-size:var(--font-sm);max-width:640px">${esc(offer.words)}</p>
+        <button class="mind-btn" id="mind-import-now">${esc(offer.label)}</button>
+        <p style="color:var(--text-muted);font-size:var(--font-sm)" id="mind-import-said"></p>
+    </div>`;
+    const btn = container.querySelector('#mind-import-now');
+    const said = container.querySelector('#mind-import-said');
+    btn?.addEventListener('click', async () => {
+        btn.disabled = true;
+        said.textContent = 'Turning Mind Palace on…';
+        try {
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const r = await fetch('/api/memory-engine/import', {
+                method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.detail || `the server said ${r.status}`);
+            said.textContent = d.words || 'Started.';
+            window._palaceProbe = null;                  // Mind Palace answers now: the next look is its own page
+            setTimeout(() => self.show(), 1500);
+        } catch (e) {
+            said.textContent = `It did not start: ${e.message}`;
+            btn.disabled = false;
+        }
+    });
+}
+
 export default {
     init(el) { container = el; },
     async show() {
         const active = await palaceActive();
         const wantKind = active ? 'palace' : 'classic';
+        const offer = active ? null : await waitingOffer();
+        if (offer) {
+            if (impl?.hide) { try { impl.hide(); } catch {} }
+            impl = null; implKind = null;
+            showOffer(offer, this);
+            return;
+        }
         if (PALACE_ONLY[VIEW] && !active) {
             if (impl?.hide) { try { impl.hide(); } catch {} }
             impl = null; implKind = null;

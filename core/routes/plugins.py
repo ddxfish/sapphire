@@ -415,6 +415,37 @@ async def set_plugin_surfaces(plugin_name: str, request: Request, _=Depends(requ
     return {"success": True, "surfaces_active": eff}
 
 
+@router.get("/api/memory-engine")
+def memory_engine(_=Depends(require_login)):
+    """What her memory is right now: the engine that runs, 'classic-waiting'
+    (her memories wait for an import, with how many rows) or 'none'. The Mind
+    page asks this when Mind Palace does not answer."""
+    from core.plugin_loader import plugin_loader
+    from core import memory_waiting
+    w = memory_waiting.waiting()
+    return {"state": plugin_loader.engine_state(), "waiting": w,
+            "title": memory_waiting.TITLE if w else None,
+            "words": memory_waiting.words(w.get("rows")) if w else None,
+            "label": memory_waiting.LABEL if w else None}
+
+
+@router.post("/api/memory-engine/import")
+def memory_engine_import(_=Depends(require_login)):
+    """The one click, from the Mind page: Mind Palace on, then its import
+    started. The same function as the notification row's button."""
+    from core import memory_waiting
+    try:
+        words = memory_waiting.bring_across()
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    try:        # the row's own button marks it Repaired; clicked from here, the row would go on offering what is done
+        from core import notify
+        notify.forget(memory_waiting.KEY)
+    except Exception as e:
+        logger.debug(f"memory offer row not cleared: {e}")
+    return {"status": "success", "words": words}
+
+
 @router.put("/api/webui/plugins/toggle/{plugin_name}")
 def toggle_plugin(plugin_name: str, request: Request, _=Depends(require_login)):
     # Plain def on purpose — FastAPI runs sync handlers in its threadpool.
