@@ -344,15 +344,28 @@ class VoiceChatSystem:
                              "ALLOW_UNSIGNED_PLUGINS=true, then restart")
                     logger.critical(f"ESSENTIAL GROUP NOT LOADED: {_group} — {_why}. Sapphire is running in degraded mode.")
                     print(f"\n{'='*60}\nSAPPHIRE WARNING: no {_group} engine loaded ({_why})\nRunning in degraded mode — memory tools unavailable.\n{'='*60}\n", flush=True)
+                    _title = f"No {_group} engine is running"
+                elif _group == "memory" and _pl.classic_waiting():
+                    # Her engine was classic memory, which left core: its rows
+                    # are on disk and nothing has been touched (v3 rung 3I).
+                    _n = _pl.classic_waiting().get("rows")
+                    _err = ("Memory (legacy) is no longer part of Sapphire, so she has no memory engine right now. "
+                            + (f"The {_n} memories, people and goals it kept are" if _n else "What it kept is")
+                            + " safe on disk, and nothing has been changed")
+                    _hint = "Settings › Plugins turns Mind Palace on; Mind › Import then brings them in"
+                    _title = "Her memories are waiting to be imported"
+                    logger.warning(f"{_err}. {_hint}.")
                 else:
-                    _err = f"No {_group} engine is on: {_titles} are both off, so Sapphire has no memory"
-                    _hint = "Settings › Plugins turns one on (only one runs at a time)"
+                    _off = f"{_titles} is off" if len(_rows) == 1 else f"{_titles} are both off"
+                    _err = f"No {_group} engine is on: {_off}, so Sapphire has no memory"
+                    _hint = ("Settings › Plugins turns it on" if len(_rows) == 1
+                             else "Settings › Plugins turns one on (only one runs at a time)")
+                    _title = f"No {_group} engine is running"
                     logger.warning(f"{_err}. {_hint}.")
                 try:   # keyed by the group, not a member's id (classic's id IS the group word)
                     _key = f"{_group} engine"
                     if not any(e.get('plugin') == _key for e in _pl._load_errors):
-                        _pl.report_load_error({'plugin': _key, 'error': _err, 'hint': _hint,
-                                               'title': f"No {_group} engine is running"})
+                        _pl.report_load_error({'plugin': _key, 'error': _err, 'hint': _hint, 'title': _title})
                 except Exception:
                     pass
             if self._missing_essential_plugins:

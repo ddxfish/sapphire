@@ -10,7 +10,7 @@
     "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
     "README.md": "4dd5079e9fa13468993e45c592eb1ae28007e06a0304b2d072cbfe6446d68acc",
     "THIRD_PARTY_NOTICES.md": "3098650489cc62248ec49431a51e6cacb0734a8d85a82db77d33a5295957abfe",
-    "VERSION": "198144aa6ea1f62d8372c8ef16a3750d9c76abe6f474e10f2f6d5e3fff475e5e",
+    "VERSION": "562611ede2d038cfd5dce5621c57663c794266d64024dfb960f0dd973e403285",
     "config.py": "6bfc07eef0b8e33805cbf177587e087e4eb7a2459c13e0401d9f1821e8c1facb",
     "conftest.py": "7f45578de931de80e7792e568ec1fb5711f15125f882f9adcdf48afc8ebe5cf9",
     "core/acting.py": "567349d6266df7fc3759bb3744edd2139a00b58db2c51db6c9cde75d7fe2a29f",
@@ -154,7 +154,7 @@
     "core/personas/personas.json": "8c40b436071d0cad9591108faccee746a42582583dbb58125dd83fbe2ed795e5",
     "core/plugin_code.py": "2fb075d109a0d09d17896558a13818415bd316fae36abf2e501600113ecd8adc",
     "core/plugin_envs.py": "25d6575060cf9f8836dca329e56a5ea7e69b183519cf025cc82ba8d21cbdc1f6",
-    "core/plugin_loader.py": "6370bbfd466ef5307605f68752595f88c4af19f2d00c74f7426cd48d1cba5d2f",
+    "core/plugin_loader.py": "a88c78293696eddd3d36adb6a8d82d2e35d059d0a7ab43a06a74926c3e1c1fb0",
     "core/plugin_verify.py": "9e1d0acc39c1eff0e799bf563bd681744eaba5b5176f91f4c1b0c135f958b42a",
     "core/plugins/agents/README.md": "404b6c59f797886745cd9e7d2ad84d1ac878ffc3eba10a5dfd8f91109f6720f2",
     "core/plugins/agents/agent_kind.py": "a776bc9b4d2222ca8ec591967f738624a049ab267aa0133f4d7e43b5507f14dc",
@@ -1007,7 +1007,7 @@
     "core/think.py": "ac32e46d1e1f6b4bf7cb2a6cf8ad38e485b5f9fc7b8d870318140a511ccb2038",
     "core/tool_context.py": "def0afc831aae3578cc4a81325fef2048a64e1c5ef26068c97fdcb33a47866e1",
     "core/toolsets/__init__.py": "eadf81a624a61407e2f63ed89ecac8952b62add333191d0bcf081f32d1f001b7",
-    "core/toolsets/engine_drift.py": "799537049eb723d27e790e25c8a0caf26f7724f155d49e2d66bbc91cac780ab4",
+    "core/toolsets/engine_drift.py": "ffc4d4c13cfa4f7e03af9bd2d905f3dfa618fa0df86be05ee88721eb51bafa00",
     "core/toolsets/toolset_manager.py": "5e2b55ed83ffee1948603c3fc0b543965d1808d997850200c80beaf75bac74be",
     "core/toolsets/toolsets.json": "8307c2ed893dd81e707861edd6a758c5753492168b8a14a7601d253644523a5e",
     "core/tts/kokoro_files.py": "71a6364b83f7db89ccb3129a7f1608fe70f1dcf35de324614215c6422086a27f",
@@ -1379,7 +1379,7 @@
     "plugins.py": "a4028fc44147f50e86b4ae435ea12faec73dea1745b616d1f1a13f4c0b726a24",
     "pytest.ini": "880399255b9aaf4246a9b03c4dcc62f956229ada86f79f627a58957024e221b7",
     "requirements.txt": "8f2d421ffe3a0fdfcbbf1a2b9aff38f417ba6829137d4dff5cc73cb6005d5d93",
-    "sapphire.py": "a7318ab493cdcb2c2c00ff0ba9d4f1b722bf88b5d9a4cf429b434e5f23dda975",
+    "sapphire.py": "5fbc66e171e80e1f6428530c25dc0346242cccfef61678871e36866f727f2ce3",
     "tests/_kokoro_stub.py": "e605606b681ffc4d73e3d04edc473a1014ba689be5ef32918d398e65197ed344",
     "tests/conftest.py": "181943ad6fefe2501003cbd97ed5d19f3193ea7303049fdf9a7f9c4a0363bd7a",
     "tests/fixtures/bing_images_sample.html": "ee79f5415cc7dd4109bc35cfbc9fff63461c488556d90a5fdf29577fc6b15dd7",
@@ -1607,7 +1607,7 @@
     "tests/test_marker_provenance.py": "072ae042567b74ea484706a12e089048a80e991c6eefeaa3e8de307d1becab0e",
     "tests/test_mcp_persona.py": "c3cc7eca5ae9e105b9387bd26425860df11acf621bc5521ffdaced3f85750d9b",
     "tests/test_mcp_server.py": "8643f1dcbb8a82cc4847fd4fe9389acbb9e4ca2b535e3934e5ccae3934ed6a68",
-    "tests/test_memory_engine_defaults.py": "1b33dccd81e2af83113a59773116b18545d9197a6d07f5912a514b09dbdc2194",
+    "tests/test_memory_engine_defaults.py": "06d7a5e4b32a0a6bf7778ae20a9bb7189e1aca646f4a3fe7db90172686d1bb81",
     "tests/test_memory_lock_not_corruption.py": "7c31bc9369a40cb764217b3bd66b4523c046a26a58e432b1fde5facb6215149c",
     "tests/test_memory_plugin_integration.py": "c2f77f589cbfab20cfe2bc7cb8dd5b8a16403e7111309ed5af38a056ea1f613f",
     "tests/test_memory_remove.py": "3f1028e33da3222338ba3c1721058547c5a17c9d911eb16cf6a0170142511039",
@@ -1873,5 +1873,5 @@
     "tools/windows_smoke.bat": "a98212c12faccab199c7f01e29aaeae66b11817098c67ef456018c51bc9e5ba5",
     "tools/windows_smoke.py": "035f9676a81c36d4bf9009e5ab1fcd9f8b001e13cedf0e85228c50d2e39c4390"
   },
-  "version": "2.17.3"
+  "version": "2.17.4"
 }

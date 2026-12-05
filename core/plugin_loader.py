@@ -170,7 +170,7 @@ def core_name_collision(name: str):
     third-party code runs under the shipped name, scopes and tool names, or,
     blocked as unsigned, the shipped plugin is simply gone from the registry
     (for memory, that is the degraded-mode banner)."""
-    if (SYSTEM_PLUGINS_DIR / name).is_dir():
+    if (SYSTEM_PLUGINS_DIR / name / "plugin.json").exists():      # the manifest, not the folder: an update leaves a removed plugin's __pycache__ behind
         return f"'{name}' conflicts with the shipped system plugin at core/plugins/{name} — a user plugin may not take its name"
     if (PROJECT_ROOT / "functions" / f"{name}.py").exists():
         return f"'{name}' conflicts with a core function"
@@ -826,6 +826,66 @@ class PluginLoader:
             logger.debug(f"[PLUGINS] featured pin notice skipped: {e}")
 
     ENGINES = ("memory", "mindpalace")
+    _classic_waiting = None     # {'rows': n or None} while the verdict is classic memory and classic memory is not installed
+
+    def _engine_installed(self, name) -> bool:
+        """Is this engine's plugin on disk at all, in either band?"""
+        return any((band / name / "plugin.json").exists() for band in (SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR))
+
+    def engine_state(self) -> str:
+        """What this install's memory is RIGHT NOW. The one answer for the
+        notice, the Mind page, the toolset repair and the import offer:
+          'mindpalace', 'memory' (or another plugin of the memory group): it runs;
+          'classic-waiting': the install's engine was classic memory, which is
+              no longer part of Sapphire, and its rows are on disk. No engine
+              runs and NOTHING is changed until the person asks for the import;
+          'none': no engine, and nothing waiting."""
+        for name, info in self._plugins.items():
+            if info.get("enabled") and (info.get("manifest") or {}).get("essential") == "memory":
+                return name
+        return "classic-waiting" if self._classic_waiting else "none"
+
+    def classic_waiting(self):
+        """{'rows': how many classic rows wait (None: a store could not be
+        counted)} while engine_state() is 'classic-waiting', else None."""
+        return dict(self._classic_waiting) if self.engine_state() == "classic-waiting" else None
+
+    def _classic_gone(self, enabled, disabled, marked):
+        """The verdict is classic memory, and classic memory is not installed
+        (it left core in v3; an update removed it). Its database files are
+        where they were.
+        Rows in them: this boot runs NO engine and writes nothing, not the
+        lists, not the verdict. An empty Mind Palace switched on by itself
+        would be her waking up with no memories and nobody told; the person
+        is offered the import instead (v3 rung 3I, Krem's fork 2).
+        No rows at all: there is nothing to bring across and nothing to
+        offer, so Mind Palace takes over, as it does on a new install."""
+        rows = classic_memory_rows(USER_PLUGINS_JSON.parent.parent)
+        if rows == 0:
+            add, drop = self._place_engine("mindpalace", enabled, disabled)
+            if not marked:
+                add["pinned"] = ["memory-engine"]
+            try:
+                self.write_engine("mindpalace", "classic-left")
+                self._append_plugins_json(add, drop)
+            except Exception as e:
+                logger.warning(f"[PLUGINS] memory engine not saved ({e}); applied for this boot only")
+            logger.info("[PLUGINS] Memory (legacy) is no longer installed and held nothing here: Mind Palace is the memory engine")
+            try:
+                from core import notify
+                notify.notify("Mind Palace is the memory now", level="info", source="plugins",
+                              key="memory-engine-pin", once=True,
+                              body="Memory (legacy) is no longer part of Sapphire. It held nothing on this "
+                                   "install, so Mind Palace took its place.",
+                              go={'view': 'settings', 'tab': 'plugins'})
+            except Exception as e:
+                logger.debug(f"[PLUGINS] engine notice skipped: {e}")
+            return add, drop
+        self._classic_waiting = {"rows": rows}
+        logger.warning(f"[PLUGINS] this install's memory engine is Memory (legacy), which is no longer installed. "
+                       f"Its {'rows' if rows is None else f'{rows} rows'} are on disk, untouched. No memory engine "
+                       f"runs and nothing is changed until the import is asked for.")
+        return self._place_engine("memory", enabled, disabled)     # for THIS boot (the palace stays off); never saved
 
     def _place_engine(self, engine, enabled, disabled):
         """The list edits that make `engine` ('memory' | 'mindpalace' | 'none')
@@ -903,6 +963,13 @@ class PluginLoader:
         enabled, disabled = self._get_enabled_list(), self._get_disabled_list()
         marked = "memory-engine" in self._read_plugins_json("pinned")
         chosen = self.read_engine()
+        self._classic_waiting = None
+        # Classic memory left core (v3 rung 3I). Wherever the verdict below
+        # comes out as classic and it is not installed, _classic_gone answers
+        # instead: no engine and nothing written while its rows wait.
+        classic_here = self._engine_installed("memory")
+        if chosen == "memory" and not classic_here:
+            return self._classic_gone(enabled, disabled, marked)
         if chosen:
             add, drop = self._place_engine(chosen, enabled, disabled)
             if not marked:
@@ -919,6 +986,8 @@ class PluginLoader:
             # once, so the durable home is there before any plugins.json loss.
             derived = ("memory" if "memory" in enabled
                        else "mindpalace" if "mindpalace" not in disabled else "none")
+            if derived == "memory" and not classic_here:
+                return self._classic_gone(enabled, disabled, marked)
             try:
                 self.write_engine(derived, "pin")
             except Exception as e:
@@ -949,6 +1018,8 @@ class PluginLoader:
             else:
                 engine = "memory"
                 notice = "This install stays on Memory (legacy) because it holds your data."
+        if engine == "memory" and not classic_here:
+            return self._classic_gone(enabled, disabled, marked)
         add, drop = self._place_engine(engine, enabled, disabled)
         if record:
             add["pinned"] = ["memory-engine"]

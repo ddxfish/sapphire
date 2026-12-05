@@ -9,6 +9,9 @@ from pathlib import Path
 import pytest
 
 import core.plugin_loader as pl
+from core.toolsets import engine_drift as _drift
+
+_REAL_DRIFT_ENGINE = _drift._engine       # taken at import: a conftest fixture replaces it for every test
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -344,3 +347,142 @@ def test_a_fresh_install_or_the_new_wizard_keeps_the_defaults(featured):
     vals.update(SETUP_CONSENT='2026-10-25T10:00:00+00:00')
     run()                                                               # walked the new wizard
     assert _lists(state) == ([], []) and notices == []
+
+
+# ── v3 rung 3I: classic memory is no longer installed ──
+# The verdict still says classic. Its rows are on disk. No engine runs and
+# NOTHING is written until the person asks for the import.
+
+@pytest.fixture
+def gone(pin, monkeypatch):
+    """The pin fixture, on an install where the classic plugin is not on disk."""
+    run, state, user_dir, notices, efile = pin
+    loader = run.__self__
+    loader._plugins = {}
+    monkeypatch.setattr(pl.PluginLoader, '_engine_installed', lambda self, name: name != 'memory')
+    return loader, run, state, user_dir, notices, efile
+
+
+def _bytes(*files):
+    return [f.read_bytes() if f.exists() else None for f in files]
+
+
+def test_a_classic_install_without_the_plugin_runs_no_engine_and_writes_nothing(gone):
+    loader, run, state, user_dir, notices, efile = gone
+    _classic(user_dir, memories=40, people=3, goals=2)
+    _set_engine(efile, 'memory')
+    _state(state, enabled=['memory', 'email'], disabled=['mindpalace'], pinned=['memory-engine'])
+    before = _bytes(state, efile)
+    add, drop = run()
+    assert _bytes(state, efile) == before, "something was written at boot"
+    assert (add, drop) == ({}, {})                                 # the lists already keep the palace off
+    assert loader.engine_state() == 'classic-waiting' and loader.classic_waiting() == {'rows': 45}
+    assert not (user_dir / 'memory').exists(), "a Mind Palace was made before anyone asked"
+    assert notices == []
+
+
+def test_the_palace_stays_off_this_boot_even_when_the_lists_were_lost(gone):
+    """plugins.json quarantined: the defaults would switch Mind Palace on,
+    over memories nobody imported. It is kept off for this boot, in memory."""
+    loader, run, state, user_dir, notices, efile = gone
+    _classic(user_dir, memories=5)
+    _set_engine(efile, 'memory')
+    before = _bytes(state, efile)
+    add, drop = run()
+    assert 'mindpalace' in add.get('disabled', []) and _bytes(state, efile) == before
+    assert not state.exists() and loader.engine_state() == 'classic-waiting'
+
+
+@pytest.mark.parametrize('lists', [
+    dict(enabled=['memory'], disabled=['mindpalace'], pinned=['memory-engine']),       # pinned before the verdict file existed
+    dict(enabled=['memory']),                                                           # never pinned: classic was simply on
+    dict(disabled=['mindpalace']),                                                      # never pinned: the old default ran classic
+    dict(),                                                                             # never pinned, nothing placed: the data vote
+])
+def test_no_verdict_on_file_is_settled_the_same_way_and_still_writes_nothing(gone, lists):
+    loader, run, state, user_dir, notices, efile = gone
+    _classic(user_dir, memories=9)
+    _palace(user_dir, rows=2)
+    if lists:
+        _state(state, **lists)
+    before = _bytes(state, efile)
+    run()
+    assert _bytes(state, efile) == before and not efile.exists(), "a verdict was written for an engine that is not there"
+    assert loader.engine_state() == 'classic-waiting' and notices == []
+
+
+def test_a_classic_store_that_cannot_be_read_is_not_an_empty_one(gone):
+    loader, run, state, user_dir, notices, efile = gone
+    user_dir.mkdir(parents=True)
+    (user_dir / 'memory.db').write_bytes(b'not a database at all' * 100)
+    _set_engine(efile, 'memory')
+    before = _bytes(state, efile)
+    run()
+    assert _bytes(state, efile) == before
+    assert loader.classic_waiting() == {'rows': None}
+
+
+def test_with_nothing_to_bring_across_mind_palace_takes_over(gone):
+    """No rows, nothing to protect and nothing to offer: as on a new install."""
+    loader, run, state, user_dir, notices, efile = gone
+    _classic(user_dir, rag_docs=4)                                  # chat documents only: core keeps those
+    _set_engine(efile, 'memory')
+    _state(state, enabled=['memory'], disabled=['mindpalace'], pinned=['memory-engine'])
+    run()
+    enabled, disabled = _lists(state)
+    assert _engine(efile) == 'mindpalace' and 'mindpalace' not in disabled and 'memory' not in enabled
+    assert loader.engine_state() == 'none' and loader.classic_waiting() is None       # nothing loaded in this fixture
+    assert len(notices) == 1 and notices[0]['key'] == 'memory-engine-pin' and notices[0]['once']
+
+
+def test_an_engine_that_is_on_is_never_called_waiting(gone):
+    loader, run, state, user_dir, notices, efile = gone
+    _classic(user_dir, memories=3)
+    _set_engine(efile, 'memory')
+    run()
+    assert loader.engine_state() == 'classic-waiting'
+    loader._plugins = {'mindpalace': {'enabled': True, 'manifest': {'essential': 'memory'}}}      # the click
+    assert loader.engine_state() == 'mindpalace' and loader.classic_waiting() is None
+    loader._plugins = {'memory': {'enabled': True, 'manifest': {'essential': 'memory'}}}          # a store copy installed
+    assert loader.engine_state() == 'memory'
+
+
+def test_with_classic_installed_everything_is_as_it_was(pin):
+    """Today, and any install that gets the plugin from the store."""
+    run, state, user_dir, notices, efile = pin
+    loader = run.__self__
+    loader._plugins = {}
+    _classic(user_dir, memories=9)
+    _set_engine(efile, 'memory')
+    _state(state, enabled=['memory'], pinned=['memory-engine'])
+    run()
+    assert 'mindpalace' in _lists(state)[1] and loader._classic_waiting is None
+
+
+def test_toolsets_are_not_repaired_toward_an_engine_that_cannot_run(gone, monkeypatch):
+    """The drift check read the verdict file: 'memory'. Its Repair would have
+    written classic tool names, which no longer exist, into her toolsets."""
+    loader, run, state, user_dir, notices, efile = gone
+    _classic(user_dir, memories=3)
+    _set_engine(efile, 'memory')
+    run()
+    from core.toolsets import engine_drift
+    monkeypatch.setattr(pl, 'plugin_loader', loader)
+    monkeypatch.setattr(engine_drift, '_engine', _REAL_DRIFT_ENGINE)      # the root conftest answers None for every test
+    assert engine_drift._engine() is None
+    with pytest.raises(RuntimeError):
+        engine_drift.repair()
+    loader._classic_waiting = None
+    assert engine_drift._engine() == 'memory'
+
+
+def test_a_leftover_folder_of_a_plugin_that_left_core_does_not_take_its_name(tmp_path, monkeypatch):
+    """An update removes the plugin's files and leaves its __pycache__: the
+    folder alone made every install door refuse the name."""
+    system = tmp_path / 'core' / 'plugins'
+    (system / 'memory' / 'tools' / '__pycache__').mkdir(parents=True)
+    (system / 'mindpalace').mkdir()
+    (system / 'mindpalace' / 'plugin.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(pl, 'SYSTEM_PLUGINS_DIR', system)
+    assert pl.core_name_collision('memory') is None
+    assert 'shipped system plugin' in pl.core_name_collision('mindpalace')

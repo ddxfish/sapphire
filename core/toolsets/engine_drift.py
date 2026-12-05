@@ -110,8 +110,13 @@ def apply(funcs, entry):
 
 
 def _engine():
+    """The engine on record, unless it is one that cannot run: classic memory
+    waiting for its import (no longer installed) has no tools to repair
+    toolsets toward, and a Repair would have written names that do not exist."""
     try:
         from core.plugin_loader import plugin_loader
+        if plugin_loader.engine_state() == 'classic-waiting':
+            return None
         return plugin_loader.read_engine()
     except Exception:
         return None
