@@ -1129,3 +1129,137 @@ def test_the_library_files_classic_knowledge_before_the_import_copies_it(palace_
     order.clear()
     env.import_tools.start(env.config, what='memories', sync=True)
     assert 'library' not in order
+
+
+# ─── v3 rung 3I: two things an import leaves for the person to look at ───────
+
+def _add_knowledge(env, tab, scope, text):
+    src = sqlite3.connect(env.user_dir / 'knowledge.db')
+    cur = src.execute("INSERT INTO knowledge_tabs (name, type, scope) VALUES (?, 'user', ?)", (tab, scope))
+    src.execute("INSERT INTO knowledge_entries (tab_id, content, chunk_index, created_at, updated_at) "
+                "VALUES (?, ?, 0, '2026-02-01 10:00:00', '2026-02-01 10:00:00')", (cur.lastrowid, text))
+    src.commit()
+    src.close()
+
+
+def _add_goal(env, title, scope, note=None):
+    src = sqlite3.connect(env.user_dir / 'goals.db')
+    cur = src.execute("INSERT INTO goals (title, status, priority, scope, created_at) "
+                      "VALUES (?, 'active', 'medium', ?, '2026-02-02 10:00:00')", (title, scope))
+    if note:
+        src.execute("INSERT INTO goal_progress (goal_id, note, created_at) VALUES (?, ?, '2026-02-03 10:00:00')",
+                    (cur.lastrowid, note))
+    src.commit()
+    src.close()
+
+
+def test_goals_and_knowledge_that_no_chat_reads_are_named(palace_env, monkeypatch):
+    """Classic gave a chat a scope per store; the palace reads every layer from
+    the chat's memory scope. What sits under a name no chat has is in the
+    palace and seen by nobody: the scope is named, before the import and after."""
+    env = palace_env
+    it = env.import_tools
+    _build_goals_db(env.user_dir / 'goals.db')                       # two goals + a note, scope default
+    _add_goal(env, 'restore the lathe', 'workshop', note='ordered the belt')
+    _add_goal(env, 'a goal every chat sees', 'global')
+    _add_knowledge(env, 'House rules', 'global', 'shoes off at the door')
+    monkeypatch.setattr(it, '_memory_scopes_read', lambda: {'default'})
+    want = [{'scope': 'global', 'goals': 0, 'knowledge': 1},         # goals: every chat's overlay. The Library has none.
+            {'scope': 'workshop', 'goals': 1, 'knowledge': 0}]       # the goal, not its progress note
+    assert it.preview(env.config)['unread_scopes'] == want           # said before anything is copied
+    it.start(env.config, sync=True)
+    assert it.preview(env.config)['unread_scopes'] == want           # and still true once it is all across
+    said = it.status()['result']
+    assert "'global', 'workshop'" in said and 'read by no chat' in said
+    monkeypatch.setattr(it, '_memory_scopes_read', lambda: {'default', 'workshop', 'global'})
+    assert it.preview(env.config)['unread_scopes'] == []             # a chat was pointed there: nothing to say
+    monkeypatch.setattr(it, '_memory_scopes_read', lambda: None)
+    assert it.preview(env.config)['unread_scopes'] is None           # nobody to ask is not "none are unread"
+    assert not any('read by no chat' in line for line in it.look_lines(it.preview(env.config)))
+
+
+def test_a_scope_deleted_from_the_palace_is_not_called_unread(palace_env, monkeypatch):
+    env = palace_env
+    it = env.import_tools
+    _build_goals_db(env.user_dir / 'goals.db')
+    _add_goal(env, 'restore the lathe', 'workshop')
+    monkeypatch.setattr(it, '_memory_scopes_read', lambda: {'default'})
+    it.start(env.config, sync=True)
+    with env.palace_tools._get_connection() as conn:
+        it.mute_scope(conn.cursor(), 'workshop')                     # the person deleted that scope here, on purpose
+        conn.commit()
+    assert it.preview(env.config)['unread_scopes'] == []
+
+
+def test_the_scopes_somebody_reads_are_the_readable_chats_and_the_personas(monkeypatch):
+    from plugins.mindpalace.tools import import_tools as it
+    import core.api_fastapi as af
+    from core.personas.persona_manager import persona_manager
+    settings = {'desk': {'memory_scope': 'work'}, 'attic': {'memory_scope': 'none'}, 'diary': None}   # None: sealed
+    sm = types.SimpleNamespace(list_chat_files=lambda: [{'name': n} for n in settings],
+                               read_chat_settings=lambda name: settings[name])
+    monkeypatch.setattr(af, 'get_system', lambda: types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm)))
+    monkeypatch.setattr(persona_manager, 'get_all', lambda: {'smith': {'settings': {'memory_scope': 'forge'}},
+                                                             'plain': {'settings': {}}})
+    assert it._memory_scopes_read() == {'work', 'none', 'forge'}
+    monkeypatch.setattr(af, 'get_system', lambda: None)                                # the app is not up
+    assert it._memory_scopes_read() is None
+
+
+def test_people_whose_old_details_the_palace_does_not_hold_are_counted_and_named(palace_env, monkeypatch):
+    """The palace's own fields win at import and either side may be edited
+    later. Nothing brings them in line, so it is said: how many, which
+    details, who. The names stay on the tab; a run's summary has the count."""
+    env = palace_env
+    it = env.import_tools
+    monkeypatch.setattr(it, '_memory_scopes_read', lambda: None)
+    src = sqlite3.connect(env.user_dir / 'knowledge.db')
+    src.execute("INSERT INTO people (name, email, phone, scope) VALUES ('Ada Example', 'ada@example.com', '+15550100', 'default')")
+    src.execute("INSERT INTO people (name, email, scope) VALUES ('Bo Example', 'bo@example.com', 'default')")
+    src.commit()
+    src.close()
+    assert it.preview(env.config)['people_differ']['count'] == 0     # nothing imported: nothing to compare
+    it.start(env.config, sync=True)
+    base = it.preview(env.config)['people_differ']
+    assert base['count'] == 1 and set(base['fields']) == {'relationship', 'notes'}    # the seed's two rows with one name became ONE person: the second row's details were not taken
+    assert 'Ada Example' not in base['names'] and 'Bo Example' not in base['names']   # copied whole: no difference
+
+    src = sqlite3.connect(env.user_dir / 'knowledge.db')
+    src.execute("UPDATE people SET email = 'ada@new.example', email_whitelisted = 1 WHERE name = 'Ada Example'")   # the old book was edited afterwards
+    src.commit()
+    src.close()
+    with env.palace_tools._get_connection() as conn:                                  # and a detail added in the palace alone
+        row = conn.execute("SELECT id, meta FROM entities WHERE name = 'Bo Example'").fetchone()
+        meta = json.loads(row[1] or '{}')
+        meta.setdefault('fields', {})['address'] = '1 Example Lane'
+        conn.execute('UPDATE entities SET meta = ? WHERE id = ?', (json.dumps(meta), row[0]))
+        conn.commit()
+    now = it.preview(env.config)['people_differ']
+    assert now['count'] == base['count'] + 1 and 'Ada Example' in now['names'] and 'Bo Example' not in now['names']
+    assert now['fields']['email'] == 1 and now['fields']['may email'] == 1
+    lines = it.look_lines(it.preview(env.config))
+    assert any(line.startswith('2 people have details in the old book') for line in lines)
+    assert 'Ada Example' not in ' '.join(lines), "a summary is kept and may be logged: names stay on the tab"
+    assert it.preview(env.config)['pending'] == 0, "a person's changed detail is not a row waiting to be imported"
+
+
+def test_done_with_import_is_reopened_when_the_engine_changes(palace_env, monkeypatch):
+    """An install that tried the palace, pressed "done with Import", went back
+    to classic and kept writing: when Mind Palace takes over for good, that
+    old "done" would hide the tab and silence the reminder over rows that were
+    never imported. Core calls reopen() at that moment."""
+    env = palace_env
+    it = env.import_tools
+    import core.api_fastapi  # noqa: F401
+    import core.routes.plugins as routes
+    from core.plugin_loader import plugin_loader
+    stored, nudged = {'import_finished': True}, []
+    monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: dict(stored))
+    monkeypatch.setattr(routes, 'patch_plugin_settings', lambda name, patch: stored.update(patch) or dict(stored))
+    monkeypatch.setattr(it, 'nudge_if_pending', lambda config: nudged.append(it.import_finished()))
+    it.reopen(env.config)
+    assert stored == {'import_finished': False} and nudged == [False]      # the reminder is asked AFTER the switch is back
+    writes = []
+    monkeypatch.setattr(routes, 'patch_plugin_settings', lambda name, patch: writes.append(patch))
+    it.reopen(env.config)
+    assert writes == [] and nudged == [False, False]                       # nothing to put back: nothing is written

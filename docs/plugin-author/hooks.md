@@ -146,7 +146,7 @@ Through `system = event.metadata.get("system")`, plugins can control:
 | **System Prompt** | `system.llm_chat` | `set_system_prompt(text)`, `get_system_prompt_template()` |
 | **Chat History** | `system.llm_chat` / `.session_manager` | `llm_chat.list_chats()`, `llm_chat.create_chat(name)`, `llm_chat.delete_chat(name)`; `session_manager.get_messages()`, `session_manager.read_chat_settings(name)` (any chat, no switch), `session_manager.set_active_chat(name)` (also applies that chat's prompt/toolset/voice to the live runtime) |
 | **Tool Manager** | `system.llm_chat.function_manager` | `update_enabled_functions([toolset])`, `execute_function(name, args)`, `get_enabled_function_names()` |
-| **Scopes** | `system.llm_chat.function_manager` | `set_rag_scope(s)`, `set_private_chat(bool)` — the only core scope setters. Plugin scopes (memory/knowledge/people/email/etc.) apply from chat settings via `apply_scopes_from_settings()`; there are no per-scope setter methods |
+| **Scopes** | `system.llm_chat.function_manager` | `set_rag_scope(s)`, `set_private_chat(bool)` — the only core scope setters. Plugin scopes (memory/people/email/etc.) apply from chat settings via `apply_scopes_from_settings()`; there are no per-scope setter methods |
 | **Generation** | `system` | `cancel_generation()` — cancel in-progress LLM streaming |
 | **Event Bus** | `from core.event_bus import publish, Events` | Broadcast events system-wide |
 

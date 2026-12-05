@@ -184,7 +184,10 @@ def test_memory_delete_scope_triggers_sweep(session_manager_with_chats, palace_s
     released = _stub_system_with_session_manager(session_manager_with_chats, monkeypatch)
 
     assert 'error' not in pt.delete_scope('work')
-    assert released == [('memory_scope', 'work', 'none')]       # and everyone else who held the name
+    # ...and everyone else who held the name, as their memory scope OR their
+    # people scope: the palace's people picker lists the same names, and a
+    # holder left on the dead one answered nobody to the email whitelist.
+    assert released == [('memory_scope', 'work', 'none'), ('people_scope', 'work', 'none')]
 
     # chat_work is swept to NONE: 'default' is a real scope, somebody's memory
     conn = sqlite3.connect(session_manager_with_chats._db_path)

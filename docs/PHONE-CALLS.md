@@ -84,7 +84,7 @@ for a completely fresh chat every call.
 
 Ephemeral rules also carry the persona for the throwaway chat: Prompt, Tools, Provider,
 Model, Voice, and Mind scopes. The defaults are deliberately locked down — **tools default
-to `none`**, and memory/knowledge scopes default to an isolated per-caller scope, so a
+to `none`**, and the memory and contacts scopes default to a scope of their own for each caller, so a
 stranger on the line never touches your default memory. Grant capability on purpose,
 per rule.
 

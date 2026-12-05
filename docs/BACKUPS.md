@@ -15,7 +15,7 @@ One design line worth knowing: **local backups are plaintext by default.** They 
 | Data | Location | In Backup |
 |------|----------|-----------|
 | Chat history | `user/history/` | Yes |
-| Memory: the Mind (memories, self, entities, library, goals) | `user/memory/mind.db` | Yes |
+| Memory: the Mind (memories, self, entities, goals) and its Library | `user/memory/mind.db`, `user/memory/library.db` | Yes |
 | Your entity templates | `user/mind_palace/templates/` | Yes |
 | Chat documents' PDF originals | `user/documents/` | Yes |
 | The old memory engine's databases, if you ran it (kept for the import; `knowledge.db` also holds chat documents) | `user/memory.db`, `user/knowledge.db`, `user/goals.db` | Yes |

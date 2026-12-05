@@ -7,7 +7,8 @@ Usage:
 Looks through the classic memory engine's stores (user/memory.db,
 user/knowledge.db, user/goals.db) for rows whose text contains any PHRASE
 (case-insensitive) and asks before deleting each one. Mind Palace
-(user/memory/) is not touched.
+(user/memory/) is not touched, and neither are the documents attached to
+chats: they are kept in knowledge.db too, and they are not the old engine's.
 
     --count     only count the matches per store; prints no text
     --yes       delete every match without asking
@@ -134,10 +135,14 @@ def _knowledge_db(path, opts, state):
         if _has(conn, 'knowledge_tabs') and _has(conn, 'knowledge_entries'):
             # A matching tab goes whole (name/description are its text); then
             # the entries left standing are matched one by one.
+            # NEVER a chat's attached documents (scope `__rag__:<chat>`): they
+            # live in the same two tables, they are Sapphire's own current
+            # data, not the old engine's, and a private chat's are among them.
+            # This tool matched, printed and deleted them (hunt, 2026-12-05).
             _store(conn, 'knowledge tabs',
                    _rows(conn, 'SELECT t.id, t.name, t.description, t.scope, '
                                '(SELECT COUNT(*) FROM knowledge_entries e WHERE e.tab_id = t.id) AS n '
-                               'FROM knowledge_tabs t ORDER BY t.id'),
+                               "FROM knowledge_tabs t WHERE substr(t.scope, 1, 8) != '__rag__:' ORDER BY t.id"),
                    ('name', 'description'),
                    lambda r: (f"[knowledge tab #{r['id']}] scope={r['scope']} {r['name']} "
                               f"({r['n']} entries go with it)\n  {_window(r['description'], P)}"),
@@ -146,7 +151,8 @@ def _knowledge_db(path, opts, state):
                    opts, state)
             _store(conn, 'knowledge',
                    _rows(conn, 'SELECT e.id, e.content, e.source_filename, e.chunk_index, t.name AS tab, t.scope '
-                               'FROM knowledge_entries e LEFT JOIN knowledge_tabs t ON t.id = e.tab_id ORDER BY e.id'),
+                               'FROM knowledge_entries e LEFT JOIN knowledge_tabs t ON t.id = e.tab_id '
+                               "WHERE t.scope IS NULL OR substr(t.scope, 1, 8) != '__rag__:' ORDER BY e.id"),
                    ('content', 'source_filename'),
                    lambda r: (f"[knowledge #{r['id']}] scope={r['scope']} tab={r['tab']} "
                               f"file={r['source_filename'] or '-'} chunk={r['chunk_index']}\n  {_window(r['content'], P)}"),

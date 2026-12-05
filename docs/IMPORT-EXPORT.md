@@ -138,4 +138,4 @@ FORMAT RULES:
 - Name collisions: rename prompt pre-filled with -imported (most types), overwrite checkboxes (prompts/spice sets), overwrite preview modal (personas), merge+dedup (mind layers, library)
 
 IMPLEMENTATION:
-- Shared dialogs in shared/import-export.js (handles JSON paste/upload plus binary files like PNG cards); entity APIs (persona-api.js etc.) handle persistence; chat lanes in core/routes/chat.py; persona lanes in core/routes/content.py; memory/people/knowledge lanes in core/routes/knowledge.py; palace lanes in the Mind Palace plugin routes
+- Shared dialogs in shared/import-export.js (handles JSON paste/upload plus binary files like PNG cards); entity APIs (persona-api.js etc.) handle persistence; chat lanes in core/routes/chat.py; persona lanes in core/routes/content.py; chat document routes in core/routes/knowledge.py; memory lanes in the Mind Palace plugin routes

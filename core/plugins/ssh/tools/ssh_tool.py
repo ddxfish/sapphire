@@ -259,6 +259,13 @@ def _exec(server, tool, rest, timeout, auth, what):
     ONE place a login touches a process: material on disk only for the
     call, errors that happened with material in play never carry their text."""
     folder = None
+    # Every ssh and scp call comes through here, whatever saved the server (the
+    # settings list, a device row): a user or host that ssh would read as an
+    # option is refused before anything is run (core/ssh_target.py).
+    from core import ssh_target
+    bad = ssh_target.problem(server.get('user'), server.get('host'), server.get('port', 22))
+    if bad:
+        return None, f"[{server.get('name', '?')}] {bad} Fix it in the server's settings."
     try:
         opts, key, env, folder = _login_opts(server, auth)
         port = str(server.get('port', 22))
@@ -290,7 +297,7 @@ def _run_remote(server, command, timeout, auth=None, raw=False):
     host, user = server['host'], server['user']
     from core import log_safe            # a private chat's command is its words: size only (core/log_safe.py)
     logger.info(f"SSH [{server['name']}] ({user}@{host}): {log_safe.words(command[:100])}")
-    result, err = _exec(server, 'ssh', [f'{user}@{host}', command], timeout, auth, 'Command')
+    result, err = _exec(server, 'ssh', ['--', f'{user}@{host}', command], timeout, auth, 'Command')
     if err:
         return err, False
     if raw:
@@ -306,7 +313,7 @@ def _copy_remote(server, src, dst, timeout, auth=None, get=False):
     host, user = server['host'], server['user']
     a, b = (f'{user}@{host}:{src}', str(dst)) if get else (str(src), f'{user}@{host}:{dst}')
     logger.info(f"SCP [{server['name']}] {'from' if get else 'to'} {user}@{host}: {src if get else dst}")
-    result, err = _exec(server, 'scp', ['-q', a, b], timeout, auth, 'Copy')
+    result, err = _exec(server, 'scp', ['-q', '--', a, b], timeout, auth, 'Copy')
     if err:
         return err, False
     return (result.stderr.strip() or 'copied')[:400], result.returncode == 0

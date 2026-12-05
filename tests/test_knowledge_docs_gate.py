@@ -61,6 +61,7 @@ def test_no_general_route_reaches_a_chats_documents(world):
                  (c.get, f'/api/knowledge/tabs/{tab}', {}),
                  (c.get, f'/api/knowledge/tabs/{tab}/export?scope={scope}', {}),
                  (c.get, f'/api/knowledge/dedup?scope={scope}', {}),
+                 (c.get, f'/api/knowledge/entries/{entry}', {}),
                  (c.put, f'/api/knowledge/entries/{entry}', {'json': {'content': 'overwritten'}, 'headers': h}),
                  (c.delete, f'/api/knowledge/entries/{entry}', {'headers': h}),
                  (c.delete, f'/api/knowledge/tabs/{tab}', {'headers': h}),
@@ -68,7 +69,9 @@ def test_no_general_route_reaches_a_chats_documents(world):
                  (c.post, f'/api/knowledge/tabs/{tab}/entries', {'json': {'content': 'planted'}, 'headers': h})]
         for call, url, kw in calls:
             r = call(url, **kw)
-            assert r.status_code in (404, 405), (url, r.status_code, r.text[:200])
+            # 404 exactly. A 405 would mean ANOTHER method is registered on that
+            # path: a new ungated reader beside a PUT probe would pass as "refused".
+            assert r.status_code == 404, (url, r.status_code, r.text[:200])
             assert SECRET not in r.text and 'an ordinary document' not in r.text
     assert old.texts('__rag__:secret') == [SECRET], "nothing of it was touched"
     assert old.texts('__rag__:desk') == ['an ordinary document']
@@ -84,6 +87,35 @@ def test_the_per_chat_routes_answer_for_a_chat_that_can_be_read_and_404_for_a_se
     world.readable['secret'] = {'private_chat': True}              # the vault is open
     r = c.get('/api/chats/secret/documents')
     assert r.status_code == 200 and 'doc.txt' in r.text
+
+
+def test_a_file_sent_to_a_sealed_chat_is_refused_before_it_is_read(world, monkeypatch):
+    """Without the check at the door, documents.add still refuses at the end:
+    after the file was read, cut up and run through the embedder, and with a
+    400 that says the chat is there."""
+    import core.documents as documents
+    touched = []
+    monkeypatch.setattr(documents, 'add', lambda *a, **k: touched.append(a) or {'filename': 'x.txt'})
+    r = world.c.post('/api/chats/secret/documents', files={'file': ('x.txt', b'planted')}, headers=world.h)
+    assert r.status_code == 404 and touched == []
+    assert old.texts('__rag__:secret') == [SECRET]
+    r = world.c.post('/api/chats/desk/documents', files={'file': ('x.txt', b'hello')}, headers=world.h)
+    assert r.status_code == 200 and len(touched) == 1 and touched[0][0] == 'desk'
+
+
+def test_a_picture_in_a_sealed_chat_cannot_be_hidden_from_outside(world, monkeypatch):
+    hidden = []
+    sm = get_system_for(world)
+    sm.hide_image_from_view = lambda chat, image: hidden.append((chat, image)) or True
+    assert world.c.post('/api/chats/secret/images-in-view/abc/hide', headers=world.h).status_code == 404
+    assert hidden == []
+    assert world.c.post('/api/chats/desk/images-in-view/abc/hide', headers=world.h).status_code == 200
+    assert hidden == [('desk', 'abc')]
+
+
+def get_system_for(world):
+    """The session manager the world fixture put behind the routes."""
+    return app.dependency_overrides[get_system]().llm_chat.session_manager
 
 
 def test_a_change_to_a_chats_documents_is_not_announced_while_it_is_sealed():

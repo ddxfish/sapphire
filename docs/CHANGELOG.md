@@ -1,3 +1,6 @@
+# 2.17.6 - Tests and docs
+- Updated docs for new features
+- Many tests and proof tools
 # 2.17.5 - Memory and mind palace
 - Retired Memory v1
 - Can still migrate memories to Mind

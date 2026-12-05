@@ -94,6 +94,7 @@ user/
 ├── memory/
 │   ├── mind.db             # Mind Palace: memories, entities/people, goals (SQLite)
 │   └── library.db          # Mind Palace: the Library (documents, their chunks and vectors)
+├── knowledge.db            # Documents attached to chats (core). Also the old memory engine's knowledge and people, if you ran it
 ├── public/
 │   └── avatars/            # User/assistant avatars
 ├── wakeword/models/        # Your wake word models (Settings > Wakeword > Library)
@@ -564,7 +565,7 @@ API: See docs/API.md for the full endpoint list
 
 DATABASES:
 - user/history/sapphire_history.db: chats (settings + storage_format blob|rows), chat_messages (one row per message), chat_messages_quarantine, plugin_chat_data, tool_images
-- user/memory/mind.db: Mind Palace (memories, entities/people, goals); user/memory/library.db: the Library (documents, chunks, vectors); user/metrics/token_usage.db: token metrics
+- user/memory/mind.db: Mind Palace (memories, entities/people, goals); user/memory/library.db: the Library (documents, chunks, vectors); user/knowledge.db: documents attached to chats (core; plus the old memory engine's knowledge and people where it ran); user/metrics/token_usage.db: token metrics
 - user/notifications.json: notification center rows (ring of 500)
 
 LOGS:

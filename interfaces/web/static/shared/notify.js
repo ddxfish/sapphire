@@ -328,6 +328,11 @@ export async function repair(id) {
                                            { method: 'POST' }, 120000);
         if (res?.row) _upsert(res.row);
         flash(res?.message || (res?.ok ? 'Repaired.' : 'The repair failed.'), res?.ok ? 'success' : 'error');
+        // A repair runs on the server and may switch a plugin on (the memory
+        // import turns Mind Palace on): the pages that cache what is loaded
+        // (the chat sidebar's scope pickers, the nav) are told as a toggle
+        // in Settings tells them, or they stay stale until a reload.
+        if (res?.ok) document.dispatchEvent(new CustomEvent('sapphire:plugin_toggled', { detail: { repair: id } }));
         return res;
     } catch (e) {
         flash(`The repair failed: ${e?.message || e}`, 'error');

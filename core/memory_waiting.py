@@ -36,11 +36,14 @@ def waiting():
 
 
 def words(rows) -> str:
-    kept = f"The {rows} memories, people and goals it kept are" if rows else "What it kept is"
+    """rows None = one of the old databases did not open when it was counted:
+    then nothing is said about what it holds."""
+    kept = (f"The {rows} memories, people and goals it kept are on disk, and nothing has been changed." if rows
+            else "One of its databases could not be read just now, so what it kept was not counted. "
+                 "Nothing has been changed.")
     return (f"Memory (legacy) is no longer part of Sapphire, so she is running without a memory right now. "
-            f"{kept} safe on disk, and nothing has been changed. Import brings them into Mind Palace and turns "
-            f"it on; the old files stay exactly as they are. Until then she remembers nothing new and cannot "
-            f"look up people for email or calls.")
+            f"{kept} Import brings them into Mind Palace and turns it on; the old files stay exactly as "
+            f"they are. Until then she cannot save or recall memories and cannot look up people for email or calls.")
 
 
 def offer():
@@ -85,9 +88,12 @@ def bring_across() -> str:
 
 def line_for_her():
     """One line per turn while she has no memory, or None."""
-    if not waiting():
+    w = waiting()
+    if not w:
         return None
     return ("Your long-term memory is not connected right now. Sapphire was updated, and your memories are "
-            "waiting to be imported into Mind Palace: they are safe and nothing was lost. Until that is done "
+            "waiting to be imported into Mind Palace: "
+            + ("they are on disk and nothing was changed. " if w.get('rows') else "nothing was changed. ")
+            + "Until that is done "
             "you cannot save or recall memories, and you cannot look up people for email or calls. If it "
             "comes up, say so plainly; the import is one button, on the Mind page or in Notifications.")

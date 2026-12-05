@@ -413,3 +413,41 @@ def test_the_persona_door_follows_the_engine_that_owns_the_scope(world, memory, 
         text, ok = mcp.call(world.system, 'memory_save', {'content': 'x'}, persona='claude')
         assert not ok and owner in text and 'no persona memory door' in text
     assert len(memory) == 2 and classic == [], "neither the palace nor the other engine was written"
+
+
+def test_the_memory_door_against_the_real_mind_palace(world, palace_store):
+    """Every test above answers the door with a stand-in that takes any
+    arguments: the door was never proven against the palace's real functions.
+    A renamed keyword there would break it with all of them still passing.
+    And the door calls the palace's inner functions, past the executor's own
+    checks, so the scope wall is proven here on real rows: a persona key
+    cannot delete a memory that is another scope's."""
+    import sqlite3
+    pt, _goals, db = palace_store
+
+    text, ok = mcp.call(world.system, 'memory_save', {'content': 'the kettle is blue', 'label': 'kitchen'}, persona='claude')
+    assert ok, text
+    text, ok = mcp.call(world.system, 'memory_recent', {'count': 5, 'label': 'kitchen'}, persona='claude')
+    assert ok and 'the kettle is blue' in text
+    text, ok = mcp.call(world.system, 'memory_search', {'query': 'kettle', 'limit': 3}, persona='claude')
+    assert ok and 'the kettle is blue' in text
+
+    said, ok = pt._save_memory('hers alone', scope='default')
+    assert ok, said
+    conn = sqlite3.connect(db)
+    rows = dict((scope, mid) for mid, scope in conn.execute("SELECT id, scope FROM chunks"))
+    conn.close()
+    assert set(rows) == {'claude', 'default'}, "the persona's save went into the persona's scope and no other"
+
+    text, ok = mcp.call(world.system, 'memory_delete', {'memory_id': rows['default']}, persona='claude')
+    assert not ok, f"a persona key deleted another scope's memory: {text}"
+    text, ok = mcp.call(world.system, 'memory_recent', {'count': 5}, persona='claude')
+    assert 'hers alone' not in text
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM chunks WHERE id = ?", (rows['default'],)).fetchone()[0] == 1
+    conn.close()
+
+    text, ok = mcp.call(world.system, 'memory_delete', {'memory_id': rows['claude']}, persona='claude')
+    assert ok, text
+    text, ok = mcp.call(world.system, 'memory_recent', {'count': 5}, persona='claude')
+    assert 'the kettle is blue' not in text

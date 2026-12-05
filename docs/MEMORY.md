@@ -8,7 +8,7 @@ Sapphire's long-term memory: one database of layered, connected chunks, a self-s
 
 ## What it is
 
-The Mind Palace (the `mindpalace` plugin, on by default) keeps one database, `user/memory/mind.db`, organized into layers:
+The Mind Palace (the `mindpalace` plugin, on by default) keeps her memories in one database, `user/memory/mind.db` (the Library has its own beside it, `library.db`), organized into layers:
 
 | Layer | What lives there | Guide |
 |---|---|---|
@@ -156,13 +156,16 @@ Importance (Alpha, hidden, off) is not in the UI yet.
 
 ## Coming from the old memory engine
 
-Installs older than 2.16 ran the classic engine, "Memory (legacy)". It left Sapphire in 3.0: the Mind Palace is her memory, and the import below brings the old data across.
+Older installs ran the classic engine, "Memory (legacy)", and some kept running it until now. It left Sapphire in 3.0: the Mind Palace is her memory, and the import below brings the old data across.
 
-- **An upgrade changes nothing until you ask.** If the classic engine was holding your data, Sapphire starts with no memory engine and a row in [Notifications](NOTIFICATIONS.md), "Her memories are waiting to be imported", with one button: **Import into Mind Palace**. Every Mind page shows the same button. Until you click it she remembers nothing new and cannot look up people for email or calls; the old databases are on disk, untouched. An install whose classic engine held nothing moves to the Mind Palace by itself.
-- **The button** turns Mind Palace on and starts the import. It is safe to click again.
-- **Import** from **Mind → Import**. It shows each classic store per scope and what's pending, then copies it all in the background with a progress row in [Notifications](NOTIFICATIONS.md). It's additive, safe to re-run, and opens the old databases read-only. Rows you delete from the palace afterwards are **tombstoned** and never come back. **Scrub** is the one button that writes to a classic database: it removes what you already removed, on your typed confirm. When you're done, the bar at the top hides the Import tab.
+- **An upgrade changes nothing until you ask.** If the classic engine was holding your data, Sapphire starts with no memory engine and a row in [Notifications](NOTIFICATIONS.md), "Her memories are waiting to be imported", with one button: **Import into Mind Palace**. Every Mind page shows the same button. Until you click it she has no memory at all: she cannot save anything new, cannot recall the old memories, and cannot look up people for email or calls. She is told this each turn, so she can say so. The old databases are on disk, untouched. An install whose classic engine held nothing moves to the Mind Palace by itself.
+- **The button** turns Mind Palace on and starts the import. It is safe to click again. Turning Mind Palace on by hand in Settings → Plugins does not start the import: the reminder in Notifications and the Import tab then offer it.
+- **What comes across:** memories, people, knowledge and goals, with their scopes and dates. Vectors made by the embedder you use now are kept; the rest are rebuilt in the background. People keep their "Allow email" and "Allow phone calls" marks. If Mind Palace already knows someone by that name, it keeps its own details for them. Knowledge entries also become Library documents a few seconds after the next start.
+- **What stays where it is:** documents attached to chats (they were never the old engine's), and anything in a scope you deleted from the palace.
+- **Toolsets:** a row in Notifications offers **Repair** when your toolsets still list the old engine's tools (`save_knowledge`, `search_knowledge`, `delete_knowledge`, `save_person`). Repair swaps them for the palace's tools in every toolset, your own included. The import does this by itself.
+- **Import** from **Mind → Import**. It shows each classic store per scope and what's pending, then copies it all in the background with a progress row in [Notifications](NOTIFICATIONS.md). It's additive, safe to re-run, and opens the old databases read-only. Rows you delete from the palace afterwards are **tombstoned** and never come back. **Scrub** is the one button that writes to a classic database: it removes what you already removed, on your typed confirm. When you're done, the bar at the top hides the Import tab. The tab also names two things an import cannot settle for you: scopes whose goals or knowledge **no chat reads** (the old engine gave a chat one scope per store; the palace reads everything from the chat's memory scope, so point a chat's memory scope there), and **people whose details differ** between the old book and the palace (the palace keeps its own; change them on the person's card if the old book was right).
 - **Wait for embeddings** after an import: the log says when the backfill finishes. Without an embedder, search drops to exact words and dedup can't see duplicates.
-- **Prune before you import** (optional): `bash tools/memory-remove.sh PHRASE` (Windows: `python tools\memory_remove.py PHRASE`) walks every classic row that mentions the phrase and asks per row. `--count` only counts, `--yes` skips asking, `--scope NAME` stays in one scope.
+- **Prune before you import** (optional): `bash tools/memory-remove.sh PHRASE` (Windows: `python tools\memory_remove.py PHRASE`) walks every classic row that mentions the phrase and asks per row. `--count` only counts, `--yes` skips asking, `--scope NAME` stays in one scope, `--user-dir DIR` works on another data folder. Documents attached to chats are never touched.
 - There is no way back in the app: the old engine's pages and routes are gone. The old databases stay where they are and the import never changes them.
 
 ---
@@ -174,6 +177,7 @@ Installs older than 2.16 ran the classic engine, "Memory (legacy)". It left Sapp
 | Search returns nothing | Chat sidebar → Mind scope | Point the chat at the scope that holds the memories |
 | Search feels exact-words only / dedup finds nothing | Is an embedding provider set? | Set one up (Settings → Embedding), wait for the backfill |
 | Run buttons refuse, nightly never runs | Librarian (BETA) switch | Turn it on, then the nightly schedule, then the per-scope toggles |
+| Mind pages show only an Import button, or she says her memory is not connected | Old memories are waiting | Click **Import into Mind Palace** (see below) |
 | Mind pages say her memory is run by another plugin | A memory plugin you installed is on | Turn it off in Settings → Plugins, then turn Mind Palace on: one engine at a time |
 | Imported memories feel raw | Ledger empty? | Run the shakedown above |
 | Self pass wrote nothing | Does the sheet already have sections? | Existing sections skip first tending |

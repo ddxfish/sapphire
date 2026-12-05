@@ -994,11 +994,13 @@ class TestPluginSettingsEncoding:
         assert "encoding='utf-8'" in source or 'encoding="utf-8"' in source
 
     def test_plugin_settings_write_has_encoding(self):
-        """update_plugin_settings must write with encoding='utf-8'."""
+        """The plugin settings write (patch_plugin_settings: the save route's
+        own, and the app's) must write with encoding='utf-8'."""
         import inspect
         import core.api_fastapi  # noqa: F401 — bootstrap route modules
-        from core.routes.plugins import update_plugin_settings
-        source = inspect.getsource(update_plugin_settings)
+        from core.routes.plugins import patch_plugin_settings, update_plugin_settings
+        assert 'patch_plugin_settings(' in inspect.getsource(update_plugin_settings)
+        source = inspect.getsource(patch_plugin_settings)
         assert "encoding='utf-8'" in source or 'encoding="utf-8"' in source
 
 

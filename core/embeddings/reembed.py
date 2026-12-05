@@ -2,10 +2,11 @@
 
 When a user swaps embedding providers, existing stored vectors are stamped
 with the previous provider's id and are filtered out of vector search.
-This module walks core's own vector table, knowledge_entries (the chunks of
-each chat's attached documents, core/knowledge_db.py), re-generates embeddings
-under the active provider, and re-stamps. A memory engine re-embeds its own
-store (Mind Palace: its maintenance pass); core opens no engine's files.
+This module walks core's own vectors: the rows of knowledge_entries that are
+chunks of a chat's attached documents (core/knowledge_db.py, DOCS_ONLY_SQL),
+re-generates embeddings under the active provider, and re-stamps. A memory
+engine re-embeds its own rows (Mind Palace: its maintenance pass), the classic
+engine's knowledge tabs in the same table included: core leaves those alone.
 
 Runs in a background thread, publishes progress via the event bus, supports
 cancel. Only one re-embed runs at a time.
@@ -173,6 +174,7 @@ def _count_pending(embedder):
     """Count the rows that would be re-embedded. Rows with matching
     provenance are skipped (already current)."""
     from core.embeddings import not_kept_sql
+    from core.knowledge_db import DOCS_ONLY_SQL
     import sqlite3 as _sql
     active_pid = getattr(embedder, 'provider_id', None)
     counts = {}
@@ -183,7 +185,7 @@ def _count_pending(embedder):
                 cur = conn.cursor()
                 cur.execute(
                     f'SELECT COUNT(*) FROM {table} WHERE (embedding_provider IS NOT ? '
-                    f'OR embedding_provider IS NULL)' + not_kept_sql(embedder)
+                    f'OR embedding_provider IS NULL)' + DOCS_ONLY_SQL + not_kept_sql(embedder)
                     + _not_private_docs(embedder),   # what the walk leaves out is not pending
                     (active_pid,)
                 )
@@ -248,7 +250,7 @@ def _process_knowledge_entries(embedder):
     with kt.connection() as conn:
         rows = conn.execute(
             'SELECT id, content FROM knowledge_entries WHERE (embedding_provider IS NOT ? '
-            'OR embedding_provider IS NULL)' + _not_kept(embedder) + _not_private_docs(embedder),
+            'OR embedding_provider IS NULL)' + kt.DOCS_ONLY_SQL + _not_kept(embedder) + _not_private_docs(embedder),
             (active_pid,)
         ).fetchall()
 

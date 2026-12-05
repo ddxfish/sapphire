@@ -815,9 +815,28 @@ class PluginLoader:
     ENGINES = ("memory", "mindpalace")
     _classic_waiting = None     # {'rows': n or None} while the verdict is classic memory and classic memory is not installed
 
+    def _essential_on_disk(self, name):
+        """What the plugin on disk under `name` (either band) says in
+        `essential`: the value, '' when its manifest does not say, None when
+        there is no such plugin or its manifest cannot be read."""
+        for band in (SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR):
+            try:
+                data = json.loads((band / name / "plugin.json").read_text(encoding="utf-8-sig"))
+            except FileNotFoundError:
+                continue
+            except Exception:
+                return None
+            return (data.get("essential") or '') if isinstance(data, dict) else None
+        return None
+
     def _engine_installed(self, name) -> bool:
-        """Is this engine's plugin on disk at all, in either band?"""
-        return any((band / name / "plugin.json").exists() for band in (SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR))
+        """Is a MEMORY ENGINE on disk under this name, in either band? The
+        manifest decides, never the folder's name: since the classic engine
+        left core the name `memory` is free, and a plugin that is merely
+        called that is not an engine (it read as "classic is installed", so
+        the import was never offered). A manifest that cannot be read is not
+        an engine either."""
+        return self._essential_on_disk(name) == "memory"
 
     def engine_state(self) -> str:
         """What this install's memory is RIGHT NOW. The one answer for the
@@ -847,6 +866,9 @@ class PluginLoader:
         is offered the import instead (v3 rung 3I, Krem's fork 2).
         No rows at all: there is nothing to bring across and nothing to
         offer, so Mind Palace takes over, as it does on a new install."""
+        # PART 2 (the layout move): this root is taken from plugins.json's place,
+        # which becomes the SYSTEM home while the stores are a PERSON's. Count at
+        # paths.user(<store>) then, or a full install reads as "held nothing".
         rows = classic_memory_rows(USER_PLUGINS_JSON.parent.parent)
         if rows == 0:
             add, drop = self._place_engine("mindpalace", enabled, disabled)
@@ -861,7 +883,7 @@ class PluginLoader:
             try:
                 from core import notify
                 notify.notify("Mind Palace is the memory now", level="info", source="plugins",
-                              key="memory-engine-pin", once=True,
+                              key="memory-engine-left", once=True,      # its own key: the 2026-10 pin notice used the other one up
                               body="Memory (legacy) is no longer part of Sapphire. It held nothing on this "
                                    "install, so Mind Palace took its place.",
                               go={'view': 'settings', 'tab': 'plugins'})
@@ -879,6 +901,8 @@ class PluginLoader:
         the one that runs: the chosen one on, the other off. Returns (add, drop)."""
         add, drop = {}, {}
         for name in self.ENGINES:
+            if self._essential_on_disk(name) not in (None, "memory"):
+                continue            # a plugin of that NAME that is not a memory engine: not this pin's to switch
             if name == engine:
                 if name == "memory" and name not in enabled:    # classic defaults off now
                     add.setdefault("enabled", []).append(name)

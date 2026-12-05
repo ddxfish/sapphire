@@ -434,7 +434,7 @@ def test_with_nothing_to_bring_across_mind_palace_takes_over(gone):
     enabled, disabled = _lists(state)
     assert _engine(efile) == 'mindpalace' and 'mindpalace' not in disabled and 'memory' not in enabled
     assert loader.engine_state() == 'none' and loader.classic_waiting() is None       # nothing loaded in this fixture
-    assert len(notices) == 1 and notices[0]['key'] == 'memory-engine-pin' and notices[0]['once']
+    assert len(notices) == 1 and notices[0]['key'] == 'memory-engine-left' and notices[0]['once']     # its own key: the 2026-10 pin notice used up 'memory-engine-pin' on many installs
 
 
 def test_an_engine_that_is_on_is_never_called_waiting(gone):
@@ -488,3 +488,92 @@ def test_a_leftover_folder_of_a_plugin_that_left_core_does_not_take_its_name(tmp
     monkeypatch.setattr(pl, 'SYSTEM_PLUGINS_DIR', system)
     assert pl.core_name_collision('memory') is None
     assert 'shipped system plugin' in pl.core_name_collision('mindpalace')
+
+
+# ── hunt on the 3I cut: an engine is known by its manifest, never by its name ──
+
+_REAL_INSTALLED = pl.PluginLoader._engine_installed
+
+
+def _plugin(band, name, manifest):
+    (band / name).mkdir(parents=True, exist_ok=True)
+    (band / name / 'plugin.json').write_text(manifest if isinstance(manifest, str) else json.dumps(manifest), encoding='utf-8')
+
+
+@pytest.fixture
+def bands(tmp_path, monkeypatch):
+    """Two plugin folders of our own: Mind Palace shipped, the user band empty."""
+    system, user = tmp_path / 'core-plugins', tmp_path / 'user-plugins'
+    system.mkdir(); user.mkdir()
+    _plugin(system, 'mindpalace', {'name': 'mindpalace', 'essential': 'memory'})
+    monkeypatch.setattr(pl, 'SYSTEM_PLUGINS_DIR', system)
+    monkeypatch.setattr(pl, 'USER_PLUGINS_DIR', user)
+    return system, user
+
+
+def test_a_memory_engine_is_what_its_manifest_says_not_what_its_folder_is_called(bands):
+    system, user = bands
+    loader = pl.PluginLoader.__new__(pl.PluginLoader)
+    assert loader._engine_installed('mindpalace') and not loader._engine_installed('memory')
+    _plugin(user, 'memory', {'name': 'memory', 'description': 'a card game'})            # the name is free now
+    assert not loader._engine_installed('memory')
+    _plugin(user, 'memory', '{ not json')                                                # a copy whose manifest is broken
+    assert not loader._engine_installed('memory')
+    _plugin(user, 'memory', {'name': 'memory', 'essential': 'memory'})                   # a copy of the classic engine
+    assert loader._engine_installed('memory')
+    (system / 'memory' / 'tools' / '__pycache__').mkdir(parents=True)                    # what an update leaves behind
+    assert loader._engine_installed('memory'), "the leftover folder hid the person's own copy"
+
+
+def test_another_plugin_that_is_called_memory_is_left_alone_and_the_import_is_still_offered(pin, bands, monkeypatch):
+    """With the old engine identified by NAME, any plugin called `memory`
+    read as "classic is installed": the waiting state never came, the offer
+    was withdrawn, and the plugin was force-enabled; on a palace install it
+    was switched off again at every boot."""
+    system, user = bands
+    run, state, user_dir, notices, efile = pin
+    monkeypatch.setattr(pl.PluginLoader, '_engine_installed', _REAL_INSTALLED)
+    loader = run.__self__
+    loader._plugins = {}
+    _plugin(user, 'memory', {'name': 'memory', 'description': 'a card game'})
+    _classic(user_dir, memories=7)
+    _set_engine(efile, 'memory')
+    _state(state, enabled=['email'], disabled=['mindpalace'], pinned=['memory-engine'])
+    before = _bytes(state, efile)
+    add, drop = run()
+    assert loader.engine_state() == 'classic-waiting' and loader.classic_waiting() == {'rows': 7}
+    assert (add, drop) == ({}, {}) and _bytes(state, efile) == before          # not enabled for the boot, nothing written
+
+    _set_engine(efile, 'mindpalace')                                           # the same plugin on a Mind Palace install
+    _state(state, enabled=['memory', 'email'], pinned=['memory-engine'])
+    add, drop = run()
+    enabled, disabled = _lists(state)
+    assert 'memory' in enabled and 'memory' not in disabled, "someone's own plugin was switched off by the engine pin"
+
+    _plugin(user, 'memory', {'name': 'memory', 'essential': 'memory'})         # a real copy of the classic engine instead
+    run()
+    enabled, disabled = _lists(state)
+    assert 'memory' not in enabled and 'memory' in disabled                    # the palace is the engine: its rival is off
+
+
+def test_the_classic_rows_are_counted_in_files_built_as_the_classic_engine_built_them(tmp_path):
+    """The other counting tests make three-column tables of their own. These
+    are the real ones (tests/fixtures/classic_schema.json), and knowledge that
+    is NOT a chat's document is counted: an install holding nothing but
+    knowledge must not read as "held nothing" and lose its offer."""
+    import _old_rows as old
+    old.classic_dbs(tmp_path)
+    assert pl.classic_memory_rows(tmp_path) == 0
+    c = sqlite3.connect(tmp_path / 'knowledge.db')
+    c.execute("INSERT INTO knowledge_tabs (id, name, scope) VALUES (1, 'Recipes', 'default')")
+    c.execute("INSERT INTO knowledge_tabs (id, name, scope) VALUES (2, 'a.pdf', '__rag__:desk')")
+    c.executemany("INSERT INTO knowledge_entries (tab_id, content) VALUES (?, ?)", [(1, 'soup'), (1, 'bread'), (2, 'a chat document')])
+    c.commit(); c.close()
+    assert pl.classic_memory_rows(tmp_path) == 2, "knowledge alone is something to bring across"
+    for db, sql in (('memory.db', "INSERT INTO memories (content, scope) VALUES ('m', 'default')"),
+                    ('knowledge.db', "INSERT INTO people (name, scope) VALUES ('Ada Example', 'default')"),
+                    ('goals.db', "INSERT INTO goals (title, scope) VALUES ('g', 'default')")):
+        c = sqlite3.connect(tmp_path / db)
+        c.execute(sql)
+        c.commit(); c.close()
+    assert pl.classic_memory_rows(tmp_path) == 5

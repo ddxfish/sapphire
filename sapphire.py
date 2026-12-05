@@ -340,7 +340,14 @@ class VoiceChatSystem:
                     _why = "; ".join(f"{n}: {r.get('verify_msg') if r.get('verify_msg') not in (None, 'verified') else 'load failed'}"
                                      for n, r in _rows.items() if n in _broken)
                     _err = f"No {_group} engine loaded ({_why}); memory tools are unavailable"
-                    _hint = (f"python tools/sign_plugin.py core/plugins/{_broken[0]}, or "
+                    # The folder it is really in: an engine may be the person's
+                    # own install, and the hint named core's folder for it.
+                    _folder = _rows[_broken[0]].get("path")
+                    try:
+                        _folder = os.path.relpath(str(_folder)) if _folder else f"core/plugins/{_broken[0]}"
+                    except ValueError:
+                        _folder = str(_folder)
+                    _hint = (f"python tools/sign_plugin.py {_folder}, or "
                              "ALLOW_UNSIGNED_PLUGINS=true, then restart")
                     logger.critical(f"ESSENTIAL GROUP NOT LOADED: {_group} — {_why}. Sapphire is running in degraded mode.")
                     print(f"\n{'='*60}\nSAPPHIRE WARNING: no {_group} engine loaded ({_why})\nRunning in degraded mode — memory tools unavailable.\n{'='*60}\n", flush=True)
@@ -350,8 +357,9 @@ class VoiceChatSystem:
                     # are on disk and nothing has been touched (v3 rung 3I).
                     _n = _pl.classic_waiting().get("rows")
                     _err = ("Memory (legacy) is no longer part of Sapphire, so she has no memory engine right now. "
-                            + (f"The {_n} memories, people and goals it kept are" if _n else "What it kept is")
-                            + " safe on disk, and nothing has been changed")
+                            + (f"The {_n} memories, people and goals it kept are on disk" if _n
+                               else "One of its databases could not be read, so what it kept was not counted")
+                            + ", and nothing has been changed")
                     _hint = "one button brings them into Mind Palace: Notifications, or the Mind page"
                     _title = None       # said by its own row, the one with the button (core/memory_waiting.py)
                     logger.warning(f"{_err}. {_hint}.")

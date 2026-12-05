@@ -20,8 +20,14 @@ whose it is. A new table fails this test until it has one.
 
 What the census sees: a module-level name bound to an EMPTY container, a
 `system._x = ...` (state hung on the app object), and the empty containers the
-one-per-process classes make in __init__. It does not see a scalar (`_key =
-None`): the stores keep their own lists of those.
+one-per-process classes make in __init__. Since 2026-12-05 (rung 4 recon: the
+librarian's `_state`, the open pass and the import's run state were invisible)
+it also sees a module-level name that a function rebinds with `global` (the
+scalars: "the job in progress", "the last word", a handle, a flag), and a
+private lower-case name bound to a NON-empty dict, list or set (`_state =
+{'running': False, ...}`). 178 names came in that day, each read by a scout.
+What it still does not see: an object made once at import and changed through
+its methods (`_stop = threading.Event()`, `_state = SomeClass()`).
 """
 import ast
 import json
@@ -72,7 +78,11 @@ def tables_in(source, rel='x.py'):
             targets, value = _names(node.target), node.value
         if value is not None and _empty_container(value):
             found |= {f"{rel}::{n}" for n in targets if n != '__all__'}
+        elif isinstance(value, (ast.Dict, ast.List, ast.Set)):      # not empty: state by its name, a constant is UPPER
+            found |= {f"{rel}::{n}" for n in targets if n.startswith('_') and not n.startswith('__') and n == n.lower()}
     for node in ast.walk(tree):
+        if isinstance(node, ast.Global):                # a function rebinds it: module state, whatever it holds
+            found |= {f"{rel}::{n}" for n in node.names}
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
                 if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == 'system' \
@@ -142,6 +152,11 @@ def test_the_list_is_well_formed_and_the_unread_ones_only_shrink():
     ("class LLMChat:\n    def __init__(self):\n        self._by_chat = {}\n        self.n = 0\n", {'x.py::LLMChat._by_chat'}),
     ("class Row:\n    def __init__(self):\n        self.parts = []\n", set()),       # one per row, not one per process
     ("NAMES = {'a': 1}\nLIMIT = 5\n__all__ = []\ndef f():\n    local = {}\n", set()),
+    # a scalar a function rebinds, and a private dict that is not empty
+    ("_job = None\ndef start():\n    global _job\n    _job = object()\n", {'x.py::_job'}),
+    ("_last = 0.0\n_port = 8000\ndef f():\n    global _last\n    _last = 1.0\n", {'x.py::_last'}),
+    ("_state = {'running': False, 'chat': None}\n", {'x.py::_state'}),
+    ("_DEFAULTS = {'a': 1}\nstate = {'a': 1}\n__slots__ = ['a']\n", set()),
 ])
 def test_the_census_sees_a_table_however_it_is_made(source, expect):
     assert tables_in(source) == expect

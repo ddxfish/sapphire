@@ -27,6 +27,7 @@ const PALACE = {
 
 let container = null;
 let impl = null;        // the palace view's default export, once loaded
+let turn = 0;           // counts show() and hide(): an answer that comes back to an older turn is dropped
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -77,7 +78,11 @@ function showOffer(offer, self) {
             if (!r.ok) throw new Error(d.detail || `the server said ${r.status}`);
             said.textContent = d.words || 'Started.';
             window._palaceProbe = null;                  // Mind Palace answers now: the next look is its own page
-            setTimeout(() => self.show(), 1500);
+            // The server switched a plugin on: tell the pages that cache what is
+            // loaded (the chat sidebar's scope pickers, the nav), as Settings does.
+            document.dispatchEvent(new CustomEvent('sapphire:plugin_toggled', { detail: { plugin: 'mindpalace', enabled: true } }));
+            const mine = turn;
+            setTimeout(() => { if (mine === turn) self.show(); }, 1500);     // not if the person has left the page meanwhile
         } catch (e) {
             said.textContent = `It did not start: ${e.message}`;
             btn.disabled = false;
@@ -120,10 +125,18 @@ function drop() {
 
 export default {
     init(el) { container = el; },
+    // Every await below can outlive the visit: the person leaves (hide), or a
+    // second show() starts and finishes first. Each answer checks it still
+    // belongs to the newest turn; an old one painted a placeholder over a live
+    // palace view, or started a view's timers on a hidden page.
     async show() {
-        if (!await palaceActive()) {
+        const mine = ++turn;
+        const active = await palaceActive();
+        if (mine !== turn) return;
+        if (!active) {
             drop();
             const e = await engine();
+            if (mine !== turn) return;
             if (e?.state === 'classic-waiting') showOffer(e, this);
             else showWhy(e?.state);
             return;
@@ -131,9 +144,13 @@ export default {
         if (!impl) {
             try {
                 const mod = await import(PALACE[VIEW]);
-                impl = mod.default;
-                impl.init(container);
+                if (mine !== turn) return;
+                if (!impl) {
+                    impl = mod.default;
+                    impl.init(container);
+                }
             } catch (e) {
+                if (mine !== turn) return;
                 console.error(`[MindDispatch] Failed to load ${VIEW}:`, e);
                 container.innerHTML = `<div class="view-placeholder">
                     <h2>Failed to load ${esc(VIEW)}</h2>
@@ -146,5 +163,5 @@ export default {
         }
         await impl.show();
     },
-    hide() { if (impl?.hide) impl.hide(); }
+    hide() { turn++; if (impl?.hide) impl.hide(); }
 };

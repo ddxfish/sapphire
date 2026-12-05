@@ -488,65 +488,72 @@ def scope_snapshot():
 
 @pytest.fixture
 def event_bus_capture(monkeypatch):
-    """Capture every event_bus.publish() call during the test; expose .events list.
+    """Every event published during the test, in order, and still delivered.
 
-    event_bus's subscribe() is generator-based (SSE streams), not callback-based —
-    so we intercept at the module-level publish() function instead. Records
-    (event_type, data) tuples without breaking real delivery.
+        .events   [(type, data)]
+        .full     [{'type', 'data', 'ephemeral', 'hidden'}]: data copied as it was
+                  at the publish, `hidden` when the bus dropped it for naming a
+                  sealed chat
+        .types()  the type names
+
+    It wraps EventBus.publish itself, where every publish ends whichever way a
+    module got hold of it. (It used to replace the module-level function and the
+    name `publish` in ten modules listed here: an event from any other module was
+    never seen, and a publish with `ephemeral=` raised TypeError.) v3 rung 4 moves
+    the tests that read the replay ring onto this, and then the ring goes.
 
     Usage:
         def test_something(event_bus_capture):
             # do something that should publish
-            types_seen = [ev for ev, _ in event_bus_capture.events]
-            assert 'toolset_changed' in types_seen
+            assert 'toolset_changed' in event_bus_capture.types()
     """
+    import copy
     from core import event_bus
     from types import SimpleNamespace
-    import importlib
 
-    # Snapshot the global replay buffer so this test's publishes don't
-    # pollute subsequent tests (the buffer is a fixed-size deque).
+    # This test's publishes must not stay in the ring for the next test.
     _bus = event_bus.get_event_bus()
     _buffer_snapshot = list(_bus._replay_buffer)
 
-    captured = []
-    orig_publish = event_bus.publish
+    captured, full = [], []
+    real = event_bus.EventBus.publish
 
-    def _capturing_publish(event_type, data=None):
+    def _capturing_publish(self, event_type, data=None, ephemeral=False):
         captured.append((event_type, data))
-        return orig_publish(event_type, data)
-
-    monkeypatch.setattr(event_bus, 'publish', _capturing_publish)
-
-    # Modules that import `publish` at module scope have already bound a
-    # reference to the original function; patching event_bus.publish alone
-    # doesn't affect them. Patch their local bindings too.
-    _MODULE_LEVEL_PUBLISH_IMPORTERS = (
-        'core.agents.engine',
-        'core.stt.recorder',
-        'core.tts.tts_client',
-        'core.api_fastapi',
-        'core.routes.chat',
-        'core.routes.settings',
-        'core.continuity.executor',
-        'core.continuity.scheduler',
-        'core.wakeword.wake_detector',
-        'core.chat.history',
-    )
-    for _mod_name in _MODULE_LEVEL_PUBLISH_IMPORTERS:
         try:
-            _mod = importlib.import_module(_mod_name)
+            kept = copy.deepcopy(data)
         except Exception:
-            continue
-        if hasattr(_mod, 'publish'):
-            monkeypatch.setattr(_mod, 'publish', _capturing_publish, raising=False)
+            kept = data
+        full.append({'type': event_type, 'data': kept, 'ephemeral': bool(ephemeral),
+                     'hidden': event_bus._names_hidden_chat(data)})
+        return real(self, event_type, data, ephemeral=ephemeral)
 
-    cap = SimpleNamespace(events=captured)
-    yield cap
+    monkeypatch.setattr(event_bus.EventBus, 'publish', _capturing_publish)
 
-    # Restore the replay buffer so tests don't leak into each other.
+    yield SimpleNamespace(events=captured, full=full, types=lambda: [t for t, _ in captured])
+
     _bus._replay_buffer.clear()
     _bus._replay_buffer.extend(_buffer_snapshot)
+
+
+@pytest.fixture
+def two_people():
+    """Alice and Bob in one process, each with a chat called `default`.
+
+        with two_people.alice():
+            perception.deposit('default', text='her camera')
+        with two_people.bob():
+            assert perception.take('default') is None
+
+    A block runs as that person through `acting.as_`, the same door every real
+    turn uses. Rung 4 keys each in-memory table by person; until a table is,
+    its test in tests/test_two_people.py is an expected failure. The ids are
+    plain strings: nothing here is saved, and a table must not care what a
+    person's id looks like."""
+    from core import acting
+    from types import SimpleNamespace
+    return SimpleNamespace(alice=lambda door='test': acting.as_('alice', door),
+                           bob=lambda door='test': acting.as_('bob', door))
 
 
 @pytest.fixture

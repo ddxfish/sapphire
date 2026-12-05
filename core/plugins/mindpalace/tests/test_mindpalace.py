@@ -619,7 +619,13 @@ def test_update_memory_round_trip(palace):
     conn = _connect(palace)
     after = conn.execute('SELECT created, recall_count, favorite, importance, '
                          'label FROM chunks WHERE id = ?', (mid,)).fetchone()
+    # The search index itself, asked directly. The two searches above pass
+    # with the update trigger dead: a stale index still returns this row for
+    # her OLD words, and what prints is the row's new text ("ghost recall").
+    old_words = conn.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'smiled'").fetchall()
+    new_words = conn.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'scowled'").fetchall()
     conn.close()
+    assert old_words == [] and new_words == [(mid,)]
     assert after[0] == before[0]                      # created preserved
     assert after[1] == before[1]                      # recall history preserved
     assert (after[2], after[3]) == (before[2], before[3])  # librarian-owned

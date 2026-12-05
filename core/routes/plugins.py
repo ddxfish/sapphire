@@ -415,6 +415,22 @@ async def set_plugin_surfaces(plugin_name: str, request: Request, _=Depends(requ
     return {"success": True, "surfaces_active": eff}
 
 
+def _reopen_palace_import():
+    """Mind Palace has just taken over from the classic engine, by the import
+    click or by its switch in Settings or the setup wizard. Whatever "done
+    with Import" said before was said about an older state of the old
+    databases, so the palace's own reminder and its Import tab speak again
+    while anything in them is still to come. Without this, an install that
+    had tried the palace, pressed done and gone back to classic came up on
+    its old trial palace with no row, no tab and no word."""
+    try:
+        import config
+        from plugins.mindpalace.tools import import_tools
+        import_tools.reopen(config)
+    except Exception as e:
+        logger.warning(f"[PLUGINS] the palace's import reminder was not reopened: {e}")
+
+
 @router.get("/api/memory-engine")
 def memory_engine(_=Depends(require_login)):
     """What her memory is right now: the engine that runs, 'classic-waiting'
@@ -660,8 +676,28 @@ def toggle_plugin(plugin_name: str, request: Request, _=Depends(require_login)):
                 if group == "memory":
                     # The verdict's durable home (hunt of the hunt H8): the
                     # loader makes the lists agree with it at every boot.
-                    _pl2.write_engine(plugin_name if new_state else (_group_partner_on(plugin_name) or "none"),
-                                      "toggle")
+                    from_classic = _pl2.read_engine() == "memory" or bool(_pl2._classic_waiting)
+                    try:
+                        _pl2.write_engine(plugin_name if new_state else (_group_partner_on(plugin_name) or "none"),
+                                          "toggle")
+                        notify.forget("memory-engine-unsaved")
+                    except Exception as _werr:
+                        # The lists moved and the verdict did not: the next boot
+                        # puts the lists back where the old verdict says. This
+                        # was a debug line; on the import click it meant "no
+                        # memory" again after a restart, with nothing said.
+                        logger.error(f"[PLUGINS] the memory engine choice was not saved: {_werr}")
+                        notify.notify("The memory engine choice was not saved", level="warning", source="plugins",
+                                      key="memory-engine-unsaved", go={'view': 'settings', 'tab': 'plugins'},
+                                      body=f"{_engine_title(plugin_name)} was switched {'on' if new_state else 'off'}, but "
+                                           f"that could not be written down ({_werr}). After a restart the old choice "
+                                           f"comes back: switch it again then.")
+                    if new_state:
+                        # An engine runs: nothing "waits" in this process any more
+                        # (turned off again later it is 'none', as the file says).
+                        _pl2._classic_waiting = None
+                        if from_classic and plugin_name == "mindpalace":
+                            _reopen_palace_import()
                     try:                         # toolsets still naming the other engine's tools
                         from core.toolsets import engine_drift
                         engine_drift.register()
@@ -1861,6 +1897,14 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
         if settings.get('validation') == 'trust':
             raise HTTPException(status_code=403, detail="Trust mode is disabled in managed mode")
 
+    merged = patch_plugin_settings(plugin_name, settings)
+    return {"status": "success", "plugin": plugin_name, "settings": merged}
+
+
+def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
+    """Write `patch` over a plugin's stored settings and tell the plugin.
+    The save route's own write, callable by the app itself (the palace
+    reopening its Import tab when the engine changes). Returns what is stored."""
     USER_PLUGIN_SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
     settings_file = USER_PLUGIN_SETTINGS_DIR / f"{plugin_name}.json"
 
@@ -1876,7 +1920,7 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
                     existing = {}
             except Exception:
                 existing = {}
-        merged = {**existing, **settings}
+        merged = {**existing, **patch}
 
         # Unique tmp suffix per call so concurrent writers can't truncate each
         # other's tmp file before rename.
@@ -1891,8 +1935,7 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
                 except Exception: pass
 
     _propagate_settings_change(plugin_name, merged)
-
-    return {"status": "success", "plugin": plugin_name, "settings": merged}
+    return merged
 
 
 def _propagate_settings_change(plugin_name: str, effective: dict):
@@ -2546,10 +2589,15 @@ async def set_ssh_servers(request: Request, _=Depends(require_login)):
     from core.credentials_manager import credentials
     data = await request.json() or {}
     servers = data.get('servers', [])
-    # Validate each server has required fields
+    # Validate each server has required fields, and that none of them would
+    # be read by ssh as an option instead of a place (core/ssh_target.py).
+    from core import ssh_target
     for s in servers:
-        if not s.get('name') or not s.get('host') or not s.get('user'):
+        if not isinstance(s, dict) or not s.get('name') or not s.get('host') or not s.get('user'):
             raise HTTPException(status_code=400, detail="Each server needs name, host, and user")
+        bad = ssh_target.problem(s.get('user'), s.get('host'), s.get('port', 22))
+        if bad:
+            raise HTTPException(status_code=400, detail=f"{s.get('name')}: {bad}")
     if credentials.set_ssh_servers(servers):
         return {"success": True, "count": len(servers)}
     raise HTTPException(status_code=500, detail="Failed to save SSH servers")
@@ -2562,13 +2610,17 @@ async def test_ssh_connection(request: Request, _=Depends(require_login)):
     from pathlib import Path
 
     data = await request.json() or {}
-    host = data.get('host', '').strip()
-    user = data.get('user', '').strip()
-    port = str(data.get('port', 22))
-    key_path = data.get('key_path', '').strip()
+    host = str(data.get('host') or '').strip()
+    user = str(data.get('user') or '').strip()
+    port = str(data.get('port') or 22).strip()
+    key_path = str(data.get('key_path') or '').strip()
 
     if not host or not user:
         return {"success": False, "error": "Host and user required"}
+    from core import ssh_target
+    bad = ssh_target.problem(user, host, port)
+    if bad:
+        return {"success": False, "error": bad}
 
     ssh_cmd = [
         'ssh',
@@ -2579,8 +2631,7 @@ async def test_ssh_connection(request: Request, _=Depends(require_login)):
     ]
     if key_path:
         ssh_cmd.extend(['-i', str(Path(key_path).expanduser())])
-    ssh_cmd.append(f'{user}@{host}')
-    ssh_cmd.append('echo ok')
+    ssh_cmd.extend(['--', f'{user}@{host}', 'echo ok'])     # `--`: nothing after it is an option
 
     try:
         result = subprocess.run(

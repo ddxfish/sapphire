@@ -47,7 +47,7 @@ export function bindScopeSidebar(container, { onScopeChange, onChanged, describe
     bindPanelList(container, {
         onSelect: (name) => onScopeChange && onScopeChange(name),
         onAdd: async () => {
-            const raw = prompt('New scope name — created in ALL Mind sections (memories, people, knowledge, goals):');
+            const raw = prompt('New scope name (memories, people, goals and the library all use it):');
             const name = (raw || '').trim().toLowerCase();
             if (!name) return;
             if (!/^[a-z0-9_]{1,32}$/.test(name)) {

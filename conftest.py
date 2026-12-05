@@ -440,8 +440,26 @@ def _guard_unknown(hits, at_import=False):
                    if not (at_import and (what, _guard_rel(path)) in _GUARD_KNOWN)})
 
 
+def _thaw_config():
+    """`config` is a proxy: it has no settings of its own, a module `__getattr__`
+    asks the settings manager each time. `monkeypatch.setattr(config, 'X', v)`
+    reads the old value THROUGH the proxy, and on undo writes it back as a real
+    attribute of the module. From then on `config.X` is that frozen value for
+    the rest of the run, whatever the settings hold: a later test that changes
+    the setting itself is not seen by code that reads `config.X`, and which
+    tests are affected depends on the order they ran in. (Found 2026-12-05: the
+    turn golden passed alone and failed after tests/test_room_guest.py, which
+    had frozen LLM_CUSTOM_PROVIDERS.) The proxy holds no upper-case name of its
+    own, so any found here is such a leftover: before each test they go."""
+    module = sys.modules.get('config')
+    if module is not None:
+        for name in [n for n in vars(module) if n.isupper()]:
+            del vars(module)[name]
+
+
 def pytest_runtest_setup(item):
     del _guard_live[:]
+    _thaw_config()
 
 
 @pytest.hookimpl(hookwrapper=True)

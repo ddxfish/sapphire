@@ -136,3 +136,22 @@ def test_missing_store_is_skipped(user_dir):
 def test_empty_phrase_refused(user_dir):
     code, _ = run(user_dir, '   ')
     assert code == 2
+
+
+def test_a_chats_attached_documents_are_never_matched_printed_or_deleted(user_dir):
+    """They live in the same two tables as the old engine's knowledge
+    (scope `__rag__:<chat>`), they are Sapphire's own current data, and a
+    private chat's are among them. The tool matched them by text, printed the
+    text, and --yes deleted them (hunt, 2026-12-05)."""
+    with sqlite3.connect(user_dir / 'knowledge.db') as c:
+        c.execute("INSERT INTO knowledge_tabs (id, name, description, type, scope) VALUES (9, 'garage manual.pdf', '{}', 'user', '__rag__:diary')")
+        c.executemany('INSERT INTO knowledge_entries (tab_id, content, chunk_index, source_filename) VALUES (9, ?, ?, ?)',
+                      [('the garage door code is 4411', 0, 'garage manual.pdf'), ('page two', 1, 'garage manual.pdf')])
+    docs = "SELECT COUNT(*) FROM knowledge_entries WHERE tab_id = 9"
+    _rc, shown = run(user_dir, 'garage', answers='n\n' * 20)         # every match is printed, each answered "no"
+    assert 'Garage inventory' in shown and 'garage manual' not in shown and '4411' not in shown
+    _rc, swept = run(user_dir, 'garage', '--yes')
+    assert '4411' not in swept and 'garage manual' not in swept
+    assert count(user_dir, 'knowledge.db', docs) == 2
+    assert count(user_dir, 'knowledge.db', "SELECT COUNT(*) FROM knowledge_tabs WHERE id = 9") == 1
+    assert count(user_dir, 'knowledge.db', "SELECT COUNT(*) FROM knowledge_tabs WHERE id = 1") == 0     # the old engine's own tab still goes

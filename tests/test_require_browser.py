@@ -161,6 +161,113 @@ def test_what_stays_open_to_a_token_on_purpose():
         assert auth.require_login in routes[key], key
 
 
+# ── the doors that ask for no login at all ──
+# Nothing pinned this class (rung 4 recon, 2026-12-05). A new route written
+# without `Depends(require_login)` is open to the network, and no test said
+# so. Each door here has its own guard, named beside it; where the guard is a
+# call inside the handler, the test below looks for that call.
+DEVICE = "the device's own key"
+NO_LOGIN = {
+    # open on purpose: the pages you reach before you can log in, and files with no secrets
+    ('Mount', '/static'): 'open: the web UI files',
+    ('Mount', '/user-assets'): 'open: pictures and sounds the person added to the UI',
+    ('Mount', '/user-fonts'): 'open: fonts',
+    ('Mount', '/core-widgets'): 'open: widget files',
+    ('GET', '/favicon.ico'): 'open',
+    ('GET', '/login'): 'open: the login page',
+    ('POST', '/login'): 'open: checks the password; rate limited',
+    ('GET', '/setup'): ('open until a password exists', 'is_setup_complete'),
+    ('POST', '/setup'): ('open until a password exists', 'is_setup_complete'),
+    ('GET', '/api/health'): 'open: says only that the server is up',
+    # a caller with a secret of its own
+    ('GET', '/api/events/webhook/{path:path}'): ("the task's webhook secret", 'compare_digest'),
+    ('POST', '/api/events/webhook/{path:path}'): ("the task's webhook secret", 'compare_digest'),
+    ('PUT', '/api/events/webhook/{path:path}'): ("the task's webhook secret", 'compare_digest'),
+    ('POST', '/api/devices/{device_id}/wake'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/voice'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/room'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/text'): (DEVICE, '_device_key('),
+    ('GET', '/api/devices/{device_id}/text'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/press'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/ask'): (DEVICE, '_device_key('),
+    ('GET', '/api/devices/{device_id}/chats'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/chat'): (DEVICE, '_device_key('),
+    ('POST', '/api/devices/{device_id}/face/shown'): (DEVICE, '_device_key('),
+    ('GET', '/api/devices/{device_id}/history'): (DEVICE, '_device_key('),
+    ('GET', '/api/devices/{device_id}/events'): (DEVICE, '_device_key('),
+    # the login is asked inside, because the door has a second key or is a socket
+    ('GET', '/api/plugin/{plugin_name}/{path:path}'): ("login, or the plugin's own key", 'await require_login(request)'),
+    ('POST', '/api/plugin/{plugin_name}/{path:path}'): ("login, or the plugin's own key", 'await require_login(request)'),
+    ('PUT', '/api/plugin/{plugin_name}/{path:path}'): ("login, or the plugin's own key", 'await require_login(request)'),
+    ('DELETE', '/api/plugin/{plugin_name}/{path:path}'): ("login, or the plugin's own key", 'await require_login(request)'),
+    ('APIWebSocketRoute', '/ws/plugin/{plugin_name}/{path:path}'): ("a logged-in browser, or a device's proof", 'require_login_ws'),
+    ('APIWebSocketRoute', '/ws/conversation'): ('a logged-in browser', 'require_login_ws'),
+}
+
+
+def _doors():
+    """Every door of the app, sockets and file mounts too: (method or kind, path) -> (dependencies, handler)."""
+    import core.api_fastapi as api
+    out = {}
+    for r in api.app.routes:
+        dependant = getattr(r, 'dependant', None)
+
+        def walk(d, seen):
+            for sub in d.dependencies:
+                seen.add(sub.call)
+                walk(sub, seen)
+            return seen
+        deps = walk(dependant, set()) if dependant is not None else set()
+        for m in (getattr(r, 'methods', None) or {type(r).__name__}) - {'HEAD', 'OPTIONS'}:
+            key = (m, r.path)
+            out[key] = (deps & out[key][0] if key in out else deps, getattr(r, 'endpoint', None))
+    return out
+
+
+def test_the_doors_that_ask_for_no_login_are_exactly_these_and_each_has_its_guard():
+    doors = _doors()
+    have = {k for k, (deps, _) in doors.items() if auth.require_login not in deps}
+    have.add(('Mount', '/user-assets'))        # mounted only when the folder exists at boot: here it may not
+    assert have == set(NO_LOGIN), (f"a door with no login that is not listed (add `Depends(require_login)`, or list it "
+                                   f"here with its guard): {sorted(have - set(NO_LOGIN))}; "
+                                   f"listed but gone or now behind a login: {sorted(set(NO_LOGIN) - have)}")
+    for key, guard in NO_LOGIN.items():
+        if isinstance(guard, tuple):
+            assert guard[1] in inspect.getsource(doors[key][1]), f"{key}: its guard ({guard[0]}) is no longer called"
+
+
+def test_every_door_has_a_method_or_a_kind_we_know():
+    """A kind of route this file has never seen (a new mount class, a host
+    route) would sit outside both lists: fail until someone looks."""
+    kinds = {k[0] for k in _doors()}
+    assert kinds <= {'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'Mount', 'APIWebSocketRoute'}, kinds
+
+
+CORE_SETTINGS_BROWSER_ONLY = {
+    'ALLOW_UNSIGNED_PLUGINS', 'PLUGIN_KEYS_URL', 'STORE_URL', 'PRIVATE_ALLOW_UNFLAGGED_TOOLS',
+    'BACKUPS_DIR', 'BACKUPS_ENABLED', 'BACKUPS_ENCRYPT_LOCAL', 'BACKUPS_EXCLUDE_PATTERNS', 'BACKUPS_KEEP_DAILY',
+    'BACKUPS_KEEP_MANUAL', 'BACKUPS_KEEP_MONTHLY', 'BACKUPS_KEEP_UPDATE', 'BACKUPS_KEEP_WEEKLY',
+    'DEVICE_FIRMWARE_SOURCE', 'DEVICE_FIRMWARE_SOURCES', 'DEVICE_FIRMWARE_SOURCES_OFF',
+    'MCP_ROOM_INVITES', 'MCP_ROOM_LOBBY', 'MCP_ROOM_PERSONA', 'MCP_ROOM_SHARE_TOOLS',
+    'MCP_SERVER_ENABLED', 'MCP_SERVER_MIC', 'MCP_SERVER_TOOLS',
+    'TTS_SHARE_ENABLED', 'TTS_SHARE_PORT', 'VAULT_IDLE_MINUTES',
+    'WEB_UI_HOST', 'WEB_UI_PORT', 'WEB_UI_SSL_ADHOC',
+}
+
+
+def test_the_core_settings_closed_to_tokens_are_exactly_these():
+    """The list lives in core/settings_homes.json and the test beside this one
+    checked five of its keys: a key dropped from the file reopened that setting
+    to every token and nothing failed (rung 4 recon). Both ways, like the routes."""
+    import json
+    from pathlib import Path
+    import core.settings_manager as sm
+    homes = json.loads((Path(sm.__file__).parent / 'settings_homes.json').read_text(encoding='utf-8'))
+    have = set(homes['browser_only'])
+    assert have == CORE_SETTINGS_BROWSER_ONLY, (f"reopened to tokens: {sorted(CORE_SETTINGS_BROWSER_ONLY - have)}; "
+                                                f"closed without being listed: {sorted(have - CORE_SETTINGS_BROWSER_ONLY)}")
+
+
 def test_the_shipped_plugin_routes_in_the_tier_are_exactly_these():
     import json
     from core.paths import SYSTEM_PLUGINS_DIR

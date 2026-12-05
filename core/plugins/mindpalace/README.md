@@ -274,7 +274,7 @@ recents say how many matched and who wrote them, nothing else:
   it can abandon it.
 - A cloud librarian never receives private rows; they wait for a scope
   whose Resident model is private. `auto` reads as cloud.
-- Rows that existed before 2026-11-17 are public. Classic imports are public.
+- Rows that existed before 2026-11-17 are public. Classic imports are public, except rows a private turn held back from a far embedder: those come in as private-model rows.
 - An export file (memories, people, and the library zip) carries the
   writer, so a private row stays private on the Sapphire that imports it.
   Private fields arriving on a person who is already here and public make

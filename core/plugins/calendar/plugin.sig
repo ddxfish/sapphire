@@ -2,7 +2,7 @@
   "plugin": "calendar",
   "version": "2.2.0",
   "files": {
-    "README.md": "sha256:2fe908e16073b4e462048f3e64339b22816ee05814df5ab6d216c19a71464383",
+    "README.md": "sha256:0322ebed5fe9ab3b57a0ba23b1f9e267e4875a9904e07cb61b44c653c33b9b6c",
     "__init__.py": "sha256:88b42ebf74d8c1dc266ac38f91fc1b2bc3affe97ce2842b80f0176de9a883da2",
     "accounts.py": "sha256:43a66b044c29fc8318078351801ff1e2a4ad5790a0fade509d93655bd2348798",
     "api.py": "sha256:dc3f40ea6d5df104e8a2979ff8ce5269c1e9ea443cefb4a98103031d0ef15f74",
@@ -32,5 +32,5 @@
     "tools/calendar_tools.py": "sha256:966598c048db787ffd01f752cc8b6bbff0563a4dcfe5942d83daadd73836f74f",
     "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
   },
-  "signature": "dAi5Ho6zRMjHdNCImbKMBohmIv/FDxSE3uW5zakpaZVRMQAYy7c17eFApyQFxSvcvtJf2D/HkT+9jRarKS+LDA=="
+  "signature": "ht8+G188q5DUNZRB7J5KudKXoxuEFj0byigGSrlP9qrIbqQyPVGmfQxZnR7TsCw52aqt/w6WO+TJndt/LacSAQ=="
 }

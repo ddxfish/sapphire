@@ -4,9 +4,9 @@
 # every old row onto the chunk/entity model.
 #
 # HARD contract:
-#   - Source DBs are opened READ-ONLY (mode=ro URI). They are NEVER written.
-#     Old data stays put as the guaranteed switch-back path (see palace_tools
-#     module header). This importer is additive-only on the destination side.
+#   - Source DBs are opened READ-ONLY (mode=ro URI). They are NEVER written:
+#     the old data stays exactly as it was (the classic engine itself left core
+#     in v3 rung 3I). This importer is additive-only on the destination side.
 #   - Idempotent: every copied chunk records meta.import_key = "v2:<store>:<id>".
 #     A single up-front query loads all existing keys into a set; rows whose key
 #     is already present are skipped. Re-running copies zero duplicates.
@@ -953,6 +953,157 @@ def _classify(config):
     return rows, rag
 
 
+# ─── Two things an import leaves for the person to look at (v3 rung 3I) ──────
+# Neither is fixed by running the import again, so both are said: on the
+# Import tab (preview) and in a run's own summary.
+
+def _memory_scopes_read():
+    """The memory scopes somebody reads right now: every chat that can be read
+    (a sealed private chat is not listed, so its scope is not known here) and
+    every persona, whose scope a chat takes with it. None = nobody to ask (a
+    script, the app still starting): then nothing is called unread."""
+    try:
+        from core.api_fastapi import get_system
+        sm = get_system().llm_chat.session_manager
+        read = set()
+        for c in sm.list_chat_files():
+            s = sm.read_chat_settings(c.get('name'))
+            if isinstance(s, dict) and s.get('memory_scope'):
+                read.add(str(s['memory_scope']))
+    except Exception as e:
+        logger.debug(f"[MINDPALACE] import: the chats' memory scopes could not be read: {e}")
+        return None
+    try:
+        from core.personas.persona_manager import persona_manager
+        for p in (persona_manager.get_all() or {}).values():
+            scope = ((p or {}).get('settings') or {}).get('memory_scope')
+            if scope:
+                read.add(str(scope))
+    except Exception as e:
+        logger.debug(f"[MINDPALACE] import: the personas' memory scopes could not be read: {e}")
+    return read
+
+
+def _unread_scopes(rows):
+    """Scopes whose classic goals or knowledge NO chat reads. Classic gave a
+    chat one scope per store; the palace reads every layer from the chat's
+    MEMORY scope. Goals or knowledge kept under a name that no chat has as its
+    memory scope are in the palace (or on their way) where nobody sees them.
+    'global' is every chat's overlay for goals; the Library has no overlay, so
+    knowledge filed under 'global' is read only by a chat whose scope is 'global'.
+    [{'scope', 'goals', 'knowledge'}], or None when the chats cannot be asked."""
+    read = _memory_scopes_read()
+    if read is None:
+        return None
+    out = {}
+    for r in rows:
+        if r['store'] not in ('goals', 'knowledge') or r['cls'] not in ('imported', 'new', 'changed') or r.get('muted'):
+            continue
+        if r['scope'] in read or (r['scope'] == 'global' and r['store'] == 'goals'):
+            continue
+        if r['store'] == 'goals' and not str(r['key']).startswith('v2:goal:'):
+            continue                                    # a goal's progress notes are not goals
+        out.setdefault(r['scope'], {'scope': r['scope'], 'goals': 0, 'knowledge': 0})[r['store']] += 1
+    return [out[k] for k in sorted(out)]
+
+
+_PERSON_FIELDS = ('relationship', 'phone', 'email', 'address', 'notes')
+
+
+def _people_differ(config) -> dict:
+    """People this palace imported whose old-book details are not what Mind
+    Palace holds now. At import the palace's own fields win (a person it
+    already knew keeps what it had, and two old rows with one name become one
+    person), and either side may have been edited since. Nothing brings them
+    in line later, so the person is told how many and who.
+    {'count', 'fields': {field: how many}, 'names': the first 8}. Only what
+    the OLD book says and the palace does not say the same way counts: a
+    detail added in the palace alone is not a difference."""
+    out = {'count': 0, 'fields': {}, 'names': []}
+    path = _source_path(config, 'knowledge.db')
+    if not path.exists():
+        return out
+    try:
+        with _connect_ro(path) as src:
+            src.row_factory = sqlite3.Row
+            cur = src.cursor()
+            if not _columns(cur, 'people'):
+                return out
+            old = {f"v2:people:{r['id']}": {k: r[k] for k in r.keys()} for r in cur.execute('SELECT * FROM people')}
+    except sqlite3.Error as e:
+        logger.warning(f"[MINDPALACE] import: the old people could not be compared: {e}")
+        return out
+    from plugins.mindpalace.tools import palace_tools
+    with palace_tools._get_connection() as conn:
+        held = conn.execute(
+            "SELECT json_extract(c.meta, '$.import_key'), e.meta FROM chunks c "
+            "JOIN entities e ON e.id = c.entity_id "
+            "WHERE json_extract(c.meta, '$.import_key') LIKE 'v2:people:%'").fetchall()
+
+    def said(v):
+        return '' if v is None else str(v).strip()
+
+    worst = {}                  # old key -> the fewest differing fields among the palace people it became
+    for key, emeta in held:
+        row = old.get(str(key).split('~')[0])
+        if row is None:
+            continue
+        try:
+            fields = (json.loads(emeta) if emeta else {}).get('fields') or {}
+        except Exception:
+            fields = {}
+        diff = [col for col in _PERSON_FIELDS if said(row.get(col)) and said(row.get(col)) != said(fields.get(col))]
+        if row.get('email_whitelisted') and not fields.get('allow_email'):
+            diff.append('may email')
+        if row.get('call_whitelisted') and not fields.get('allow_call'):
+            diff.append('may call')
+        base = str(key).split('~')[0]
+        if base not in worst or len(diff) < len(worst[base]):
+            worst[base] = diff
+    for base in sorted(worst, key=lambda k: said(old[k].get('name')).lower()):
+        diff = worst[base]
+        if not diff:
+            continue
+        out['count'] += 1
+        if len(out['names']) < 8:
+            out['names'].append(said(old[base].get('name')))
+        for col in diff:
+            out['fields'][col] = out['fields'].get(col, 0) + 1
+    return out
+
+
+def _left_to_look_at(config, rows) -> dict:
+    """Both, for preview(). Never raises: the counts above them must still show."""
+    try:
+        unread = _unread_scopes(rows)
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] import: unread scopes not worked out: {e}")
+        unread = None
+    try:
+        people = _people_differ(config)
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] import: people not compared: {e}")
+        people = {'count': 0, 'fields': {}, 'names': []}
+    return {'unread_scopes': unread, 'people_differ': people}
+
+
+def look_lines(p) -> list:
+    """The two as plain lines for a run's summary. Counts and scope names only:
+    a summary is kept in the notification center and may be logged, so the
+    people's names stay on the Import tab."""
+    lines = []
+    unread = p.get('unread_scopes') or []
+    if unread:
+        names = ', '.join(f"'{u['scope']}'" for u in unread[:5]) + (f" and {len(unread) - 5} more" if len(unread) > 5 else '')
+        lines.append(f"goals or knowledge in {'scope' if len(unread) == 1 else 'scopes'} {names} are read by no chat: "
+                     f"no chat has {'it' if len(unread) == 1 else 'one of them'} as its memory scope. The Import tab says how many.")
+    n = (p.get('people_differ') or {}).get('count') or 0
+    if n:
+        lines.append(f"{n} {'person has' if n == 1 else 'people have'} details in the old book that Mind Palace "
+                     f"does not hold the same way; the palace's were kept. The Import tab names them.")
+    return lines
+
+
 def preview(config) -> dict:
     """What an import would do, without doing it. Read-only on both sides.
     'pending' = new rows only; removed-before rows are listed apart and
@@ -987,6 +1138,7 @@ def preview(config) -> dict:
         st = dict(_run_state)
     pending = sum(stores[s]['pending'] for s in STORES)                      # scopes deleted from the palace excluded
     return {'stores': stores, 'files': files, 'rag_rows': rag,
+            **_left_to_look_at(config, rows),
             'muted': sorted({r['scope'] for r in rows if r.get('muted')}),
             'pending': pending,
             # of the pending: copied once, and different in the old database now
@@ -1085,6 +1237,20 @@ def import_finished():
         return bool(plugin_loader.get_plugin_settings('mindpalace').get('import_finished'))
     except Exception:
         return False
+
+
+def reopen(config):
+    """The classic engine has just given way to this palace (core's toggle
+    calls this). The person's "done with Import" was said about the old
+    databases as they were then; they may have grown since. The switch is
+    put back, so the tab shows and the reminder runs, and the reminder is
+    asked once now. Nothing pending = it stays quiet, and they hide the tab
+    again with one click."""
+    if import_finished():
+        from core.routes.plugins import patch_plugin_settings
+        patch_plugin_settings('mindpalace', {'import_finished': False})
+        logger.info("[MINDPALACE] the Import tab is back: the engine changed since 'done with Import' was set")
+    return nudge_if_pending(config)
 
 
 def nudge_if_pending(config):
@@ -1375,8 +1541,10 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
         md_result = {'error': str(e)}
 
     # Nothing left in the old stores → the boot nudge has done its job.
+    after = {}
     try:
-        if preview(config)['pending'] <= 0:
+        after = preview(config)
+        if after['pending'] <= 0:
             from core import notify as _notify
             _dismiss_nudge(_notify)
     except Exception as e:
@@ -1419,8 +1587,8 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
             lines.append(f"  • toolsets: {tools}")
     except Exception as e:
         logger.warning(f"[IMPORT] toolset repair skipped: {e}")
-    lines.append("The old databases were opened read-only and were NOT modified — "
-                 "they remain your switch-back path.")
+    lines += [f"  • {line}" for line in look_lines(after)]
+    lines.append("The old databases were opened read-only and were NOT modified.")
     return "\n".join(lines)
 
 

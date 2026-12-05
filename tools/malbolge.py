@@ -248,6 +248,21 @@ def main():
     print("[1/5] Login")
     s = login(args.password)
 
+    # This gauntlet has five tasks SAVE canary memories, then reads and cleans
+    # the classic engine's memory.db. The classic engine is no longer part of
+    # Sapphire: with Mind Palace as the engine the canaries land in her real
+    # memory (scopes malbolge_0..4), nothing here can see or remove them, and
+    # the run still said NO BLEED. It runs only where that engine does.
+    try:
+        engine = s.get(f"{BASE}/api/memory-engine", timeout=30).json().get("state")
+    except Exception as e:
+        engine = f"unknown ({e})"
+    if engine != "memory":
+        print(f"  NOT RUN: the memory engine here is '{engine}'. This tool checks and cleans only the classic\n"
+              f"  engine's memory.db; on any other engine it would leave test memories in her memory and\n"
+              f"  report clean. The scope-bleed tests for Mind Palace are in tests/test_scope_bleed.py.")
+        return
+
     print(f"\n[2/5] Creating {N} tasks")
     task_ids = create_tasks(s)
     if len(task_ids) < N:

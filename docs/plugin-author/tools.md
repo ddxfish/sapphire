@@ -80,7 +80,7 @@ Strictly, only `TOOLS` (or a `get_tools()` function) and `execute()` are require
 **Categories** — the words an agent's toolset is made of (`toolset: 'web, files'`), the groups of the
 Toolsets picker, and the scope a tool needs: `web` · `memory` · `knowledge` · `people` · `goals` ·
 `files` · `system` · `devices` · `comms` · `media` · `meta_danger` · `agents`. `memory`, `knowledge`,
-`people` and `goals` tools need that scope; a lane that closed it (an agent with `memory_scope: none`)
+`people` and `goals` tools need the scope of the memory engine that runs (under Mind Palace, goals and knowledge tools ride the memory scope); a lane that closed it (an agent with `memory_scope: none`)
 sheds them instead of carrying tools that answer "scope disabled". A tool in any other category is
 assumed to need the ONE scope its plugin registered, if it registered exactly one (an `email` tool
 needs `email_scope`). `meta_danger` is for tools that change *Sapphire herself* — prompt, voice,
@@ -95,7 +95,7 @@ uses its own name (`bitcoin`, `wordpress` do).
 }
 ```
 
-`"tool_expires": "never"` at the manifest's top level keeps every tool of the plugin whole in what the model is sent, whatever the user's setting (the memory plugins do this: what she recalls is who she is). A tool's own `expires` still wins. Tools registered at runtime (MCP servers, `register_dynamic_tools`) declare nothing unless their dict carries `"expires"`, so the user's setting applies to them. A result whose tool is no longer loaded is never shortened.
+`"tool_expires": "never"` at the manifest's top level keeps every tool of the plugin whole in what the model is sent, whatever the user's setting (Mind Palace does this: what she recalls is who she is). A tool's own `expires` still wins. Tools registered at runtime (MCP servers, `register_dynamic_tools`) declare nothing unless their dict carries `"expires"`, so the user's setting applies to them. A result whose tool is no longer loaded is never shortened.
 
 ---
 

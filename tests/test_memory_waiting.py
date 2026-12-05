@@ -56,9 +56,13 @@ def test_when_nothing_waits_the_row_is_taken_away_and_nothing_is_posted(world):
 
 
 def test_a_store_that_could_not_be_counted_is_still_offered_without_a_number(world):
+    """rows None = a store did not open. Nothing is promised about what it
+    holds: 'safe on disk' was said of a file nobody had managed to read."""
     world.rows = None
     mw.offer()
-    assert 'What it kept is safe on disk' in world.posted[0][0][2]
+    body = world.posted[0][0][2]
+    assert 'could not be read' in body and 'was not counted' in body and 'Nothing has been changed' in body
+    assert 'safe' not in body
 
 
 def test_the_click_turns_mind_palace_on_and_then_starts_its_import(world):
@@ -100,7 +104,9 @@ def test_the_click_changes_nothing_on_an_install_that_is_not_waiting(world, stat
 
 def test_she_is_told_each_turn_and_only_while_it_is_true(world):
     line = mw.line_for_her()
-    assert 'not connected' in line and 'safe' in line and 'cannot look up people' in line
+    assert 'not connected' in line and 'on disk and nothing was changed' in line and 'cannot look up people' in line
+    world.rows = None                                    # a store that did not open: no word on what it holds
+    assert 'on disk' not in mw.line_for_her() and 'nothing was changed' in mw.line_for_her()
     world.state = 'mindpalace'
     assert mw.line_for_her() is None
 
@@ -127,3 +133,74 @@ def test_the_mind_page_asks_one_route_and_clicks_another(world):
     with pytest.raises(HTTPException) as e:
         routes.memory_engine_import(_=None)
     assert e.value.status_code == 409 and 'Nothing is waiting' in e.value.detail
+
+
+# ── hunt on the 3I cut: the REAL toggle, which the tests above replace ──────
+
+@pytest.fixture
+def switch(client, temp_user_dir, monkeypatch):
+    """The toggle route itself, over a loader that holds Mind Palace switched
+    off on an install whose verdict is still classic. Returns (flip, loader, said)."""
+    import threading
+    from unittest.mock import MagicMock
+    import core.notify as notify
+    import core.plugin_loader as pl
+    import core.routes.plugins as routes
+    c, csrf = client
+    info = {'name': 'mindpalace', 'enabled': False, 'loaded': False, 'verified': True, 'verify_msg': 'verified',
+            'verify_tier': 'official', 'band': 'system', 'path': '/nowhere/mindpalace', 'missing_deps': [],
+            'manifest': {'name': 'mindpalace', 'essential': 'memory'}}
+    loader = MagicMock()
+    loader.get_plugin_info.side_effect = lambda n: info if n == 'mindpalace' else None
+    loader.get_all_plugin_info.return_value = [info]
+    loader._plugins = {'mindpalace': info}
+    loader._lock = threading.RLock()
+    loader._get_reload_lock = MagicMock(return_value=threading.RLock())
+    loader._load_plugin = MagicMock(return_value=True)
+    loader.read_engine.return_value = 'memory'
+    loader._classic_waiting = {'rows': 12}
+    monkeypatch.setattr(pl, 'plugin_loader', loader)
+    monkeypatch.setattr(routes, '_get_merged_plugins', lambda: {'plugins': {'mindpalace': {'name': 'mindpalace'}}, 'enabled': []})
+    said = types.SimpleNamespace(rows=[], forgot=[], reopened=0)
+    monkeypatch.setattr(notify, 'notify', lambda *a, **k: said.rows.append((a, k)))
+    monkeypatch.setattr(notify, 'forget', lambda key: said.forgot.append(key))
+    monkeypatch.setattr(routes, '_reopen_palace_import', lambda: setattr(said, 'reopened', said.reopened + 1))
+    return (lambda: c.put('/api/webui/plugins/toggle/mindpalace', headers={'X-CSRF-Token': csrf})), loader, said
+
+
+def test_mind_palace_switched_on_over_a_waiting_classic_install_is_written_down_and_its_import_reopened(switch):
+    """The import click goes through this toggle, and so does the plain switch
+    in Settings or the setup wizard. Either way: the verdict is recorded (or
+    the next boot is "no memory" again), nothing "waits" in this process any
+    more, and the palace's own Import reminder is put back on, whatever
+    "done with Import" said in an earlier life of this install."""
+    flip, loader, said = switch
+    r = flip()
+    assert r.status_code == 200 and r.json()['enabled'] is True
+    loader.write_engine.assert_called_once_with('mindpalace', 'toggle')
+    assert loader._classic_waiting is None
+    assert said.reopened == 1 and 'memory-engine-unsaved' in said.forgot
+
+
+def test_a_palace_switched_back_on_after_being_off_reopens_nothing(switch):
+    """Only the change FROM classic reopens the import. Off and on again by
+    hand keeps what the person said about the Import tab."""
+    flip, loader, said = switch
+    loader.read_engine.return_value = 'none'
+    loader._classic_waiting = None
+    assert flip().status_code == 200
+    loader.write_engine.assert_called_once_with('mindpalace', 'toggle')
+    assert said.reopened == 0
+
+
+def test_a_verdict_that_could_not_be_written_is_said_not_whispered(switch):
+    """It was a debug line. The lists moved and the verdict did not, so the
+    next boot put the old engine's "waiting" back over a palace that now held
+    the imported rows: no memory again, and nobody told why."""
+    flip, loader, said = switch
+    loader.write_engine.side_effect = OSError('disk full')
+    r = flip()
+    assert r.status_code == 200, "the switch itself worked"
+    (title, *_), kw = said.rows[-1]
+    assert kw['key'] == 'memory-engine-unsaved' and kw['level'] == 'warning'
+    assert 'not saved' in title and 'disk full' in kw['body'] and 'After a restart' in kw['body']

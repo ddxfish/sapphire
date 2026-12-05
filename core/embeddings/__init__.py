@@ -808,22 +808,26 @@ def integrity_report():
     active_pid, active_dim = current_provenance()
     report['active'] = {'provider': active_pid, 'dim': active_dim}
 
-    def _scan(open_conn_ctx, table):
+    def _none():
+        return {'total': 0, 'matching_active': 0, 'legacy_unstamped': 0, 'other_stamps': 0, 'by_stamp': []}
+
+    def _scan(open_conn_ctx, table, where=''):
         try:
             with open_conn_ctx() as conn:
                 cur = conn.cursor()
                 cur.execute(
                     f'SELECT embedding_provider, embedding_dim, COUNT(*) '
-                    f'FROM {table} WHERE embedding IS NOT NULL '
+                    f'FROM {table} WHERE embedding IS NOT NULL{where} '
                     f'GROUP BY embedding_provider, embedding_dim'
                 )
                 rows = cur.fetchall()
-        except _sql.OperationalError:
-            # Table or columns missing (first boot, pre-migration) — report empty.
-            return {
-                'total': 0, 'matching_active': 0, 'legacy_unstamped': 0,
-                'other_stamps': 0, 'by_stamp': [],
-            }
+        except _sql.OperationalError as e:
+            if 'no such table' in str(e) or 'no such column' in str(e):
+                return _none()          # first boot, pre-migration: there is nothing to count
+            # "database is locked" is an OperationalError too. Zeros here read
+            # as "no vectors to lose" and let a provider swap through unasked:
+            # a store that did not open is UNCOUNTED (hunt on the 3I cut).
+            return {**_none(), 'error': str(e)}
         total = 0
         matching = 0
         legacy = 0
@@ -847,16 +851,11 @@ def integrity_report():
             'by_stamp': by_stamp,
         }
 
-    def _none():
-        return {'total': 0, 'matching_active': 0, 'legacy_unstamped': 0, 'other_stamps': 0, 'by_stamp': []}
-
     # Mind Palace's chunks, read-only on its file: without them a palace user
     # swapped providers with no warning (hunt 2026-11-01, C3).
     try:
         from contextlib import contextmanager
-        from pathlib import Path as _P
         from core.fs_utils import ro_uri
-        from core.paths import PROJECT_ROOT
         _mind = paths.user('memory', 'mind.db')
 
         @contextmanager
@@ -892,15 +891,18 @@ def integrity_report():
                         t['other_stamps'] += count
                 report['tables']['palace_chunks'] = t
     except Exception as e:
-        logger.debug(f"integrity_report: palace scan failed: {e}")
+        logger.warning(f"integrity_report: palace scan failed: {e}")
+        report['tables']['palace_chunks'] = {**_none(), 'error': str(e)}
 
     # knowledge_entries is core's table (core/knowledge_db.py): every chat's
-    # attached documents are rows of it on every install.
-    report['tables']['knowledge_entries'] = _none()
+    # attached documents are rows of it on every install. Those rows only
+    # (DOCS_ONLY_SQL): the classic engine's knowledge tabs in the same table
+    # are not core's, and the Re-embed button does not walk them.
     try:
         from core import knowledge_db as _kdb
-        report['tables']['knowledge_entries'] = _scan(_kdb.connection, 'knowledge_entries')
+        report['tables']['knowledge_entries'] = _scan(_kdb.connection, 'knowledge_entries', _kdb.DOCS_ONLY_SQL)
     except Exception as e:
-        logger.debug(f"integrity_report: knowledge scan failed: {e}")
+        logger.warning(f"integrity_report: knowledge scan failed: {e}")
+        report['tables']['knowledge_entries'] = {**_none(), 'error': str(e)}
 
     return report

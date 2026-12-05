@@ -9,7 +9,7 @@
 
 **Same name in both bands:** the user-band copy wins — it's scanned second and replaces the system entry, with a warning in the log (`'<name>' (user band) shadows the system copy at … — only the user copy will load`). The store installer refuses a name that collides with a shipped plugin, so this only happens when a folder is placed in `user/plugins/` by hand (a local fork of a bundled plugin). Delete or rename the user copy to get the shipped one back.
 
-**Old root `plugins/` folder:** the shipped band used to live in `plugins/` at the repo root. That folder is no longer scanned — if it still holds folders with a `plugin.json`, boot logs a warning naming them (`plugins/ at the repo root is no longer scanned … your own plugins go in user/plugins/`). Move them to `user/plugins/`. Boot also logs an error if a `core/user/` folder exists, which means some code computed the project root one level short (see [Finding the project root](tools.md#finding-the-project-root)).
+**Old root `plugins/` folder:** the shipped band used to live in `plugins/` at the repo root. That folder is no longer scanned — if it still holds folders with a `plugin.json`, boot logs a warning naming them (`plugins/ at the repo root is no longer scanned … your own plugins go in user/plugins/`). Move them to `user/plugins/`. Boot also logs an error if a `core/user/` folder exists, which means some code computed the project root one level short (see [Finding the project root](tools.md#finding-the-project-root-and-the-data-folder)).
 
 ## Live Toggle
 
@@ -20,7 +20,7 @@ Settings > Plugins calls `PUT /api/webui/plugins/toggle/{name}`:
 
 Refusals:
 - **403** — unsigned (the detail points at the unsigned-plugins switch on the Settings > Plugins banner), tampered, or a verified plugin refused at load (tool-name collision, …; the detail carries the real reason). Also: disabling a locked or core plugin.
-- **409** — turning on one of an alternates pair (`essential: "<group>"`, e.g. memory / mindpalace) while its partner is on: turn the partner off first.
+- **409** — turning on one of an alternates pair (`essential: "<group>"`, e.g. two memory engines: Mind Palace and another you installed) while its partner is on: turn the partner off first.
 - **404** — unknown plugin name.
 
 A refused enable leaves `plugins.json` holding your intent (enabled), so a fix + restart brings it up; the in-memory state shows it off.

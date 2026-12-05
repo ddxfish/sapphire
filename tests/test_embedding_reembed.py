@@ -60,6 +60,14 @@ def _active(monkeypatch, e):
     return e
 
 
+@pytest.fixture(autouse=True)
+def _job_state_put_back():
+    """A run that was cancelled leaves `cancel_requested` set until the next
+    start: a later test that calls a walk directly would stop at once."""
+    yield
+    _reset_state()
+
+
 def _reset_state():
     """The re-embed module holds module-level state — reset between tests."""
     from core.embeddings import reembed
@@ -224,3 +232,81 @@ def test_frontend_subscribes_to_reembed_progress():
     src = (Path(__file__).parent.parent / 'interfaces/web/static/views/settings-tabs/embedding.js').read_text()
     assert 'REEMBED_PROGRESS' in src
     assert 'wireReembedControls' in src
+
+
+# ─── hunt on the 3I cut: whose rows, and the paths that never ran ──────────
+
+def _classic_tab(text, embedder):
+    """A knowledge tab of the classic memory engine, in the same two tables:
+    present on every install that ran it, read by the import, not core's."""
+    tab = old.tab('Recipes', scope='default', description='')
+    return old.entry(tab, text, 0, embedder=embedder)
+
+
+def test_the_job_walks_chat_documents_and_leaves_the_classic_engines_rows_alone(docs, monkeypatch):
+    """The table holds a chat's document chunks AND, on an install that ran the
+    classic engine, its knowledge tabs. The job walked both: old knowledge text
+    went to the new embedder and its vectors were rewritten, on an install
+    where "nothing is changed until the import"."""
+    _reset_state()
+    was = _embedder(dim=64, pid='test:OLD')
+    docs('a document chunk', embedder=was)
+    classic_row = _classic_tab('grandmother\'s soup', was)
+    new = _active(monkeypatch, _embedder(dim=64, pid='test:NEW'))
+
+    from core.embeddings import reembed
+    assert reembed._count_pending(new) == {'knowledge_entries': 1}
+    ok, _ = reembed.start_reembed()
+    assert ok and _wait_for_done()
+    from core import knowledge_db as kdb
+    with kdb.connection() as conn:
+        stamps = dict(conn.execute('SELECT id, embedding_provider FROM knowledge_entries'))
+    assert stamps.pop(classic_row) == 'test:OLD', "the classic engine's row was re-embedded"
+    assert set(stamps.values()) == {'test:NEW'}
+    sent = [t for call in new.embed.call_args_list for t in call.args[0]]
+    assert sent == ['a document chunk'], "its text was sent to the embedder"
+
+    import core.embeddings as emb
+    table = emb.integrity_report()['tables']['knowledge_entries']
+    assert table['total'] == 1, "the count the swap warning shows is chat documents, as it says"
+
+
+def test_a_batch_the_embedder_fails_keeps_its_old_vectors(docs, monkeypatch):
+    _reset_state()
+    docs('e1', 'e2', embedder=_embedder(dim=64, pid='test:OLD'))
+    from core import knowledge_db as kdb
+    with kdb.connection() as conn:
+        before = conn.execute('SELECT id, embedding, embedding_provider FROM knowledge_entries ORDER BY id').fetchall()
+    dead = _embedder(dim=64, pid='test:NEW')
+    dead.embed = MagicMock(return_value=None)
+    _active(monkeypatch, dead)
+
+    from core.embeddings.reembed import start_reembed, get_status
+    ok, _ = start_reembed()
+    assert ok and _wait_for_done()
+    with kdb.connection() as conn:
+        after = conn.execute('SELECT id, embedding, embedding_provider FROM knowledge_entries ORDER BY id').fetchall()
+    assert after == before, "a failed batch must leave the row searchable under its old provider"
+    status = get_status()
+    assert status['errors'] == 1 and status['current_table'] == 'error' and 'returned None' in status['last_error']
+
+
+def test_cancel_stops_at_a_batch_boundary(docs, monkeypatch):
+    _reset_state()
+    from core.embeddings import reembed
+    docs(*[f'e{i}' for i in range(40)], embedder=_embedder(dim=64, pid='test:OLD'))
+    new = _embedder(dim=64, pid='test:NEW')
+    plain = new.embed.side_effect
+
+    def embed_then_cancel(texts, prefix='search_document'):
+        reembed.cancel_reembed()                      # asked while the first batch is at the embedder
+        return plain(texts, prefix)
+    new.embed = MagicMock(side_effect=embed_then_cancel)
+    _active(monkeypatch, new)
+
+    ok, _ = reembed.start_reembed()
+    assert ok and _wait_for_done()
+    stamps = [p for p, _d in _stamps()]
+    assert stamps.count('test:NEW') == reembed.BATCH_SIZE, "the batch in hand is finished, the next is not begun"
+    assert stamps.count('test:OLD') == 40 - reembed.BATCH_SIZE
+    assert reembed.get_status()['current_table'] == 'cancelled' and new.embed.call_count == 1

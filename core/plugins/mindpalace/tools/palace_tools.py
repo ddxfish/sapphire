@@ -7,10 +7,11 @@
 #   2 entities   — people/places/things; tiered chunks (1=headline 2=facts 3=trivia)
 #   3 knowledge  — big reference data (sub-chunked groups)
 #
-# Deliberately shares tool NAMES with plugins/memory — the two plugins are
-# mutually exclusive (function_manager refuses the second by design). This
-# module NEVER touches memory.db/knowledge.db/goals.db; import_tools.py reads
-# them and copies. Old DBs stay untouched as the switch-back path.
+# Deliberately shares tool NAMES with the classic memory plugin (out of core
+# since v3 rung 3I; a copy may be installed) — the two are mutually exclusive
+# (function_manager refuses the second by design). This module NEVER touches
+# memory.db/knowledge.db/goals.db; import_tools.py reads them and copies. The
+# old DBs stay untouched.
 #
 # Invariants carried from v2 (load-bearing — do not "simplify" away):
 #   - prefix asymmetry: embed with 'search_document' at write, 'search_query' at read
@@ -1755,11 +1756,17 @@ def delete_scope(name: str) -> dict:
         # Sweep chats whose settings still point at the deleted scope — the
         # memory_scope settings key is shared with the classic plugin (only one
         # is ever active), so the sweep is correct for whichever owns it now.
-        try:
-            from core.chat.scope_cleanup import sweep_orphaned_scope_ref
-            sweep_orphaned_scope_ref('memory_scope', name)
-        except Exception as e:
-            logger.warning(f"[MINDPALACE] memory_scope sweep after delete failed: {e}")
+        # ...and whoever held it as their PEOPLE scope: the palace's people
+        # picker lists these same names, and its people are gone with the
+        # scope too. A holder that kept the dead name answered nobody to the
+        # email and phone whitelists, and got the old name's people back if
+        # the scope was ever made again (hunt on the 3I cut).
+        for key in ('memory_scope', 'people_scope'):
+            try:
+                from core.chat.scope_cleanup import sweep_orphaned_scope_ref
+                sweep_orphaned_scope_ref(key, name)
+            except Exception as e:
+                logger.warning(f"[MINDPALACE] {key} sweep after delete failed: {e}")
         return {"deleted_count": count, "library_docs_deleted": lib_docs}
     except Exception as e:
         logger.error(f"[MINDPALACE] Failed to delete scope '{name}': {e}")

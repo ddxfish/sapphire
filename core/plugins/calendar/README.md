@@ -85,7 +85,7 @@ If you used your own client with the old Google Calendar plugin, your connection
 - Events are addressed by an id that never changes, never by a position in a list.
 - A repeating event: the id alone means the whole series, the id plus `date` means the one occurrence that starts that day. This is the same for local, Google and CalDAV events.
 - Times are your local wall time. No Z, no offsets.
-- Guests ride the People whitelist, like email: only contacts with "Allow AI to send email" ticked can be invited, and Google sends the invitation. Guests need a Google calendar.
+- Guests ride the People whitelist, like email: only contacts with "Allow email" ticked can be invited, and Google sends the invitation. Guests need a Google calendar.
 - Invitations, as they work on a Google event: invite people when adding it; add or take off guests later; a change of time, place or notes and a deletion are sent to the guests by Google; listings show each guest's answer; an invitation sent to the calendar's owner shows "your answer: pending" and can be answered yes, no or maybe. Notes are the event's description in Google.
 - On the Calendar page the person invites by typing addresses (the page is the person, so no whitelist), takes guests off with the × on their name, and answers an invitation with "Your answer".
 - She cannot add, change or remove an account or a link. Only a person can, so nothing she reads can hand your calendar a new login or point it at a new address.

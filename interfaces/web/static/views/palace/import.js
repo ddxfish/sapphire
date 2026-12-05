@@ -156,7 +156,20 @@ function paint(p) {
     if (p.rag_rows) notes.push(`${p.rag_rows} row${p.rag_rows === 1 ? '' : 's'} in per-chat attachment tabs stay with their chats — core keeps those under either engine.`);
     notes.push('Knowledge entries also become Library documents on their own, a few seconds after boot.');
     notes.push('Re-running copies zero duplicates.');
-    notes.push('Scopes keep their names. The palace reads every layer from a chat\'s <b>memory</b> scope, so goals or knowledge a chat kept in a different scope than its memories land under that other name: point the chat\'s memory scope there to see them.');
+    // Two things an import leaves to look at (the server works both out: import_tools._left_to_look_at).
+    const unread = p.unread_scopes;
+    if (unread && unread.length) {
+        const bit = u => `<b>${escHtml(u.scope)}</b> (${[u.goals ? `${u.goals} goal${u.goals === 1 ? '' : 's'}` : '', u.knowledge ? `${u.knowledge} knowledge` : ''].filter(Boolean).join(', ')}${u.scope === 'global' ? '; the Library has no global overlay' : ''})`;
+        notes.push(`<b>Read by no chat:</b> ${unread.map(bit).join(', ')}. The palace reads every layer from a chat's <b>memory</b> scope, and no chat or persona has ${unread.length === 1 ? 'this scope' : 'any of these'} as its memory scope. Point a chat's memory scope there to see them.`);
+    } else if (!unread) {
+        notes.push('Scopes keep their names. The palace reads every layer from a chat\'s <b>memory</b> scope, so goals or knowledge a chat kept in a different scope than its memories land under that other name: point the chat\'s memory scope there to see them.');
+    }
+    const pd = p.people_differ || {};
+    if (pd.count) {
+        const which = Object.entries(pd.fields || {}).map(([k, n]) => `${escHtml(k)} ${n}`).join(', ');
+        const names = (pd.names || []).map(escHtml).join(', ') + (pd.count > (pd.names || []).length ? ` and ${pd.count - (pd.names || []).length} more` : '');
+        notes.push(`<b>${pd.count}</b> ${pd.count === 1 ? 'person has' : 'people have'} details in the old book that Mind Palace does not hold the same way (${which}): ${names}. The palace kept its own. If the old book was right, change them on the person's card in Entities.`);
+    }
 
     const removedBox = removed ? `
         <div class="ui-box" style="border-color:var(--warning-border,var(--border))">

@@ -266,7 +266,7 @@ A provider that fails the canary is **disabled** at the registry level and Sapph
 1. `GET /api/embedding/integrity` reports how many rows are stamped with what provider/dim. The Settings UI warns before the swap.
 2. `PUT /api/settings/batch` with `EMBEDDING_PROVIDER` + `confirm_embedding_swap: true` → swap fires.
 3. Old vectors are still on disk but invisible to vector search (filtered out by `embedding_provider = ?` in SELECTs). FTS text search still works on all rows.
-4. `POST /api/embedding/reembed` walks every orphaned row, regenerates embeddings under the new active provider, re-stamps the row with new `(provider, dim)`.
+4. `POST /api/embedding/reembed` walks core's own orphaned rows (the chunks of chat documents), regenerates embeddings under the new active provider, and re-stamps each row with the new `(provider, dim)`. A memory engine re-embeds its own rows; Mind Palace does it in the background.
 
 Your plugin doesn't have to do anything special — this all works as long as your `PROVIDER_ID` is stable and your `embed()` contract is honored.
 

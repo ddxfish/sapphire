@@ -55,7 +55,7 @@ Every turn resends the whole request, so its size is the bill. Old tool results 
 
 ### 5. Use Scopes Wisely
 
-Large memory/knowledge stores get embedded in tool results when AI searches them. If a chat doesn't need access to your 5,000-entry knowledge base, set the scope to "none".
+Large memory/knowledge stores get embedded in tool results when AI searches them. If a chat doesn't need access to your 5,000-entry knowledge base, set its memory scope to "none".
 
 ### 6. Stay in the Cache TTL Window
 

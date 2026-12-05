@@ -1,0 +1,1626 @@
+{
+ "a_blocking_turn": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "hello from the kitchen",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "REST or the wake word, on the open chat",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "text": "ok."
+   }
+  }
+ ],
+ "a_task_in_the_background": [
+  {
+   "calls": [
+    {
+     "conversation": null,
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "whole",
+     "messages": [
+      {
+       "content": "You are Mono, one block of text. The person is Tester.",
+       "role": "system"
+      },
+      {
+       "content": "do the nightly thing",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "a scheduled task on a monolith prompt, no chat",
+   "events": [],
+   "live_after": {
+    "next_spice": "",
+    "preset": "rig_asm",
+    "prompt": "8fb47f21473e",
+    "spice": "",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "text": "ok."
+   }
+  }
+ ],
+ "a_task_with_a_chats_history": [
+  {
+   "calls": [
+    {
+     "conversation": null,
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "whole",
+     "messages": [
+      {
+       "content": "You are Mono, one block of text. The person is Tester.",
+       "role": "system"
+      },
+      {
+       "content": "earlier words",
+       "role": "user"
+      },
+      {
+       "content": "an earlier reply",
+       "role": "assistant"
+      },
+      {
+       "content": "carry on",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "56ccddcc4f69",
+     "tools": [
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "a task that runs in a chat, with its history",
+   "events": [],
+   "live_after": {
+    "next_spice": "",
+    "preset": "rig_asm",
+    "prompt": "8fb47f21473e",
+    "spice": "",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "text": "ok."
+   }
+  }
+ ],
+ "a_turn_for_a_chat_that_is_not_there": [
+  {
+   "calls": [],
+   "calls_made": 0,
+   "did": "a turn named for a chat that does not exist: refused, nothing sent",
+   "events": [
+    {
+     "data": {
+      "chat": "nowhere",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat": "nowhere",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "",
+    "preset": "rig_asm",
+    "prompt": "8fb47f21473e",
+    "spice": "",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": true,
+     "text": "🔒 Chat 'nowhere' isn't reachable right now (missing or sealed) — the turn was not run."
+    },
+    "notices": []
+   }
+  }
+ ],
+ "a_turn_named_for_another_chat": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "first",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed in the open chat",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "side",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Mono, one block of text. The person is Tester.",
+       "role": "system"
+      },
+      {
+       "content": "ping from the satellite",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "1c06f7a94cf6",
+     "tools": [
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "a satellite's turn in 'side' (a monolith, spice off) while 'open' is on screen",
+   "events": [
+    {
+     "data": {
+      "chat": "side",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "side",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "side",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "side",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  }
+ ],
+ "a_typed_turn": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "hello there",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed in the open chat",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  }
+ ],
+ "a_typed_turn_with_a_tool": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "what time is it",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    },
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "what time is it",
+       "role": "user"
+      },
+      {
+       "content": "",
+       "role": "assistant",
+       "thinking": null,
+       "thinking_raw": null,
+       "tool_calls": [
+        {
+         "function": {
+          "arguments": "{\"what\": \"now\"}",
+          "name": "core_time"
+         },
+         "id": "call_1",
+         "type": "function"
+        }
+       ]
+      },
+      {
+       "content": "core_time ran with [('what', 'now')]",
+       "name": "core_time",
+       "role": "tool",
+       "tool_call_id": "call_1"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 2,
+   "did": "typed in the open chat; she calls a tool and then answers",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "name": "core_time"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "tool_executing"
+    },
+    {
+     "data": {
+      "name": "core_time",
+      "success": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "tool_complete"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "It is three."
+    },
+    "notices": []
+   }
+  }
+ ],
+ "one_chat_through_two_lanes": [
+  {
+   "calls": [
+    {
+     "conversation": "side",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Mono, one block of text. The person is Tester.",
+       "role": "system"
+      },
+      {
+       "content": "typed here",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "42cf7aa585b1",
+     "tools": [
+      "mind_save",
+      "mind_find",
+      "story_act",
+      "story_look",
+      "edit_whole"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "'side' is on screen and typed into",
+   "events": [
+    {
+     "data": {
+      "action": "loaded",
+      "name": "rig_mono"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "prompt_changed"
+    },
+    {
+     "data": {
+      "name": "plugin_rigtools_rig_mind"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "toolset_changed"
+    },
+    {
+     "data": {
+      "chat": "side",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "side",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "side",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "side",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "",
+    "preset": "rig_mono",
+    "prompt": "af9337a26564",
+    "spice": "",
+    "tools": [
+     "mind_save",
+     "mind_find",
+     "story_act",
+     "story_look",
+     "edit_whole"
+    ],
+    "toolset": "plugin_rigtools_rig_mind",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "side",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Mono, one block of text. The person is Tester.",
+       "role": "system"
+      },
+      {
+       "content": "typed here",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "content": "by name",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "1c06f7a94cf6",
+     "tools": [
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "'side' gets a turn by name while 'open' is on screen",
+   "events": [
+    {
+     "data": {
+      "action": "loaded",
+      "name": "rig_asm"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "prompt_changed"
+    },
+    {
+     "data": {
+      "name": "all"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "toolset_changed"
+    },
+    {
+     "data": {
+      "chat": "side",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "side",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "side",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "side",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "",
+    "preset": "rig_asm",
+    "prompt": "8fb47f21473e",
+    "spice": "",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  }
+ ],
+ "three_typed_turns": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "turn 1",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed turn 1",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "content": "turn 1",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "turn 2",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed turn 2",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "content": "turn 1",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "content": "turn 2",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "turn 3",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed turn 3",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Longer than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Shorter than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  }
+ ],
+ "typed_then_another_chats_turn_then_typed": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "one",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed in the open chat",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "aside",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are nowhere in particular..\nYou two are friends.\nAnswer as in talk.\nSay where you read it.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Shorter than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "tick",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "e1800e558a44",
+     "tools": [
+      "core_time",
+      "core_note"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "her cadence tick in 'aside' (spice on, its own set and rhythm)",
+   "events": [
+    {
+     "data": {
+      "chat": "aside",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "aside",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "aside",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "aside",
+      "foreign": true
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Longer than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Shorter than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "content": "one",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "two",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed in the open chat again",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Longer than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Shorter than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  }
+ ]
+}

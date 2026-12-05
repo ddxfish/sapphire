@@ -166,7 +166,7 @@ Filter: {"subject_contains": "invoice", "from_address_not": "noreply@spam.com"}
 Message: "An invoice arrived. Extract the amount, vendor, and due date. Save to knowledge."
 Auto-reply: Off
 Toolset: default
-Knowledge scope: finances
+Memory scope: finances
 ```
 
 ---
@@ -289,7 +289,7 @@ Path: monitor-alert-x7k9
 Method: POST
 Message: "A server alert was received. Assess the severity and recommend action. If critical, save to knowledge as an incident."
 Toolset: default
-Knowledge scope: incidents
+Memory scope: incidents
 ```
 
 **Trigger from monitoring tool:**
@@ -340,7 +340,7 @@ Every daemon and webhook task has the same AI settings as scheduled tasks:
 | **Provider / Model** | Which LLM (auto = current default) |
 | **Chat** | Save conversation to a named chat (blank = ephemeral) |
 | **Voice** | Speak on server speakers and/or browser |
-| **Mind scopes** | Memory, knowledge, people, goals — per-task isolation |
+| **Mind scopes** | Memory and contacts, plus any plugin's scopes. Each task is kept apart |
 | **Execution limits** | Context window, parallel tools, tool rounds |
 
 ### Tips

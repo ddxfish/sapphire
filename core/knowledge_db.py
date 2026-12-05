@@ -30,6 +30,15 @@ logger = logging.getLogger(__name__)
 
 MAX_ENTRIES_PER_SCOPE = 50_000      # ~20MB of text + embeddings
 
+# The rows of knowledge_entries that are CORE's: the chunks of chats' attached
+# documents (scope `__rag__:<chat>`). The file can also hold the classic memory
+# engine's knowledge tabs, on an install that ran it: those are that engine's
+# rows (history once imported, or a copy of it still in use), and core's jobs
+# leave them alone. The re-embed job walked them too: it sent their text to a
+# new embedder and rewrote their vectors on an install where "nothing is
+# changed until the import" (hunt on the 3I cut, 2026-12-05).
+DOCS_ONLY_SQL = " AND tab_id IN (SELECT id FROM knowledge_tabs WHERE substr(scope, 1, 8) = '__rag__:')"
+
 _db_path = None             # a test points this at its own file
 _ready = set()              # files whose tables were checked in this process
 _lock = threading.Lock()

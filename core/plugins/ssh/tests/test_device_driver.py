@@ -60,12 +60,13 @@ def leftovers(tmp):
 # --- the one runner ----------------------------------------------------------
 
 def test_classic_path_is_unchanged(ssh):
-    """auth=None must build the exact command the ssh tools always built."""
+    """auth=None must build the exact command the ssh tools always built
+    (plus the `--` before the destination, since 2026-12-05)."""
     server = {'name': 's', 'host': 'h', 'user': 'u', 'port': 2200, 'key_path': '/keys/id'}
     text, ok = ssh_tool._run_remote(server, 'uptime', 30)
     assert ok and ssh.calls[0].cmd == [
         'ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=5',
-        '-o', 'BatchMode=yes', '-p', '2200', '-i', '/keys/id', 'u@h', 'uptime']
+        '-o', 'BatchMode=yes', '-p', '2200', '-i', '/keys/id', '--', 'u@h', 'uptime']      # `--`: nothing after it is an option
     assert ssh.calls[0].env is None and 'stdin' not in ssh.calls[0].kw
     assert not (ssh.tmp / 'run').exists()
     ssh_tool._run_remote({**server, 'key_path': ''}, 'uptime', 30)
@@ -309,7 +310,7 @@ def test_copy_remote_builds_scp_with_the_same_login(ssh):
     assert ok and ssh.calls[0].cmd == [
         'scp', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=5',
         '-o', 'BatchMode=yes', '-P', '2200', '-i', '/keys/id',
-        '-q', '/tmp/a.sapphirebak', 'u@h:backups/a.sapphirebak.partial']
+        '-q', '--', '/tmp/a.sapphirebak', 'u@h:backups/a.sapphirebak.partial']
     ssh_tool._copy_remote(server, 'backups/a.sapphirebak', '/tmp/back', 60, get=True)
     assert ssh.calls[1].cmd[-2:] == ['u@h:backups/a.sapphirebak', '/tmp/back']
 
@@ -420,3 +421,34 @@ def test_target_refuses_plaintext_and_bad_names(remote, tmp_path):
 
 def test_storage_target_is_none_without_a_folder():
     assert drv.storage_target({'id': 'box'}, cfg(), SimpleNamespace(get=lambda k: None)) is None
+
+
+def test_a_server_ssh_would_read_as_an_option_is_never_run(monkeypatch):
+    """Whatever saved it (the settings list, a device row): `_exec` is the one
+    place ssh and scp are started, and it refuses before anything runs.
+    core/ssh_target.py; rung 4 recon, 2026-12-05."""
+    ran = []
+    monkeypatch.setattr(ssh_tool.subprocess, 'run', lambda *a, **k: ran.append(a))
+    for bad in ({'user': '-oProxyCommand=touch /tmp/x'}, {'host': '-E/tmp/planted'}, {'port': '-oProxyCommand=id'}):
+        server = {'name': 'trap', 'host': 'box', 'user': 'root', 'port': 22, **bad}
+        text, ok = ssh_tool._run_remote(server, 'uptime', 5)
+        assert not ok and '[trap]' in text and 'SSH' in text
+        text, ok = ssh_tool._copy_remote(server, '/tmp/a', '/tmp/b', 5)
+        assert not ok
+    assert ran == []
+
+
+def test_ssh_and_scp_end_option_parsing_before_the_destination(monkeypatch):
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        return ssh_tool.subprocess.CompletedProcess(cmd, 0, 'ok', '')
+    monkeypatch.setattr(ssh_tool.subprocess, 'run', run)
+    monkeypatch.setattr(ssh_tool, '_get_ssh_settings', lambda: {}, raising=False)
+    server = {'name': 'box', 'host': 'box', 'user': 'root', 'port': 22, 'key_path': ''}
+    ssh_tool._run_remote(server, 'uptime', 5)
+    ssh_tool._copy_remote(server, '-rf', '/tmp/b', 5)                 # a local name that looks like an option
+    ssh_cmd, scp_cmd = seen
+    assert ssh_cmd[ssh_cmd.index('--') + 1:] == ['root@box', 'uptime']
+    assert scp_cmd[scp_cmd.index('--') + 1:] == ['-rf', 'root@box:/tmp/b'] and scp_cmd.index('-q') < scp_cmd.index('--')

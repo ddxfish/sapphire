@@ -275,8 +275,8 @@ Provider switches are jobs. `STT_PROVIDER`, `TTS_PROVIDER`, `EMBEDDING_PROVIDER`
 |--------|----------|---------|
 | POST | `/api/embedding/test` | Test embedding provider |
 | GET | `/api/embedding/providers` | List available embedding providers |
-| GET | `/api/embedding/integrity` | Check embedding dimension/integrity across stores |
-| POST | `/api/embedding/reembed` | Re-embed all stored vectors (after provider/model change) |
+| GET | `/api/embedding/integrity` | How the vectors of chat documents and of Mind Palace are stamped, compared with the current provider. A store that could not be read is marked `error` (uncounted), not zero |
+| POST | `/api/embedding/reembed` | Re-embed the vectors of chat documents after a provider or model change. Mind Palace re-embeds its own rows |
 | GET | `/api/embedding/reembed/status` | Re-embed progress |
 | POST | `/api/embedding/reembed/cancel` | Cancel an in-progress re-embed |
 
@@ -398,7 +398,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/memory-engine` | What her memory is right now: the engine that runs, `classic-waiting` (old data waits for its import, with the row count) or `none` |
-| POST | `/api/memory-engine/import` | Turn Mind Palace on and start the import of the old data. 409 with the reason when nothing waits |
+| POST | `/api/memory-engine/import` | Turn Mind Palace on and start the import of the old data. If Mind Palace already runs, the import starts again and copies only what is new. 409 with the reason when there is no memory engine and nothing to import, when another memory engine runs, or when Mind Palace could not be turned on |
 
 ### Per-Chat Documents (RAG)
 
@@ -800,7 +800,7 @@ Who may use this computer's shared workers. A door is `kokoro`, or a loaded plug
 | POST | `/api/setup/easy/hello` | The Brain row's test: the LLM Auto would use says hello. `{ok, text, name, why}` |
 | POST | `/api/setup/easy/wake` | The Wake row's test: waits up to 8 s for the wake phrase and says only whether it was heard, `{ok, heard, why, busy}`. Nothing is recorded |
 | GET | `/api/setup/easy/brain` | The Easy page's Brain row `{state, text, hint}`: `running` (the launcher's LLM), `ok` (another provider answers), `loading` (starting, or still downloading: the text carries the percent), `stopped` (installed, not running), `none`. When nothing answers on the launcher's port the launcher itself is asked (`--llm-status`, only when its `llm.json` names it). `?light=true` is the page's poll (the launcher only) Side effect: each call adds the Sapphire Launcher's LLM as a provider if it came up since boot (once) |
-| GET | `/api/setup/featured` | The plugins the wizard offers `{featured: [{name, group, title, blurb, description, icon, enabled, loaded, missing_deps, legacy}]}` |
+| GET | `/api/setup/featured` | The plugins the wizard offers `{featured: [{name, group, title, blurb, description, icon, enabled, loaded, missing_deps}]}` |
 
 The wizard itself is the `#setup` view: it hosts the real Settings tabs, so provider readiness and model downloads are the provider switch jobs and their notification rows (above). Provider status and package checks have no routes of their own any more.
 

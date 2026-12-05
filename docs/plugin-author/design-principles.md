@@ -12,7 +12,7 @@ Core code makes it slower to code every future update, so core is only for featu
 
 ## 3. One system
 
-Use the underlying system instead of recreating separate subsystems. Things like memory v2 are meant to be expanded, daemons are meant for plugins to use, and internal LLM routing is already here. Don't rebuild these or other core features, we want to maintain one system. Use systems in Sapphire when possible. Ask for more core features if we are missing a capability. 
+Use the underlying system instead of recreating separate subsystems. Things like the Mind Palace are meant to be expanded (see memory-layers.md), daemons are meant for plugins to use, and internal LLM routing is already here. Don't rebuild these or other core features, we want to maintain one system. Use systems in Sapphire when possible. Ask for more core features if we are missing a capability. 
 
 | Instead of building your own | Use |
 |---|---|
