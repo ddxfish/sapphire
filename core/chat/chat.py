@@ -169,6 +169,10 @@ class LLMChat:
     def session_manager(self, manager):
         self._session_manager = manager
 
+    @session_manager.deleter
+    def session_manager(self):      # mock.patch.object puts the old one back by deleting first
+        del self._session_manager
+
     @property
     def history(self):
         """The manager's old second name. The same object, always."""

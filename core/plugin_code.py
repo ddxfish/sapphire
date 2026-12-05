@@ -55,7 +55,8 @@ def plugin_code(path, text=None):
         code, hits = legacy_paths.code(text, path)
         if hits:
             if path not in rewritten:
-                logger.info(f"[PLUGINS] {path} builds {len(hits)} user/ path(s) by hand, at line(s) "
+                # the folder and the file, not the whole path: a log is pasted into bug reports
+                logger.info(f"[PLUGINS] {os.path.basename(os.path.dirname(path))}/{os.path.basename(path)} builds {len(hits)} user/ path(s) by hand, at line(s) "
                             f"{', '.join(str(n) for n in sorted({n for n, _k in hits}))}: compiled through "
                             f"the legacy-path rewrite (it changes nothing on this layout)")
             rewritten[path] = hits

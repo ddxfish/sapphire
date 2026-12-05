@@ -1075,11 +1075,11 @@ def _merge(memory_ids, content=None, keep=None):
         # note it corrects. Without an explicit keep, losers that carry
         # facts the survivor lacks (a date, a name, a number) refuse: that
         # is a correction or a richer note, not the same thing twice.
+        from plugins.mindpalace.tools import handles
+        keep, kerr = handles.parse(keep, 'memory', param='keep', required=False)      # [12] and "#12", as memory_ids
+        if kerr:
+            return "merge_memories: keep must be one of the group's ids.", False
         if keep is not None:
-            try:
-                keep = int(keep)
-            except (TypeError, ValueError):
-                return "merge_memories: keep must be one of the group's ids.", False
             if keep not in ids:
                 return f"merge_memories: keep=[{keep}] is not in the group.", False
             base = next(r for r in rows if r[0] == keep)

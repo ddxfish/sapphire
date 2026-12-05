@@ -96,3 +96,74 @@ def test_the_runner_never_touches_it():
     assert 'person' not in {line.split()[-1] for line in (ROOT / 'main.py').read_text(encoding='utf-8').splitlines()
                             if line.strip().startswith(('from core import', 'import core.'))}
     assert 'core.person' not in (ROOT / 'main.py').read_text(encoding='utf-8')
+
+
+# ── what the rung-3 hunt found (2026-12-04)
+
+def _archive(folder, out, no_links):
+    import tarfile
+    from core import backup
+
+    def keep(ti):       # what the backup's filter does: no links, no temp files
+        return None if (ti.issym() or ti.islnk() or backup._privacy_excluded(ti.name.rpartition('/')[2])) else ti
+    with tarfile.open(out, 'w:gz') as tar:
+        if no_links:
+            tar.inodes = backup._NoLinks()
+        tar.add(folder, arcname='user', filter=keep)
+    with tarfile.open(out) as tar:
+        return {m.name: m for m in tar.getmembers()}
+
+
+def test_a_leftover_temp_name_does_not_take_the_id_out_of_a_backup(tmp_path):
+    """A mint that died after its link left the temp file: a second name for
+    the id file, sorted before it. tarfile stores the second name it meets as
+    a link to the first, the first was left out as a temp file, and links are
+    dropped: the id was in no backup."""
+    import os
+    user = tmp_path / 'user'
+    user.mkdir()
+    pid = person.ensure(base=tmp_path)
+    os.link(user / person.FILE, user / 'person-id.4242.a1b2c3.tmp')
+    plain = _archive(user, tmp_path / 'plain.tar.gz', no_links=False)
+    assert f'user/{person.FILE}' not in plain, "tarfile changed: the backup's _NoLinks may no longer be needed"
+    kept = _archive(user, tmp_path / 'kept.tar.gz', no_links=True)
+    assert kept[f'user/{person.FILE}'].isreg() and kept[f'user/{person.FILE}'].size > 0
+    assert 'user/person-id.4242.a1b2c3.tmp' not in kept
+    src = (ROOT / 'core' / 'backup.py').read_text(encoding='utf-8')
+    assert src.index('tar.inodes = _NoLinks()') < src.index('tar.add(self.user_dir')
+    assert pid
+
+
+def test_the_next_start_clears_an_old_leftover_temp_name_and_no_fresh_one(tmp_path):
+    import os
+    import time
+    (tmp_path / 'user').mkdir()
+    pid = person.ensure(base=tmp_path)
+    old, fresh = tmp_path / 'user' / 'person-id.1.aaaaaa.tmp', tmp_path / 'user' / 'person-id.2.bbbbbb.tmp'
+    os.link(tmp_path / 'user' / person.FILE, old)
+    fresh.write_text('{}', encoding='utf-8')            # another process, minting right now
+    os.utime(old, (time.time() - 600, time.time() - 600))
+    os.utime(fresh, None)       # a link shares its file's times: only the name written just now is fresh
+    person._cache.clear()
+    assert person.ensure(base=tmp_path) == pid
+    assert not old.exists() and (tmp_path / 'user' / person.FILE).exists()
+    assert fresh.exists()
+
+
+def test_where_there_are_no_hard_links_the_id_is_still_written_once_and_said_once(tmp_path, monkeypatch, caplog):
+    import os
+    (tmp_path / 'user').mkdir()
+
+    def no_links(*a, **kw):
+        raise OSError("no hard links here")
+    monkeypatch.setattr(os, 'link', no_links)
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, 'fsync', lambda fd: (synced.append(fd), real(fd))[1])
+    with caplog.at_level('INFO'):
+        pid = person.ensure(base=tmp_path)
+        person._cache.clear()
+        assert person.ensure(base=tmp_path) == pid
+    assert pid and len(synced) == 2, "the fallback write was not forced to disk"
+    assert sum('one was written' in r.getMessage() for r in caplog.records) == 1
+    assert not list((tmp_path / 'user').glob('*.tmp'))

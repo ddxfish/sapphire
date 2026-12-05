@@ -547,6 +547,32 @@ def _no_real_classic_stores(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _one_tests_stores_are_not_the_next_ones():
+    """A store is an object kept per FILE since v3 rung 3, and a test's file
+    is gone when the test is: its object is not.
+    - A vault a test left unlocked kept its key and its idle timer (60 s at
+      least). When that fired, minutes into some other test, it ran the real
+      lock(): the chat flush, the cleared replay ring, the hooks. While the
+      vault was one set of module globals, the stale timer found the key
+      already cleared by a later test and did nothing.
+    - A value a test gave an old module name before naming its file is the
+      starting value of every store made after it (`_seed`)."""
+    for name in ('plugins.mindpalace.tools.palace_tools', 'plugins.mindpalace.tools.library'):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            mod.__dict__['_seed'].clear()
+    yield
+    pv = sys.modules.get('core.prompt_vault')
+    if pv is not None:
+        for vault in list(pv.__dict__['_vaults'].values()):
+            for slot in ('timer', 'defer_timer'):
+                timer = getattr(vault, slot, None)
+                if timer is not None:
+                    timer.cancel()
+                    setattr(vault, slot, None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_notify(tmp_path, monkeypatch):
     """The notification center (core/notify.py) is module state with a store
     file under user/. Every producer a test exercises (extras, env builds,

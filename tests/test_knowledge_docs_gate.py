@@ -95,7 +95,7 @@ def test_a_change_to_a_chats_documents_is_not_announced_while_it_is_sealed():
     chat inside its document scope."""
     from core import event_bus
     seen = []
-    old = event_bus._hidden_chat_probe
+    old = list(event_bus._hidden_chat_probes)
     event_bus.set_hidden_chat_probe(lambda name: seen.append(name) or name == 'secret')
     try:
         assert event_bus._names_hidden_chat({'scope': '__rag__:secret'}) is True
@@ -103,4 +103,4 @@ def test_a_change_to_a_chats_documents_is_not_announced_while_it_is_sealed():
         assert event_bus._names_hidden_chat({'scope': 'default'}) is False
         assert 'default' not in seen, "an ordinary scope is not a chat name"
     finally:
-        event_bus.set_hidden_chat_probe(old)
+        event_bus._hidden_chat_probes[:] = old

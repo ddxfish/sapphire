@@ -81,7 +81,11 @@ class ApiTokensManager:
             if not isinstance(tokens, list):
                 raise ValueError("unexpected shape")
         except Exception as e:
+            # Said once per broken file, and copied aside as a boot does: the
+            # next use of a token saves what is loaded over it.
             logger.error(f"api_tokens.json changed on disk and cannot be read ({e}); keeping the tokens already loaded")
+            self._copy_aside()
+            self._seen = sig
             return
         self._tokens, self._seen = tokens, sig
         logger.info(f"api_tokens.json was changed by another process: {len(tokens)} token(s) re-read")
@@ -106,16 +110,20 @@ class ApiTokensManager:
             logger.info(f"Loaded {len(self._tokens)} API token(s) from {API_TOKENS_FILE}")
         except Exception as e:
             logger.critical(f"api_tokens.json corrupted: {e}")
-            # Back up the corrupt file (same pattern credentials_manager uses)
-            try:
-                ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-                backup = API_TOKENS_FILE.with_suffix(f'.json.corrupt.{ts}')
-                shutil.copy2(API_TOKENS_FILE, backup)
-                logger.critical(f"Corrupt api_tokens backed up to {backup}")
-            except Exception as backup_err:
-                logger.error(f"Could not back up corrupt api_tokens: {backup_err}")
+            self._copy_aside()
             self._tokens = []
             # Don't auto-save defaults here — we don't want to clobber on read err
+
+    def _copy_aside(self):
+        """Keep the unreadable file beside the real one (same pattern
+        credentials_manager uses)."""
+        try:
+            ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+            backup = API_TOKENS_FILE.with_suffix(f'.json.corrupt.{ts}')
+            shutil.copy2(API_TOKENS_FILE, backup)
+            logger.critical(f"Corrupt api_tokens backed up to {backup}")
+        except Exception as backup_err:
+            logger.error(f"Could not back up corrupt api_tokens: {backup_err}")
 
     def _save(self) -> bool:
         """Atomic write. Same pattern as credentials_manager._save()."""
@@ -125,19 +133,26 @@ class ApiTokensManager:
                 # test that patches API_TOKENS_FILE alone must not mkdir
                 # the real config dir (order-dependent PermissionError).
                 API_TOKENS_FILE.parent.mkdir(parents=True, exist_ok=True)
-                tmp_path = API_TOKENS_FILE.with_suffix('.tmp')
+                # this process's own temp name, and the mark of what THIS save
+                # wrote: both as in credentials_manager._save()
+                tmp_path = API_TOKENS_FILE.with_name(f'{API_TOKENS_FILE.stem}.{os.getpid()}.tmp')
                 payload = {"version": 1, "tokens": self._tokens}
                 with open(tmp_path, 'w', encoding='utf-8') as f:
                     json.dump(payload, f, indent=2)
                     _fsync_file(f)
                 if sys.platform != 'win32':
                     os.chmod(tmp_path, 0o600)
+                wrote = file_sig(tmp_path)
                 replace_with_retry(tmp_path, API_TOKENS_FILE)
+                self._seen = wrote
                 _fsync_dir(API_TOKENS_FILE.parent)
-                self._seen = file_sig(API_TOKENS_FILE)
                 return True
             except Exception as e:
                 logger.error(f"Failed to save api_tokens.json: {e}")
+                try:
+                    tmp_path.unlink()
+                except Exception:
+                    pass
                 return False
 
     # ─── Public API ─────────────────────────────────────────────────────────

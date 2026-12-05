@@ -86,6 +86,40 @@ def test_a_probe_that_fails_does_not_stop_the_bus_or_hide_the_others_answer(two)
     assert event_bus._names_hidden_chat({'chat': 'desk'}) is False
 
 
+def test_an_answer_that_cannot_be_held_weakly_is_still_asked():
+    """A C-level bound method has __self__ and no weak reference: it was
+    refused, the store logged a warning, and its sealed chats went out."""
+    sealed = {'secret'}
+    event_bus.add_hidden_chat_probe(sealed.__contains__)
+    assert event_bus._names_hidden_chat({'chat': 'secret'}) is True
+    assert event_bus._names_hidden_chat({'chat': 'desk'}) is False
+
+
+def test_stores_added_at_the_same_moment_are_all_on_the_list():
+    """Read, filter, write back: without a lock one of two writers was lost,
+    and that store's sealed chats were announced."""
+    class Store:
+        def __init__(self, name):
+            self.name = name
+
+        def hides(self, name):
+            return name == self.name
+
+    stores = [Store(f's{i}') for i in range(40)]
+    go = threading.Barrier(len(stores))
+
+    def add(s):
+        go.wait()
+        event_bus.add_hidden_chat_probe(s.hides)
+    threads = [threading.Thread(target=add, args=(s,)) for s in stores]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(event_bus._hidden_chat_probes) == len(stores)
+    assert all(event_bus._names_hidden_chat({'chat': s.name}) for s in stores)
+
+
 # ── the door: llm_chat.session_manager ──
 
 def _llm(sm):

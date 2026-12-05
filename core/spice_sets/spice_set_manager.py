@@ -42,9 +42,8 @@ class SpiceSetManager:
         """The person's own spice sets (_load_own), then what ships laid beneath
         them: an item that shipped after the person's file was made, which
         that file never got (core/layers.py). Today that is none."""
-        self._beneath.unlay(self._sets)
         self._load_own()
-        laid = self._beneath.lay(self._sets)
+        laid = sorted(self._beneath.laid)
         if laid:
             logger.info(f"{len(laid)} shipped spice sets shown beneath the person's own: {laid}")
 
@@ -63,7 +62,7 @@ class SpiceSetManager:
                     data = json.load(f)
                 if not isinstance(data, dict):
                     raise ValueError("the file is not a JSON object")
-                self._sets = {k: v for k, v in data.items() if not k.startswith('_')}
+                self._sets = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
                 self._readable(True)
             except Exception as e:
                 # Keep the sets already loaded (none at boot) and refuse every
@@ -78,7 +77,7 @@ class SpiceSetManager:
         try:
             with open(core_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            self._sets = {k: v for k, v in data.items() if not k.startswith('_')}
+            self._sets = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
         except Exception as e:
             logger.error(f"Failed to load core spice sets for first-run seed: {e}")
 
@@ -237,6 +236,7 @@ class SpiceSetManager:
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
             replace_with_retry(tmp_path, user_path)
+            self._beneath.saved(self._sets)
             self._last_mtimes[str(user_path)] = user_path.stat().st_mtime
             logger.info(f"Saved {len(self._sets)} spice sets to {user_path}")
             return True

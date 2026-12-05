@@ -273,23 +273,28 @@ class EventBus:
 # one's sealed chats off the list and their events went out. Any store that
 # hides the name hides the event. A store is held weakly: one that is gone is
 # no longer asked, and the bus keeps none alive.
-_hidden_chat_probe = None       # the last one SET by hand (a test saves and restores it)
 _hidden_chat_probes = []        # each a callable giving the probe, or None once its store is gone
+_hidden_chat_probes_lock = threading.Lock()     # writers only: a reader copies the list
 
 
 def set_hidden_chat_probe(fn):
     """ONE answer, replacing every other: for a test, or a tool with no chat
     store. None clears them all."""
-    global _hidden_chat_probe
-    _hidden_chat_probe = fn
-    _hidden_chat_probes[:] = [(lambda: fn)] if fn is not None else []
+    with _hidden_chat_probes_lock:
+        _hidden_chat_probes[:] = [(lambda: fn)] if fn is not None else []
 
 
 def add_hidden_chat_probe(fn):
-    """A chat store adds its own answer beside the others."""
+    """A chat store adds its own answer beside the others. Two stores built
+    at once both stay on the list, and an answer that cannot be held weakly
+    is held for good: a store that is not asked is a leak."""
     import weakref
-    ref = weakref.WeakMethod(fn) if hasattr(fn, '__self__') else (lambda: fn)
-    _hidden_chat_probes[:] = [r for r in _hidden_chat_probes if r() is not None] + [ref]
+    try:
+        ref = weakref.WeakMethod(fn) if hasattr(fn, '__self__') else (lambda: fn)
+    except TypeError:
+        ref = (lambda: fn)
+    with _hidden_chat_probes_lock:
+        _hidden_chat_probes[:] = [r for r in _hidden_chat_probes if r() is not None] + [ref]
 
 
 def _names_hidden_chat(data) -> bool:

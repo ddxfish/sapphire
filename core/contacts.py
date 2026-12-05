@@ -3,9 +3,10 @@
 # Memory plugins register a get_people-shaped provider at load; consumers
 # (email, twilio-voice) call get_people() and never care which memory system
 # is active. With no provider registered (or a provider error), falls back to
-# the classic knowledge store read — a direct module import that works even
-# with the classic plugin toggled off, which is exactly how email/twilio
-# behaved before this registry existed.
+# the classic knowledge store read, and only where classic memory IS the
+# engine (plugin_loader.classic_memory_on, v3 rung 3): an install on another
+# engine, or on none, answers nobody. It used to read the classic book
+# whatever the engine, which opened the classic files on every install.
 #
 # Contract (classic get_people shape): list of dicts with id, name,
 # relationship, phone, email, address, notes, email_whitelisted,

@@ -220,12 +220,17 @@ def cleanup(s, task_ids):
     # Clean knowledge DB
     if KNOW_DB.exists():
         conn = sqlite3.connect(KNOW_DB)
-        conn.execute("DELETE FROM people WHERE scope LIKE ?", (f"{TAG}%",))
+        # The people tables are the classic memory plugin's: a knowledge.db
+        # that core made by itself (v3 rung 3) has none.
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if 'people' in have:
+            conn.execute("DELETE FROM people WHERE scope LIKE ?", (f"{TAG}%",))
         conn.execute("DELETE FROM knowledge_entries WHERE tab_id IN "
                      "(SELECT id FROM knowledge_tabs WHERE scope LIKE ?)", (f"{TAG}%",))
         conn.execute("DELETE FROM knowledge_tabs WHERE scope LIKE ?", (f"{TAG}%",))
         conn.execute("DELETE FROM knowledge_scopes WHERE name LIKE ?", (f"{TAG}%",))
-        conn.execute("DELETE FROM people_scopes WHERE name LIKE ?", (f"{TAG}%",))
+        if 'people_scopes' in have:
+            conn.execute("DELETE FROM people_scopes WHERE name LIKE ?", (f"{TAG}%",))
         conn.commit()
         conn.close()
         print(f"  Cleaned knowledge/people test data")

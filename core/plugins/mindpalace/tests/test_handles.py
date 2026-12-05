@@ -43,6 +43,16 @@ def test_missing_is_said_by_the_parameters_name_or_let_through():
     assert handles.parse('abc', 'memory')[1] == "Invalid memory ID. Use the number shown in brackets [N]."
 
 
+@pytest.mark.parametrize('raw', [0, 0.0, '0', ' 0 '])
+def test_an_optional_id_filled_with_zero_is_not_given(raw):
+    """No row is numbered 0. A model fills an optional number with it: a
+    picture asked for by its words was refused over document_id=0."""
+    for what in ('memory', 'goal', 'document'):
+        assert handles.parse(raw, what, required=False) == (None, None)
+        assert handles.parse(raw, what)[0] is None and handles.parse(raw, what)[1]      # required: still refused
+    assert handles.parse(False, 'document', required=False)[1]
+
+
 def test_several_ids_as_a_list_or_one_string():
     assert handles.parse_many([12, '13', '[14]', 12], 'memory') == ([12, 13, 14], None)
     assert handles.parse_many('12, 13 14', 'memory') == ([12, 13, 14], None)

@@ -54,11 +54,14 @@ def _number(raw, what):
 
 def parse(raw, what='memory', param=None, required=True):
     """(id, error). One of them is None; both are when `raw` is missing and
-    not required."""
+    not required. No row is numbered 0, and a model fills an optional number
+    it has no use for with 0: where the id is optional, 0 is "not given"."""
     name, shown = _WHAT[what]
     param = param or name
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return (None, f"Missing {param} parameter.") if required else (None, None)
+    if not required and not isinstance(raw, bool) and (raw == 0 or (isinstance(raw, str) and raw.strip() == '0')):
+        return None, None
     if what == 'memory' and isinstance(raw, str) and _DOC.search(raw):
         # The two id namespaces she sees, memories as [N] and library
         # documents as [doc N], are both small integers: a doc id used here

@@ -330,3 +330,43 @@ def test_the_switch_is_its_own_and_the_dev_switch_does_not_set_it():
     src = (ROOT / 'core' / 'plugin_code.py').read_text(encoding='utf-8')
     assert "os.environ.get('SAPPHIRE_LEGACY_PATHS')" in src
     assert "environ.get('SAPPHIRE_DEV')" not in src
+
+
+# ── what the rung-3 hunt found (2026-12-04)
+
+@pytest.mark.parametrize('src', [
+    "import os\nROOT = '/r'\nSTATE = os.path.join(ROOT,\n                     'user',\n                     None)\n",
+    "from pathlib import Path\nP = (None\n     / 'user')\n",
+    "from pathlib import Path\nP = Path('/r',\n         'user',\n         None,\n         'x')\n",
+    "f = open('user/nope-%s.json' % 1) if False else open(\n    'user/no-such-file.json',\n    'r',\n    -7)\n",
+])
+def test_an_error_in_a_path_written_over_several_lines_names_the_same_line(env, src):
+    """The call to the helper was reported on the LAST line of the place it
+    stands in for (Python puts a call through an attribute where the
+    attribute ends, and the helper had been given the whole span)."""
+    seen = []
+    for rewritten in (False, True):
+        with pytest.raises(Exception) as e:
+            _run(src, env, rewritten)
+        frames = [f.lineno for f in traceback.extract_tb(e.value.__traceback__) if f.filename == '/plugins/x/tool.py']
+        seen.append((type(e.value), frames))
+    assert seen[0] == seen[1], seen
+    assert lp.transform(src)[1], "nothing was rewritten: this proves nothing"
+
+
+def test_a_rewrite_that_gives_up_says_so_and_names_no_home_folder(monkeypatch, caplog):
+    def boom(source, path='<plugin>'):
+        raise RecursionError("too deep")
+    monkeypatch.setattr(lp, 'transform', boom)
+    with caplog.at_level('WARNING'):
+        code, hits = lp.code("x = ROOT / 'user' / 'a'\n", '/home/someone/sapphire/user/plugins/thing/tool.py')
+    assert hits == [] and code.co_filename.endswith('tool.py')
+    said = [r.getMessage() for r in caplog.records if 'could not be rewritten' in r.getMessage()]
+    assert len(said) == 1 and 'thing/tool.py' in said[0] and 'someone' not in said[0]
+    caplog.clear()
+    monkeypatch.undo()
+    with caplog.at_level('WARNING'):
+        lp.code("def broken(:\n    'user'\n", '/p/thing/tool.py') if False else None
+        with pytest.raises(SyntaxError):
+            lp.code("x = ('/user/'\n", '/p/thing/tool.py')
+    assert not [r for r in caplog.records if 'could not be rewritten' in r.getMessage()], "the plugin's own error is not ours"

@@ -693,8 +693,13 @@ def add_watch_folder(scope, path, collection_id=None):
                     (scope, str(p), collection_id, _now()))
         fid = cur.lastrowid
         conn.commit()
-    acting.spawn(target=lambda: scan_folder(fid),
-                     name=f'watch-scan-{fid}', daemon=True).start()
+    here = _tending()               # the first scan reads THIS library's folder row, not another's with the same id
+
+    def _first_scan():
+        with here():
+            scan_folder(fid)
+
+    acting.spawn(target=_first_scan, name=f'watch-scan-{fid}', daemon=True).start()
     return fid, None
 
 
@@ -1008,18 +1013,25 @@ def ensure_scan_async(min_interval=SCAN_THROTTLE_S):
             return False
         st.scan_running = True
 
-    here = _tending()               # the scan belongs to THIS library, whatever its thread would find by itself
+    def _done():
+        with st.scan_state_lock:
+            st.last_scan_mono = __import__('time').monotonic()
+            st.scan_running = False
 
-    def _go():
-        try:
-            with here():
-                scan_all()
-        finally:
-            with st.scan_state_lock:
-                st.last_scan_mono = __import__('time').monotonic()
-                st.scan_running = False
+    try:
+        here = _tending()           # the scan belongs to THIS library, whatever its thread would find by itself
 
-    acting.house(target=_go, name='watch-scan', daemon=True).start()
+        def _go():
+            try:
+                with here():
+                    scan_all()
+            finally:
+                _done()
+
+        acting.house(target=_go, name='watch-scan', daemon=True).start()
+    except BaseException:
+        _done()                     # a thread that never started must not leave the scan marked as running
+        raise
     return True
 
 
@@ -1560,23 +1572,30 @@ def ensure_worker():
         st.worker_running = True
         _stopping = False
 
-    here = _tending()               # the drain belongs to THIS library and the palace beside it
+    def _done():
+        with st.worker_lock:
+            st.worker_running = False
 
-    def _drain():
-        try:
-            with here():
-                while not _stopping:
-                    try:
-                        if not work_once():
+    try:
+        here = _tending()           # the drain belongs to THIS library and the palace beside it
+
+        def _drain():
+            try:
+                with here():
+                    while not _stopping:
+                        try:
+                            if not work_once():
+                                break
+                        except Exception:
+                            logger.exception("[LIBRARY] worker slice crashed")
                             break
-                    except Exception:
-                        logger.exception("[LIBRARY] worker slice crashed")
-                        break
-        finally:
-            with st.worker_lock:
-                st.worker_running = False
+            finally:
+                _done()
 
-    acting.house(target=_drain, name='library-import', daemon=True).start()
+        acting.house(target=_drain, name='library-import', daemon=True).start()
+    except BaseException:
+        _done()                     # a thread that never started must not leave the drain marked as running
+        raise
 
 
 def shutdown():

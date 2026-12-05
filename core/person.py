@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -44,7 +45,8 @@ def _mint(path):
     """Write a new id unless a file is already there. The whole text is on disk
     under a temp name before the hard link gives it its real one, and a link
     never overwrites: of two processes minting at once exactly one wins, and
-    nobody can read half a file. (The same way as core/instance.py.)"""
+    nobody can read half a file. (The same way as core/instance.py.)
+    True when THIS call wrote the file."""
     body = json.dumps({'v': 1, 'id': uuid.uuid4().hex,
                        'created': datetime.now(timezone.utc).isoformat(timespec='seconds')})
     tmp = path.with_name(f'{path.stem}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp')
@@ -55,19 +57,36 @@ def _mint(path):
             os.fsync(f.fileno())
         try:
             os.link(tmp, path)
+            return True
         except FileExistsError:
-            pass
+            return False
         except OSError:               # no hard links on this filesystem
             try:
                 with open(path, 'x', encoding='utf-8') as f:
                     f.write(body)
+                    f.flush()
+                    os.fsync(f.fileno())    # a crash must not leave an empty file: it would never be replaced
+                return True
             except FileExistsError:
-                pass
+                return False
     finally:
         try:
             tmp.unlink()
         except OSError:
             pass
+
+
+def _sweep(path):
+    """A mint that died between its link and its unlink left its temp file: a
+    SECOND NAME for the id file. A backup that meets the temp name first
+    stores the id as a link to a file it leaves out, and the id is in no
+    backup. Old ones only: another process may be minting right now."""
+    try:
+        for old in path.parent.glob(f'{path.stem}.*.tmp'):
+            if time.time() - old.stat().st_mtime > 60:
+                old.unlink()
+    except OSError:
+        pass
 
 
 def _get(base, mint):
@@ -77,8 +96,9 @@ def _get(base, mint):
         if key in _cache:
             return _cache[key]
         try:
-            if mint and not path.exists():
-                _mint(path)
+            if mint:
+                _sweep(path)
+            if mint and not path.exists() and _mint(path):
                 logger.info(f"[PERSON] this data folder had no person id: one was written to {FILE}")
             if not path.exists():
                 return None

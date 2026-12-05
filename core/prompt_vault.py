@@ -1530,6 +1530,7 @@ class _VaultModule(type(threading)):
 
 for _name, _field in _OLD_NAMES.items():
     setattr(_VaultModule, _name, _old_name(_field))
+del _name, _field
 
 
 def _install_old_names():

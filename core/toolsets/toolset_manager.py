@@ -41,9 +41,8 @@ class ToolsetManager:
         """The person's own toolsets (_load_own), then what ships laid beneath
         them: an item that shipped after the person's file was made, which
         that file never got (core/layers.py). Today that is none."""
-        self._beneath.unlay(self._toolsets)
         self._load_own()
-        laid = self._beneath.lay(self._toolsets)
+        laid = sorted(self._beneath.laid)
         if laid:
             logger.info(f"{len(laid)} shipped toolsets shown beneath the person's own: {laid}")
 
@@ -61,7 +60,7 @@ class ToolsetManager:
             try:
                 with open(user_path, 'r', encoding='utf-8-sig') as f:
                     data = json.load(f)
-                self._toolsets = {k: v for k, v in data.items() if not k.startswith('_')}
+                self._toolsets = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
                 # The ledger first: any save below writes it back, and a save
                 # before it was read dropped it - the once-adds then re-ran.
                 self._migrations = [m for m in (data.get('_migrations') or []) if isinstance(m, str)]
@@ -130,7 +129,7 @@ class ToolsetManager:
         try:
             with open(core_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            self._toolsets = {k: v for k, v in data.items() if not k.startswith('_')}
+            self._toolsets = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
         except Exception as e:
             logger.error(f"Failed to load core toolsets for first-run seed: {e}")
 
@@ -432,6 +431,7 @@ class ToolsetManager:
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
             replace_with_retry(tmp_path, user_path)
+            self._beneath.saved(self._toolsets)
             
             # Update mtime after save to prevent watcher from triggering
             self._last_mtimes[str(user_path)] = user_path.stat().st_mtime

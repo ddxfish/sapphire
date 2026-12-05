@@ -175,6 +175,20 @@ def _is_excluded(rel: str, user_patterns=None) -> bool:
     return False
 
 
+class _NoLinks(dict):
+    """For TarFile.inodes: remember no inode, so a file with two names is
+    stored whole under EACH name. tarfile stores the second name it meets as
+    a link to the first, and the filter below drops links: a file was left
+    out of the backup whenever its other name came first and was excluded
+    (the person id beside a leftover temp name of itself, 2026-12-04)."""
+
+    def __contains__(self, key):
+        return False
+
+    def __setitem__(self, key, value):
+        pass
+
+
 def _backup_filter(tarinfo):
     name = tarinfo.name
     rel = name[len("user/"):] if name.startswith("user/") else name
@@ -488,6 +502,7 @@ class Backup:
                 return ti
             user_root = self.user_dir.resolve()
             with tarfile.open(partial, "w:gz") as tar:
+                tar.inodes = _NoLinks()
                 tar.add(self.user_dir, arcname="user", filter=_counting_filter)
                 # Snapshots ride in at the live DBs' arcnames (no -wal needed —
                 # snapshots are complete, checkpointed copies).

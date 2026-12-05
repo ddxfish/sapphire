@@ -139,6 +139,26 @@ class CredentialsManager:
     corrupt_error = None     # why the file can't be read; while set, every save is refused
 
     _seen = None             # the file as this manager last read or wrote it (core.fs_utils.file_sig)
+    _held = None             # the table itself; everything reads it as self._credentials
+
+    @property
+    def _credentials(self):
+        """The table, after a look at the file. Readers take no lock, and
+        without this look a reader kept answering from a copy another Sapphire
+        had since replaced: a route that read an account, changed one field
+        and saved it put the other install's new password back to the old
+        one. One stat per read. The re-read itself is the lock's: taking it
+        from outside is what follows the file."""
+        if self._held is not None and not self.corrupt_error:
+            sig = file_sig(CREDENTIALS_FILE)
+            if sig is not None and sig != self._seen:
+                with self._lock:
+                    pass
+        return self._held
+
+    @_credentials.setter
+    def _credentials(self, table):
+        self._held = table
 
     def __init__(self):
         self._credentials = None
@@ -155,7 +175,7 @@ class CredentialsManager:
         """With the lock just taken: follow the file if it changed on disk.
         Not while it is unreadable (the person fixes it and restarts, or starts
         fresh), and not during the first load."""
-        if self._credentials is None or self.corrupt_error:
+        if self._held is None or self.corrupt_error:
             return
         sig = file_sig(CREDENTIALS_FILE)
         if sig is None or sig == self._seen:
@@ -168,8 +188,8 @@ class CredentialsManager:
         except Exception:
             self._load()             # the one place that handles an unreadable file: copy aside, refuse saves
             return
-        self._credentials, self._seen = loaded, sig
-        self._fill_schema()          # in memory; the change about to be made saves it
+        self._fill_schema(loaded)    # in memory, and BEFORE a reader can see it; the change about to be made saves it
+        self._held, self._seen = loaded, sig
         logger.info("[CREDENTIALS] the file was changed by another process: re-read before this change")
     
     def _load(self):
@@ -236,31 +256,32 @@ class CredentialsManager:
         """Deep copy a nested dict."""
         return json.loads(json.dumps(d))
     
-    def _fill_schema(self) -> bool:
-        """Every section this version expects, added in memory. True when
-        something was added."""
+    def _fill_schema(self, table=None) -> bool:
+        """Every section this version expects, added in memory (to `table`,
+        or to the one held). True when something was added."""
+        c = self._held if table is None else table
         changed = False
         for section, defaults in DEFAULT_CREDENTIALS.items():
-            if section not in self._credentials:
-                self._credentials[section] = self._deep_copy(defaults)
+            if section not in c:
+                c[section] = self._deep_copy(defaults)
                 changed = True
             elif isinstance(defaults, dict):
                 for key, val in defaults.items():
-                    if key not in self._credentials[section]:
-                        self._credentials[section][key] = self._deep_copy(val) if isinstance(val, dict) else val
+                    if key not in c[section]:
+                        c[section][key] = self._deep_copy(val) if isinstance(val, dict) else val
                         changed = True
         # Migrate old single "email" key -> "email_accounts"
-        if "email" in self._credentials and "email_accounts" not in self._credentials:
-            old = self._credentials.pop("email")
-            self._credentials["email_accounts"] = {}
+        if "email" in c and "email_accounts" not in c:
+            old = c.pop("email")
+            c["email_accounts"] = {}
             if old.get("address"):
-                self._credentials["email_accounts"]["default"] = old
+                c["email_accounts"]["default"] = old
                 logger.info("Migrated single email credentials to email_accounts['default']")
             changed = True
-        elif "email" in self._credentials:
-            old = self._credentials.pop("email")
-            if old.get("address") and "default" not in self._credentials["email_accounts"]:
-                self._credentials["email_accounts"]["default"] = old
+        elif "email" in c:
+            old = c.pop("email")
+            if old.get("address") and "default" not in c["email_accounts"]:
+                c["email_accounts"]["default"] = old
                 logger.info("Migrated single email credentials to email_accounts['default']")
             changed = True
         return changed
@@ -465,23 +486,34 @@ class CredentialsManager:
             try:
                 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
-                tmp_path = CREDENTIALS_FILE.with_suffix('.tmp')
+                # A temp name of this process's own: two installs that both
+                # missed the OS lock wrote ONE credentials.tmp, and a rename
+                # could put half a file in place of everyone's keys.
+                tmp_path = CREDENTIALS_FILE.with_name(f'{CREDENTIALS_FILE.stem}.{os.getpid()}.tmp')
                 with open(tmp_path, 'w', encoding='utf-8') as f:
-                    json.dump(self._credentials, f, indent=2)
+                    json.dump(self._held, f, indent=2)
                     _fsync_file(f)
 
                 # Set restrictive permissions on Unix (before rename so file is protected)
                 if sys.platform != 'win32':
                     os.chmod(tmp_path, 0o600)
 
+                # What THIS save wrote (a rename keeps time, size and inode):
+                # a look at the file afterwards could record another process's
+                # save as seen, and the next save here would wipe it.
+                wrote = file_sig(tmp_path)
                 replace_with_retry(tmp_path, CREDENTIALS_FILE)
+                self._seen = wrote
                 _fsync_dir(CREDENTIALS_FILE.parent)
-                self._seen = file_sig(CREDENTIALS_FILE)
 
                 logger.info(f"Saved credentials to {CREDENTIALS_FILE}")
                 return True
             except Exception as e:
                 logger.error(f"Failed to save credentials to {CREDENTIALS_FILE}: {e}")
+                try:
+                    tmp_path.unlink()
+                except Exception:
+                    pass
                 return False
 
     # =========================================================================
@@ -1649,7 +1681,8 @@ class CredentialsManager:
     
     def reload(self):
         """Reload credentials from disk."""
-        self._load()
+        with self._lock:
+            self._load()
 
 
 # Singleton instance

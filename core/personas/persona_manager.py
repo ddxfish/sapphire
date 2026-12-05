@@ -87,9 +87,8 @@ class PersonaManager:
         """The person's own personas (_load_own), then what ships laid beneath
         them: an item that shipped after the person's file was made, which
         that file never got (core/layers.py). Today that is none."""
-        self._beneath.unlay(self._personas)
         self._load_own()
-        laid = self._beneath.lay(self._personas)
+        laid = sorted(self._beneath.laid)
         for name in laid:
             self._seed_avatar(self._personas[name].get('avatar'))
         if laid:
@@ -109,7 +108,7 @@ class PersonaManager:
             try:
                 with open(user_path, 'r', encoding='utf-8-sig') as f:
                     data = json.load(f)
-                self._personas = {k: v for k, v in data.items() if not k.startswith('_')}
+                self._personas = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
                 self._scopes_stated = bool(data.get(self._STATED))
                 logger.info(f"Loaded {len(self._personas)} personas")
                 return
@@ -149,7 +148,7 @@ class PersonaManager:
         try:
             with open(core_path, 'r', encoding='utf-8-sig') as f:
                 data = json.load(f)
-            self._personas = {k: v for k, v in data.items() if not k.startswith('_')}
+            self._personas = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
         except Exception as e:
             logger.error(f"Failed to load core personas: {e}")
             self._personas = {}
@@ -191,6 +190,7 @@ class PersonaManager:
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
             replace_with_retry(tmp_path, user_path)
+            self._beneath.saved(self._personas)
             logger.debug(f"Saved {len(self._personas)} personas")
             return True
         except Exception as e:
@@ -518,6 +518,8 @@ class PersonaManager:
             for name, p in self._personas.items():
                 if not isinstance(p, dict):
                     continue
+                if self._beneath.is_laid(name, p):
+                    continue        # shipped after this file was made: no older meaning of its absent scopes to keep
                 st = p.get("settings") if isinstance(p.get("settings"), dict) else {}
                 missing = [k for k in keys if k not in st]
                 if missing:

@@ -188,3 +188,107 @@ def test_a_replaced_file_reads_as_changed(tmp_path):
     tmp.write_text('{}', encoding='utf-8')     # same size, written at once: only the inode can tell
     tmp.replace(f)
     assert file_sig(f) != one
+
+
+# ── what the rung-3 hunt found (2026-12-04)
+
+def test_a_reader_follows_the_file_too(creds):
+    """Getters take no lock. One that answered from its old copy fed the
+    'keep the secret when the field is blank' routes a password the other
+    install had since changed, and the save put the old one back."""
+    mod, f = creds
+    a = mod.CredentialsManager()
+    assert a.set_email_account('default', 'me@example.com', 'old-password', 'imap.example.com')
+    b = mod.CredentialsManager()
+    assert b.set_email_account('default', 'me@example.com', 'new-password', 'imap.example.com')
+    assert a.get_email_account('default')['app_password'] == 'new-password'
+    assert a._credentials['email_accounts']['default']['address'] == 'me@example.com'   # the routes' own direct read
+
+
+def test_a_re_read_table_is_whole_before_any_reader_sees_it(creds, monkeypatch):
+    mod, f = creds
+    a = mod.CredentialsManager()
+    b = mod.CredentialsManager()
+    assert b.set_llm_api_key('alpha', 'k')
+    raw = json.loads(f.read_text(encoding='utf-8'))
+    del raw['socks']                            # written by a version that had no such section
+    f.write_text(json.dumps(raw), encoding='utf-8')
+    seen = []
+    real = a._fill_schema
+    monkeypatch.setattr(a, '_fill_schema', lambda table=None: (seen.append('socks' in a._held), real(table))[1])
+    assert a.get_socks_credentials() is not None
+    assert seen == [True], "the new table was put in place before its sections were filled"
+    assert 'socks' in a._held
+
+
+def test_each_save_writes_through_a_temp_file_of_its_own_and_knows_what_it_wrote(creds, token_file, monkeypatch):
+    import os
+    mod, f = creds
+    a = mod.CredentialsManager()
+    used = []
+    real = mod.replace_with_retry
+
+    def other_install_saves_right_after(tmp, dst):
+        used.append(tmp.name)
+        real(tmp, dst)
+        raw = json.loads(dst.read_text(encoding='utf-8'))
+        raw['llm']['theirs'] = {'api_key': 'their-key'}
+        side = dst.with_name('side.tmp')
+        side.write_text(json.dumps(raw), encoding='utf-8')
+        side.replace(dst)                       # ...between this save's rename and its look at the file
+    monkeypatch.setattr(mod, 'replace_with_retry', other_install_saves_right_after)
+    assert a.set_llm_api_key('mine', 'my-key')
+    monkeypatch.setattr(mod, 'replace_with_retry', real)
+    assert used == [f'credentials.{os.getpid()}.tmp'] and not list(f.parent.glob('*.tmp'))
+    assert a.set_llm_api_key('mine-too', 'k')   # the next save here re-reads theirs first
+    assert set(json.loads(f.read_text(encoding='utf-8'))['llm']) >= {'mine', 'mine-too', 'theirs'}
+
+    tmod, tf = token_file
+    t = tmod.ApiTokensManager()
+    names = []
+    treal = tmod.replace_with_retry
+    monkeypatch.setattr(tmod, 'replace_with_retry', lambda tmp, dst: (names.append(tmp.name), treal(tmp, dst))[1])
+    t.create('one')
+    assert names == [f'api_tokens.{os.getpid()}.tmp']
+
+
+def test_a_tokens_file_broken_by_hand_is_kept_aside_and_read_once(token_file, caplog):
+    mod, f = token_file
+    a = mod.ApiTokensManager()
+    tok = a.create('keep')['token']
+    f.write_text('{ my hand edit', encoding='utf-8')
+    with caplog.at_level('ERROR'):
+        assert a.known(tok) and a.known(tok) and a.known(tok)
+    assert sum('cannot be read' in r.getMessage() for r in caplog.records) == 1, "said on every request"
+    assert a.verify(tok)                        # this use saves over it...
+    kept = list(f.parent.glob('api_tokens.json.corrupt.*'))
+    assert kept and kept[0].read_text(encoding='utf-8') == '{ my hand edit'      # ...and the edit is not lost
+    assert _on_disk(f) == {'keep'}
+
+
+def test_a_folder_that_cannot_lock_costs_no_wait(tmp_path, monkeypatch):
+    """ENOLCK is not 'someone holds it': every take waited the full 2 s."""
+    import errno
+    import fcntl
+    monkeypatch.setattr(fcntl, 'flock', lambda *a: (_ for _ in ()).throw(OSError(errno.ENOLCK, 'no locks here')))
+    lock = FreshLock(lambda: None, lambda: tmp_path / 'x.lock')
+    began = time.monotonic()
+    for _ in range(3):
+        with lock:
+            assert lock._fh is None
+    assert time.monotonic() - began < 0.5
+
+
+def test_an_interrupt_while_taking_the_lock_does_not_leave_it_held(tmp_path):
+    def refresh():
+        raise KeyboardInterrupt
+    lock = FreshLock(refresh, lambda: tmp_path / 'x.lock')
+    with pytest.raises(KeyboardInterrupt):
+        with lock:
+            pass
+    assert lock._depth == 0 and lock._fh is None
+    got = []
+    t = threading.Thread(target=lambda: got.append(lock._lock.acquire(timeout=2)))
+    t.start()
+    t.join(5)
+    assert got == [True], "another thread could never take the store again"

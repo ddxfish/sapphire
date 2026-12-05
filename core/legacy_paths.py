@@ -39,11 +39,14 @@ runs in a child process or through its own exec().
 Standard library only.
 """
 import ast
+import logging
+import os
 import re
 
 __all__ = ['transform', 'code', 'div', 'call', 'text']
 
 HERE = 'core.legacy_paths'
+logger = logging.getLogger(__name__)
 
 
 # ── the helpers a rewritten plugin calls ──
@@ -92,13 +95,23 @@ def _pieces(args):
             yield a
 
 
-def _helper(name):
+def _helper(name, at):
     """`__import__('core.legacy_paths').legacy_paths.<name>`: reached through
     the import system, so it needs no name in the plugin's own namespace and a
-    plugin's own variable called `core` cannot get in the way."""
+    plugin's own variable called `core` cannot get in the way.
+    Every node of it sits on the FIRST line of the place it stands in for
+    (`at`). Left to fix_missing_locations it took that place's whole span,
+    and Python reports a call through an attribute on the line where the
+    attribute ENDS: an error in a path written over three lines was reported
+    on the third."""
     top = ast.Call(func=ast.Name(id='__import__', ctx=ast.Load()), args=[ast.Constant(HERE)], keywords=[])
-    return ast.Attribute(value=ast.Attribute(value=top, attr=HERE.rpartition('.')[2], ctx=ast.Load()),
-                         attr=name, ctx=ast.Load())
+    helper = ast.Attribute(value=ast.Attribute(value=top, attr=HERE.rpartition('.')[2], ctx=ast.Load()),
+                           attr=name, ctx=ast.Load())
+    for n in ast.walk(helper):
+        if isinstance(n, (ast.expr, ast.stmt)):
+            n.lineno = n.end_lineno = at.lineno
+            n.col_offset = n.end_col_offset = at.col_offset
+    return helper
 
 
 class _Rewrite(ast.NodeTransformer):
@@ -107,7 +120,7 @@ class _Rewrite(ast.NodeTransformer):
 
     def _wrap(self, kind, node, name, args, keywords=()):
         self.hits.append((node.lineno, kind))
-        return ast.copy_location(ast.Call(func=_helper(name), args=list(args), keywords=list(keywords)), node)
+        return ast.copy_location(ast.Call(func=_helper(name, node), args=list(args), keywords=list(keywords)), node)
 
     def visit_FormattedValue(self, node):
         # the format spec of {x:...} is itself an f-string node and must stay one
@@ -180,11 +193,20 @@ def code(source: str, path: str):
         tree, hits = transform(source, path)
     except SyntaxError:
         tree, hits = None, []       # the plain compile below raises it, naming the file and line
-    except Exception:
+    except Exception as e:
         tree, hits = None, []
+        _gave_up(path, e)
     if tree is not None:
         try:
             return compile(tree, path, 'exec', dont_inherit=True), hits
-        except Exception:
-            pass
+        except Exception as e:
+            _gave_up(path, e)
     return compile(source, path, 'exec', dont_inherit=True), []
+
+
+def _gave_up(path, why):
+    """Said aloud: today the plain compile is the same program. The day the
+    helpers send a path to its new home, a file compiled as written keeps
+    writing to the old one, and nothing else would tell."""
+    logger.warning(f"[PLUGINS] {os.path.basename(os.path.dirname(path))}/{os.path.basename(path)}: its hand-built "
+                   f"user/ paths could not be rewritten ({why!r}); compiled as written")

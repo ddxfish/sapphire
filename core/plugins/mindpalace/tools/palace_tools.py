@@ -3697,5 +3697,6 @@ class _PalaceModule(type(sys)):
 
 for _name, (_field, _default) in _OLD_NAMES.items():
     setattr(_PalaceModule, _name, _old_name(_field, _default))
+del _name, _field, _default
 if sys.modules.get(__name__) is not None and sys.modules[__name__].__dict__ is globals():
     sys.modules[__name__].__class__ = _PalaceModule

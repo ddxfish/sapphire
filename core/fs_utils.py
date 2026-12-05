@@ -3,6 +3,7 @@
 Import-light on purpose (stdlib only): migration.py runs before the
 prompt_manager singleton loads, so this module must not pull in core state.
 """
+import errno
 import logging
 import os
 import shutil
@@ -115,6 +116,9 @@ def file_sig(path):
     return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
+_BUSY = {errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES, errno.EDEADLK}     # a lock that is HELD (EACCES, EDEADLK: msvcrt)
+
+
 class FreshLock:
     """The lock of a store that keeps a file's content in memory while OTHER
     processes may write the same file (two installs under one OS user share
@@ -140,16 +144,21 @@ class FreshLock:
         self._refresh = refresh
         self._lock_file = lock_file
         self._fh = None
+        self._no_locks_said = False
 
     def __enter__(self):
         self._lock.acquire()
         self._depth += 1
-        if self._depth == 1:
-            self._fh = self._os_lock()
-            try:
-                self._refresh()
-            except Exception as e:
-                logger.error(f"a store could not re-read its file before a change ({e}); it goes on with what it had")
+        try:
+            if self._depth == 1:
+                self._fh = self._os_lock()
+                try:
+                    self._refresh()
+                except Exception as e:
+                    logger.error(f"a store could not re-read its file before a change ({e}); it goes on with what it had")
+        except BaseException:       # an interrupt while waiting: `with` never calls __exit__ for a failed __enter__
+            self.__exit__()
+            raise
         return self
 
     def __exit__(self, *exc):
@@ -189,11 +198,20 @@ class FreshLock:
                     import fcntl
                     fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return fh
-            except OSError:
-                if time.monotonic() < deadline:
+            except OSError as e:
+                # Only these mean "someone else holds it". Anything else (a
+                # filesystem with no locks: ENOLCK, EOPNOTSUPP) will say the
+                # same in 2 s, and every take would wait them out.
+                if e.errno not in _BUSY:
+                    if not self._no_locks_said:
+                        self._no_locks_said = True
+                        logger.warning(f"{getattr(fh, 'name', 'the lock file')} cannot be locked here ({e}); "
+                                       f"this store goes on without the lock")
+                elif time.monotonic() < deadline:
                     time.sleep(0.01)
                     continue
-                logger.warning(f"no turn at {getattr(fh, 'name', 'the lock file')} within {self.WAIT:g} s; going on without it")
+                else:
+                    logger.warning(f"no turn at {getattr(fh, 'name', 'the lock file')} within {self.WAIT:g} s; going on without it")
             except Exception:
                 pass
             try:

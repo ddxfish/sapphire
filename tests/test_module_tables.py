@@ -32,7 +32,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / 'tests' / 'module_tables.json'
 CLASSES = ('PERSON', 'STORE', 'RANDOM', 'HOUSE', 'PURE', 'UNSORTED')
-UNSORTED_AT_MOST = 163              # 2026-12-04, of 308. Lower it as tables are read; it never goes up.
+UNSORTED_AT_MOST = 0                # 2026-12-04: all 163 read (by a scout, each note says so). It never goes up.
 
 MAKERS = {'dict', 'set', 'list', 'defaultdict', 'OrderedDict', 'Counter', 'deque',
           'WeakValueDictionary', 'WeakKeyDictionary', 'WeakSet'}

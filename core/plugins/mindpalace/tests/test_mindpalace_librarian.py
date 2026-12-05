@@ -496,6 +496,25 @@ def test_merge_survivor_is_newest_or_keep_and_facts_refuse(palace):
                             (new_id,)).fetchone()[0] == "Zebra visited the house"   # newest, not longest
 
 
+def test_merge_keep_reads_the_id_as_every_other_id_is_read(palace):
+    """keep was the one id still turned into a number by hand: "[12]" was
+    refused beside memory_ids that took it, and True became memory 1."""
+    a = _save("Krem's birthday is March 3; Skye and Anita came, cake at 7:30")
+    b = _save("Krem's birthday is March 3")
+    _set_vec(a, [1, 0, 0]); _set_vec(b, [1, 0, 0])
+    _set_created(a, '2025-02-01T00:00:00+00:00')
+    _set_created(b, '2025-03-01T00:00:00+00:00')
+    lt.open_pass('default', [a, b], kind='dedup')
+    for bad in (True, 'the first', 12.5):
+        msg, ok = _run('merge_memories', {'memory_ids': [a, b], 'keep': bad})
+        assert not ok and 'keep must be' in msg, (bad, msg)
+    msg, ok = _run('merge_memories', {'memory_ids': [a, b], 'keep': 0})       # an optional number filled with 0: not given
+    assert not ok and 'keep must be' not in msg and 'details' in msg
+    msg, ok = _run('merge_memories', {'memory_ids': [a, b], 'keep': f'[{a}]'})
+    assert ok, msg
+    lt.close_pass()
+
+
 def test_revert_run_unwinds_everything(palace):
     """The night-after-a-bad-model button: one run's ledger rows undone —
     prune and split originals back, parts and the merge survivor retired,

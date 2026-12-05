@@ -102,13 +102,25 @@ def beneath(kind, shipped: dict, own) -> dict:
 
 class Beneath:
     """One manager's layer. The manager keeps working on ONE table, as it
-    always has: lay() adds what ships beneath the person's items when it
-    loads, and own() gives back what to WRITE, the person's items alone."""
+    always has:
+      lay(own)     the table to hold, made from what it just read from the
+                   person's file: their items with what ships laid beneath.
+                   Whole before it is the table, so no reader ever meets one
+                   without the laid items (a toolset that is not there for a
+                   moment is a turn with no tools).
+      own(table)   what to WRITE: the person's items alone. Changes nothing.
+      saved(table) after the write landed: a laid item they changed is theirs
+                   from now on, and a later-shipped name that is gone was
+                   deleted (or renamed), and is remembered so it stays gone."""
 
     def __init__(self, kind, shipped_file):
         self.kind = kind
         self.shipped_file = Path(shipped_file)
+        self.table = None           # the table this layer was laid into; any other table is all the person's own
         self.laid = {}              # name -> the item as it was laid: still equal = still not theirs
+        self.later = frozenset()    # every shipped name that follows the layer (it shipped after the layer existed)
+        self.seen = set()           # the later names in the table at the last load or save, laid OR theirs
+        self.unhidden = set()       # deleted, and the hidden file could not be written yet
 
     def _shipped(self) -> dict:
         try:
@@ -118,40 +130,44 @@ class Beneath:
             logger.error(f"[LAYERS] {self.shipped_file} could not be read ({e}): nothing laid beneath the {self.kind}")
             return {}
 
-    def unlay(self, table: dict):
-        """Before a manager loads again: take the laid items back out of the
-        table it holds (the ones still as they were laid) and forget them. A
-        save made while it loads then writes the person's items and remembers
-        nothing as deleted."""
-        for name, was in list(self.laid.items()):
-            if table.get(name) == was:
-                del table[name]
-        self.laid = {}
+    def lay(self, own: dict) -> dict:
+        """`own` with what ships laid beneath it, in place, and returned: the
+        manager's new table."""
+        shipped, old = self._shipped(), pre(self.kind)
+        if self.unhidden and hide(self.kind, self.unhidden):
+            self.unhidden = set()
+        laid = {n: v for n, v in beneath(self.kind, shipped, own).items() if n not in self.unhidden}
+        for name, item in laid.items():
+            own[name] = copy.deepcopy(item)
+        self.later = frozenset(n for n in shipped if n not in old) if old is not None else frozenset()
+        self.table, self.laid = own, laid
+        self.seen = {n for n in self.later if n in own}
+        return own
 
-    def lay(self, table: dict) -> list:
-        """Lay what ships beneath `table`, in place. Returns the names laid."""
-        self.unlay(table)
-        self.laid = beneath(self.kind, self._shipped(), table)
-        for name, item in self.laid.items():
-            table[name] = copy.deepcopy(item)
-        return sorted(self.laid)
+    def is_laid(self, name, item) -> bool:
+        """Is this item one that ships, still exactly as it was laid?"""
+        return name in self.laid and item == self.laid[name]
 
     def own(self, table: dict) -> dict:
-        """What of `table` is the person's own, to be written to their file.
-        A laid item they changed is theirs from now on. A laid item that is
-        gone was deleted (or renamed): it is remembered so it stays gone."""
-        gone = [n for n in self.laid if n not in table]
-        if gone and hide(self.kind, gone):
-            for n in gone:
-                del self.laid[n]
-        out = {}
-        for name, item in table.items():
-            if name in self.laid:
-                if item == self.laid[name]:
-                    continue
-                del self.laid[name]
-            out[name] = item
-        return out
+        if table is not self.table:
+            return table
+        return {name: item for name, item in table.items() if not self.is_laid(name, item)}
+
+    def saved(self, table: dict):
+        """The person's file now holds own(table). Only now is anything
+        remembered: a write that failed has changed nothing on disk, and a
+        hide made before it outlived the delete it belonged to.
+        `seen` and not `laid` is what a delete is told from: an item they
+        changed first is in their file and no longer laid, and without this
+        its delete was forgotten and the shipped one came back."""
+        if table is not self.table:
+            return
+        for name in [n for n in self.laid if n not in table or table[n] != self.laid[n]]:
+            del self.laid[name]
+        gone = self.seen - table.keys()
+        if gone and not hide(self.kind, gone):
+            self.unhidden |= gone       # kept out of this process's table, and tried again at the next load
+        self.seen = {n for n in self.later if n in table}
 
 
 class NoLayer:
@@ -159,12 +175,14 @@ class NoLayer:
     table is the person's own, all of it."""
     laid = {}
 
-    def unlay(self, table):
-        pass
+    def lay(self, own):
+        return own
 
-    def lay(self, table):
-        return []
+    def is_laid(self, name, item):
+        return False
 
     def own(self, table):
         return table
 
+    def saved(self, table):
+        pass

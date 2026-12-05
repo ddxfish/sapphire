@@ -206,3 +206,115 @@ def test_with_what_really_ships_today_nothing_is_laid(rel, make, file, tmp_path,
     m = make(tmp_path, shipped, own)
     table = {'toolsets.json': '_toolsets', 'spice_sets.json': '_sets', 'personas.json': '_personas'}[file]
     assert set(getattr(m, table)) == set(own) and m._beneath.laid == {}
+
+
+# ── what the rung-3 hunt found (2026-12-04)
+
+def test_an_item_they_changed_and_later_deleted_stays_gone(kind, hidden_file):
+    """Changing it made it theirs, and its delete was then forgotten: the
+    shipped one came back at the next load."""
+    k = kind
+    m = k['make']({'kept': dict(k['item']), 'later': dict(k['item'])}, {'kept': dict(k['item'])})
+    assert k['change'](m, 'later') and set(_on_disk(m, k['file'])) == {'kept', 'later'}
+    m._load()
+    assert k['delete'](m, 'later')
+    assert json.loads(hidden_file.read_text(encoding='utf-8')) == {k['name']: ['later']}
+    m._load()
+    assert k['names'](m) == {'kept'}, "it came back at the next load"
+
+
+def test_a_later_item_seeded_into_a_new_file_and_deleted_stays_gone(kind, hidden_file):
+    k = kind
+    m = k['make']({'kept': dict(k['item']), 'later': dict(k['item'])})        # no file of their own: seeded whole
+    assert set(_on_disk(m, k['file'])) >= {'kept', 'later'}
+    assert k['delete'](m, 'later')
+    m._load()
+    assert 'later' not in k['names'](m)
+
+
+def test_a_write_that_fails_remembers_nothing_as_deleted(kind, hidden_file, monkeypatch):
+    """The hide was written before the person's file: a failed delete came
+    back False, and after a restart the item was gone anyway."""
+    import sys
+    k = kind
+    m = k['make']({'kept': dict(k['item']), 'later': dict(k['item'])}, {'kept': dict(k['item'])})
+
+    def no_disk(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(sys.modules[type(m).__module__], 'replace_with_retry', no_disk)
+    k['delete'](m, 'later')
+    assert not hidden_file.exists()
+    monkeypatch.undo()
+    monkeypatch.setattr(layers, '_file', lambda: hidden_file)
+    monkeypatch.setattr(layers, '_pre', {k['name']: frozenset({k['old'], 'kept'})})
+    m._load()
+    assert 'later' in k['names'](m)
+
+
+def test_a_delete_the_hidden_file_cannot_take_holds_for_this_run_and_is_tried_again(kind, hidden_file, monkeypatch):
+    k = kind
+    m = k['make']({'kept': dict(k['item']), 'later': dict(k['item'])}, {'kept': dict(k['item'])})
+    real = layers.hide
+    monkeypatch.setattr(layers, 'hide', lambda *a: False)
+    assert k['delete'](m, 'later')
+    m._load()
+    assert k['names'](m) == {'kept'}, "the delete was undone by the next reload"
+    monkeypatch.setattr(layers, 'hide', real)
+    m._load()
+    assert k['names'](m) == {'kept'} and json.loads(hidden_file.read_text(encoding='utf-8')) == {k['name']: ['later']}
+
+
+def test_a_reload_never_shows_a_table_without_what_is_laid(kind):
+    """The laid items were taken out of the LIVE table and put back after the
+    file was read: a turn resolving a laid toolset in between got no tools."""
+    k = kind
+    m = k['make']({'kept': dict(k['item']), 'later': dict(k['item'])}, {'kept': dict(k['item'])})
+    was = getattr(m, k['table'])
+    real = m._beneath.lay
+    seen = []
+
+    def lay(own):
+        seen.append('later' in getattr(m, k['table']))       # the table readers have while the new one is made
+        return real(own)
+    m._beneath.lay = lay
+    m._load()
+    now = getattr(m, k['table'])
+    assert seen == [True] and 'later' in now and now is not was and 'later' in was
+
+
+def test_a_table_the_layer_did_not_make_is_all_their_own(hidden_file, tmp_path):
+    """A manager whose table was replaced behind the layer's back must not
+    read 'not in this table' as 'deleted'."""
+    b = layers.Beneath('toolsets', tmp_path / 'none.json')
+    b.laid, b.seen = {'later': {}}, {'later'}
+    other = {'mine': {}}
+    assert b.own(other) is other
+    b.saved(other)
+    assert not hidden_file.exists()
+
+
+def test_a_renamed_persona_does_not_leave_the_shipped_one_beside_it(tmp_path, hidden_file, monkeypatch):
+    monkeypatch.setattr(layers, '_pre', {'personas': frozenset({'kept'})})
+    from core import referrers
+    monkeypatch.setattr(referrers, 'persona_renamed', lambda *a, **k: None, raising=False)
+    item = {'tagline': 't', 'settings': {'prompt': 'default'}}
+    m = _personas(tmp_path, {'kept': dict(item), 'later': dict(item)}, {'kept': dict(item)})
+    assert m.update('later', {'tagline': 'changed'})          # theirs now
+    assert m.update('later', {'name': 'renamed'})
+    m._load()
+    assert set(m.get_names()) == {'kept', 'renamed'}
+
+
+def test_the_old_scope_pin_leaves_a_laid_persona_as_it_shipped(tmp_path, hidden_file, monkeypatch):
+    """A personas file from before scopes were stated gets every absent scope
+    written as 'default'. A persona shipped later never had that meaning: it
+    would be handed account access it did not ship with."""
+    monkeypatch.setattr(layers, '_pre', {'personas': frozenset({'kept'})})
+    from core.personas.persona_manager import PersonaManager
+    monkeypatch.setattr(PersonaManager, '_on_plugin_scope_keys', lambda self: {'email_scope'})
+    item = {'tagline': 't', 'settings': {'prompt': 'default'}}
+    m = _personas(tmp_path, {'kept': dict(item), 'later': dict(item)}, {'kept': dict(item)})
+    changed = m.pin_absent_scopes()
+    assert changed and set(changed) == {'kept'}
+    assert m._personas['later'] == item and m._beneath.is_laid('later', m._personas['later'])
+    assert set(_on_disk(m, 'personas.json')) == {'kept'}

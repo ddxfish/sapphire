@@ -1,3 +1,7 @@
+# 2.17.3 - v3 unified handlers
+- unified place to get spices, personas, prompts, toolsets
+- handlers know how to point to subfolders like user/ddxfish/ 
+- multi user support tested, folders won't migrate yet
 # 2.17.2 - v3 user location
 - Unified reference for where user dirs are
 - One table of where everything goes: user, shared, or install
