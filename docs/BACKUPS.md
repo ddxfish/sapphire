@@ -18,7 +18,7 @@ One design line worth knowing: **local backups are plaintext by default.** They 
 | Memory: the Mind (memories, self, entities, library, goals) | `user/memory/mind.db` | Yes |
 | Your entity templates | `user/mind_palace/templates/` | Yes |
 | Chat documents' PDF originals | `user/documents/` | Yes |
-| Legacy memory engine, if you ran it | `user/memory.db`, `user/knowledge.db`, `user/goals.db` | Yes |
+| The old memory engine's databases, if you ran it (kept for the import; `knowledge.db` also holds chat documents) | `user/memory.db`, `user/knowledge.db`, `user/goals.db` | Yes |
 | Prompts | `user/prompts/` | Yes |
 | Personas | `user/personas/` | Yes |
 | Toolsets | `user/toolsets/` | Yes |
@@ -172,7 +172,7 @@ For a **partial restore** — just one database or folder — extract individual
 ```bash
 tar -tzf user_backups/sapphire_2026-03-19_030000_daily.tar.gz   # list contents
 tar -xzf user_backups/sapphire_2026-03-19_030000_daily.tar.gz user/history/
-tar -xzf user_backups/sapphire_2026-03-19_030000_daily.tar.gz user/memory.db
+tar -xzf user_backups/sapphire_2026-03-19_030000_daily.tar.gz user/memory/mind.db
 ```
 
 Docker, by hand (the in-app restore above is usually the easier path):

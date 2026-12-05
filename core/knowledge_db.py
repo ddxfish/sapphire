@@ -5,9 +5,9 @@ Every install has this file, whatever its memory engine: core/documents.py
 keeps each chat's documents here (one tab per file in scope `__rag__:<chat>`,
 chunks as entries). Until v3 rung 3 the classic memory plugin built the file
 and core borrowed its connection, so core imported a plugin on every install.
-Now core owns the file and the tables below, and the classic plugin borrows
-THEM for its own knowledge tabs, adding its people tables beside them
-(core/plugins/memory/tools/knowledge_tools.py).
+Now core owns the file and the tables below. The classic plugin left core
+(rung 3I); a copy of it that someone still runs borrows these tables for its
+own knowledge tabs and adds its people tables beside them.
 
 The tables are exactly the ones the classic plugin made (a test compares the
 statements), so a file from any earlier version opens as it is and nothing is

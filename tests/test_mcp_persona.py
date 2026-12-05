@@ -396,34 +396,20 @@ def test_the_seat_tools_go_to_a_persona_key_and_a_cues_pictures_ride_as_image_bl
 
 
 def test_the_persona_door_follows_the_engine_that_owns_the_scope(world, memory, monkeypatch):
-    """One install must never write the other engine's store: the loader's
+    """One install must never write another engine's store: the loader's
     engine pin read classic rows written under a palace install as "this
-    install holds classic data" (hunt 2026-11-01, A1). The classic engine is
-    not in core since v3 rung 3I; installed from the store it is still named
-    `memory`, and the door then asks it and not the palace."""
+    install holds classic data" (hunt 2026-11-01, A1). The door answers through
+    Mind Palace when Mind Palace owns the scope. Any other owner is refused
+    with words: the classic engine left core (v3 rung 3I) and a copy of it that
+    someone runs is named `memory` still, with no door here."""
     from core.chat.function_manager import SCOPE_REGISTRY
-    classic = _engine(monkeypatch, 'plugins.memory.tools.memory_tools')
+    classic = _engine(monkeypatch, 'plugins.memory.tools.memory_tools')       # stands where a copy's module would be
     mcp.call(world.system, 'memory_save', {'content': 'a thing'}, persona='claude')
     mcp.call(world.system, 'memory_recent', {'count': 2}, persona='claude')
     assert [fn for fn, _, _ in memory] == ['_save_memory', '_get_recent_memories'] and classic == []
     assert all(k['scope'] == 'claude' for _, _, k in memory)
-    monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'memory'})
-    mcp.call(world.system, 'memory_save', {'content': 'another'}, persona='claude')
-    assert [fn for fn, _, _ in classic] == ['_save_memory'] and len(memory) == 2
-    assert classic[0][2]['scope'] == 'claude'
-    monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'elsewhere'})
-    text, ok = mcp.call(world.system, 'memory_save', {'content': 'x'}, persona='claude')
-    assert not ok and 'elsewhere' in text and len(memory) == 2 and len(classic) == 1
-
-
-def test_an_engine_named_by_the_scope_that_is_not_installed_is_said(world, monkeypatch):
-    """The scope names the classic engine and its plugin is not there: the
-    door says it could not be reached. It does not fall through to the palace."""
-    import sys
-    from core.chat.function_manager import SCOPE_REGISTRY
-    palace = _engine(monkeypatch, 'plugins.mindpalace.tools.palace_tools')
-    for name in ('plugins.memory.tools.memory_tools', 'plugins.memory.tools', 'plugins.memory'):
-        monkeypatch.setitem(sys.modules, name, None)            # an import of it raises ImportError
-    monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'memory'})
-    text, ok = mcp.call(world.system, 'memory_save', {'content': 'x'}, persona='claude')
-    assert not ok and 'could not be reached' in text and palace == []
+    for owner in ('memory', 'elsewhere'):
+        monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': owner})
+        text, ok = mcp.call(world.system, 'memory_save', {'content': 'x'}, persona='claude')
+        assert not ok and owner in text and 'no persona memory door' in text
+    assert len(memory) == 2 and classic == [], "neither the palace nor the other engine was written"

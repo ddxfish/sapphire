@@ -33,7 +33,8 @@ def test_primitive_exports_the_five_moves_and_is_the_house_pattern():
     # one document-level focusout drains every deferred refresh
     assert "document.addEventListener('focusout'" in g
     importers = [p for p in STATIC.rglob("*.js") if "dom-guard.js'" in p.read_text(encoding="utf-8")]
-    assert len(importers) >= 20, f"only {len(importers)} files import dom-guard — a site was reverted?"
+    # 19 since the classic Mind views left (v3 rung 3I); it only goes up from here
+    assert len(importers) >= 19, f"only {len(importers)} files import dom-guard — a site was reverted?"
 
 
 # ── seeded case 1: the composer focus ──
@@ -152,13 +153,11 @@ def test_palace_lists_carry_focus_caret_and_scroll():
         assert "document.activeElement === document.body" not in src, f"{v}: caret-to-end hack came back"
 
 
-def test_classic_mind_views_and_knowledge_accordions_carry_state():
-    for v in ("views/memories.js", "views/people.js", "views/goals.js", "views/chat-manage.js"):
-        src = _src(v)
-        assert "snapScroll(" in src and "restoreScroll();" in src, v
-    mk = _src("shared/mind-knowledge.js")
-    assert "details.mind-accordion[open] .mind-tab-entries" in mk
-    assert "if (det) det.open = true;" in mk
+def test_chat_manage_carries_its_scroll():
+    """(The classic Mind views carried theirs the same way; they left with the
+    classic memory engine, v3 rung 3I.)"""
+    src = _src("views/chat-manage.js")
+    assert "snapScroll(" in src and "restoreScroll();" in src
 
 
 def test_palace_self_echo_is_stamped_on_both_sides():

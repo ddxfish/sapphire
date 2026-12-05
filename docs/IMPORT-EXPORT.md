@@ -55,7 +55,7 @@ Chats have two lanes:
 - **Mind layers**: each Mind tab (Self, Memories, Entities, Goals, and any plugin layers) has its own ⬇ Export / ⬆ Import pair, one layer × one scope per file. Import lands in the **currently viewed scope**, is additive and safe to re-run (it skips what's already there), and refuses a file from the wrong tab. Keyed (private) memories export verbatim, keys and all, so an export you asked for never drops your own data.
 - **Library** (Mind → Knowledge): the whole scope's library exports as a zip (files plus annotations), re-importable into any scope; re-imports skip documents already present.
 
-Moving from the old memory engine is its own guided flow: Mind → Import, see [MEMORY.md](MEMORY.md#coming-from-the-old-memory-engine). The old engine's own JSON lanes (classic memories, people with VCF, knowledge tabs) still work while it's the active engine.
+Moving from the old memory engine is its own guided flow: Mind → Import, see [MEMORY.md](MEMORY.md#coming-from-the-old-memory-engine). The old engine's own JSON export and import lanes left with it in 3.0.
 
 ## Importing
 
@@ -117,7 +117,6 @@ CONFIG TYPES (shared dialog: copy/download, paste/upload):
 - Prompts ({name}.prompt.json) — bundle {sapphire_export, type: "prompt", prompt, components?}; export checkbox includes used pieces; vault prompts/pieces refuse export; import dialog also accepts persona bundles (extracts the embedded prompt); overwrite checkbox for prompt + pieces
 - Toolsets ({name}.toolset.json) — type "toolset", functions list; import skips + reports tools not installed
 - Spice sets ({name}.spiceset.json) — type "spice_set"; enabled categories with spices/emoji/description; overwrite-categories checkbox
-- LEGACY engine only (plugin `memory` active): knowledge tabs (/api/knowledge/tabs/{tab_id}/export, /api/knowledge/tabs/import), people (/api/knowledge/people/export|import|import-vcf), memories (/api/memory/export|import)
 - Tasks/triggers — client-side in all Triggers views (heartbeat/scheduled/daemons/realtime/webhooks); bundle {sapphire_export, type: task type, task}; filename {name}.{type}.json; import strips id/run history, forces enabled=false, resets unknown *_scope refs to default; a vault-locked chat target exports with no target
 
 PERSONAS (PNG character cards, server lanes):

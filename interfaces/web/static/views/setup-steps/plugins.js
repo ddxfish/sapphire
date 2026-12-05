@@ -5,8 +5,7 @@
 // (shared/extras.js asks); a radio group turns the other one off first. A
 // plugin that is on but not running for want of packages gets an Install
 // button (the install reloads it). Nothing here leaves the wizard: a plugin's
-// own settings wait under Settings › Plugins. A legacy row (the server says
-// which) is dimmed and tagged: for people with old data only.
+// own settings wait under Settings › Plugins.
 import pluginsAPI from '../../shared/plugins-api.js';
 import { ensureExtra } from '../../shared/extras.js';
 import { fetchWithTimeout } from '../../shared/fetch.js';
@@ -22,11 +21,11 @@ export default w => {
     const needs = p => p.missing_deps?.length ? p.missing_deps.map(shortDep).join(', ') : '';
     const stalled = p => p.enabled && !p.loaded && !!needs(p);      // on, but not running: packages missing
     const row = p => `
-        <label class="feat-row${p.enabled ? ' on' : ''}${p.busy ? ' busy' : ''}${p.legacy ? ' legacy' : ''}" data-name="${esc(p.name)}" title="${esc(p.description || '')}">
+        <label class="feat-row${p.enabled ? ' on' : ''}${p.busy ? ' busy' : ''}" data-name="${esc(p.name)}" title="${esc(p.description || '')}">
             <input type="${p.group ? 'radio' : 'checkbox'}" ${p.group ? `name="feat-${esc(p.group)}"` : ''} ${p.enabled ? 'checked' : ''} ${p.busy ? 'disabled' : ''}>
             <span class="feat-icon">${p.icon || '🧩'}</span>
             <span class="feat-text">
-                <span class="feat-title">${esc(p.title)}${p.legacy ? '<span class="feat-tag">Legacy</span>' : ''}</span>
+                <span class="feat-title">${esc(p.title)}</span>
                 <span class="feat-blurb">${esc(p.blurb)}</span>
                 <span class="feat-note">${esc(p.note || (stalled(p) ? `not running: needs ${needs(p)}` : needs(p) ? `installs ${needs(p)} first` : ''))}</span>
             </span>

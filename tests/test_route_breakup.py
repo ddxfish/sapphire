@@ -30,9 +30,9 @@ class TestRouteRegistration:
         # content.py
         "/api/prompts", "/api/toolsets", "/api/spices",
         "/api/personas", "/api/spice-sets",
-        # knowledge.py
-        "/api/knowledge/tabs", "/api/knowledge/scopes",
-        "/api/knowledge/people", "/api/memory/scopes",
+        # knowledge.py (embedding checks and a chat's documents: the classic
+        # memory engine's routes left it, v3 rung 3I)
+        "/api/embedding/integrity", "/api/chats/{chat_name}/documents",
         # system.py
         "/api/backup/list", "/api/continuity/tasks",
         "/api/avatars",
@@ -62,7 +62,7 @@ class TestRouteRegistration:
             "tts":          "/api/tts",
             "settings":     "/api/settings",
             "content":      "/api/prompts",
-            "knowledge":    "/api/knowledge/tabs",
+            "knowledge":    "/api/chats/{chat_name}/documents",
             "system":       "/api/backup/list",
             "plugins":      "/api/webui/plugins",
             "media":        "/api/tool-image/{image_id}",

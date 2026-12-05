@@ -2,8 +2,10 @@
 
 When a user swaps embedding providers, existing stored vectors are stamped
 with the previous provider's id and are filtered out of vector search.
-This module walks all three vector-storing tables (memories, knowledge_entries,
-people), re-generates embeddings under the active provider, and re-stamps.
+This module walks core's own vector table, knowledge_entries (the chunks of
+each chat's attached documents, core/knowledge_db.py), re-generates embeddings
+under the active provider, and re-stamps. A memory engine re-embeds its own
+store (Mind Palace: its maintenance pass); core opens no engine's files.
 
 Runs in a background thread, publishes progress via the event bus, supports
 cancel. Only one re-embed runs at a time.
@@ -74,7 +76,7 @@ def _tell(s):
     from core import notify
     if s['running']:
         if _nid is None:
-            _nid = notify.begin("Re-embedding memories, knowledge and people", source='core',
+            _nid = notify.begin("Re-embedding chat documents", source='core',
                                 go={'view': 'settings', 'tab': 'embedding'}, key='reembed')
         notify.tick(_nid, done=s['done'], total=s['total'],
                     text=f"{s['current_table'] or 'starting'}: {s['done']}/{s['total']}" if s['total'] else 'Counting...')
@@ -168,9 +170,9 @@ def cancel_reembed():
 
 
 def _count_pending(embedder):
-    """Count rows across all tables that would be re-embedded. Rows with
-    matching provenance are skipped (already current)."""
-    from core.embeddings import current_provenance, not_kept_sql
+    """Count the rows that would be re-embedded. Rows with matching
+    provenance are skipped (already current)."""
+    from core.embeddings import not_kept_sql
     import sqlite3 as _sql
     active_pid = getattr(embedder, 'provider_id', None)
     counts = {}
@@ -182,37 +184,19 @@ def _count_pending(embedder):
                 cur.execute(
                     f'SELECT COUNT(*) FROM {table} WHERE (embedding_provider IS NOT ? '
                     f'OR embedding_provider IS NULL)' + not_kept_sql(embedder)
-                    + (_not_private_docs(embedder) if table == 'knowledge_entries' else ''),   # what the walk leaves out is not pending
+                    + _not_private_docs(embedder),   # what the walk leaves out is not pending
                     (active_pid,)
                 )
                 return cur.fetchone()[0]
         except _sql.OperationalError:
             return 0
 
-    # memories and people are the classic engine's tables: walked only where
-    # classic memory is this install's engine (core.embeddings
-    # _classic_memory_on). knowledge_entries is core's own on every install:
-    # the chunks of each chat's attached documents (core/knowledge_db.py).
-    from core.embeddings import _classic_memory_on
-    classic = _classic_memory_on()
-    counts.update(memories=0, knowledge_entries=0, people=0)
-    if classic:
-        try:
-            from plugins.memory.tools import memory_tools as _mt
-            counts['memories'] = _count(_mt._get_connection, 'memories')
-        except Exception as e:
-            logger.debug(f"reembed count memories failed: {e}")
+    counts['knowledge_entries'] = 0
     try:
         from core import knowledge_db as _kdb
         counts['knowledge_entries'] = _count(_kdb.connection, 'knowledge_entries')
     except Exception as e:
         logger.debug(f"reembed count knowledge failed: {e}")
-    if classic:
-        try:
-            from plugins.memory.tools import knowledge_tools as _kt
-            counts['people'] = _count(_kt._get_connection, 'people')
-        except Exception as e:
-            logger.debug(f"reembed count people failed: {e}")
     return counts
 
 
@@ -256,46 +240,6 @@ def _not_private_docs(embedder) -> str:
         return " AND tab_id NOT IN (SELECT id FROM knowledge_tabs WHERE substr(scope, 1, 8) = '__rag__:')"
 
 
-def _process_memories(embedder):
-    from plugins.memory.tools import memory_tools as mt
-    from core.embeddings import stamp_embedding
-    active_pid = getattr(embedder, 'provider_id', None)
-
-    with mt._get_connection() as conn:
-        rows = conn.execute(
-            'SELECT id, content FROM memories WHERE (embedding_provider IS NOT ? '
-            'OR embedding_provider IS NULL)' + _not_kept(embedder),
-            (active_pid,)
-        ).fetchall()
-
-    for i in range(0, len(rows), BATCH_SIZE):
-        if _cancel_check():
-            return
-        batch = rows[i:i + BATCH_SIZE]
-        ids = [r[0] for r in batch]
-        texts = [r[1] for r in batch]
-        embs = embedder.embed(texts, prefix='search_document')
-        if embs is None:
-            _bump_error(f"embedder returned None on memories batch starting at id {ids[0]}")
-            return
-        try:
-            with mt._get_connection() as conn:
-                cur = conn.cursor()
-                for row_id, emb in zip(ids, embs):
-                    blob, pid, dim = stamp_embedding(emb, embedder)
-                    cur.execute(
-                        'UPDATE memories SET embedding = ?, embedding_provider = ?, '
-                        'embedding_dim = ? WHERE id = ?',
-                        (blob, pid, dim, row_id)
-                    )
-                conn.commit()
-            _bump_done(len(batch), 'memories')
-            _publish()
-        except Exception as e:
-            _bump_error(f"memories batch failed: {e}")
-            return
-
-
 def _process_knowledge_entries(embedder):
     from core import knowledge_db as kt       # core's table on every install (chat documents live in it)
     from core.embeddings import stamp_embedding
@@ -336,53 +280,8 @@ def _process_knowledge_entries(embedder):
             return
 
 
-def _process_people(embedder):
-    """People get one-at-a-time treatment since their embed text is composed
-    from multiple columns — matches the shape that create_or_update_person uses."""
-    from plugins.memory.tools import knowledge_tools as kt
-    from core.embeddings import stamp_embedding
-    active_pid = getattr(embedder, 'provider_id', None)
-
-    with kt._get_connection() as conn:
-        rows = conn.execute(
-            'SELECT id, name, relationship, phone, email, address, notes '
-            'FROM people WHERE (embedding_provider IS NOT ? OR embedding_provider IS NULL)'
-            + _not_kept(embedder),
-            (active_pid,)
-        ).fetchall()
-
-    for pid_row, name, rel, phone, email, addr, notes in rows:
-        if _cancel_check():
-            return
-        parts = [name or '']
-        if rel: parts.append(f"relationship: {rel}")
-        if phone: parts.append(f"phone: {phone}")
-        if email: parts.append(f"email: {email}")
-        if addr: parts.append(f"address: {addr}")
-        if notes: parts.append(f"notes: {notes}")
-        embed_text = '. '.join(parts)
-        embs = embedder.embed([embed_text], prefix='search_document')
-        if embs is None:
-            _bump_error(f"embedder returned None on person id {pid_row}")
-            return
-        try:
-            blob, prov, dim = stamp_embedding(embs[0], embedder)
-            with kt._get_connection() as conn:
-                conn.execute(
-                    'UPDATE people SET embedding = ?, embedding_provider = ?, '
-                    'embedding_dim = ? WHERE id = ?',
-                    (blob, prov, dim, pid_row)
-                )
-                conn.commit()
-            _bump_done(1, 'people')
-            _publish()
-        except Exception as e:
-            _bump_error(f"person {pid_row} re-embed failed: {e}")
-            return
-
-
 def _run():
-    """Main worker. Walks all 3 tables, re-embedding rows not stamped with
+    """Main worker. Walks knowledge_entries, re-embedding rows not stamped with
     the active provider. Cancellable between batches. Never raises — writes
     any failure to _state.last_error so the UI can surface it."""
     try:
@@ -403,7 +302,7 @@ def _run():
 
         counts = _count_pending(embedder)
         with _state.lock:
-            _state.total = counts['memories'] + counts['knowledge_entries'] + counts['people']
+            _state.total = counts['knowledge_entries']
         _publish()
 
         if _state.total == 0:
@@ -424,17 +323,9 @@ def _run():
                 return True
             return False
 
-        from core.embeddings import _classic_memory_on
-        classic = _classic_memory_on()          # the classic engine's tables only where it runs
-        if classic:
-            _process_memories(embedder)
-            if _cancel_check() or _provenance_changed():
-                return
         _process_knowledge_entries(embedder)
         if _cancel_check() or _provenance_changed():
             return
-        if classic:
-            _process_people(embedder)
 
         logger.info(f"Re-embed complete: {_state.done}/{_state.total} rows processed, "
                     f"{_state.errors} errors")

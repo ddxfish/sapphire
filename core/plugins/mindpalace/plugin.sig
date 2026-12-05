@@ -2,10 +2,10 @@
   "plugin": "mindpalace",
   "version": "1.2.1",
   "files": {
-    "README.md": "sha256:15ee5fb070f901dbbc7b573898a4dd91fd87afb3f30f2f013e3a8b1faf76dac9",
+    "README.md": "sha256:d68d9972aece8f38ec8db61de4699e1f257352d4d2c46ab35e1a739a4da65389",
     "hooks/chat_vaulted.py": "sha256:6ecede9c400d711a0ff056398286e2eccf354976c906af6e62d9c6a7fccedf99",
     "hooks/ready.py": "sha256:1a1379c1ff05c86fd6347c4bb9d0cd86775c7a105668e01d4bac22cea1c11519",
-    "plugin.json": "sha256:d51e819245d0126e82268a927e4a1202239e0f8dd655ded42ebab2bf8a9ae0af",
+    "plugin.json": "sha256:30854b700a35c878d419a6e446bf4fcc43eab851eff889eee454e794e726c2c2",
     "routes/browse.py": "sha256:291b69fd67b38fc8aef97f6b6f4f5f1f356495ac9c360fb1a858bab4bae7d4ec",
     "routes/daily_routes.py": "sha256:77552486c89384b0d925f61f35af79a30165f6a9d6aca98a1f36329266ad69f0",
     "routes/goals_routes.py": "sha256:bfe3efe7bbe3795aec4dd89b966888c84d4a17ddacbae5a3352f4ee19c2d3a9d",
@@ -83,5 +83,5 @@
     "tools/temporal.py": "sha256:4c89314cda5e3419f4ac7925d0d9fa7353198473c79d7e7afc226246c101ab13",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "LuQKrVcVRonnrbuyt5X0aChMcg6vJU5V7pPgnLoRvb0YdcQ3R2O4YKz5A8Nu5XJDQUQFt6lyUHMzVsHL1gUxDA=="
+  "signature": "bRtxYSZzIrSPi/1420Wlv6LxBxWJF1Cb4zBBLq59ph1lMBNZiLj9PAN6kZYLLV+/01X/I9SXvXnvit+nXWkeCQ=="
 }

@@ -9873,9 +9873,6 @@ body.setup-mode #app-content { margin-left: 0; margin-bottom: 0; width: 100%; he
 .feat-row:hover { border-color: var(--border-hover, var(--trim)); }
 .feat-row.on { border-color: var(--trim, var(--accent)); }
 .feat-row.busy { opacity: 0.6; cursor: progress; }
-.feat-row.legacy { opacity: 0.5; background: transparent; }
-.feat-row.legacy:hover, .feat-row.legacy.on { opacity: 0.85; }
-.feat-tag { margin-left: 8px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--font-xs); font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); vertical-align: middle; }
 .feat-row input { width: 18px; height: 18px; margin: 0; }
 .feat-icon { font-size: 1.4rem; }
 .feat-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

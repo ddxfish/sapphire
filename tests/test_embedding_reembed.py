@@ -22,10 +22,8 @@ import _old_rows as old
 @pytest.fixture
 def docs(tmp_path, monkeypatch):
     """core's knowledge file on tmp (the chunks of chats' attached documents:
-    core's own vectors on every install), on an install that runs no classic
-    memory plugin. Returns add(*texts, embedder=None)."""
+    core's own vectors on every install). Returns add(*texts, embedder=None)."""
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'know.db')
-    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
     tab = old.tab('notes.txt', scope='__rag__:desk', description='{}')
     n = [0]
 
@@ -126,9 +124,10 @@ def test_reembed_processes_legacy_unstamped_rows(docs, monkeypatch):
     assert all(r[0] == 'test:CURRENT' and r[1] == 64 for r in _stamps())
 
 
-def test_reembed_leaves_the_classic_tables_alone_where_classic_does_not_run(docs, monkeypatch):
-    """`memories` and `people` are a classic memory plugin's tables. On an
-    install that does not run one, the job neither counts nor opens them."""
+def test_reembed_walks_cores_table_and_no_memory_engines(docs, monkeypatch):
+    """`memories` and `people` were the classic memory plugin's tables, and the
+    job walked them through its code. It left core (v3 rung 3I): the job counts
+    and opens core's own table only, whatever plugin is installed."""
     import sys
     _reset_state()
     docs('e1', embedder=_embedder(dim=64, pid='test:OLD'))
@@ -138,7 +137,7 @@ def test_reembed_leaves_the_classic_tables_alone_where_classic_does_not_run(docs
     _active(monkeypatch, _embedder(dim=64, pid='test:NEW'))
 
     from core.embeddings.reembed import start_reembed, get_status, _count_pending
-    assert _count_pending(_embedder(dim=64, pid='test:NEW')) == {'memories': 0, 'knowledge_entries': 1, 'people': 0}
+    assert _count_pending(_embedder(dim=64, pid='test:NEW')) == {'knowledge_entries': 1}
     ok, _ = start_reembed()
     assert ok
     assert _wait_for_done()

@@ -55,6 +55,6 @@ TOOLS:
 - memory_save_image(source, topic, caption?, private_key?) — keep an image (img:<id>, doc:<N>, absolute path, URL) under a topic, searchable by pixels + caption.
 - memory_view_image(query? | document_id? | image_id?, count?) — library pictures by what's in them; the user sees them too; matches are relative to the scope's own scores, so 'none look like that' lists the nearest.
 - local_view_images(paths | folder, page?, count?) — image files on this computer as numbered tiles (folders paged).
-- No save_knowledge/search_knowledge/delete_knowledge: those were the legacy engine's.
+- No save_knowledge/search_knowledge/delete_knowledge: those were the legacy engine's, gone in 3.0.
 
 Chat attachments are NOT the library: read_attachment/search_attachments (CHATS.md).

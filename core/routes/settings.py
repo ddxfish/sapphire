@@ -519,7 +519,7 @@ async def _guard_embedding_swap(settings, new_provider, confirmed: bool):
         tables = report.get('tables', {}) or {}
         def _count(t):
             return (t.get('matching_active') or 0) + (t.get('legacy_unstamped') or 0)
-        affected = sum(_count(tables.get(t, {})) for t in ('memories', 'knowledge_entries', 'people', 'palace_chunks'))
+        affected = sum(_count(t) for t in tables.values() if isinstance(t, dict))
         uncounted = [t for t, v in tables.items() if isinstance(v, dict) and v.get('error')]
         if affected > 0 or uncounted:
             raise HTTPException(

@@ -13,9 +13,10 @@ a rail:
 | 4 | `goals` | What she's working toward: goals + subtasks + progress journal, woven into the graph |
 | 5 | `daily` | One summary per finished day, recorded after a daily compact and at every start, or handed over a day at a time by `/extract-daily` (`tools/daily.py`, the keeper functions; which days a chat has given is that chat's `plugin_chat_data`). Read-only for her; never tended by the librarian; out of the spider's frontier (`retells` edges lead from a day to its entities only; the person corrects them on the card, `POST days/tags`) |
 
-Mutually exclusive with the classic Memory plugin (same tool names — enable
-one, not both). `import_v2` copies the old stores in; the old DBs are opened
-read-only — switching back is always possible. The one write to them is the
+The classic Memory plugin left Sapphire's core in 3.0; the palace shares its
+tool names, so no other memory engine runs beside it. `import_v2` copies the
+old stores in; the old DBs are opened read-only and stay as they were. The
+one write to them is the
 Import tab's Scrub button (rows you already removed from the palace, on your
 typed confirm); nothing automatic, nothing of hers, ever touches them.
 
@@ -152,8 +153,8 @@ Import tab (or the `import_finished` setting) hides the tab.
   classic rows are pending. The import itself:
   memories/people/knowledge/goals, additive and idempotent (re-runs copy
   zero duplicates), metadata backfill included. **The v1 databases are
-  opened read-only (SQLite `mode=ro`)** — v1 stays the import source and
-  switch-back path. Deletes here tombstone their classic key (never back);
+  opened read-only (SQLite `mode=ro`)** — v1 stays the import source.
+  Deletes here tombstone their classic key (never back);
   rows removed before tombstones existed list as *removed before*: *Bring
   back* re-imports them, *Scrub* (typed confirm) deletes them from the old
   database — the one classic write in the palace, and only ever the human's.

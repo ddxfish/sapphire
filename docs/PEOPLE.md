@@ -60,7 +60,7 @@ TOOLS:
 - save_memory(content, layer='entities', entity=NAME) — file a fact on a card (a card chunk); nicknames resolve; a partial match saves + asks "did you mean". Always pass BOTH. KNOWN SHORTCOMING: entity= without layer='entities' saves a plain events memory with NO link to that person, while the receipt still prints "entity: NAME". Don't trust that line; pass the layer.
 - list_entities(kind?, limit?) — roster (name, kind, nicknames, fact count); with kind, the filled-in fields (relationship, birthday…).
 - search_memory finds entities too; depth=1 follows a card's connections.
-- Merge/delete entities: UI only (Mind → Settings → Maintenance → Human dedup). No save_person: that was the legacy engine.
+- Merge/delete entities: UI only (Mind → Settings → Maintenance → Human dedup). No save_person: that was the legacy engine, gone in 3.0.
 
 CONTACTS (core/contacts.py, provider = the active memory engine; fails closed on error):
 - Person fields allow_email / allow_call gate the tools.

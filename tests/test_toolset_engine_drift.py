@@ -48,30 +48,29 @@ def test_palace_swaps_the_classic_tools_everywhere_and_adds_only_to_builtins():
     assert ed.plan({'personality': {'functions': out}}, 'mindpalace') == {}   # repaired = in step
 
 
-def test_classic_gets_the_mirror_repair():
-    lw = ['web_search', 'save_memory', 'update_memory', 'library', 'read_document', 'read_self']
-    p = ed.plan({'personality': {'functions': list(lw)}}, 'memory')
-    out = ed.apply(lw, p['personality'])
-    assert 'library' not in out and 'read_document' not in out
-    assert 'update_memory' in out                                   # no whole round trip: left alone
-    assert {'search_knowledge', 'save_knowledge', 'delete_knowledge'} <= set(out)
-    assert 'read_self' in out                                       # no classic twin: left alone, never deleted
-    assert ed.plan({'personality': {'functions': out}}, 'memory') == {}
-
-
 def test_no_engine_no_plan():
     assert ed.plan({'personality': {'functions': list(MAIN_PERSONALITY)}}, 'none') == {}
 
 
+# The classic engine's own tool names, the day it left core (v3 rung 3I). Its
+# code is no longer here to read them from.
+CLASSIC_ONLY = {'save_knowledge', 'search_knowledge', 'delete_knowledge', 'save_person'}
+
+
 def test_the_tables_name_real_tools():
-    palace, classic = ed.tools_of('mindpalace'), ed.tools_of('memory')
-    assert palace and classic
+    palace = ed.tools_of('mindpalace')
+    assert palace
+    assert set(ed.SWAPS['mindpalace']) == CLASSIC_ONLY
     for old, new in ed.SWAPS['mindpalace'].items():
-        assert old in classic and old not in palace and set(new) <= palace
-    for old, new in ed.SWAPS['memory'].items():
-        assert old in palace and old not in classic and set(new) <= classic
-    for tools in ed.CLASSIC_ADDS.values():
-        assert set(tools) <= classic
+        assert old not in palace and set(new) <= palace
+
+
+def test_the_repair_goes_one_way_only():
+    """Toward Mind Palace. The classic engine left core: an install that runs a
+    copy of it gets no row, no Repair, and no names written into its toolsets."""
+    assert set(ed.SWAPS) == {'mindpalace'}
+    lw = ['web_search', 'save_memory', 'update_memory', 'library', 'read_document', 'read_self']
+    assert ed.plan({'personality': {'functions': list(lw)}, 'default': {'functions': list(lw)}}, 'memory') == {}
 
 
 # ── the manager applies it ──────────────────────────────────────────────────
@@ -156,14 +155,6 @@ def test_check_posts_and_clears_the_drift_row(n, monkeypatch):
     state['personality']['functions'] = ['save_memory']
     monkeypatch.setattr(ed, '_adds', lambda engine: {})
     assert ed.check() is None and n.get(rid) is None
-
-
-def test_a_round_trip_keeps_a_custom_toolset_whole():
-    """Live test 2026-11-06: classic and back must not shed a custom toolset's tools."""
-    custom = ['web_search', 'save_memory', 'search_memory', 'update_memory', 'library', 'read_document']
-    to_classic = ed.apply(custom, ed.plan({'custom': {'functions': custom}}, 'memory')['custom'])
-    back = ed.apply(to_classic, ed.plan({'custom': {'functions': to_classic}}, 'mindpalace')['custom'])
-    assert set(back) == set(custom)
 
 
 def test_import_settle_runs_the_repairs_work_and_clears_the_row(n, monkeypatch, tmp_path):

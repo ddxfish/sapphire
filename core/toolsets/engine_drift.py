@@ -1,15 +1,17 @@
-# core/toolsets/engine_drift.py - toolsets that still name the OTHER memory
+# core/toolsets/engine_drift.py - toolsets that still name the OLD memory
 # engine's tools (release hunt follow-up, 2026-11-06).
 #
-# user/toolsets.json is seeded once and is the user's from then on, so a switch
-# between Memory (legacy) and Mind Palace leaves every toolset listing the old
+# user/toolsets.json is seeded once and is the user's from then on, so a move
+# from Memory (legacy) to Mind Palace leaves every toolset listing the old
 # engine's tools: they drop silently at resolve time and the new engine's tools
 # were never added. A tester switched to the palace and lost save/search/
 # delete_knowledge with nothing in their place.
 #
 # check() runs when plugins are ready (boot, an engine toggle). Drift → a row in
 # the notification center wearing a Repair button (notify.register_repair);
-# none → the row goes. Mirror-symmetric: classic installs get the same repair.
+# none → the row goes. One way only: toward Mind Palace. The classic engine
+# left core (v3 rung 3I); an install that runs a copy of it keeps its toolsets
+# by hand.
 #   swap: an old engine's tool becomes its like-for-like replacements, in EVERY
 #         toolset (custom ones too). A name with no replacement is left alone:
 #         it drops harmlessly, and removing it would lose the user's curation
@@ -36,21 +38,8 @@ SWAPS = {
         'delete_knowledge': ['delete_memory'],
         'save_person': ['save_memory', 'list_entities'],
     },
-    'memory': {
-        # Only swaps that come back whole: search_knowledge returns library +
-        # read_document on the way back. update_memory -> save_memory did not
-        # (save_memory stays itself), so it is left to drop harmlessly.
-        'library': ['search_knowledge'],
-        'read_document': ['search_knowledge'],
-    },
 }
-# What the shipped toolsets carried for classic (main, 2026-09): the palace's
-# adds come from today's core toolsets.json instead.
-CLASSIC_ADDS = {
-    'personality': ['save_knowledge', 'search_knowledge', 'delete_knowledge'],
-    'default': ['save_knowledge', 'search_knowledge'],
-}
-_LABEL = {'mindpalace': 'Mind Palace', 'memory': 'Memory (legacy)'}
+_LABEL = {'mindpalace': 'Mind Palace'}
 _NAME_RE = re.compile(r'^\s+"name":\s*"([a-z0-9_]+)"', re.M)
 
 
@@ -67,8 +56,6 @@ def tools_of(plugin):
 
 
 def _adds(engine):
-    if engine == 'memory':
-        return CLASSIC_ADDS
     if engine != 'mindpalace':
         return {}
     palace = tools_of('mindpalace')

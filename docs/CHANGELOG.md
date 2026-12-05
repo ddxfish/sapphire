@@ -1,3 +1,10 @@
+# 2.17.5 - Memory and mind palace
+- Retired Memory v1
+- Can still migrate memories to Mind
+- Only Mind Palace (soon to be Mind) for memory now
+# 2.17.4 - Layers
+- Layers: User, Shared (overlay / global), System
+- Layers across spices, toolsets, prompt, persona, settings, daemons etc
 # 2.17.3 - v3 unified handlers
 - unified place to get spices, personas, prompts, toolsets
 - handlers know how to point to subfolders like user/ddxfish/ 
@@ -9,6 +16,7 @@
 - Removed key capability for stuff in core
 - Keys can't mess with plugins, updates, or backups
 # 2.17.0 - Prep for v3
+## Dec 1, 2026
 - Test guard, test suite
 - 14 fixes to core and backups
 # 2.16.9 - Browser Plugin

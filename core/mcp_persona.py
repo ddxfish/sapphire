@@ -263,12 +263,12 @@ def _whole(value, fallback, most):
         return fallback
 
 
-# The engine that owns the `memory` scope answers. Both expose the same four
-# functions, scope by name. Importing the other engine's module by name wrote
-# the classic store under a palace install, and the loader's engine pin then
-# read those rows as "this install holds classic data" (hunt 2026-11-01, A1).
-ENGINE_TOOLS = {'memory': 'plugins.memory.tools.memory_tools',
-                'mindpalace': 'plugins.mindpalace.tools.palace_tools'}
+# The engine that owns the `memory` scope answers, when it is one this door
+# knows: four functions, scope by name. Any other engine is refused with words,
+# never reached by a guessed module name (importing the classic engine's module
+# under a palace install wrote its store, hunt 2026-11-01, A1; it left core in
+# v3 rung 3I and has no door here).
+ENGINE_TOOLS = {'mindpalace': 'plugins.mindpalace.tools.palace_tools'}
 
 
 def _memory(persona, name, args):

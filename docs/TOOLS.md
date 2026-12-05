@@ -240,7 +240,7 @@ Old tool results don't ride along forever. After a set number of your turns, an 
 
 - A tool can declare its own lifetime (`expires` on the tool, `TOOL_EXPIRES` in its file, `tool_expires` in its plugin manifest): `'never'`, a number of your turns, or `superseded` (replaced by the next result of its group).
 - Everything else follows **Settings > LLM > General > `TOOL_EXPIRES_AFTER`** (default 0 = kept whole).
-- Shipped: web tools and chat-file reads go after 3 turns; notepad and the memory engines (Mind Palace, classic memory, Remembrance) never; browser page views are superseded by the next one, `browser_console` / `browser_js` after 3.
+- Shipped: web tools and chat-file reads go after 3 turns; notepad and the memory engines (Mind Palace, Remembrance) never; browser page views are superseded by the next one, `browser_console` / `browser_js` after 3.
 
 Full picture (token budget, warm-cache hold, image decay): [CONTEXT.md](CONTEXT.md).
 
@@ -259,7 +259,7 @@ Tools are provided by **plugins** and core modules. Memory tools live in `core/p
 | `functions/` | Standalone core tools: agents, ask_user, chatroom, devices, docs, documents, meta, network, notepad, scene, schedule_tool, slash_command, stage, web | Yes |
 | `user/plugins/*/tools/` | AI-created tool plugins | No |
 
-The classic memory plugin (`core/plugins/memory`, off) is the pre-palace engine, kept so `import_v2` can read old data; its tools are documented in its own README.
+The classic memory plugin was the pre-palace engine. It left Sapphire in 3.0; `import_v2` reads its old databases without it.
 
 ### Enable/Disable
 

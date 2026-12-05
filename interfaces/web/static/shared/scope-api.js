@@ -1,8 +1,7 @@
 // shared/scope-api.js - Mind scope operations.
 //
 // Scope model: a scope is a MIND-WIDE context. Create/delete happen in LOCKSTEP
-// across every Mind scope domain (memory, knowledge, people, goals, + any plugin
-// mind-scopes) so scopes stay aligned — never a work-memory without a work-goals.
+// across every Mind scope domain (memory + any plugin mind-scopes) so scopes stay aligned — never a work-memory without a work-goals.
 // SELECTION is per-view (each view tracks its own selected scope).
 //
 // The domain list is data-driven off /api/init `scope_declarations` filtered to
@@ -21,7 +20,7 @@ export async function mindScopeDomains() {
     return (init?.scope_declarations || []).filter(d => d.nav_target?.startsWith('mind:'));
 }
 
-/** Scope endpoint for a Mind tab id, e.g. 'memories' → '/api/memory/scopes'. */
+/** Scope endpoint for a Mind tab id: the one the scope declaration with nav_target 'mind:<tab>' names. */
 export async function scopeEndpointForTab(tabId) {
     const decls = await mindScopeDomains();
     return decls.find(d => d.nav_target === `mind:${tabId}`)?.endpoint || null;

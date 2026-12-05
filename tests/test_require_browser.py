@@ -77,12 +77,8 @@ BROWSER_ONLY = {
     ('POST', '/api/vault/move'),
     ('POST', '/api/vault/move-batch'),
     ('POST', '/api/vault/delete'),
-    # a whole memory scope in one call (single memories and chats stay open)
-    ('DELETE', '/api/memory/scopes/{scope_name}'),
-    ('DELETE', '/api/goals/scopes/{scope_name}'),
-    ('DELETE', '/api/knowledge/scopes/{scope_name}'),
-    ('DELETE', '/api/knowledge/people/scopes/{scope_name}'),
-    # ...and every chat in one call (hunt 2026-12-02: the same wipe, left open)
+    # every chat in one call (hunt 2026-12-02; a whole memory scope in one call is
+    # the same wipe: the memory engine's own route, in the plugin list below)
     ('POST', '/api/chats/bulk-delete'),
     ('POST', '/api/chats/bulk-clear'),
     # a wallet's key is in no backup: deleted, the money is gone for good

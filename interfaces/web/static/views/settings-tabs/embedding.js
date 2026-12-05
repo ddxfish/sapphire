@@ -28,15 +28,13 @@ async function loadIntegrityStatus(el) {
         const report = await res.json();
         const active = report.active || {};
         const t = report.tables || {};
-        const mem = t.memories || {};
-        const know = t.knowledge_entries || {};
-        const people = t.people || {};
+        const know = t.knowledge_entries || {};    // core's own: the chunks of each chat's attached documents
         const palace = t.palace_chunks || {};      // Mind Palace re-embeds its own rows in the background
-        const matching = (mem.matching_active || 0) + (know.matching_active || 0) + (people.matching_active || 0) + (palace.matching_active || 0);
-        const legacy = (mem.legacy_unstamped || 0) + (know.legacy_unstamped || 0) + (people.legacy_unstamped || 0);
-        const other = (mem.other_stamps || 0) + (know.other_stamps || 0) + (people.other_stamps || 0);
+        const matching = (know.matching_active || 0) + (palace.matching_active || 0);
+        const legacy = know.legacy_unstamped || 0;
+        const other = know.other_stamps || 0;
         const palaceStale = (palace.legacy_unstamped || 0) + (palace.other_stamps || 0);
-        const orphaned = legacy + other;           // the Re-embed button walks the classic tables only
+        const orphaned = legacy + other;           // the Re-embed button walks chat documents only
         const total = matching + orphaned + palaceStale;
         if (total === 0) {
             box.innerHTML = `No stored vectors yet. Saving memories will use <code>${active.provider || 'none'}</code>.`;
@@ -49,12 +47,12 @@ async function loadIntegrityStatus(el) {
         ];
         if (legacy > 0) {
             rows.push(
-                `&nbsp;&nbsp;• <span style="color:var(--color-warning,#f59e0b)">${legacy.toLocaleString()} legacy rows with no provenance</span> — invisible to vector search until re-embedded`
+                `&nbsp;&nbsp;• <span style="color:var(--color-warning,#f59e0b)">${legacy.toLocaleString()} chat document rows with no provenance</span> — invisible to vector search until re-embedded`
             );
         }
         if (other > 0) {
             rows.push(
-                `&nbsp;&nbsp;• <span style="color:var(--color-warning,#f59e0b)">${other.toLocaleString()} rows stamped with a different provider</span> — invisible until re-embedded`
+                `&nbsp;&nbsp;• <span style="color:var(--color-warning,#f59e0b)">${other.toLocaleString()} chat document rows stamped with a different provider</span> — invisible until re-embedded`
             );
         }
         if (palaceStale > 0) {

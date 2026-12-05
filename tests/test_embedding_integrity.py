@@ -19,10 +19,8 @@ import _old_rows as old
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    """core's knowledge file on tmp, on an install that does not run a classic
-    memory plugin (its two tables then read zero)."""
+    """core's knowledge file on tmp."""
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'know.db')
-    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
     return old.tab('notes.txt', scope='__rag__:desk', description='{}')
 
 
@@ -50,10 +48,11 @@ def test_integrity_report_empty_db(store, monkeypatch):
     report = emb.integrity_report()
     assert report['active']['provider'] == 'test:alpha'
     assert report['active']['dim'] == 128
-    for t in ('memories', 'knowledge_entries', 'people'):
-        assert report['tables'][t]['total'] == 0
-        assert report['tables'][t]['matching_active'] == 0
-        assert report['tables'][t]['legacy_unstamped'] == 0
+    table = report['tables']['knowledge_entries']
+    assert table['total'] == 0 and table['matching_active'] == 0 and table['legacy_unstamped'] == 0
+    # A memory engine's own tables are not core's to count: the classic
+    # engine's two (`memories`, `people`) left the report with it (v3 rung 3I).
+    assert set(report['tables']) <= {'knowledge_entries', 'palace_chunks'}
 
 
 def test_integrity_report_counts_matching_vectors(store, monkeypatch):

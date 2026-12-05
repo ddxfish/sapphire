@@ -2,10 +2,12 @@
 per-chat document routes check the chat; the general knowledge routes took any
 scope, tab id or entry id. With the vault locked they listed, returned,
 changed and deleted a sealed private chat's document text by name (bug hunt
-2026-11-26, blind route scout).
+2026-11-26, blind route scout). One gate was put in front of all of them.
 
-One gate for all of them: reaching a chat's documents answers 404 unless that
-chat can be read right now.
+Those general routes were the classic memory engine's and left core with it
+(v3 rung 3I-5), gate and all. What is guarded now: nothing but the per-chat
+routes reaches a chat's documents, and those answer 404 unless that chat can
+be read right now.
 """
 import types
 
@@ -21,68 +23,67 @@ SECRET = "PRIVATE-WORDS from a document attached to a private chat"
 @pytest.fixture
 def world(client, tmp_path, monkeypatch):
     """A sealed chat 'secret' and an ordinary chat 'desk', each with one
-    document chunk, and an ordinary knowledge tab in scope 'default'.
-
-    The general knowledge routes are the classic engine's (they leave core with
-    it, v3 rung 3I-5): its module is patched here only so its embedder and its
-    backfill stay out of the way."""
-    from plugins.memory.tools import knowledge_tools as kb
+    document chunk."""
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
-    monkeypatch.setattr(kb, '_db_initialized', False)
-    monkeypatch.setattr(kb, '_get_embedder', lambda: types.SimpleNamespace(available=False))
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: types.SimpleNamespace(available=False))
-    monkeypatch.setattr(kb, '_backfill_done', True)
     readable = {'desk': {'private_chat': False}}
     sm = types.SimpleNamespace(read_chat_settings=lambda name: readable.get(name))
     system = types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm))
     app.dependency_overrides[get_system] = lambda: system
     ids = {}
-    for scope, text in (('__rag__:secret', SECRET), ('__rag__:desk', 'an ordinary document'), ('default', 'a note')):
-        tab = old.tab('doc.txt', scope=scope, description='')
+    for scope, text in (('__rag__:secret', SECRET), ('__rag__:desk', 'an ordinary document')):
+        tab = old.tab('doc.txt', scope=scope, description='{}')
         ids[scope] = (tab, old.entry(tab, text))
     c, csrf = client
     yield types.SimpleNamespace(c=c, h={'X-CSRF-Token': csrf}, ids=ids, readable=readable)
     app.dependency_overrides.pop(get_system, None)
 
 
-def test_a_sealed_chats_documents_are_not_listed_or_returned(world):
-    tab, entry = world.ids['__rag__:secret']
-    for url in ('/api/knowledge/tabs?scope=__rag__:secret',
-                f'/api/knowledge/tabs/{tab}?scope=__rag__:secret',
-                f'/api/knowledge/tabs/{tab}',                       # the tab id alone, no scope named
-                f'/api/knowledge/tabs/{tab}/export?scope=__rag__:secret',
-                '/api/knowledge/dedup?scope=__rag__:secret'):
-        r = world.c.get(url)
-        assert r.status_code == 404, (url, r.status_code, r.text[:200])
-        assert SECRET not in r.text
+def test_the_route_file_holds_the_embedding_and_per_chat_routes_and_no_other():
+    """A route added here that takes a scope, a tab id or an entry id is a new
+    door to every chat's documents: it needs the chat checked first."""
+    from core.routes.knowledge import router
+    assert {r.path for r in router.routes} == {
+        '/api/embedding/test', '/api/embedding/integrity', '/api/embedding/reembed',
+        '/api/embedding/reembed/status', '/api/embedding/reembed/cancel',
+        '/api/chats/{chat_name}/documents', '/api/chats/{chat_name}/documents/{filename:path}',
+        '/api/chats/{chat_name}/images-in-view', '/api/chats/{chat_name}/images-in-view/{image_id}/hide'}
 
 
-def test_nor_changed_deleted_or_planted_in(world):
-    tab, entry = world.ids['__rag__:secret']
+def test_no_general_route_reaches_a_chats_documents(world):
+    """The classic engine's routes, by the addresses that leaked: gone for a
+    sealed chat and for an ordinary one alike."""
     c, h = world.c, world.h
-    assert c.put(f'/api/knowledge/entries/{entry}', json={'content': 'overwritten'}, headers=h).status_code == 404
-    assert c.delete(f'/api/knowledge/entries/{entry}', headers=h).status_code == 404
-    assert c.delete(f'/api/knowledge/tabs/{tab}', headers=h).status_code == 404
-    assert c.post('/api/knowledge/tabs', json={'name': 'planted', 'scope': '__rag__:secret'}, headers=h).status_code == 404
-    assert c.post(f'/api/knowledge/tabs/{tab}/entries', json={'content': 'planted'}, headers=h).status_code == 404
+    for scope in ('__rag__:secret', '__rag__:desk'):
+        tab, entry = world.ids[scope]
+        calls = [(c.get, f'/api/knowledge/tabs?scope={scope}', {}),
+                 (c.get, f'/api/knowledge/tabs/{tab}?scope={scope}', {}),
+                 (c.get, f'/api/knowledge/tabs/{tab}', {}),
+                 (c.get, f'/api/knowledge/tabs/{tab}/export?scope={scope}', {}),
+                 (c.get, f'/api/knowledge/dedup?scope={scope}', {}),
+                 (c.put, f'/api/knowledge/entries/{entry}', {'json': {'content': 'overwritten'}, 'headers': h}),
+                 (c.delete, f'/api/knowledge/entries/{entry}', {'headers': h}),
+                 (c.delete, f'/api/knowledge/tabs/{tab}', {'headers': h}),
+                 (c.post, '/api/knowledge/tabs', {'json': {'name': 'planted', 'scope': scope}, 'headers': h}),
+                 (c.post, f'/api/knowledge/tabs/{tab}/entries', {'json': {'content': 'planted'}, 'headers': h})]
+        for call, url, kw in calls:
+            r = call(url, **kw)
+            assert r.status_code in (404, 405), (url, r.status_code, r.text[:200])
+            assert SECRET not in r.text and 'an ordinary document' not in r.text
     assert old.texts('__rag__:secret') == [SECRET], "nothing of it was touched"
+    assert old.texts('__rag__:desk') == ['an ordinary document']
 
 
-def test_an_ordinary_chats_documents_and_ordinary_knowledge_work_as_ever(world):
-    tab, entry = world.ids['__rag__:desk']
-    assert 'an ordinary document' in world.c.get(f'/api/knowledge/tabs/{tab}?scope=__rag__:desk').text
-    note_tab, note = world.ids['default']
-    assert world.c.get('/api/knowledge/tabs?scope=default').status_code == 200
-    assert 'a note' in world.c.get(f'/api/knowledge/tabs/{note_tab}?scope=default').text
-    r = world.c.put(f'/api/knowledge/entries/{note}', json={'content': 'a changed note'}, headers=world.h)
-    assert r.status_code == 200, r.text
-    assert old.texts('default') == ['a changed note']
-
-
-def test_the_same_chat_reads_normally_once_it_can_be_read(world):
-    tab, _ = world.ids['__rag__:secret']
+def test_the_per_chat_routes_answer_for_a_chat_that_can_be_read_and_404_for_a_sealed_one(world):
+    c, h = world.c, world.h
+    r = c.get('/api/chats/desk/documents')
+    assert r.status_code == 200 and 'doc.txt' in r.text
+    assert c.get('/api/chats/secret/documents').status_code == 404
+    assert c.delete('/api/chats/secret/documents/doc.txt', headers=h).status_code == 404
+    assert old.texts('__rag__:secret') == [SECRET], "nothing of it was touched"
     world.readable['secret'] = {'private_chat': True}              # the vault is open
-    assert SECRET in world.c.get(f'/api/knowledge/tabs/{tab}?scope=__rag__:secret').text
+    r = c.get('/api/chats/secret/documents')
+    assert r.status_code == 200 and 'doc.txt' in r.text
 
 
 def test_a_change_to_a_chats_documents_is_not_announced_while_it_is_sealed():

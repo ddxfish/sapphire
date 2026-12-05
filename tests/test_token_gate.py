@@ -114,7 +114,7 @@ def test_a_token_naming_a_private_chat_gets_the_answer_for_a_chat_that_is_not_th
     assert _refused(_request('/api/chats/bedroom/export', headers=BEARER, params={'chat_name': 'bedroom'})) == 404
     assert _refused(_request('/api/history', headers=BEARER, query={'chat': 'bedroom'})) == 404
     assert _refused(_request('/api/chat/stream', 'POST', BEARER, body={'chat': 'bedroom', 'text': 'hi'})) == 404
-    assert _refused(_request('/api/knowledge/tabs', headers=BEARER, query={'scope': '__rag__:bedroom'})) == 404
+    assert _refused(_request('/api/embedding/integrity', headers=BEARER, query={'scope': '__rag__:bedroom'})) == 404     # any route: its documents' scope names it too
 
 
 def test_a_token_naming_an_ordinary_chat_passes_even_while_a_private_chat_is_open(sm):

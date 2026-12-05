@@ -12,7 +12,6 @@ bug we fixed same day.
 Covers:
   - ChatSessionManager.reset_chat_scope_ref correctness
   - Helper fires when the memory engine (Mind Palace) deletes a scope
-  - ...and from the classic engine's goal, knowledge and people scope deletes
   - Active-chat reload after sweep
 """
 import json
@@ -194,69 +193,6 @@ def test_memory_delete_scope_triggers_sweep(session_manager_with_chats, palace_s
     conn.close()
     assert s['memory_scope'] == 'none', "memory sweep didn't fire"
     assert home['memory_scope'] == 'home', "a chat on another scope was touched"
-
-
-# The three below are the classic memory engine's own scope kinds (goal,
-# knowledge, people: Mind Palace keeps one memory scope). They need the classic
-# plugin and leave core with it (v3 rung 3I-5).
-
-def test_goals_delete_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
-    from plugins.memory.tools import goals_tools
-    db_path = tmp_path / "goals.db"
-    monkeypatch.setattr(goals_tools, "_db_path", db_path, raising=False)
-    monkeypatch.setattr(goals_tools, "_db_initialized", False, raising=False)
-    goals_tools._ensure_db()
-    # Manually register the scope then delete it
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("INSERT OR IGNORE INTO goal_scopes (name) VALUES ('work')")
-
-    _stub_system_with_session_manager(session_manager_with_chats, monkeypatch)
-
-    goals_tools.delete_scope('work')
-
-    conn = sqlite3.connect(session_manager_with_chats._db_path)
-    s = json.loads(conn.execute("SELECT settings FROM chats WHERE name='chat_work'").fetchone()[0])
-    conn.close()
-    assert s['goal_scope'] == 'none', "goals sweep didn't fire"
-
-
-def test_knowledge_delete_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
-    from plugins.memory.tools import knowledge_tools
-    db_path = tmp_path / "knowledge.db"
-    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
-    monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
-    knowledge_tools._ensure_db()
-    knowledge_tools.create_scope('work')
-    # Set chat_work's knowledge_scope to 'work' so the sweep has something to hit
-    session_manager_with_chats.set_active_chat('chat_work')
-    session_manager_with_chats.update_chat_settings({'knowledge_scope': 'work'})
-
-    _stub_system_with_session_manager(session_manager_with_chats, monkeypatch)
-
-    knowledge_tools.delete_scope('work')
-
-    conn = sqlite3.connect(session_manager_with_chats._db_path)
-    s = json.loads(conn.execute("SELECT settings FROM chats WHERE name='chat_work'").fetchone()[0])
-    conn.close()
-    assert s['knowledge_scope'] == 'none', "knowledge sweep didn't fire"
-
-
-def test_knowledge_delete_people_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
-    from plugins.memory.tools import knowledge_tools
-    db_path = tmp_path / "knowledge.db"
-    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
-    monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
-    knowledge_tools._ensure_db()
-    knowledge_tools.create_people_scope('family')
-
-    _stub_system_with_session_manager(session_manager_with_chats, monkeypatch)
-
-    knowledge_tools.delete_people_scope('family')
-
-    conn = sqlite3.connect(session_manager_with_chats._db_path)
-    s = json.loads(conn.execute("SELECT settings FROM chats WHERE name='chat_home'").fetchone()[0])
-    conn.close()
-    assert s['people_scope'] == 'none', "people_scope sweep didn't fire"
 
 
 # ─── Helper is fault-tolerant when system singleton not available ────────────

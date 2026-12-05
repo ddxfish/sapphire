@@ -1,6 +1,6 @@
 # Plugin Tools
 
-Plugin tools are registered with the function manager and the AI calls them like any built-in tool. The format is the same across all plugins (see `core/plugins/memory/tools/` for examples of core tools, or `core/plugins/email/tools/` for a plugin tool).
+Plugin tools are registered with the function manager and the AI calls them like any built-in tool. The format is the same across all plugins (see `core/plugins/email/tools/` for a real one).
 
 For simple tool creation without a full plugin, see [TOOLMAKER.md](../TOOLMAKER.md).
 
@@ -232,7 +232,7 @@ def execute(function_name, arguments, config):
     # ... use account-specific credentials
 ```
 
-Available scope ContextVars: `scope_rag` and `scope_private` are always present (core). The rest — `scope_email`, `scope_bitcoin`, `scope_memory`, `scope_people`, `scope_github`, etc. (`scope_knowledge` and `scope_goal` exist only under the legacy memory plugin, not under Mind Palace, the default) — resolve via `__getattr__` against the scope registry and only exist while the owning plugin (memory, email, bitcoin, github…) is loaded, so importing one is safe from a tool in that same plugin.
+Available scope ContextVars: `scope_rag` and `scope_private` are always present (core). The rest — `scope_email`, `scope_bitcoin`, `scope_memory`, `scope_people`, `scope_github`, etc. — resolve via `__getattr__` against the scope registry and only exist while the owning plugin (memory, email, bitcoin, github…) is loaded, so importing one is safe from a tool in that same plugin.
 
 ---
 

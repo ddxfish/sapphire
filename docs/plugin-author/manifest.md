@@ -142,7 +142,7 @@ def _get_current_email_scope():
 
 The import resolves via `function_manager.__getattr__` — no need to import the ContextVar directly. The scope is automatically set by the chat pipeline before your tool's `execute()` is called.
 
-**Real example:** See `core/plugins/memory/plugin.json` for 4 scopes (memory, goal, knowledge, people) and `core/plugins/email/plugin.json` for the email scope.
+**Real example:** See `core/plugins/mindpalace/plugin.json` for the memory and people scopes and `core/plugins/email/plugin.json` for the email scope.
 
 ### Sidebar Accordion
 

@@ -1,6 +1,6 @@
 # core/documents.py - files a person gives one chat (tmp/documents-plan.md). The one
 # owner: routes, the turn, her tools and the row above the composer all come through
-# here, and it works with Mind Palace, the classic memory engine or neither. The
+# here, and it works with any memory engine or none. The
 # file and its tables are core's own (core/knowledge_db.py): nothing here imports a
 # plugin.
 #

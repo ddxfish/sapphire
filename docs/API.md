@@ -391,71 +391,14 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | DELETE | `/api/spice-sets/{name}` | Delete spice set |
 | POST | `/api/spice-sets/{name}/emoji` | Set spice set emoji |
 
-### Memory (legacy engine)
+### Memory
 
-> The Memory, Knowledge, People and Goals tables below belong to the **legacy memory engine** (plugin `memory`) and read its classic databases. The default engine, the Mind Palace, serves its own routes under `/api/plugin/mindpalace/` (see its README in Help → Plugins and [MEMORY.md](MEMORY.md)).
-
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| GET | `/api/memory/scopes` | List memory scopes |
-| POST | `/api/memory/scopes` | Create scope |
-| DELETE | `/api/memory/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
-| GET | `/api/memory/list` | List memories (grouped by label) |
-| PUT | `/api/memory/{id}` | Update memory |
-| DELETE | `/api/memory/{id}` | Delete memory |
-| GET | `/api/memory/export` | Export all memories in scope as JSON |
-| POST | `/api/memory/import` | Import memories from JSON |
-| GET | `/api/memory/duplicates` | Find near-duplicate memories via vector similarity |
-
-### Knowledge (legacy engine)
+> Her memory is the Mind Palace plugin, which serves its own routes under `/api/plugin/mindpalace/` (see its README in Help → Plugins and [MEMORY.md](MEMORY.md)). The legacy engine's routes (`/api/memory/…`, `/api/knowledge/…`, `/api/goals/…`) left with it in 3.0 and answer 404.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/knowledge/scopes` | List knowledge scopes |
-| POST | `/api/knowledge/scopes` | Create scope |
-| DELETE | `/api/knowledge/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
-| GET | `/api/knowledge/tabs` | List knowledge tabs (in scope) |
-| POST | `/api/knowledge/tabs` | Create tab |
-| GET | `/api/knowledge/tabs/{id}` | Get tab with entries |
-| PUT | `/api/knowledge/tabs/{id}` | Update tab |
-| DELETE | `/api/knowledge/tabs/{id}` | Delete tab |
-| POST | `/api/knowledge/tabs/{id}/entries` | Add entry |
-| POST | `/api/knowledge/tabs/{id}/upload` | Upload file (auto-chunks + embeds) |
-| DELETE | `/api/knowledge/tabs/{id}/file/{name}` | Delete uploaded file entries |
-| PUT | `/api/knowledge/entries/{id}` | Update entry |
-| DELETE | `/api/knowledge/entries/{id}` | Delete entry |
-| GET | `/api/knowledge/tabs/{id}/export` | Export knowledge tab as JSON |
-| POST | `/api/knowledge/tabs/import` | Import knowledge tab from JSON |
-| GET | `/api/knowledge/dedup` | Find near-duplicate knowledge entries |
-| DELETE | `/api/knowledge/dedup/resolve` | Resolve/remove a duplicate entry |
-
-### People (legacy engine)
-
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| GET | `/api/knowledge/people/scopes` | List people scopes |
-| POST | `/api/knowledge/people/scopes` | Create scope |
-| DELETE | `/api/knowledge/people/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
-| GET | `/api/knowledge/people` | List people (in scope) |
-| POST | `/api/knowledge/people` | Create/update person |
-| DELETE | `/api/knowledge/people/{id}` | Delete person |
-| POST | `/api/knowledge/people/import-vcf` | Import vCard file |
-| GET | `/api/knowledge/people/export` | Export people as JSON |
-| POST | `/api/knowledge/people/import` | Import people from JSON |
-
-### Goals (legacy engine)
-
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| GET | `/api/goals/scopes` | List goal scopes |
-| POST | `/api/goals/scopes` | Create scope |
-| DELETE | `/api/goals/scopes/{name}` | Delete scope. Browser session only: an API token gets 403 |
-| GET | `/api/goals` | List goals (filtered by scope/status) |
-| GET | `/api/goals/{id}` | Get a single goal |
-| POST | `/api/goals` | Create goal |
-| PUT | `/api/goals/{id}` | Update goal |
-| POST | `/api/goals/{id}/progress` | Add progress note |
-| DELETE | `/api/goals/{id}` | Delete goal |
+| GET | `/api/memory-engine` | What her memory is right now: the engine that runs, `classic-waiting` (old data waits for its import, with the row count) or `none` |
+| POST | `/api/memory-engine/import` | Turn Mind Palace on and start the import of the old data. 409 with the reason when nothing waits |
 
 ### Per-Chat Documents (RAG)
 
@@ -948,7 +891,7 @@ YOU have no HTTP tool: this section is for helping a user script against Sapphir
 
 EXAMPLE: curl -k -H "Authorization: Bearer $TOKEN" "https://localhost:8073/api/history?chat=default" · curl -k -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"text":"hi","chat":"work"}' https://localhost:8073/api/chat/stream (SSE). Token: Settings > System > API Keys (shown once). The certificate is self-signed: -k, or pin it.
 
-MEMORY ROUTES: /api/memory, /api/goals, /api/knowledge and /api/people are the LEGACY engine (plugin `memory`, off by default). Her default memory is Mind Palace, at /api/plugin/mindpalace/….
+MEMORY ROUTES: her memory is Mind Palace, at /api/plugin/mindpalace/…. The legacy /api/memory, /api/goals and /api/knowledge routes are gone (404). GET /api/memory-engine = which engine runs (or classic-waiting / none).
 
 KEY ENDPOINTS:
 - GET /api/status — unified UI state (prompt, context, spice, streaming, TTS/STT readiness, vault state)

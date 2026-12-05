@@ -1,17 +1,7 @@
-// shared/mind-common.js - Shared helpers + tab config for the Mind section's
-// five sibling views (memories / people / knowledge / ai-knowledge / goals).
-// Factored out of the old monolithic views/mind.js.
+// shared/mind-common.js - Shared helpers for the Mind section's views
+// (views/palace/*). Factored out of the old monolithic views/mind.js.
 import { on as onBusEvent, Events as BusEvents } from '../core/event-bus.js';
 import { deferWhileEditing } from './dom-guard.js';
-
-// Tab strip config (consumed by section-tabs/section-header). Tab ids === view ids.
-export const MIND_TABS = [
-    { id: 'memories', label: 'Memories', icon: '\u{1F9E0}' },
-    { id: 'people', label: 'People', icon: '\u{1F465}' },
-    { id: 'knowledge', label: 'Human Knowledge', icon: '\u{1F4DA}' },
-    { id: 'ai-knowledge', label: 'AI Knowledge', icon: '\u{1F916}' },
-    { id: 'goals', label: 'Goals', icon: '\u{1F3AF}' },
-];
 
 export function csrfHeaders(extra = {}) {
     const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
@@ -44,7 +34,7 @@ export function timeAgo(ts) {
 }
 
 // Resolve the active chat's scope for a given domain's chat-setting key
-// (memory_scope / knowledge_scope / people_scope / goal_scope). 'none'/empty →
+// (memory_scope, ...). 'none'/empty →
 // 'default' (so the view still shows something). null = couldn't determine
 // (caller keeps its current scope). Was mind.js `_scopeForActiveChatTab`.
 export async function scopeForChatTab(scopeKey) {

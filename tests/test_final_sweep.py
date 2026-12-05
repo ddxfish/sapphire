@@ -2,7 +2,6 @@
 
 Mixed bag of remaining P1/P2 stubs that are cheap to write:
   - Knowledge chunking boundary behavior (3.37, 3.38, 3.25)
-  - Goal listing shape (list_goals detail view, empty, permanent tag)
   - /api/settings masks SAPPHIRE_ROUTER_URL (2.49)
   - PluginState.clear / .delete / .all
 
@@ -11,18 +10,6 @@ See tmp/coverage-test-plan.md tail items.
 import re
 
 import pytest
-
-
-# ─── fixtures ────────────────────────────────────────────────────────────────
-
-@pytest.fixture
-def isolated_goals(tmp_path, monkeypatch):
-    from plugins.memory.tools import goals_tools
-    db_path = tmp_path / "goals.db"
-    monkeypatch.setattr(goals_tools, "_db_path", db_path, raising=False)
-    monkeypatch.setattr(goals_tools, "_db_initialized", False, raising=False)
-    goals_tools._ensure_db()
-    yield goals_tools, db_path
 
 
 # ─── 3.37 The chunker (core/knowledge_db.py: every attached document goes through it) ───
@@ -89,46 +76,6 @@ def test_chunk_text_short_content_returns_single_chunk():
     from core.knowledge_db import chunk_text
     assert chunk_text('short and sweet', max_tokens=400, overlap_tokens=50) == ['short and sweet']
     assert chunk_text('   ') == []
-
-
-# ─── List goals shape ────────────────────────────────────────────────────────
-
-def test_list_goals_deep_view_with_goal_id(isolated_goals):
-    """[PROACTIVE] _list_goals(goal_id=N) returns the detail view with
-    subtasks + progress notes — not just the smart overview."""
-    gt, _ = isolated_goals
-    msg, _ = gt._create_goal('Root goal', description='root desc', scope='default')
-    gid = int(re.search(r'\[(\d+)\]', msg).group(1))
-    gt._create_goal('Child 1', parent_id=gid, scope='default')
-    gt._update_goal(gid, scope='default', progress_note='step one')
-
-    result, ok = gt._list_goals(goal_id=gid, scope='default')
-    assert ok
-    assert 'Root goal' in result
-    assert 'Child 1' in result
-    assert 'step one' in result
-
-
-def test_list_goals_permanent_goal_shows_tag(isolated_goals):
-    """[PROACTIVE] Permanent goals must be visually flagged in list output
-    so the AI knows not to try to complete them."""
-    gt, _ = isolated_goals
-    msg, _ = gt._create_goal('Standing duty', scope='default', permanent=True)
-
-    result, ok = gt._list_goals(scope='default')
-    assert ok
-    assert '[PERMANENT]' in result
-
-
-def test_list_goals_invalid_status_rejected(isolated_goals):
-    """_list_goals with an invalid status value (not active/completed/
-    abandoned/all) should fall back or error cleanly."""
-    gt, _ = isolated_goals
-    # Implementation coerces 'all' style — any unknown value should either
-    # return empty-active or an error. Just make sure it doesn't raise.
-    result, ok = gt._list_goals(status='bogus', scope='default')
-    # Whatever it returns, it returned SOMETHING — didn't crash
-    assert isinstance(result, str)
 
 
 # ─── 2.49 SAPPHIRE_ROUTER_URL is masked in GET ───────────────────────────────

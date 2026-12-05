@@ -284,15 +284,15 @@ def test_uninstall_rejects_system_plugin(client, temp_user_dir, monkeypatch):
     thing → whoops-memory-is-gone scenarios."""
     c, csrf = client
 
-    sys_info = _mock_plugin_info('memory', band='system')
+    sys_info = _mock_plugin_info('mindpalace', band='system')
     mock_pl = MagicMock()
     mock_pl.get_plugin_info.return_value = sys_info
-    mock_pl.uninstall_plugin.side_effect = ValueError("Cannot uninstall system plugin: memory")
+    mock_pl.uninstall_plugin.side_effect = ValueError("Cannot uninstall system plugin: mindpalace")
 
     import core.plugin_loader
     monkeypatch.setattr(core.plugin_loader, 'plugin_loader', mock_pl)
 
-    r = c.delete('/api/plugins/memory/uninstall', headers={'X-CSRF-Token': csrf})
+    r = c.delete('/api/plugins/mindpalace/uninstall', headers={'X-CSRF-Token': csrf})
     # Route may raise ValueError as 400 or 403 — both are acceptable "refused"
     assert r.status_code in (400, 403), f"got {r.status_code} {r.text}"
 

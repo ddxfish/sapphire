@@ -9,8 +9,7 @@ import { wordsOf } from '../../shared/fetch.js';
 export const API = '/api/plugin/mindpalace';
 export const SCOPE_ENDPOINT = `${API}/scopes`;
 
-// Same tab ids as MIND_TABS (ids === view ids, routing unchanged) — only the
-// People label shifts: the palace L2 is people/places/THINGS. Self (L0) leads
+// Tab ids === view ids. The People label reads Entities: the palace L2 is people/places/THINGS. Self (L0) leads
 // the strip — it's the palace-only layer and the identity root of the graph.
 // ONE Knowledge tab (2026-07-11): human and AI knowledge are the same layer;
 // who wrote it is metadata (meta.added_by), filterable inside the tab.

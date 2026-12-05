@@ -1,5 +1,5 @@
 # core/text_extract.py - bytes in, text or an honest refusal out. No database, no
-# plugin imports: chat documents, the Library and the classic knowledge upload all
+# plugin imports: chat documents and the Library both
 # read files through here (tmp/documents-plan.md). What a caller does with a PDF
 # that has no text is its own policy: the Library refuses (extract_pdf), chat
 # documents show the page pictures (pdf_pages + page_pictures).

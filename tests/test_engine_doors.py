@@ -44,16 +44,24 @@ def test_contacts_fail_closed_when_the_engine_provider_breaks(monkeypatch):
     asked = []
     monkeypatch.setattr(contacts, '_providers',
                         {'mindpalace': lambda scope: (_ for _ in ()).throw(RuntimeError('locked'))})
-    # The classic engine is not in core (v3 rung 3I): a stand-in for its book,
-    # under the name core asks for when a classic plugin IS this install's engine.
+    # A stand-in for the classic engine's book, under the name core used to
+    # fall back to. Core has no fallback now (v3 rung 3I): it is never asked.
     monkeypatch.setitem(sys.modules, 'plugins.memory.tools.knowledge_tools', SimpleNamespace(
         get_people=lambda scope: asked.append(scope) or [{'name': 'stale'}]))
     assert contacts.get_people('default') == [] and asked == []
-    monkeypatch.setattr(contacts, '_providers', {})            # no engine provider, and no engine at all: nobody
-    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
+    monkeypatch.setattr(contacts, '_providers', {})            # no engine has registered: nobody
+    _knows(monkeypatch, memory=True)                           # not even with a classic plugin switched on
     assert contacts.get_people('default') == [] and asked == []
-    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: True)
-    assert contacts.get_people('default') == [{'name': 'stale'}] and asked == ['default']     # classic IS the engine: its book answers
+
+
+def test_a_memory_engine_answers_for_people_by_registering(monkeypatch):
+    """The one way in, for the palace and for anything installed beside it."""
+    from core import contacts
+    monkeypatch.setattr(contacts, '_providers', {})
+    contacts.register_provider('memory', lambda scope: [{'name': 'kept', 'scope': scope}])
+    assert contacts.get_people('work') == [{'name': 'kept', 'scope': 'work'}]
+    contacts.unregister_provider('memory')                     # what the loader does at unload, by plugin name
+    assert contacts.get_people('work') == []
 
 
 def test_palace_goal_tools_follow_its_memory_scope(monkeypatch):

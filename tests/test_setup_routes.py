@@ -101,6 +101,7 @@ def test_featured_follows_the_loader(monkeypatch, tmp_path):
         'discord': {'name': 'discord', 'enabled': False, 'loaded': False, 'path': str(tmp_path / 'discord'),
                     'manifest': {'icon': '🎮'}, 'missing_deps': ['py-cord']},
         # telegram, email, homeassistant, coding-harness, webcam, screenshot: not scanned here (managed_hide, or not shipped) -> dropped
+        # memory: scanned (someone installed a copy of the classic engine) and still not offered: it is not featured
     }
     import core.plugin_loader as pl
     import core.routes.plugins as rp
@@ -108,24 +109,22 @@ def test_featured_follows_the_loader(monkeypatch, tmp_path):
     monkeypatch.setattr(rp, '_plugin_display_title', lambda m, n: n.title())
     monkeypatch.setattr(rp, '_safe_emoji_icon', lambda i: i or '')
     out = setup_routes.featured()
-    assert [p['name'] for p in out] == ['mindpalace', 'memory', 'discord']
-    mp, mem, dc = out
-    assert mp['group'] == 'mind' and mem['group'] == 'mind' and dc['group'] is None
-    assert 'has_settings' not in dc                                   # nothing on the step leaves the wizard
-    assert mem['legacy'] is True and mp['legacy'] is False and dc['legacy'] is False
-    assert mem['enabled'] is True and dc['missing_deps'] == ['py-cord']
+    assert [p['name'] for p in out] == ['mindpalace', 'discord']
+    mp, dc = out
+    assert mp['group'] is None and dc['group'] is None               # the memory pair is gone: Mind Palace is a tick like the rest
+    assert 'has_settings' not in dc and 'legacy' not in mp            # nothing on the step leaves the wizard
+    assert mp['enabled'] is False and dc['missing_deps'] == ['py-cord']
     assert mp['title'] == 'Mindpalace' and mp['blurb'] and mp['description'] == 'long words'
 
 
 def test_featured_ship_on_by_default():
     """2026-10-24: the ungrouped featured plugins arrive ticked on a fresh install
-    (`default_enabled` in their manifests; the loader's disabled list still wins).
-    The memory pair is a radio: one of them ships on, not both."""
+    (`default_enabled` in their manifests; the loader's disabled list still wins)."""
     import json as _json
     from pathlib import Path as _P
     root = _P(setup_routes.__file__).resolve().parents[2] / 'core' / 'plugins'
     names = [n for n, group, _ in setup_routes.FEATURED if group is None]
-    assert names, "the wizard offers something"
+    assert names and 'mindpalace' in names, "the wizard offers something, her memory among it"
     for n in names:
         m = _json.loads((root / n / 'plugin.json').read_text(encoding='utf-8'))
         assert m.get('default_enabled') is True, f"{n} is featured but does not ship on"

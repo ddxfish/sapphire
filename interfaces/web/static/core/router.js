@@ -9,14 +9,15 @@ const VIEW_GROUPS = {
     chat: ['chat', 'chat-manage'],
     personas: ['personas', 'prompts', 'toolsets', 'spices'],
     triggers: ['heartbeat', 'scheduled', 'daemons', 'realtime', 'webhooks'],
-    mind: ['self', 'memories', 'people', 'knowledge', 'ai-knowledge', 'goals'],
+    mind: ['self', 'memories', 'people', 'knowledge', 'goals'],
     settings: ['settings', 'help', 'video-guide'],
     apps: ['apps']
 };
 
 // Legacy id redirects: old #schedule bookmarks and the Triggers group parent
-// (which has no view of its own) both land on Scheduled.
-const VIEW_ALIASES = { schedule: 'scheduled', triggers: 'scheduled', mind: 'memories', 'ai-notes': 'ai-knowledge' };
+// (which has no view of its own) both land on Scheduled; the classic engine's
+// AI Knowledge page is gone, its bookmarks land on Knowledge.
+const VIEW_ALIASES = { schedule: 'scheduled', triggers: 'scheduled', mind: 'memories', 'ai-notes': 'knowledge', 'ai-knowledge': 'knowledge' };
 
 // Reverse lookup: view -> group parent
 const VIEW_TO_GROUP = {};

@@ -4,7 +4,7 @@
 #   tools/sapphire-api.sh GET  /api/chats
 #   tools/sapphire-api.sh GET  /api/chats/lookout/settings
 #   tools/sapphire-api.sh POST /api/chats '{"name":"lookout"}'
-#   tools/sapphire-api.sh DELETE /api/memory/42
+#   tools/sapphire-api.sh DELETE /api/chats/lookout/documents/notes.txt
 #
 # Same login + CSRF ceremony as ask-sapphire.sh. Output is piped straight
 # through — pipe into `jq` or `python -m json.tool` for pretty printing.

@@ -167,45 +167,6 @@ def test_db_housekeeping_runs_integrity_check(tmp_path, monkeypatch):
     b._db_housekeeping(is_weekly=True)
 
 
-# ─── #19 Symmetric row caps ──────────────────────────────────────────────
-
-def test_memories_have_row_cap():
-    """[REGRESSION_GUARD] memories table has a per-scope row cap like
-    knowledge_entries (50k)."""
-    from plugins.memory.tools import memory_tools
-    assert hasattr(memory_tools, 'MAX_MEMORIES_PER_SCOPE')
-    assert memory_tools.MAX_MEMORIES_PER_SCOPE > 0
-    src = inspect.getsource(memory_tools._save_memory)
-    assert 'MAX_MEMORIES_PER_SCOPE' in src, "_save_memory must enforce the cap"
-
-
-def test_people_have_row_cap():
-    from plugins.memory.tools import knowledge_tools
-    assert hasattr(knowledge_tools, 'MAX_PEOPLE_PER_SCOPE')
-    assert knowledge_tools.MAX_PEOPLE_PER_SCOPE > 0
-    src = inspect.getsource(knowledge_tools.create_or_update_person)
-    assert 'MAX_PEOPLE_PER_SCOPE' in src
-
-
-def test_memory_save_refuses_at_cap(tmp_path, monkeypatch):
-    """Behavior: when the scope is at capacity, _save_memory refuses."""
-    from plugins.memory.tools import memory_tools as mt
-    monkeypatch.setattr(mt, '_db_path', tmp_path / 'mem.db')
-    monkeypatch.setattr(mt, '_db_initialized', False)
-    mt._ensure_db()
-    # Artificially lower the cap to make the test fast
-    monkeypatch.setattr(mt, 'MAX_MEMORIES_PER_SCOPE', 2)
-
-    unavail = MagicMock(available=False)
-    with patch.object(mt, '_get_embedder', return_value=unavail):
-        ok1 = mt._save_memory('one', scope='testscope')[1]
-        ok2 = mt._save_memory('two', scope='testscope')[1]
-        msg3, ok3 = mt._save_memory('three', scope='testscope')
-    assert ok1 and ok2
-    assert not ok3
-    assert 'limit' in msg3.lower() or 'cap' in msg3.lower() or 'row' in msg3.lower()
-
-
 # ─── #20 Shared httpx client ─────────────────────────────────────────────
 
 def test_remote_embedders_ride_net_facade():

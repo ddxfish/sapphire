@@ -16,7 +16,7 @@ Most of what Sapphire can do beyond chatting comes from plugins: memory, voices,
 - A plugin's settings appear in its own section of Settings once it's on. Its README is under **Help → Plugins**.
 - Plugins with a page of their own show in the nav rail or the **Apps** menu; pin the ones you use with 📌 ([plugin-author/APPS.md](plugin-author/APPS.md)).
 
-Two plugins are mutually exclusive by design and refuse to run together: the memory engines (Mind Palace and Memory (legacy)), because they share tool names.
+Memory engines are mutually exclusive by design: Mind Palace and any other memory plugin you install refuse to run together, because they share tool names.
 
 ## Installing a plugin
 
@@ -86,4 +86,4 @@ INSTALL: Store (System → Store) or your store_browse/store_install (installs +
 
 TRUST: official / verified author load; unsigned loads only with ALLOW_UNSIGNED_PLUGINS (Settings → Plugins banner switch, default off); tampered (edited signed files or an unknown key) never loads. Toolmaker-made plugins are unsigned. If a plugin "won't load", check its badge and the banner switch first, then Missing deps.
 
-MUTUALLY EXCLUSIVE: mindpalace vs memory (legacy). Writing plugins: plugin-author/ai-reference (your compact reference), plugin-author/README.
+MUTUALLY EXCLUSIVE: mindpalace vs any other memory-engine plugin (manifest essential: "memory"); the legacy `memory` plugin left core in 3.0. Writing plugins: plugin-author/ai-reference (your compact reference), plugin-author/README.

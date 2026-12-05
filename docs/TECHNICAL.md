@@ -55,7 +55,7 @@ Scopes isolate data per-chat via ContextVars. Only `rag` and `private` are hardc
 | `scope_rag` | Per-chat documents | No (strict) | core (hardcoded) |
 | `scope_private` | Private chat (bool) — non-local tools refuse | N/A | core (hardcoded) |
 
-**Global overlay:** The palace's memory and people scopes see both their own data AND entries in the read-only "global" scope. RAG is strict — only the chat's own documents. (The retired legacy `memory` plugin also registered `goal` and `knowledge` scopes; the default Mind Palace engine has neither.)
+**Global overlay:** The palace's memory and people scopes see both their own data AND entries in the read-only "global" scope. RAG is strict — only the chat's own documents. (The legacy `memory` plugin, which left core in 3.0, also registered `goal` and `knowledge` scopes; Mind Palace has neither.)
 
 **Setting scopes:** Per-chat, in the chat sidebar's 🧠 Mind accordion. Set to "none" to disable a system for that chat.
 

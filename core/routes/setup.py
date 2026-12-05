@@ -51,8 +51,7 @@ PACKAGE_SETS = ('tts', 'stt', 'wakeword')
 # list wins over the default). Voice providers are not here: the Voice step's
 # cards wake their plugin (Piper, ElevenLabs...).
 FEATURED = (
-    ('mindpalace', 'mind', 'Layered memory: self, events, people and knowledge behind one tool surface.'),
-    ('memory', 'mind', 'The old memory system, on its way out. Only if you have a memory database from before Mind Palace.'),
+    ('mindpalace', None, 'Layered memory: self, events, people and knowledge behind one tool surface.'),
     ('discord', None, 'A Discord bot on her conversation engine: chat, images, voice channels.'),
     ('telegram', None, 'Talk to her from Telegram, as a bot or from your own account.'),
     ('email', None, 'She reads and sends mail for you, to a whitelist of people.'),
@@ -61,9 +60,6 @@ FEATURED = (
     ('webcam', None, 'She can look through your camera when you ask.'),
     ('screenshot', None, 'She can grab this screen when you ask.'),
 )
-
-# On their way out: the step dims and tags them, for people with old data only.
-LEGACY = frozenset({'memory'})
 
 
 def mode():
@@ -286,7 +282,6 @@ def featured():
             'enabled': bool(info.get('enabled')),
             'loaded': bool(info.get('loaded')),
             'missing_deps': list(info.get('missing_deps') or []),
-            'legacy': name in LEGACY,
         })
     return out
 

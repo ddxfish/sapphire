@@ -155,7 +155,7 @@ function paint(p) {
     notes.push('<b>+N</b> = rows coming across. <b>Skipped</b> = imported once and deleted from the palace since; those stay out unless you bring them back below. Deleting a palace memory now keeps its key as a tombstone, so it never comes back.');
     if (p.rag_rows) notes.push(`${p.rag_rows} row${p.rag_rows === 1 ? '' : 's'} in per-chat attachment tabs stay with their chats — core keeps those under either engine.`);
     notes.push('Knowledge entries also become Library documents on their own, a few seconds after boot.');
-    notes.push('Re-running copies zero duplicates; switching back to Memory (legacy) is the same plugin toggle in reverse.');
+    notes.push('Re-running copies zero duplicates.');
     notes.push('Scopes keep their names. The palace reads every layer from a chat\'s <b>memory</b> scope, so goals or knowledge a chat kept in a different scope than its memories land under that other name: point the chat\'s memory scope there to see them.');
 
     const removedBox = removed ? `
