@@ -1469,3 +1469,34 @@ def test_merge_migrated_duplicates_keeps_richer(library):
     assert b in alive and hand in alive                # shelved copy + hand-made kept
     assert a not in alive                              # bare duplicate merged away
     assert library.merge_migrated_duplicates() == 0    # idempotent
+
+
+def test_the_first_open_is_one_callers_work(library, monkeypatch):
+    """Eight callers reach a library file nobody has opened yet. Each used to
+    check its columns and add the missing ones: the second to arrive failed
+    with "duplicate column name", and its search or save with it."""
+    import threading
+    import time
+    calls, errors = [], []
+    real = library._claim_documents
+
+    def slow(conn, first=False):
+        calls.append(first)
+        time.sleep(0.05)                 # everyone else arrives while the first is still at it
+        return real(conn, first=first)
+    monkeypatch.setattr(library, '_claim_documents', slow)
+    go = threading.Barrier(8)
+
+    def open_it():
+        try:
+            go.wait(timeout=5)
+            with library.get_connection() as conn:
+                conn.execute('SELECT wr_private, origin FROM documents').fetchall()
+        except Exception as e:
+            errors.append(repr(e))
+    threads = [threading.Thread(target=open_it, daemon=True) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert errors == [] and len(calls) == 1, (errors, calls)

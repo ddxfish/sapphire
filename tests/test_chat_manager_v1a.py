@@ -145,33 +145,42 @@ class TestStats:
 
 @pytest.fixture
 def kt_tmp(tmp_path, monkeypatch):
-    """knowledge_tools pointed at a THROWAWAY db. The file is core's since
-    v3 rung 3 (core/knowledge_db.py `_db_path`) — patch THAT, not an
-    invented constant: a raising=False patch of a wrong name silently runs
-    the test against another knowledge.db (burned 2026-07-10)."""
-    from plugins.memory.tools import knowledge_tools as kt
+    """core.knowledge_db pointed at a THROWAWAY db (`_db_path`): patch THAT,
+    not an invented constant. A raising=False patch of a wrong name silently
+    runs the test against another knowledge.db (burned 2026-07-10)."""
+    from core import knowledge_db as kdb
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / "knowledge.db")
-    # _ensure_db latches _db_initialized after the FIRST init — a second
-    # test's fresh tmp DB would never get schema. Reset it alongside.
-    monkeypatch.setattr(kt, "_db_initialized", False)
     # Sanity tripwire: the connection must resolve inside tmp_path.
-    assert str(tmp_path) in str(kt._get_db_path())
-    return kt
+    assert str(tmp_path) in str(kdb.path())
+    return kdb
+
+
+def _scope_names(kdb):
+    with kdb.connection() as conn:
+        return [r[0] for r in conn.execute('SELECT name FROM knowledge_scopes')]
 
 
 class TestKnowledgeRenameScope:
+    """A chat rename carries its documents: scope `__rag__:<chat>` in core's
+    knowledge file."""
+
     def test_rename_scope_moves_tabs(self, kt_tmp):
-        kt = kt_tmp
-        kt.create_scope("old_chat")
-        assert kt.rename_scope("old_chat", "new_chat")
-        names = [s["name"] for s in kt.get_scopes()]
+        kdb = kt_tmp
+        kdb.create_scope("old_chat")
+        with kdb.connection() as conn:
+            conn.execute("INSERT INTO knowledge_tabs (name, scope) VALUES ('doc.txt', 'old_chat')")
+            conn.commit()
+        assert kdb.rename_scope("old_chat", "new_chat")
+        names = _scope_names(kdb)
         assert "new_chat" in names
         assert "old_chat" not in names
+        with kdb.connection() as conn:
+            assert [r[0] for r in conn.execute("SELECT scope FROM knowledge_tabs WHERE name = 'doc.txt'")] == ['new_chat']
 
     def test_rename_missing_scope_is_noop_true(self, kt_tmp):
-        kt = kt_tmp
-        assert kt.rename_scope("__rag__:never_existed", "__rag__:x") is True
-        assert kt.rename_scope("default", "nope") is False
+        kdb = kt_tmp
+        assert kdb.rename_scope("__rag__:never_existed", "__rag__:x") is True
+        assert kdb.rename_scope("default", "nope") is False
 
 
 class TestReapSweepsRows:

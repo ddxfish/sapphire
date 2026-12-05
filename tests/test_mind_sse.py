@@ -61,16 +61,9 @@ def test_publish_mind_changed_swallows_publish_failure(monkeypatch):
     mind_events.publish_mind_changed('goal', 'default', 'save')
 
 
-# ─── Goal mutation wiring ────────────────────────────────────────────────────
-
-@pytest.fixture
-def isolated_goals(tmp_path, monkeypatch):
-    """Point goals DB at a tmp path. Reset module state between tests."""
-    from plugins.memory.tools import goals_tools
-    monkeypatch.setattr(goals_tools, '_db_path', tmp_path / 'goals.db')
-    monkeypatch.setattr(goals_tools, '_db_initialized', False)
-    return goals_tools
-
+# ─── The memory engine in core announces what it changes (Mind Palace) ──────
+# Through the tool entry point, the scope taken from the turn: what a real
+# tool call does. Without the event the open Mind page shows stale rows.
 
 def _mind_events(capture, **match):
     """Return mind_changed events whose data matches the given keys."""
@@ -81,6 +74,79 @@ def _mind_events(capture, **match):
         if all(data.get(k) == v for k, v in match.items()):
             out.append(data)
     return out
+
+
+@pytest.fixture
+def her_scope():
+    from core.chat.function_manager import scope_memory
+    token = scope_memory.set('personal')
+    yield 'personal'
+    scope_memory.reset(token)
+
+
+def _row_id(db, content):
+    import sqlite3
+    conn = sqlite3.connect(db)
+    try:
+        return conn.execute('SELECT id FROM chunks WHERE content = ?', (content,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_palace_save_update_and_delete_memory_each_fire_mind_changed(palace_store, her_scope, event_bus_capture):
+    pt, _goals, db = palace_store
+    out, ok = pt.execute('save_memory', {'content': 'remember this'}, None)
+    assert ok, out
+    assert _mind_events(event_bus_capture, domain='memory', scope='personal', action='save')
+    rid = _row_id(db, 'remember this')
+    event_bus_capture.events.clear()
+    out, ok = pt.execute('update_memory', {'memory_id': rid, 'content': 'remember that'}, None)
+    assert ok, out
+    assert _mind_events(event_bus_capture, domain='memory', scope='personal', action='update')
+    event_bus_capture.events.clear()
+    out, ok = pt.execute('delete_memory', {'memory_id': rid}, None)
+    assert ok, out
+    assert _mind_events(event_bus_capture, domain='memory', scope='personal', action='delete')
+
+
+def test_palace_goal_create_update_and_delete_each_fire_mind_changed(palace_store, her_scope, event_bus_capture):
+    _pt, goals, db = palace_store
+    out, ok = goals.execute('create_goal', {'title': 'learn the rig'}, None)
+    assert ok, out
+    assert _mind_events(event_bus_capture, domain='goal', scope='personal', action='save')
+    gid = _row_id(db, 'learn the rig')
+    event_bus_capture.events.clear()
+    out, ok = goals.execute('update_goal', {'goal_id': gid, 'progress_note': 'first flight'}, None)
+    assert ok, out
+    assert _mind_events(event_bus_capture, domain='goal', scope='personal', action='update')
+    event_bus_capture.events.clear()
+    out, ok = goals.execute('delete_goal', {'goal_id': gid}, None)
+    assert ok, out
+    assert _mind_events(event_bus_capture, domain='goal', scope='personal', action='delete')
+
+
+def test_a_refused_palace_call_announces_nothing(palace_store, event_bus_capture):
+    """No scope this turn: nothing was changed, so nothing is announced."""
+    from core.chat.function_manager import scope_memory
+    pt, _goals, _db = palace_store
+    token = scope_memory.set(None)
+    try:
+        assert pt.execute('save_memory', {'content': 'nowhere'}, None)[1] is False
+    finally:
+        scope_memory.reset(token)
+    assert _mind_events(event_bus_capture) == []
+
+
+# ─── The classic engine's wiring (needs its plugin; leaves core with it, v3 rung 3I-5) ───
+# ─── Goal mutation wiring ────────────────────────────────────────────────────
+
+@pytest.fixture
+def isolated_goals(tmp_path, monkeypatch):
+    """Point goals DB at a tmp path. Reset module state between tests."""
+    from plugins.memory.tools import goals_tools
+    monkeypatch.setattr(goals_tools, '_db_path', tmp_path / 'goals.db')
+    monkeypatch.setattr(goals_tools, '_db_initialized', False)
+    return goals_tools
 
 
 def test_create_goal_tool_fires_mind_changed(isolated_goals, event_bus_capture):

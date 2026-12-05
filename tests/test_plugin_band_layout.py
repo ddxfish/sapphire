@@ -34,8 +34,8 @@ def test_plugins_namespace_resolves_into_the_shipped_band():
     # band-neutral, shipped first. (Under pytest the root conftest adds this checkout's own
     # user/plugins as a third place, for the tests of a plugin kept there.)
     assert [Path(p) for p in plugins.__path__][:2] == [SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR]
-    import plugins.memory.tools.memory_tools as m
-    assert m.__name__ == "plugins.memory.tools.memory_tools"
+    import plugins.clock.tools.clock_tools as m
+    assert m.__name__ == "plugins.clock.tools.clock_tools"
     assert Path(m.__file__).is_relative_to(SYSTEM_PLUGINS_DIR)
 
 
@@ -77,7 +77,7 @@ def test_one_collision_rule_guards_every_install_door():
     the next boot (or erase it, if blocked as unsigned). The REST installer had
     this rule, the store tool — Sapphire's own door — did not (2026-10-17)."""
     from core.plugin_loader import core_name_collision
-    assert "core/plugins/memory" in core_name_collision("memory")
+    assert "core/plugins/mindpalace" in core_name_collision("mindpalace")
     assert "retired" in core_name_collision("setup-wizard")          # the core-ui class is gone; its names stay reserved
     a_function = next(p.stem for p in sorted((PROJECT_ROOT / "functions").glob("*.py"))
                       if not p.stem.startswith("_") and not (SYSTEM_PLUGINS_DIR / p.stem).is_dir())

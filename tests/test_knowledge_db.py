@@ -65,18 +65,30 @@ def test_with_the_classic_plugin_the_file_is_what_it_always_was(db, monkeypatch)
     assert classic._chunk_text is kdb.chunk_text and classic.MAX_ENTRIES_PER_SCOPE == kdb.MAX_ENTRIES_PER_SCOPE == 50_000
 
 
-def test_opening_a_file_from_before_changes_nothing_in_it(db, monkeypatch):
+def _old_file(path):
+    """A knowledge.db as the classic plugin made it, from the statements above:
+    the shared tables and its own people tables."""
+    made = {**BEFORE, **CLASSIC_ADDS}
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        for kind in ('table', 'index', 'trigger'):           # tables first: the rest are built on them
+            for key in sorted(k for k in made if k.startswith(kind + ' ')):
+                conn.execute(made[key])
+        conn.execute("INSERT INTO knowledge_scopes (name) VALUES ('default')")
+        conn.execute("INSERT INTO people_scopes (name) VALUES ('default')")
+
+
+def test_opening_a_file_from_before_changes_nothing_in_it(db):
     """A file the old code made, with a document and an ordinary tab in it."""
-    from plugins.memory.tools import knowledge_tools as classic
-    monkeypatch.setattr(classic, '_db_initialized', False)
-    classic._ensure_db()
+    _old_file(db)
+    assert _schema(db) == {**BEFORE, **CLASSIC_ADDS}
     with sqlite3.connect(db) as conn:
         conn.execute("INSERT INTO knowledge_scopes (name) VALUES ('__rag__:desk')")
         conn.execute("INSERT INTO knowledge_tabs (name, description, type, scope) VALUES ('notes.txt', '{}', 'user', '__rag__:desk')")
         conn.execute("INSERT INTO knowledge_entries (tab_id, content, chunk_index) VALUES (1, 'the kettle is blue', 0)")
         conn.execute("INSERT INTO people (name, scope) VALUES ('Ada', 'default')")
     before = (_schema(db), sqlite3.connect(db).execute("SELECT * FROM knowledge_entries").fetchall())
-    monkeypatch.setattr(kdb, '_ready', set())               # another process, another day
+    kdb._ready.discard(str(db))                             # another process, another day
     with kdb.connection() as conn:
         found = conn.execute("SELECT rowid FROM knowledge_fts WHERE knowledge_fts MATCH 'kettle'").fetchall()
         people = conn.execute("SELECT name FROM people").fetchall()
@@ -176,7 +188,7 @@ def test_which_core_files_still_import_the_classic_plugin():
 
 
 def test_a_test_that_points_the_old_name_at_a_file_is_told():
-    """Root conftest: `_db_path` on the classic knowledge module is gone, and
+    """Root conftest: `_db_path` on a classic knowledge module is gone, and
     setting it (raising=False would hide that) fails the test that did."""
     src = (ROOT / 'conftest.py').read_text(encoding='utf-8')
     assert "assert not hasattr(knowledge_tools, '_db_path')" in src
@@ -185,18 +197,50 @@ def test_a_test_that_points_the_old_name_at_a_file_is_told():
 
 # ── step 3B: an install that does not run classic memory never opens its files ──
 
+class _Untouched:
+    """Stands where a classic tool module would be. Asking it for anything
+    fails the test, through any `except Exception` in the caller."""
+
+    def __init__(self, name):
+        self._name = name
+
+    def __getattr__(self, attr):
+        if attr.startswith('__'):
+            raise AttributeError(attr)                       # the import system's own questions
+        pytest.fail(f"core reached for {self._name}.{attr} on an install that does not run classic memory")
+
+
 @pytest.fixture
 def no_classic(tmp_path, monkeypatch):
-    """A Mind Palace (or no-engine) install: the classic plugin is there but
-    is not the engine. Its three files would be made HERE if anything asked."""
-    from plugins.memory.tools import memory_tools, goals_tools, knowledge_tools
+    """A Mind Palace (or no-engine) install. Whether or not a classic plugin
+    can be imported here (it is not in core since v3 rung 3I; a store copy may
+    be installed), core must not ask it for anything: every name core knows it
+    by answers with a failure."""
+    import types
     monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
     monkeypatch.setattr(kdb, '_db_path', tmp_path / 'knowledge.db')
-    monkeypatch.setattr(memory_tools, '_db_path', tmp_path / 'memory.db')
-    monkeypatch.setattr(goals_tools, '_db_path', tmp_path / 'goals.db')
-    for mod in (memory_tools, goals_tools, knowledge_tools):
-        monkeypatch.setattr(mod, '_ensure_db', lambda *a, **k: pytest.fail("classic code opened its store on an install that does not run it"))
+    tools = types.ModuleType('plugins.memory.tools')
+    for leaf in ('memory_tools', 'goals_tools', 'knowledge_tools'):
+        trap = _Untouched(f'plugins.memory.tools.{leaf}')
+        setattr(tools, leaf, trap)
+        monkeypatch.setitem(sys.modules, f'plugins.memory.tools.{leaf}', trap)
+    package = types.ModuleType('plugins.memory')
+    package.tools = tools
+    monkeypatch.setitem(sys.modules, 'plugins.memory', package)
+    monkeypatch.setitem(sys.modules, 'plugins.memory.tools', tools)
     return tmp_path
+
+
+def test_the_trap_itself_works(no_classic):
+    """Core's own way of asking, so a pass above means "did not ask"."""
+    from plugins.memory.tools import memory_tools as mt
+    with pytest.raises(BaseException, match='does not run classic memory'):
+        try:
+            mt._get_connection()
+        except Exception:                                    # what core wraps such a call in
+            pass
+    with pytest.raises(BaseException, match='does not run classic memory'):
+        from plugins.memory.tools.knowledge_tools import get_people  # noqa: F401
 
 
 class _Emb:

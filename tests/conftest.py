@@ -745,3 +745,33 @@ def a_provider_is_up(monkeypatch):
     from unittest.mock import MagicMock
     from core.continuity.execution_context import ExecutionContext
     monkeypatch.setattr(ExecutionContext, '_resolve_provider', lambda self: ('test-provider', MagicMock(), ''))
+
+
+@pytest.fixture
+def palace_store(tmp_path, monkeypatch):
+    """Mind Palace, the memory engine in core, on a temp file of its own with
+    its library beside it and no embedder (full-text search answers). For a
+    core test that needs a real memory store behind a real tool call.
+
+    Gives (palace_tools, goal_tools, path of mind.db). The palace's own tests
+    are in core/plugins/mindpalace/tests with their own fixtures."""
+    from plugins.mindpalace.tools import palace_tools as pt, goal_tools, library
+
+    class _NoEmbedder:
+        provider_id = 'test:none'
+        available = False
+
+        def embed(self, texts, prefix=None):
+            return None
+
+    (tmp_path / 'memory').mkdir()
+    db = tmp_path / 'memory' / 'mind.db'
+    monkeypatch.setattr(pt, '_db_path', db, raising=False)
+    monkeypatch.setattr(pt, '_get_embedder', lambda: _NoEmbedder(), raising=False)
+    monkeypatch.setattr(library, '_db_path', None, raising=False)          # the library sits beside its palace
+    monkeypatch.setattr(library, '_db_initialized', False, raising=False)
+    monkeypatch.setattr(library, '_embedder', lambda: _NoEmbedder())
+    monkeypatch.setattr(library, 'ensure_worker', lambda: None)
+    monkeypatch.setattr(library, 'ensure_scan_async', lambda min_interval=0: False)
+    pt._ensure_db()
+    return pt, goal_tools, db

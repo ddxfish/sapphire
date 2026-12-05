@@ -84,7 +84,7 @@ def test_the_tools_that_matter_declare_it():
     """Memory never leaves her view (Krem: it's who she is); page views replace
     each other; web reads go after 3 turns."""
     import json
-    for p in ('memory', 'mindpalace', 'remembrance'):
+    for p in ('mindpalace', 'remembrance'):
         assert json.loads((ROOT / 'core' / 'plugins' / p / 'plugin.json').read_text())['tool_expires'] == 'never'
     src = (ROOT / 'core' / 'plugins' / 'browser' / 'tools' / 'browser.py').read_text()
     assert src.count('"group": "browser-view"') == 3

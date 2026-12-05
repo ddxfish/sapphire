@@ -39,12 +39,15 @@ def test_doc_pictures_say_the_palace_is_off_instead_of_importing_it(monkeypatch)
 
 
 def test_contacts_fail_closed_when_the_engine_provider_breaks(monkeypatch):
+    from types import SimpleNamespace
     from core import contacts
-    from plugins.memory.tools import knowledge_tools
     asked = []
     monkeypatch.setattr(contacts, '_providers',
                         {'mindpalace': lambda scope: (_ for _ in ()).throw(RuntimeError('locked'))})
-    monkeypatch.setattr(knowledge_tools, 'get_people', lambda scope: asked.append(scope) or [{'name': 'stale'}])
+    # The classic engine is not in core (v3 rung 3I): a stand-in for its book,
+    # under the name core asks for when a classic plugin IS this install's engine.
+    monkeypatch.setitem(sys.modules, 'plugins.memory.tools.knowledge_tools', SimpleNamespace(
+        get_people=lambda scope: asked.append(scope) or [{'name': 'stale'}]))
     assert contacts.get_people('default') == [] and asked == []
     monkeypatch.setattr(contacts, '_providers', {})            # no engine provider, and no engine at all: nobody
     monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)

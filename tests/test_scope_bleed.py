@@ -8,7 +8,8 @@ across all three defense layers:
   LAYER 1 (belt):     ContextVar thread isolation — each thread gets its own scope values
   LAYER 2 (suspenders): Snapshot pattern — snapshot_all_scopes() captures a frozen dict
   LAYER 3 (db):       Actual tool execution — scope flows from ContextVar through
-                       _get_current_scope() into the SQL WHERE clause
+                       _get_current_scope() into the SQL WHERE clause (Mind Palace,
+                       the memory engine in core)
 
 The test creates 10 threads, each simulating a different persona with unique
 scope values for ALL 11 scopes (memory, goal, knowledge, people, email,
@@ -220,13 +221,28 @@ class TestLayer2SnapshotIsolation:
 
 
 # ─── LAYER 3: Actual DB scope isolation ─────────────────────────────────────
+# The memory engine in core is Mind Palace (the classic engine left core in v3
+# rung 3I). Every call below goes through its tool entry point with NO scope
+# argument: the scope is whatever this thread's ContextVar says, which is the
+# path a real tool call takes.
+
+def _run(threads):
+    """daemon + join(timeout): a SQLite deadlock fails the test, it never hangs
+    pytest (the root of months of stuck-shell reports)."""
+    for t in threads:
+        t.daemon = True
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert all(not t.is_alive() for t in threads), "scope-bleed threads still alive after 20 s"
+
 
 class TestLayer3DatabaseScopeIsolation:
     """The deepest layer: do memories actually end up in the right scope?
 
     10 threads each:
       1. Set memory_scope to a unique value via ContextVar
-      2. Call _save_memory() with a canary string
+      2. Call the save_memory tool with a canary string
       3. After all threads complete, query the DB directly
       4. Assert each canary is ONLY in its expected scope
 
@@ -234,28 +250,10 @@ class TestLayer3DatabaseScopeIsolation:
     If anything in that chain leaks, a canary appears in the wrong scope.
     """
 
-    @pytest.fixture
-    def isolated_memory_db(self, tmp_path):
-        """Point the memory module at a temp DB. Clean up after."""
-        from plugins.memory.tools import memory_tools
-
-        db_path = tmp_path / "bleed_test.db"
-        original_path = memory_tools._db_path
-        original_init = memory_tools._db_initialized
-
-        memory_tools._db_path = db_path
-        memory_tools._db_initialized = False
-        memory_tools._ensure_db()
-
-        yield memory_tools, db_path
-
-        memory_tools._db_path = original_path
-        memory_tools._db_initialized = original_init
-
-    def test_10_threads_memories_land_in_correct_scope(self, isolated_memory_db):
+    def test_10_threads_memories_land_in_correct_scope(self, palace_store):
         from core.chat.function_manager import scope_memory
 
-        memory_tools, db_path = isolated_memory_db
+        pt, _goals, db_path = palace_store
         N = 10
         barrier = threading.Barrier(N)
         errors = []
@@ -263,68 +261,37 @@ class TestLayer3DatabaseScopeIsolation:
         def save_thread(thread_id):
             try:
                 scope_name = f'bleed_test_{thread_id}'
-                # Create the scope in the DB
-                memory_tools.create_scope(scope_name)
-
-                # Set the ContextVar to this thread's scope
-                scope_memory.set(scope_name)
-
-                # Wait for all threads to be ready
+                pt.create_scope(scope_name)
+                scope_memory.set(scope_name)          # this thread's own context
                 barrier.wait(timeout=5)
-
-                # Save a canary memory — _save_memory reads scope from ContextVar
-                canary = f'canary_{thread_id}_secret_data'
-                result, success = memory_tools._save_memory(canary, scope=scope_name)
+                result, success = pt.execute('save_memory', {'content': f'canary_{thread_id}_secret_data'}, None)
                 if not success:
                     errors.append(f"Thread {thread_id} save failed: {result}")
-
             except Exception as e:
-                errors.append(f"Thread {thread_id}: {e}")
+                errors.append(f"Thread {thread_id}: {e!r}")
 
-        threads = [threading.Thread(target=save_thread, args=(i,)) for i in range(N)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=15)
-
+        _run([threading.Thread(target=save_thread, args=(i,)) for i in range(N)])
         assert not errors, f"Save errors: {errors}"
 
-        # Now verify: each canary must be in its scope and ONLY its scope
+        # Each canary must be in its scope and ONLY its scope
         conn = sqlite3.connect(db_path)
         for thread_id in range(N):
             scope_name = f'bleed_test_{thread_id}'
             canary = f'canary_{thread_id}_secret_data'
-
-            # Canary should exist in its scope
-            row = conn.execute(
-                "SELECT COUNT(*) FROM memories WHERE scope = ? AND content LIKE ?",
-                (scope_name, f'%{canary}%')
-            ).fetchone()
-            assert row[0] == 1, \
-                f"Thread {thread_id}: canary not found in scope '{scope_name}'"
-
-            # Canary should NOT exist in any OTHER scope
-            bleed = conn.execute(
-                "SELECT scope FROM memories WHERE content LIKE ? AND scope != ?",
-                (f'%{canary}%', scope_name)
-            ).fetchone()
-            assert bleed is None, \
-                f"SCOPE BLEED! Thread {thread_id} canary leaked to scope '{bleed[0]}'"
-
+            where = [r[0] for r in conn.execute("SELECT scope FROM chunks WHERE content LIKE ?", (f'%{canary}%',))]
+            assert where == [scope_name], f"SCOPE BLEED! Thread {thread_id} canary is in {where}"
         conn.close()
 
-    def test_concurrent_different_scope_reads_isolated(self, isolated_memory_db):
+    def test_concurrent_different_scope_reads_isolated(self, palace_store):
         """Two threads read memories from different scopes. Thread A must never
         see Thread B's data, even under concurrent load."""
         from core.chat.function_manager import scope_memory
 
-        memory_tools, db_path = isolated_memory_db
-
-        # Pre-populate two scopes
-        memory_tools.create_scope('alice_scope')
-        memory_tools.create_scope('bob_scope')
-        memory_tools._save_memory('alice_secret', scope='alice_scope')
-        memory_tools._save_memory('bob_secret', scope='bob_scope')
+        pt, _goals, _db = palace_store
+        for scope, text in (('alice_scope', 'alice_secret'), ('bob_scope', 'bob_secret')):
+            pt.create_scope(scope)
+            out, ok = pt._save_memory(text, scope)
+            assert ok, out
 
         results = {}
         barrier = threading.Barrier(2)
@@ -333,228 +300,139 @@ class TestLayer3DatabaseScopeIsolation:
             scope_memory.set(scope)
             barrier.wait(timeout=5)
             time.sleep(0.01)  # force interleaving
-            # _search_memory reads from the scope param
-            result, _ = memory_tools._search_memory('secret', limit=10, label=None, scope=scope)
-            results[name] = result
+            results[name] = (pt.execute('search_memory', {'query': 'secret'}, None)[0]
+                             + pt.execute('get_recent_memories', {}, None)[0])
 
-        t_alice = threading.Thread(target=read_thread, args=('alice', 'alice_scope'))
-        t_bob = threading.Thread(target=read_thread, args=('bob', 'bob_scope'))
-        t_alice.start(); t_bob.start()
-        t_alice.join(); t_bob.join()
+        _run([threading.Thread(target=read_thread, args=('alice', 'alice_scope')),
+              threading.Thread(target=read_thread, args=('bob', 'bob_scope'))])
 
         assert 'alice_secret' in results['alice']
-        assert 'bob_secret' not in results['alice'], \
-            "BLEED: Alice saw Bob's memory"
+        assert 'bob_secret' not in results['alice'], "BLEED: Alice saw Bob's memory"
         assert 'bob_secret' in results['bob']
-        assert 'alice_secret' not in results['bob'], \
-            "BLEED: Bob saw Alice's memory"
+        assert 'alice_secret' not in results['bob'], "BLEED: Bob saw Alice's memory"
+
+    def test_one_scope_cannot_delete_or_change_anothers_memory(self, palace_store):
+        """An id is not a pass: a memory is reached only from its own scope."""
+        from core.chat.function_manager import scope_memory
+
+        pt, _goals, db_path = palace_store
+        for scope in ('alice_scope', 'bob_scope'):
+            pt.create_scope(scope)
+        out, ok = pt._save_memory('alice_secret', 'alice_scope')
+        assert ok, out
+        conn = sqlite3.connect(db_path)
+        alice_id = conn.execute("SELECT id FROM chunks WHERE content = 'alice_secret'").fetchone()[0]
+        conn.close()
+        got = {}
+
+        def bob():
+            scope_memory.set('bob_scope')
+            got['delete'] = pt.execute('delete_memory', {'memory_id': alice_id}, None)
+            got['update'] = pt.execute('update_memory', {'memory_id': alice_id, 'content': 'bob was here'}, None)
+
+        _run([threading.Thread(target=bob)])
+        assert got['delete'][1] is False and got['update'][1] is False, got
+        assert 'alice_secret' not in got['delete'][0] + got['update'][0], "the refusal quoted the other scope's memory"
+        conn = sqlite3.connect(db_path)
+        assert conn.execute("SELECT content, scope FROM chunks WHERE id = ?", (alice_id,)).fetchall() == [('alice_secret', 'alice_scope')]
+        conn.close()
+
+    def test_a_thread_with_no_scope_writes_nowhere(self, palace_store):
+        """A scope the resolver cannot give is 'memory is off for this chat',
+        never a real scope's name."""
+        from core.chat.function_manager import scope_memory
+
+        pt, _goals, db_path = palace_store
+        out = {}
+
+        def thread():
+            scope_memory.set(None)
+            out['save'] = pt.execute('save_memory', {'content': 'canary_nowhere'}, None)
+
+        _run([threading.Thread(target=thread)])
+        assert out['save'][1] is False
+        conn = sqlite3.connect(db_path)
+        assert conn.execute("SELECT COUNT(*) FROM chunks WHERE content LIKE '%canary_nowhere%'").fetchone()[0] == 0
+        conn.close()
 
 
-# ─── LAYER 4: Full CRUD gauntlet — 10 threads × 3 tool modules ─────────────
+# ─── LAYER 4: Full CRUD gauntlet ────────────────────────────────────────────
 
 class TestLayer4FullCRUDGauntlet:
-    """The stress test. 10 threads, each running the FULL tool CRUD sequence
-    across memory, knowledge, AND people — all concurrent, all different scopes.
+    """The stress test. Each thread runs the full tool sequence in its own
+    scope, all at once:
 
-    Each thread does (in order):
-      Memory:    save → search by keyword → verify found → delete → verify gone
-      Knowledge: save to category → search category → verify → delete → verify
-      People:    save person → search → verify → delete → verify
+      Memory: save → search → verify found → delete → verify gone
+      Goals:  create → list → verify found   (goals live in the palace's one
+              memory scope: a second tool module reading the same ContextVar)
 
-    After all threads complete, we do a cross-scope audit: every canary must
-    exist ONLY in its expected scope, never in another thread's scope.
+    Then a cross-scope audit: every row a thread made is in its scope only.
 
     This is the "10 heartbeats fire at 9am" scenario. Different scopes,
     different data, all hitting the same DB through the same code paths.
+
+    3 threads, not 10: months of stuck-pytest reports traced to SQLite's
+    WAL-checkpoint-on-close livelock under pathological concurrent write load
+    (CPython #124510, Django #29280). The audit is the valuable part and works
+    as well at 3.
     """
 
-    @pytest.fixture
-    def isolated_dbs(self, tmp_path):
-        """Point BOTH memory_tools AND knowledge_tools at temp DBs.
+    def test_full_crud_no_bleed(self, palace_store):
+        from core.chat.function_manager import scope_memory
 
-        They use separate databases (memory.db vs knowledge.db), so we need
-        to redirect both. Goals uses its own DB too but we're not testing
-        goals CRUD here — memory + knowledge + people covers the scope surface.
-        """
-        from plugins.memory.tools import memory_tools, knowledge_tools
-
-        # Memory DB
-        mem_db = tmp_path / "bleed_memory.db"
-        orig_mem_path = memory_tools._db_path
-        orig_mem_init = memory_tools._db_initialized
-        memory_tools._db_path = mem_db
-        memory_tools._db_initialized = False
-        memory_tools._ensure_db()
-
-        # Knowledge DB (also has people table)
-        know_db = tmp_path / "bleed_knowledge.db"
-        import core.knowledge_db as _kdb     # the knowledge file is core's
-        orig_know_path = _kdb._db_path
-        orig_know_init = knowledge_tools._db_initialized
-        _kdb._db_path = know_db
-        knowledge_tools._db_initialized = False
-        knowledge_tools._ensure_db()
-
-        yield memory_tools, knowledge_tools, mem_db, know_db
-
-        memory_tools._db_path = orig_mem_path
-        memory_tools._db_initialized = orig_mem_init
-        _kdb._db_path = orig_know_path
-        knowledge_tools._db_initialized = orig_know_init
-
-    def test_10_thread_full_crud_no_bleed(self, isolated_dbs):
-        """The main event. 3 threads, full CRUD, barrier-synced, cross-scope audit.
-
-        Was 10 threads — reduced to 3 after months of stuck-pytest reports
-        traced to SQLite WAL-checkpoint-on-close livelock under pathological
-        concurrent write load (CPython #124510, Django #29280). The cross-
-        scope bleed audit is the valuable part of this test and works just
-        as well at 3 threads. The 10-thread count was stress-testing load
-        that a single-user app never produces.
-        """
-        from core.chat.function_manager import scope_memory, scope_knowledge, scope_people
-
-        memory_tools, knowledge_tools, mem_db, know_db = isolated_dbs
+        pt, goals, db_path = palace_store
         N = 3
         barrier = threading.Barrier(N)
         errors = []
-        crud_results = {}  # thread_id -> dict of operation results
+        crud_results = {}
 
         def crud_thread(tid):
             try:
-                mem_scope = f'bleed_mem_{tid}'
-                know_scope = f'bleed_know_{tid}'
-                people_scope = f'bleed_ppl_{tid}'
-
-                # Set ContextVars for this thread
-                scope_memory.set(mem_scope)
-                scope_knowledge.set(know_scope)
-                scope_people.set(people_scope)
-
-                # Create scopes in the DBs
-                memory_tools.create_scope(mem_scope)
-                knowledge_tools.create_scope(know_scope)
-                # People scopes use knowledge_tools DB
-                knowledge_tools.create_people_scope(people_scope)
-
-                # ── Barrier: all threads start CRUD simultaneously ──
+                scope = f'bleed_mem_{tid}'
+                pt.create_scope(scope)
+                scope_memory.set(scope)
                 barrier.wait(timeout=10)
+                r = {}
 
-                results = {}
-
-                # ── MEMORY: save → search → delete ──
-                canary_mem = f'canary_mem_{tid}_secret'
-                res, ok = memory_tools._save_memory(canary_mem, scope=mem_scope)
-                results['mem_save'] = ok
-                if not ok:
+                canary = f'canary_mem_{tid}_secret'
+                res, r['mem_save'] = pt.execute('save_memory', {'content': canary}, None)
+                if not r['mem_save']:
                     errors.append(f"T{tid} mem save: {res}")
                     return
+                r['mem_search_found'] = canary in pt.execute('search_memory', {'query': f'canary_mem_{tid}'}, None)[0]
 
-                res, _ = memory_tools._search_memory(f'canary_mem_{tid}',
-                                                     limit=5, label=None, scope=mem_scope)
-                results['mem_search_found'] = canary_mem in res
+                goal = f'canary_goal_{tid}_plan'
+                res, r['goal_save'] = goals.execute('create_goal', {'title': goal}, None)
+                r['goal_found'] = goal in goals.execute('list_goals', {}, None)[0]
+                r['others_goals'] = [o for o in range(N) if o != tid
+                                     and f'canary_goal_{o}_plan' in goals.execute('list_goals', {}, None)[0]]
 
-                # Get the memory ID for deletion
-                conn = sqlite3.connect(memory_tools._db_path)
-                row = conn.execute(
-                    "SELECT id FROM memories WHERE scope = ? AND content LIKE ?",
-                    (mem_scope, f'%{canary_mem}%')
-                ).fetchone()
+                conn = sqlite3.connect(db_path)
+                row = conn.execute("SELECT id FROM chunks WHERE scope = ? AND content LIKE ?",
+                                   (scope, f'%{canary}%')).fetchone()
                 conn.close()
-                if row:
-                    memory_tools._delete_memory(row[0], scope=mem_scope)
-                    results['mem_deleted'] = True
-
-                # ── KNOWLEDGE: save → search → delete ──
-                canary_know = f'canary_know_{tid}_data'
-                res, ok = knowledge_tools._save_knowledge(
-                    f'test_category_{tid}', canary_know, scope=know_scope
-                )
-                results['know_save'] = ok
-
-                res, _ = knowledge_tools._search_knowledge(
-                    query=f'canary_know_{tid}', limit=5, scope=know_scope,
-                    people_scope=people_scope
-                )
-                results['know_search_found'] = canary_know in res
-
-                # Delete by category
-                res, ok = knowledge_tools._delete_knowledge(
-                    category=f'test_category_{tid}', scope=know_scope
-                )
-                results['know_deleted'] = ok
-
-                # ── PEOPLE: save → search → delete ──
-                canary_person = f'Canary_Person_{tid}'
-                res, ok = knowledge_tools._save_person(
-                    canary_person, relationship='test_contact',
-                    notes=f'secret_note_{tid}', scope=people_scope
-                )
-                results['person_save'] = ok
-
-                # Verify person exists in scope
-                people_list = knowledge_tools.get_people(scope=people_scope)
-                person_names = [p['name'] for p in people_list] if isinstance(people_list, list) else []
-                results['person_found'] = canary_person in person_names
-
-                # Delete the person
-                if isinstance(people_list, list):
-                    for p in people_list:
-                        if p['name'] == canary_person:
-                            knowledge_tools.delete_person(p['id'])
-                            results['person_deleted'] = True
-                            break
-
-                crud_results[tid] = results
-
+                res, r['mem_deleted'] = pt.execute('delete_memory', {'memory_id': row[0]}, None)
+                r['mem_gone'] = canary not in pt.execute('search_memory', {'query': f'canary_mem_{tid}'}, None)[0]
+                crud_results[tid] = r
             except Exception as e:
-                errors.append(f"T{tid}: {e}")
+                errors.append(f"T{tid}: {e!r}")
 
-        # Fire all threads. daemon=True + join(timeout=) so a SQLite deadlock
-        # regression can't permanently hang pytest (root cause of the months-
-        # old stuck-shell reports).
-        threads = [threading.Thread(target=crud_thread, args=(i,), daemon=True)
-                   for i in range(N)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=15)
-
-        assert all(not t.is_alive() for t in threads), \
-            "Scope-bleed CRUD deadlocked — threads alive after 15s"
+        _run([threading.Thread(target=crud_thread, args=(i,)) for i in range(N)])
         assert not errors, f"Thread errors: {errors}"
         assert len(crud_results) == N, f"Only {len(crud_results)}/{N} threads completed"
 
-        # ── Verify each thread's CRUD operations succeeded ──
         for tid in range(N):
             r = crud_results[tid]
-            assert r.get('mem_save'), f"T{tid}: memory save failed"
-            assert r.get('mem_search_found'), f"T{tid}: memory search didn't find canary"
-            assert r.get('know_save'), f"T{tid}: knowledge save failed"
-            assert r.get('know_search_found'), f"T{tid}: knowledge search didn't find canary"
-            assert r.get('person_save'), f"T{tid}: person save failed"
-            assert r.get('person_found'), f"T{tid}: person not found in scope"
+            assert r['mem_search_found'], f"T{tid}: memory search didn't find canary"
+            assert r['goal_save'] and r['goal_found'], f"T{tid}: goal not saved or not listed"
+            assert r['others_goals'] == [], f"GOAL BLEED! T{tid} listed the goals of threads {r['others_goals']}"
+            assert r['mem_deleted'] and r['mem_gone'], f"T{tid}: memory not deleted"
 
-        # ── Cross-scope audit: check for bleed in memory DB ──
-        conn = sqlite3.connect(mem_db)
+        # Cross-scope audit: nothing a thread wrote is in another scope
+        conn = sqlite3.connect(db_path)
         for tid in range(N):
-            canary = f'canary_mem_{tid}_secret'
-            bleed = conn.execute(
-                "SELECT scope FROM memories WHERE content LIKE ? AND scope != ?",
-                (f'%{canary}%', f'bleed_mem_{tid}')
-            ).fetchone()
-            assert bleed is None, \
-                f"MEMORY BLEED! T{tid} canary leaked to scope '{bleed[0]}'"
-        conn.close()
-
-        # ── Cross-scope audit: check for bleed in knowledge DB ──
-        conn = sqlite3.connect(know_db)
-        for tid in range(N):
-            canary_person = f'Canary_Person_{tid}'
-            bleed = conn.execute(
-                "SELECT scope FROM people WHERE name = ? AND scope != ?",
-                (canary_person, f'bleed_ppl_{tid}')
-            ).fetchone()
-            assert bleed is None, \
-                f"PEOPLE BLEED! T{tid} person leaked to scope '{bleed[0]}'"
+            for canary in (f'canary_mem_{tid}_secret', f'canary_goal_{tid}_plan'):
+                bleed = conn.execute("SELECT scope FROM chunks WHERE content LIKE ? AND scope != ?",
+                                     (f'%{canary}%', f'bleed_mem_{tid}')).fetchone()
+                assert bleed is None, f"BLEED! T{tid} {canary} leaked to scope '{bleed[0]}'"
         conn.close()

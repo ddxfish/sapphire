@@ -31,7 +31,7 @@
     "tests/test_librarian_drain.py": "sha256:b1cfcfd254880d0840375d6d88a453c0403410de7f3df9371d32a796810f5926",
     "tests/test_librarian_hardening.py": "sha256:304caf1f778c3f71e7046045987e47047b48ee268fc0ba4a6c71ea7771a40ee0",
     "tests/test_librarian_sheet.py": "sha256:73ab67bf94cef99d9f0ffc11ee9db20708b7ff2bd8c322275f5554563db5cb21",
-    "tests/test_library.py": "sha256:f443092206788a793be8d014eacd90a0d0bb0387044de53da819d40995afc442",
+    "tests/test_library.py": "sha256:93491af70ae7b2a8283f429ee91cf774852ca25ab5fef98256d027fdff1940af",
     "tests/test_library_export.py": "sha256:cf972e1355fa5e748f9a3d9133dc4d29aaeff18994571d85283e85c6d88a62a5",
     "tests/test_library_path_fallback.py": "sha256:59ba6c815030cbc4dcab8b15acf3f105e19fca18b237ab53d22ffe451524cc06",
     "tests/test_memory_dates.py": "sha256:dbf705c9aeb658ce603889d25af9173d238406c06564e47d645c48863aa5c56f",
@@ -72,7 +72,7 @@
     "tools/ledger.py": "sha256:c3b70f3baf1b215dc71f4350db6a7304839d72db024186b778befdb01b7b91db",
     "tools/librarian.py": "sha256:501f772631472399fb73f1463f0d02c2908773893e8e5e6ed6e10a83d1fdcb15",
     "tools/librarian_tools.py": "sha256:1b32688ac45cba55f6752fa2d97a4b0e2cc2b32b4a4120063af6da2876a6caf4",
-    "tools/library.py": "sha256:53349cff479803a9aa31a5557fd9158609e8b62f4a6dd37c2174185c6d815e4b",
+    "tools/library.py": "sha256:39b782104da804ceb1da87eb017b065a990f8311d30f101175e396a16ed3481f",
     "tools/library_tools.py": "sha256:d63fa229fd817eb63eb0731287a9c9c4af24ebc9c203977cab3aafd1634e31cd",
     "tools/metadata.py": "sha256:357e88459b5ef59bb2333b087fd68a2006ff5ac61b0a9cb885c6469f776e9972",
     "tools/palace_tools.py": "sha256:c9ca182b628db6f53a84f37ae02bd194934cf04f290a324e01563362ad41db38",
@@ -83,5 +83,5 @@
     "tools/temporal.py": "sha256:4c89314cda5e3419f4ac7925d0d9fa7353198473c79d7e7afc226246c101ab13",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "Pja7pcr3xydx0BYxeGST14b1qLXTisqSnxbMg0r+g4/c0uhio9xm1Navbmm1URDiXIXpzUP6OJeINu3lfBajAQ=="
+  "signature": "LuQKrVcVRonnrbuyt5X0aChMcg6vJU5V7pPgnLoRvb0YdcQ3R2O4YKz5A8Nu5XJDQUQFt6lyUHMzVsHL1gUxDA=="
 }

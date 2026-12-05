@@ -29,7 +29,7 @@ import pytest
 # ─────────────────────────────────────────────────────────────────────────────
 # 1. Silent-default scope resolver invariants
 #
-# Each of the four `_get_current_scope`-style helpers must return None when
+# Each `_get_current_scope`-style helper must return None when
 # the underlying ContextVar access raises — NEVER fall back to a real scope
 # name. "Default" was the specific value that used to leak observations into
 # Sapphire's shared memory.
@@ -47,10 +47,7 @@ class _BrokenContextVar:
 @pytest.mark.parametrize(
     "module_path,fn_name,scope_attr",
     [
-        ("plugins.memory.tools.memory_tools", "_get_current_scope", "scope_memory"),
-        ("plugins.memory.tools.knowledge_tools", "_get_current_scope", "scope_knowledge"),
-        ("plugins.memory.tools.knowledge_tools", "_get_current_people_scope", "scope_people"),
-        ("plugins.memory.tools.goals_tools", "_get_current_scope", "scope_goal"),
+        ("plugins.mindpalace.tools.palace_tools", "_get_current_scope", "scope_memory"),
         ("plugins.calendar.tools.calendar_tools", "_scope", "scope_gcal"),
     ],
 )
@@ -85,9 +82,7 @@ def test_no_scope_resolver_hardcodes_default_fallback():
     import re
     project_root = Path(__file__).parent.parent
     targets = [
-        project_root / "core/plugins/memory/tools/memory_tools.py",
-        project_root / "core/plugins/memory/tools/knowledge_tools.py",
-        project_root / "core/plugins/memory/tools/goals_tools.py",
+        project_root / "core/plugins/mindpalace/tools/palace_tools.py",
         project_root / "core/plugins/calendar/tools/calendar_tools.py",
     ]
     # Match `def _get_current_scope` (or similar) body and look for

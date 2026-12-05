@@ -2,7 +2,7 @@
 
 Covers:
   #11 Background re-embed worker:
-      - counts orphaned rows across 3 tables
+      - counts orphaned rows (here: core's own, the chunks of chats' documents)
       - re-stamps under the active provider
       - publishes progress events
       - cancellable
@@ -11,25 +11,35 @@ Covers:
 """
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
+import _old_rows as old
+
 
 @pytest.fixture
-def isolated_stores(tmp_path, monkeypatch):
-    from plugins.memory.tools import memory_tools, knowledge_tools
-    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: True)   # these tables are walked only where classic memory is the engine
-    monkeypatch.setattr(memory_tools, '_db_path', tmp_path / 'mem.db')
-    monkeypatch.setattr(memory_tools, '_db_initialized', False)
-    monkeypatch.setattr(memory_tools, '_backfill_done', False)
+def docs(tmp_path, monkeypatch):
+    """core's knowledge file on tmp (the chunks of chats' attached documents:
+    core's own vectors on every install), on an install that runs no classic
+    memory plugin. Returns add(*texts, embedder=None)."""
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'know.db')
-    monkeypatch.setattr(knowledge_tools, '_db_initialized', False)
-    monkeypatch.setattr(knowledge_tools, '_backfill_done', False)
-    memory_tools._ensure_db()
-    knowledge_tools._ensure_db()
-    return memory_tools, knowledge_tools
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
+    tab = old.tab('notes.txt', scope='__rag__:desk', description='{}')
+    n = [0]
+
+    def add(*texts, embedder=None):
+        for t in texts:
+            old.entry(tab, t, n[0], embedder=embedder)
+            n[0] += 1
+    return add
+
+
+def _stamps():
+    from core import knowledge_db as kdb
+    with kdb.connection() as conn:
+        return conn.execute('SELECT embedding_provider, embedding_dim FROM knowledge_entries ORDER BY id').fetchall()
 
 
 def _embedder(dim=64, pid='test:reembed'):
@@ -37,10 +47,18 @@ def _embedder(dim=64, pid='test:reembed'):
     e.available = True
     e.provider_id = pid
     e.dimension = dim
+    e.is_far = False            # on this machine: nothing is held back from it
     base = np.zeros(dim, dtype=np.float32)
     base[0] = 1.0
     e.embed = MagicMock(side_effect=lambda texts, prefix='search_document':
                         np.stack([base.copy() for _ in texts]).astype(np.float32))
+    return e
+
+
+def _active(monkeypatch, e):
+    import core.embeddings as emb
+    monkeypatch.setattr(emb, '_embedder', e)
+    monkeypatch.setattr(emb, 'get_embedder', lambda: e)
     return e
 
 
@@ -71,109 +89,70 @@ def _wait_for_done(timeout=5.0):
 
 # ─── Pipeline behavior ────────────────────────────────────────────────────
 
-def test_reembed_processes_mismatched_memories(isolated_stores, monkeypatch):
+def test_reembed_processes_mismatched_rows(docs, monkeypatch):
     """[REGRESSION_GUARD] Rows stamped with a different provider get re-stamped
     under the active provider after re-embed runs."""
-    mt, _ = isolated_stores
     _reset_state()
-    old = _embedder(dim=64, pid='test:OLD')
-    with patch.object(mt, '_get_embedder', return_value=old):
-        mt._save_memory('m1', scope='default')
-        mt._save_memory('m2', scope='default')
-        mt._save_memory('m3', scope='default')
+    docs('m1', 'm2', 'm3', embedder=_embedder(dim=64, pid='test:OLD'))
+    assert {r[0] for r in _stamps()} == {'test:OLD'}
+    new = _active(monkeypatch, _embedder(dim=64, pid='test:NEW'))
 
-    # Active provider is new
-    new = _embedder(dim=64, pid='test:NEW')
-    import core.embeddings as emb
-    monkeypatch.setattr(emb, '_embedder', new)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: new)
-
-    from core.embeddings.reembed import start_reembed
+    from core.embeddings.reembed import start_reembed, get_status
     ok, msg = start_reembed()
     assert ok, msg
     assert _wait_for_done(timeout=5), "re-embed worker didn't finish"
 
-    # All memories now stamped with new provider
-    with mt._get_connection() as conn:
-        rows = conn.execute(
-            'SELECT embedding_provider FROM memories'
-        ).fetchall()
-    assert all(r[0] == 'test:NEW' for r in rows), \
-        f"not all rows re-stamped; found providers: {set(r[0] for r in rows)}"
+    assert all(r[0] == 'test:NEW' for r in _stamps()), f"not all rows re-stamped: {_stamps()}"
+    assert get_status()['total'] == 3 and get_status()['done'] == 3
+    assert sorted(t for call in new.embed.call_args_list for t in call.args[0]) == ['m1', 'm2', 'm3']
 
 
-def test_reembed_processes_legacy_unstamped_rows(isolated_stores, monkeypatch):
+def test_reembed_processes_legacy_unstamped_rows(docs, monkeypatch):
     """[REGRESSION_GUARD] NULL-provenance rows (pre-migration data) get
     stamped on re-embed run."""
-    mt, _ = isolated_stores
     _reset_state()
-
-    # Insert a legacy row directly (no stamp)
-    with mt._get_connection() as conn:
-        for i in range(3):
-            conn.execute(
-                "INSERT INTO memories (content, embedding) VALUES (?, ?)",
-                (f'legacy {i}', np.zeros(64, dtype=np.float32).tobytes())
-            )
+    docs('legacy 0', 'legacy 1', 'legacy 2')
+    from core import knowledge_db as kdb
+    with kdb.connection() as conn:
+        conn.execute("UPDATE knowledge_entries SET embedding = ?", (np.zeros(64, dtype=np.float32).tobytes(),))
         conn.commit()
-
-    emb_obj = _embedder(dim=64, pid='test:CURRENT')
-    import core.embeddings as emb
-    monkeypatch.setattr(emb, '_embedder', emb_obj)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: emb_obj)
+    _active(monkeypatch, _embedder(dim=64, pid='test:CURRENT'))
 
     from core.embeddings.reembed import start_reembed
     ok, _ = start_reembed()
     assert ok
     assert _wait_for_done()
 
-    with mt._get_connection() as conn:
-        rows = conn.execute(
-            'SELECT embedding_provider, embedding_dim FROM memories'
-        ).fetchall()
-    assert all(r[0] == 'test:CURRENT' and r[1] == 64 for r in rows)
+    assert all(r[0] == 'test:CURRENT' and r[1] == 64 for r in _stamps())
 
 
-def test_reembed_processes_knowledge_and_people(isolated_stores, monkeypatch):
-    mt, kt = isolated_stores
+def test_reembed_leaves_the_classic_tables_alone_where_classic_does_not_run(docs, monkeypatch):
+    """`memories` and `people` are a classic memory plugin's tables. On an
+    install that does not run one, the job neither counts nor opens them."""
+    import sys
     _reset_state()
-    old = _embedder(dim=64, pid='test:OLD')
-    with patch.object(mt, '_get_embedder', return_value=old), \
-         patch.object(kt, '_get_embedder', return_value=old):
-        tab = kt.create_tab('cats', 'default')
-        kt.add_entry(tab, 'e1')
-        kt.add_entry(tab, 'e2')
-        kt.create_or_update_person('Alice', scope='default')
-        kt.create_or_update_person('Bob', scope='default')
+    docs('e1', embedder=_embedder(dim=64, pid='test:OLD'))
+    for name in ('plugins.memory.tools.memory_tools', 'plugins.memory.tools.knowledge_tools',
+                 'plugins.memory.tools', 'plugins.memory'):
+        monkeypatch.setitem(sys.modules, name, None)        # an import of it would raise, and the worker would report the crash
+    _active(monkeypatch, _embedder(dim=64, pid='test:NEW'))
 
-    new = _embedder(dim=64, pid='test:NEW')
-    import core.embeddings as emb
-    monkeypatch.setattr(emb, '_embedder', new)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: new)
-
-    from core.embeddings.reembed import start_reembed
+    from core.embeddings.reembed import start_reembed, get_status, _count_pending
+    assert _count_pending(_embedder(dim=64, pid='test:NEW')) == {'memories': 0, 'knowledge_entries': 1, 'people': 0}
     ok, _ = start_reembed()
     assert ok
     assert _wait_for_done()
-
-    with kt._get_connection() as conn:
-        e_rows = conn.execute('SELECT embedding_provider FROM knowledge_entries').fetchall()
-        p_rows = conn.execute('SELECT embedding_provider FROM people').fetchall()
-    assert all(r[0] == 'test:NEW' for r in e_rows)
-    assert all(r[0] == 'test:NEW' for r in p_rows)
+    status = get_status()
+    assert status['errors'] == 0 and not status['last_error'], status
+    assert _stamps() == [('test:NEW', 64)]
 
 
-def test_reembed_noop_when_all_current(isolated_stores, monkeypatch):
+def test_reembed_noop_when_all_current(docs, monkeypatch):
     """When every row is already stamped with the active provider, re-embed
     runs to completion with total=0 and doesn't call the embedder."""
-    mt, _ = isolated_stores
     _reset_state()
-    emb_obj = _embedder(dim=64, pid='test:ACTIVE')
-    import core.embeddings as emb
-    monkeypatch.setattr(emb, '_embedder', emb_obj)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: emb_obj)
-    with patch.object(mt, '_get_embedder', return_value=emb_obj):
-        mt._save_memory('already current', scope='default')
+    emb_obj = _active(monkeypatch, _embedder(dim=64, pid='test:ACTIVE'))
+    docs('already current', embedder=emb_obj)
 
     from core.embeddings.reembed import start_reembed, get_status
     emb_obj.embed.reset_mock()
@@ -182,14 +161,12 @@ def test_reembed_noop_when_all_current(isolated_stores, monkeypatch):
     assert _wait_for_done()
     status = get_status()
     assert status['total'] == 0
-    # The embedder shouldn't have been invoked for re-embedding
-    # (it's still called once inside _count_pending? no — counting uses SQL only)
+    # counting uses SQL only: the embedder is never asked
     assert emb_obj.embed.call_count == 0
 
 
-def test_reembed_refuses_concurrent_start(isolated_stores, monkeypatch):
+def test_reembed_refuses_concurrent_start(docs, monkeypatch):
     """[REGRESSION_GUARD] Two clicks must not fire two workers."""
-    mt, _ = isolated_stores
     _reset_state()
     # Slow embedder so the first call is still processing when the second fires
     slow_emb = _embedder(dim=64, pid='test:slow')
@@ -201,13 +178,8 @@ def test_reembed_refuses_concurrent_start(isolated_stores, monkeypatch):
         return np.stack([np.eye(64, dtype=np.float32)[0] for _ in texts])
 
     slow_emb.embed = MagicMock(side_effect=_slow_embed)
-    # Seed a row stamped with old provider
-    with patch.object(mt, '_get_embedder', return_value=_embedder(dim=64, pid='test:old')):
-        mt._save_memory('pending', scope='default')
-
-    import core.embeddings as emb
-    monkeypatch.setattr(emb, '_embedder', slow_emb)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: slow_emb)
+    docs('pending', embedder=_embedder(dim=64, pid='test:old'))      # a row stamped with the old provider
+    _active(monkeypatch, slow_emb)
 
     from core.embeddings.reembed import start_reembed
     ok1, msg1 = start_reembed()
@@ -219,18 +191,10 @@ def test_reembed_refuses_concurrent_start(isolated_stores, monkeypatch):
     assert 'already' in msg2.lower()
 
 
-def test_reembed_publishes_progress_events(isolated_stores, monkeypatch, event_bus_capture):
-    mt, _ = isolated_stores
+def test_reembed_publishes_progress_events(docs, monkeypatch, event_bus_capture):
     _reset_state()
-    old = _embedder(dim=64, pid='test:OLD')
-    with patch.object(mt, '_get_embedder', return_value=old):
-        for i in range(5):
-            mt._save_memory(f'row {i}', scope='default')
-
-    new = _embedder(dim=64, pid='test:NEW')
-    import core.embeddings as emb
-    monkeypatch.setattr(emb, '_embedder', new)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: new)
+    docs(*[f'row {i}' for i in range(5)], embedder=_embedder(dim=64, pid='test:OLD'))
+    _active(monkeypatch, _embedder(dim=64, pid='test:NEW'))
 
     from core.embeddings.reembed import start_reembed
     ok, _ = start_reembed()

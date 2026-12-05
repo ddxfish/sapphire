@@ -498,16 +498,44 @@ def pytest_terminal_summary(terminalreporter):
 
 
 _classic_n = [0]
-try:
-    # Pinned for the whole process too (see the metrics pin above): between tests
-    # these went back to None, which means the real file.
-    from plugins.memory.tools import memory_tools as _cm, goals_tools as _cg
-    for _mod, _name in ((_cm, 'memory.db'), (_cg, 'goals.db')):
+
+
+def _is_classic_there():
+    try:
+        import plugins.memory  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+_CLASSIC_THERE = _is_classic_there()        # asked once: a missing module is searched for on every import
+
+
+def _classic_plugin():
+    """The classic memory engine's three tool modules, or None when no classic
+    plugin can be imported. It is not in core (v3 rung 3I); one installed from
+    the store into this checkout's user/plugins is imported by the same name
+    (plugins.__path__ above) and keeps its files in module globals, so it is
+    pinned like any store. ONLY "not there" is quiet: a classic plugin that is
+    there and will not import stops the run here, because its stores would be
+    the real ones.
+
+    Imported afresh at each ask, never kept: a test that drops these modules
+    from sys.modules (a plugin reload) leaves NEW module objects behind for the
+    next test, with no file named."""
+    if not _CLASSIC_THERE:
+        return None
+    from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
+    return knowledge_tools, memory_tools, goals_tools
+
+
+# Pinned for the whole process too (see the metrics pin above): between tests
+# these went back to None, which means the real file.
+if _CLASSIC_THERE:
+    for _mod, _name in zip(_classic_plugin()[1:], ('memory.db', 'goals.db')):
         _mod._db_path = _SESSION_TMP / 'classic' / '0' / _name
-except Exception:
-    pass
 # knowledge.db is core's own (core/knowledge_db.py): every chat's attached
-# documents, with the classic plugin or without it. Pinned outside the try.
+# documents, with a classic plugin or without one.
 import core.knowledge_db as _kdb
 _kdb._db_path = _SESSION_TMP / 'classic' / '0' / 'knowledge.db'
 
@@ -517,9 +545,9 @@ def _no_real_classic_stores(monkeypatch):
     """knowledge.db (core/knowledge_db.py) holds every chat's attached documents,
     so ANY test that deleted or renamed a chat was deleting or renaming that chat's
     documents in the dev box's real user/knowledge.db (the path guard found more
-    than 25 such tests, 2026-12-01). The classic stores (core/plugins/memory) keep
-    their file in a module global the same way. Every test gets its own empty
-    files; a test that sets the path itself still wins.
+    than 25 such tests, 2026-12-01). A classic memory plugin's stores keep
+    their file in a module global the same way (_classic_plugin above). Every
+    test gets its own empty files; a test that sets the path itself still wins.
 
     The knowledge file's path is core's since v3 rung 3. A test that still sets
     `_db_path` on the classic knowledge module would be pointing at nothing, and
@@ -529,11 +557,11 @@ def _no_real_classic_stores(monkeypatch):
     _classic_n[0] += 1
     here = _SESSION_TMP / 'classic' / str(_classic_n[0])
     monkeypatch.setattr('core.knowledge_db._db_path', here / 'knowledge.db')
-    try:
-        from plugins.memory.tools import knowledge_tools, memory_tools, goals_tools
-    except Exception:
+    classic = _classic_plugin()
+    if not classic:
         yield
         return
+    knowledge_tools, memory_tools, goals_tools = classic
     for mod, name in ((memory_tools, 'memory.db'), (goals_tools, 'goals.db')):
         monkeypatch.setattr(mod, '_db_path', here / name)
     for mod in (knowledge_tools, memory_tools, goals_tools):

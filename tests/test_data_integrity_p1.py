@@ -236,31 +236,6 @@ def test_delete_knowledge_auto_removes_empty_ai_tab(isolated_knowledge):
     assert tab is None, "empty AI tab was not auto-removed"
 
 
-def test_chunk_text_produces_multiple_chunks_for_long_content(isolated_knowledge):
-    """[DATA_INTEGRITY] _chunk_text must split long content into multiple
-    chunks that cover the full text. Silent truncation = lost content."""
-    kt, _ = isolated_knowledge
-    # Build content that should produce multiple chunks
-    long_text = "\n\n".join([
-        f"Paragraph {i}: " + ("word " * 100) for i in range(20)
-    ])
-    chunks = kt._chunk_text(long_text, max_tokens=200, overlap_tokens=20)
-    assert len(chunks) > 1, "long content should produce multiple chunks"
-    # First paragraph appears in first chunk
-    assert 'Paragraph 0' in chunks[0]
-    # Late paragraph must also survive — appears in SOME chunk
-    assert any('Paragraph 19' in c for c in chunks), \
-        "later content was dropped during chunking"
-
-
-def test_chunk_text_short_content_returns_single_chunk(isolated_knowledge):
-    """Short content → single chunk. Don't fragment unnecessarily."""
-    kt, _ = isolated_knowledge
-    chunks = kt._chunk_text('short and sweet', max_tokens=400, overlap_tokens=50)
-    assert len(chunks) == 1
-    assert chunks[0] == 'short and sweet'
-
-
 # =============================================================================
 # GOALS
 # =============================================================================

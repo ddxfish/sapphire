@@ -70,6 +70,7 @@ class LibraryState:
     def __init__(self, path, seed=None):
         self.path = Path(path)
         self.ready = False                  # tables in place
+        self.open_lock = threading.Lock()   # one caller puts them in place; the rest wait for it
         self.matrix = {}                    # (scope, provider, dim) / ('img', scope, dim) -> (stamp, ids, scales, matrix)
         self.portable_hits = set()          # documents found under this install's sources though stored elsewhere
         self.worker_lock = threading.Lock()
@@ -251,21 +252,30 @@ def get_connection():
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=15)
     try:
-        conn.execute('PRAGMA journal_mode=WAL')
         if not st.ready:
-            conn.executescript(_SCHEMA)
-            # Private-model memory (2026-11-17): a document carries its
-            # writer like a memory row does (palace_tools, same columns).
-            # Documents already here are public.
-            have = {r[1] for r in conn.execute('PRAGMA table_info(documents)').fetchall()}
-            for col, kind in (('wr_model', 'TEXT'), ('wr_provider', 'TEXT'),
-                              ('wr_private', 'INTEGER NOT NULL DEFAULT 0'),
-                              ('origin_name', 'TEXT'), ('origin', 'TEXT')):
-                if col not in have:
-                    conn.execute(f'ALTER TABLE documents ADD COLUMN {col} {kind}')
-            _claim_documents(conn, first='origin' not in have)
-            conn.commit()
-            st.ready = True
+            # One caller at a time: two that both found a column missing both
+            # added it, and the second failed with "duplicate column name"
+            # (its search or save was lost; found 2026-12-05). The journal
+            # mode is set in here too: it is kept in the file's header, and
+            # on a new file a second caller asking for it while the first was
+            # building the tables got "database is locked" at once (that
+            # change does not wait its turn).
+            with st.open_lock:
+                if not st.ready:
+                    conn.execute('PRAGMA journal_mode=WAL')
+                    conn.executescript(_SCHEMA)
+                    # Private-model memory (2026-11-17): a document carries its
+                    # writer like a memory row does (palace_tools, same columns).
+                    # Documents already here are public.
+                    have = {r[1] for r in conn.execute('PRAGMA table_info(documents)').fetchall()}
+                    for col, kind in (('wr_model', 'TEXT'), ('wr_provider', 'TEXT'),
+                                      ('wr_private', 'INTEGER NOT NULL DEFAULT 0'),
+                                      ('origin_name', 'TEXT'), ('origin', 'TEXT')):
+                        if col not in have:
+                            conn.execute(f'ALTER TABLE documents ADD COLUMN {col} {kind}')
+                    _claim_documents(conn, first='origin' not in have)
+                    conn.commit()
+                    st.ready = True
         yield conn
     finally:
         conn.close()

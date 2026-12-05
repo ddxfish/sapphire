@@ -16,16 +16,6 @@ import pytest
 # ─── fixtures ────────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def isolated_knowledge(tmp_path, monkeypatch):
-    from plugins.memory.tools import knowledge_tools
-    db_path = tmp_path / "knowledge.db"
-    monkeypatch.setattr('core.knowledge_db._db_path', db_path)
-    monkeypatch.setattr(knowledge_tools, "_db_initialized", False, raising=False)
-    knowledge_tools._ensure_db()
-    yield knowledge_tools, db_path
-
-
-@pytest.fixture
 def isolated_goals(tmp_path, monkeypatch):
     from plugins.memory.tools import goals_tools
     db_path = tmp_path / "goals.db"
@@ -35,32 +25,33 @@ def isolated_goals(tmp_path, monkeypatch):
     yield goals_tools, db_path
 
 
-# ─── 3.37 Chunk prefers paragraph boundary ───────────────────────────────────
+# ─── 3.37 The chunker (core/knowledge_db.py: every attached document goes through it) ───
 
-def test_chunk_text_prefers_paragraph_boundary(isolated_knowledge):
-    """[PROACTIVE] _chunk_text should prefer to split at \\n\\n (paragraph
+def test_chunk_text_prefers_paragraph_boundary():
+    """[PROACTIVE] chunk_text should prefer to split at \\n\\n (paragraph
     boundaries) over mid-sentence. Preserves semantic boundaries for
     embedding quality."""
-    kt, _ = isolated_knowledge
+    from core.knowledge_db import chunk_text
     # Two paragraphs, second big enough to force a split
     para_a = "Alpha section. " + ("word " * 50)
     para_b = "Beta section. " + ("word " * 200)
     content = f"{para_a}\n\n{para_b}"
-    chunks = kt._chunk_text(content, max_tokens=120, overlap_tokens=10)
+    chunks = chunk_text(content, max_tokens=120, overlap_tokens=10)
     # First chunk should be roughly just para_a (not split mid-way through it)
     assert chunks[0].strip().startswith('Alpha section'), \
         f"first chunk doesn't start at para boundary: {chunks[0][:50]!r}"
+    assert 'Beta section' not in chunks[0]
 
 
-def test_chunk_text_covers_all_content(isolated_knowledge):
+def test_chunk_text_covers_all_content():
     """[DATA_INTEGRITY] Every token in the source must appear in AT LEAST
     one chunk — regardless of overlap strategy, chunking must not drop
     content. Weaker guarantee than overlap-specific but catches the same
     bug class (silent content loss during split)."""
-    kt, _ = isolated_knowledge
+    from core.knowledge_db import chunk_text
     tokens = [f"unique_word_{i}" for i in range(400)]
     content = ' '.join(tokens)
-    chunks = kt._chunk_text(content, max_tokens=100, overlap_tokens=30)
+    chunks = chunk_text(content, max_tokens=100, overlap_tokens=30)
     assert len(chunks) > 1
 
     # All unique tokens must appear in some chunk — no silent loss
@@ -69,26 +60,35 @@ def test_chunk_text_covers_all_content(isolated_knowledge):
         assert t in all_chunk_text, f"token {t!r} dropped during chunking"
 
 
-def test_chunk_text_at_exact_boundary_saves(isolated_knowledge):
+def test_chunk_text_at_the_exact_boundary_is_one_whole_chunk():
     """[PROACTIVE] Content at the exact max_tokens boundary shouldn't crash
-    or silently truncate. Save the whole thing as one chunk."""
-    kt, db_path = isolated_knowledge
-    # Content roughly equal to default max_tokens
+    or silently truncate: the whole thing, as one chunk."""
+    from core.knowledge_db import chunk_text
     content = ("word " * 400).strip()
-    msg, ok = kt._save_knowledge('boundary', content, scope='default')
-    assert ok, f"save_knowledge failed: {msg}"
+    chunks = chunk_text(content)                    # the default: 400
+    assert chunks == [content]
+    assert sum(c.count('word') for c in chunk_text(content + ' word')) >= 401
 
-    import sqlite3
-    conn = sqlite3.connect(db_path)
-    rows = conn.execute(
-        "SELECT content FROM knowledge_entries WHERE content LIKE '%word%'"
-    ).fetchall()
-    conn.close()
-    # At least one chunk contains our content
-    assert rows
-    combined = ' '.join(r[0] for r in rows)
-    # Word count roughly matches — no silent half
-    assert combined.count('word') >= 300
+
+def test_chunk_text_produces_multiple_chunks_for_long_content():
+    """[DATA_INTEGRITY] chunk_text must split long content into multiple
+    chunks that cover the full text. Silent truncation = lost content."""
+    from core.knowledge_db import chunk_text
+    long_text = "\n\n".join([
+        f"Paragraph {i}: " + ("word " * 100) for i in range(20)
+    ])
+    chunks = chunk_text(long_text, max_tokens=200, overlap_tokens=20)
+    assert len(chunks) > 1, "long content should produce multiple chunks"
+    assert 'Paragraph 0' in chunks[0]
+    assert all(any(f'Paragraph {i}:' in c for c in chunks) for i in range(20)), \
+        "later content was dropped during chunking"
+
+
+def test_chunk_text_short_content_returns_single_chunk():
+    """Short content → single chunk. Don't fragment unnecessarily."""
+    from core.knowledge_db import chunk_text
+    assert chunk_text('short and sweet', max_tokens=400, overlap_tokens=50) == ['short and sweet']
+    assert chunk_text('   ') == []
 
 
 # ─── List goals shape ────────────────────────────────────────────────────────

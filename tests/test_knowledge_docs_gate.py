@@ -13,7 +13,7 @@ import pytest
 
 import core.api_fastapi  # noqa: F401
 from core.api_fastapi import app, get_system
-from plugins.memory.tools import knowledge_tools as kb
+import _old_rows as old
 
 SECRET = "PRIVATE-WORDS from a document attached to a private chat"
 
@@ -21,7 +21,12 @@ SECRET = "PRIVATE-WORDS from a document attached to a private chat"
 @pytest.fixture
 def world(client, tmp_path, monkeypatch):
     """A sealed chat 'secret' and an ordinary chat 'desk', each with one
-    document chunk, and an ordinary knowledge tab in scope 'default'."""
+    document chunk, and an ordinary knowledge tab in scope 'default'.
+
+    The general knowledge routes are the classic engine's (they leave core with
+    it, v3 rung 3I-5): its module is patched here only so its embedder and its
+    backfill stay out of the way."""
+    from plugins.memory.tools import knowledge_tools as kb
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
     monkeypatch.setattr(kb, '_db_initialized', False)
     monkeypatch.setattr(kb, '_get_embedder', lambda: types.SimpleNamespace(available=False))
@@ -33,21 +38,11 @@ def world(client, tmp_path, monkeypatch):
     app.dependency_overrides[get_system] = lambda: system
     ids = {}
     for scope, text in (('__rag__:secret', SECRET), ('__rag__:desk', 'an ordinary document'), ('default', 'a note')):
-        tab = kb.create_tab('doc.txt', scope=scope, description='', tab_type='user')
-        kb.add_entry(tab, text)
-        with kb._get_connection() as conn:
-            entry = conn.execute('SELECT id FROM knowledge_entries WHERE tab_id = ?', (tab,)).fetchone()[0]
-        ids[scope] = (tab, entry)
+        tab = old.tab('doc.txt', scope=scope, description='')
+        ids[scope] = (tab, old.entry(tab, text))
     c, csrf = client
     yield types.SimpleNamespace(c=c, h={'X-CSRF-Token': csrf}, ids=ids, readable=readable)
     app.dependency_overrides.pop(get_system, None)
-
-
-def _text(scope):
-    with kb._get_connection() as conn:
-        return [r[0] for r in conn.execute(
-            'SELECT e.content FROM knowledge_entries e JOIN knowledge_tabs t ON e.tab_id = t.id '
-            'WHERE t.scope = ?', (scope,))]
 
 
 def test_a_sealed_chats_documents_are_not_listed_or_returned(world):
@@ -70,7 +65,7 @@ def test_nor_changed_deleted_or_planted_in(world):
     assert c.delete(f'/api/knowledge/tabs/{tab}', headers=h).status_code == 404
     assert c.post('/api/knowledge/tabs', json={'name': 'planted', 'scope': '__rag__:secret'}, headers=h).status_code == 404
     assert c.post(f'/api/knowledge/tabs/{tab}/entries', json={'content': 'planted'}, headers=h).status_code == 404
-    assert _text('__rag__:secret') == [SECRET], "nothing of it was touched"
+    assert old.texts('__rag__:secret') == [SECRET], "nothing of it was touched"
 
 
 def test_an_ordinary_chats_documents_and_ordinary_knowledge_work_as_ever(world):
@@ -81,7 +76,7 @@ def test_an_ordinary_chats_documents_and_ordinary_knowledge_work_as_ever(world):
     assert 'a note' in world.c.get(f'/api/knowledge/tabs/{note_tab}?scope=default').text
     r = world.c.put(f'/api/knowledge/entries/{note}', json={'content': 'a changed note'}, headers=world.h)
     assert r.status_code == 200, r.text
-    assert _text('default') == ['a changed note']
+    assert old.texts('default') == ['a changed note']
 
 
 def test_the_same_chat_reads_normally_once_it_can_be_read(world):

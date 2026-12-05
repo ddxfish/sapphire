@@ -1,6 +1,7 @@
 # tools/memory_remove.py - prune Memory (legacy) rows by phrase. The DBs are
-# built by the classic plugin's own _ensure_db so the FTS triggers are the real
-# ones; the script runs as a subprocess, the way a person runs it.
+# built from the classic plugin's own statements, captured the day it left core
+# (tests/_old_rows.py classic_dbs), so the FTS triggers are the real ones; the
+# script runs as a subprocess, the way a person runs it.
 import sqlite3
 import subprocess
 import sys
@@ -8,20 +9,14 @@ from pathlib import Path
 
 import pytest
 
+import _old_rows as old
+
 TOOL = Path(__file__).resolve().parent.parent / "tools" / "memory_remove.py"
 
 
 @pytest.fixture
-def user_dir(tmp_path, monkeypatch):
-    from plugins.memory.tools import goals_tools, knowledge_tools, memory_tools
-    for mod, name in ((memory_tools, 'memory.db'), (knowledge_tools, 'knowledge.db'),
-                      (goals_tools, 'goals.db')):
-        if mod is knowledge_tools:          # the knowledge file is core's (core/knowledge_db.py)
-            monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / name)
-        else:
-            monkeypatch.setattr(mod, '_db_path', tmp_path / name)
-        monkeypatch.setattr(mod, '_db_initialized', False)
-        mod._ensure_db()
+def user_dir(tmp_path):
+    old.classic_dbs(tmp_path)
     with sqlite3.connect(tmp_path / 'memory.db') as c:
         c.executemany('INSERT INTO memories (content, scope, timestamp, importance, keywords) VALUES (?, ?, ?, 5, ?)', [
             ('Krem keeps the boat plans in the garage', 'default', '2026-01-01 10:00:00', 'boat garage'),

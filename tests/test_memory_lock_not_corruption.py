@@ -7,7 +7,6 @@ empty. Now: locked means leave it alone and retry on the next call; real
 corruption still goes to repair."""
 import sqlite3
 
-import plugins.memory.tools.memory_tools as mt
 import plugins.mindpalace.tools.palace_tools as pt
 
 
@@ -27,6 +26,7 @@ def _raising(exc):
 
 
 def test_memory_locked_is_left_alone(tmp_path, monkeypatch):
+    import plugins.memory.tools.memory_tools as mt      # the classic engine's own check: leaves core with it (v3 rung 3I-5)
     db = _valid_db(tmp_path, 'memory.db')
     touched = []
     monkeypatch.setattr(mt, '_get_db_path', lambda: db)
@@ -39,6 +39,7 @@ def test_memory_locked_is_left_alone(tmp_path, monkeypatch):
 
 
 def test_memory_corruption_still_goes_to_repair(tmp_path, monkeypatch):
+    import plugins.memory.tools.memory_tools as mt      # the classic engine's own check: leaves core with it (v3 rung 3I-5)
     db = _valid_db(tmp_path, 'memory.db')
     touched = []
     monkeypatch.setattr(mt, '_get_db_path', lambda: db)

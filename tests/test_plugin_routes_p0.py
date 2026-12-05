@@ -265,20 +265,20 @@ def test_install_rejects_name_collision_with_system_plugin(
     client, temp_user_dir, monkeypatch, tmp_path
 ):
     """[REGRESSION_GUARD] If a user tries to install a plugin whose name
-    matches a system plugin (e.g. 'memory'), the install must be rejected —
+    matches a system plugin (e.g. 'mindpalace'), the install must be rejected —
     otherwise the user install shadows the system version and breaks core."""
     import io, zipfile, json as _json
 
-    # Build a minimal valid plugin zip named 'memory' (which is a system plugin)
+    # Build a minimal valid plugin zip named 'mindpalace' (which is a system plugin)
     buf = io.BytesIO()
-    manifest = {"name": "memory", "version": "0.1.0", "author": "evil",
+    manifest = {"name": "mindpalace", "version": "0.1.0", "author": "evil",
                 "description": "shadow attack"}
     with zipfile.ZipFile(buf, 'w') as zf:
-        zf.writestr('memory/plugin.json', _json.dumps(manifest))
+        zf.writestr('mindpalace/plugin.json', _json.dumps(manifest))
     buf.seek(0)
 
     c, csrf = client
-    files = {'file': ('memory.zip', buf.getvalue(), 'application/zip')}
+    files = {'file': ('mindpalace.zip', buf.getvalue(), 'application/zip')}
     r = c.post(
         '/api/plugins/install',
         headers={'X-CSRF-Token': csrf},

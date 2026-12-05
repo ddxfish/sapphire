@@ -29,7 +29,7 @@ def world(monkeypatch):
     from core.audio import playback
     monkeypatch.setattr(persona_manager, '_personas', PERSONAS)
     monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {'var': None, 'default': 'default',
-                                                   'setting': 'memory_scope', 'plugin': 'memory'})
+                                                   'setting': 'memory_scope', 'plugin': 'mindpalace'})
     monkeypatch.setattr(config, 'TTS_ENABLED', True, raising=False)
     monkeypatch.setattr(config, 'TTS_PROVIDER', 'kokoro', raising=False)
     monkeypatch.setattr(config, 'MCP_SERVER_TOOLS', [], raising=False)
@@ -52,14 +52,22 @@ def world(monkeypatch):
     return SimpleNamespace(system=system, tts=tts, played=played, order=order, playback=playback)
 
 
+def _engine(monkeypatch, module):
+    """A stand-in for one memory engine's module, under the name the door asks
+    for: its four functions, recorded instead of run. The real module is never
+    imported or touched."""
+    import sys
+    calls = []
+    monkeypatch.setitem(sys.modules, module, SimpleNamespace(**{
+        fn: (lambda *a, _fn=fn, **k: (calls.append((_fn, a, k)), (f'{_fn} ran', True))[1])
+        for fn in ('_save_memory', '_search_memory', '_get_recent_memories', '_delete_memory')}))
+    return calls
+
+
 @pytest.fixture
 def memory(monkeypatch):
-    """The memory plugin's four functions, recorded instead of run."""
-    from plugins.memory.tools import memory_tools as mt
-    calls = []
-    for fn in ('_save_memory', '_search_memory', '_get_recent_memories', '_delete_memory'):
-        monkeypatch.setattr(mt, fn, lambda *a, _fn=fn, **k: (calls.append((_fn, a, k)), (f'{_fn} ran', True))[1])
-    return calls
+    """The engine that holds the memory scope here: Mind Palace."""
+    return _engine(monkeypatch, 'plugins.mindpalace.tools.palace_tools')
 
 
 def rpc(method, ident=1, **params):
@@ -388,19 +396,34 @@ def test_the_seat_tools_go_to_a_persona_key_and_a_cues_pictures_ride_as_image_bl
 
 
 def test_the_persona_door_follows_the_engine_that_owns_the_scope(world, memory, monkeypatch):
-    """A palace install must never write the classic store: the loader's
-    engine pin read those rows as classic data (hunt 2026-11-01, A1)."""
-    import sys
+    """One install must never write the other engine's store: the loader's
+    engine pin read classic rows written under a palace install as "this
+    install holds classic data" (hunt 2026-11-01, A1). The classic engine is
+    not in core since v3 rung 3I; installed from the store it is still named
+    `memory`, and the door then asks it and not the palace."""
     from core.chat.function_manager import SCOPE_REGISTRY
-    calls = []
-    palace = SimpleNamespace(**{fn: (lambda *a, _fn=fn, **k: (calls.append((_fn, a, k)), (f'{_fn} ran', True))[1])
-                                for fn in ('_save_memory', '_search_memory', '_get_recent_memories', '_delete_memory')})
-    monkeypatch.setitem(sys.modules, 'plugins.mindpalace.tools.palace_tools', palace)
-    monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'mindpalace'})
+    classic = _engine(monkeypatch, 'plugins.memory.tools.memory_tools')
     mcp.call(world.system, 'memory_save', {'content': 'a thing'}, persona='claude')
     mcp.call(world.system, 'memory_recent', {'count': 2}, persona='claude')
-    assert [fn for fn, _, _ in calls] == ['_save_memory', '_get_recent_memories'] and memory == []
-    assert all(k['scope'] == 'claude' for _, _, k in calls)
+    assert [fn for fn, _, _ in memory] == ['_save_memory', '_get_recent_memories'] and classic == []
+    assert all(k['scope'] == 'claude' for _, _, k in memory)
+    monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'memory'})
+    mcp.call(world.system, 'memory_save', {'content': 'another'}, persona='claude')
+    assert [fn for fn, _, _ in classic] == ['_save_memory'] and len(memory) == 2
+    assert classic[0][2]['scope'] == 'claude'
     monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'elsewhere'})
     text, ok = mcp.call(world.system, 'memory_save', {'content': 'x'}, persona='claude')
-    assert not ok and 'elsewhere' in text and memory == [] and len(calls) == 2
+    assert not ok and 'elsewhere' in text and len(memory) == 2 and len(classic) == 1
+
+
+def test_an_engine_named_by_the_scope_that_is_not_installed_is_said(world, monkeypatch):
+    """The scope names the classic engine and its plugin is not there: the
+    door says it could not be reached. It does not fall through to the palace."""
+    import sys
+    from core.chat.function_manager import SCOPE_REGISTRY
+    palace = _engine(monkeypatch, 'plugins.mindpalace.tools.palace_tools')
+    for name in ('plugins.memory.tools.memory_tools', 'plugins.memory.tools', 'plugins.memory'):
+        monkeypatch.setitem(sys.modules, name, None)            # an import of it raises ImportError
+    monkeypatch.setitem(SCOPE_REGISTRY, 'memory', {**SCOPE_REGISTRY['memory'], 'plugin': 'memory'})
+    text, ok = mcp.call(world.system, 'memory_save', {'content': 'x'}, persona='claude')
+    assert not ok and 'could not be reached' in text and palace == []

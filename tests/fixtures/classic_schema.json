@@ -1,0 +1,63 @@
+{
+ "_about": "The three databases of the classic memory engine (user/memory.db, goals.db, knowledge.db) exactly as its plugin built them on empty files the day it left core (2026-12-05, v3 rung 3I): every statement, in order, whitespace squeezed. Installs keep these files (Mind Palace imports from them, tools/memory_remove.py prunes them), so tests that need one build it from here: tests/_old_rows.py classic_dbs().",
+ "memory.db": {
+  "schema": [
+   "CREATE TABLE memories ( id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, importance INTEGER DEFAULT 5, keywords TEXT, context TEXT , scope TEXT NOT NULL DEFAULT 'default', label TEXT, embedding BLOB, embedding_provider TEXT, embedding_dim INTEGER, private_key TEXT)",
+   "CREATE INDEX idx_timestamp ON memories(timestamp)",
+   "CREATE INDEX idx_memory_scope ON memories(scope)",
+   "CREATE INDEX idx_memory_label ON memories(label)",
+   "CREATE INDEX idx_memory_private_key ON memories(private_key)",
+   "CREATE VIRTUAL TABLE memories_fts USING fts5( content, keywords, label, content=memories, content_rowid=id )",
+   "CREATE TRIGGER memories_fts_insert AFTER INSERT ON memories BEGIN INSERT INTO memories_fts(rowid, content, keywords, label) VALUES (new.id, new.content, new.keywords, new.label); END",
+   "CREATE TRIGGER memories_fts_delete AFTER DELETE ON memories BEGIN INSERT INTO memories_fts(memories_fts, rowid, content, keywords, label) VALUES ('delete', old.id, old.content, old.keywords, old.label); END",
+   "CREATE TRIGGER memories_fts_update AFTER UPDATE OF content, keywords, label ON memories BEGIN INSERT INTO memories_fts(memories_fts, rowid, content, keywords, label) VALUES ('delete', old.id, old.content, old.keywords, old.label); INSERT INTO memories_fts(rowid, content, keywords, label) VALUES (new.id, new.content, new.keywords, new.label); END",
+   "CREATE TABLE memory_scopes ( name TEXT PRIMARY KEY, created DATETIME DEFAULT CURRENT_TIMESTAMP )"
+  ],
+  "seed": {
+   "memory_scopes": [
+    "default"
+   ]
+  }
+ },
+ "goals.db": {
+  "schema": [
+   "CREATE TABLE goals ( id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT, priority TEXT NOT NULL DEFAULT 'medium', status TEXT NOT NULL DEFAULT 'active', parent_id INTEGER REFERENCES goals(id), scope TEXT NOT NULL DEFAULT 'default', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, completed_at DATETIME, permanent INTEGER DEFAULT 0 )",
+   "CREATE TABLE goal_progress ( id INTEGER PRIMARY KEY AUTOINCREMENT, goal_id INTEGER NOT NULL REFERENCES goals(id) ON DELETE CASCADE, note TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP )",
+   "CREATE INDEX idx_goals_scope ON goals(scope)",
+   "CREATE INDEX idx_goals_status ON goals(status)",
+   "CREATE INDEX idx_goals_parent ON goals(parent_id)",
+   "CREATE INDEX idx_progress_goal ON goal_progress(goal_id)",
+   "CREATE TABLE goal_scopes ( name TEXT PRIMARY KEY, created DATETIME DEFAULT CURRENT_TIMESTAMP )"
+  ],
+  "seed": {
+   "goal_scopes": [
+    "default"
+   ]
+  }
+ },
+ "knowledge.db": {
+  "schema": [
+   "CREATE TABLE knowledge_tabs ( id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT, type TEXT NOT NULL DEFAULT 'user', scope TEXT NOT NULL DEFAULT 'default', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(name, scope) )",
+   "CREATE INDEX idx_tabs_scope ON knowledge_tabs(scope)",
+   "CREATE TABLE knowledge_entries ( id INTEGER PRIMARY KEY AUTOINCREMENT, tab_id INTEGER NOT NULL REFERENCES knowledge_tabs(id) ON DELETE CASCADE, content TEXT NOT NULL, chunk_index INTEGER DEFAULT 0, source_filename TEXT, embedding BLOB, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP , embedding_provider TEXT, embedding_dim INTEGER)",
+   "CREATE INDEX idx_entries_tab ON knowledge_entries(tab_id)",
+   "CREATE VIRTUAL TABLE knowledge_fts USING fts5( content, content=knowledge_entries, content_rowid=id )",
+   "CREATE TRIGGER knowledge_fts_insert AFTER INSERT ON knowledge_entries BEGIN INSERT INTO knowledge_fts(rowid, content) VALUES (new.id, new.content); END",
+   "CREATE TRIGGER knowledge_fts_delete AFTER DELETE ON knowledge_entries BEGIN INSERT INTO knowledge_fts(knowledge_fts, rowid, content) VALUES ('delete', old.id, old.content); END",
+   "CREATE TRIGGER knowledge_fts_update AFTER UPDATE OF content ON knowledge_entries BEGIN INSERT INTO knowledge_fts(knowledge_fts, rowid, content) VALUES ('delete', old.id, old.content); INSERT INTO knowledge_fts(rowid, content) VALUES (new.id, new.content); END",
+   "CREATE TABLE knowledge_scopes ( name TEXT PRIMARY KEY, created DATETIME DEFAULT CURRENT_TIMESTAMP )",
+   "CREATE TABLE people ( id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, relationship TEXT, phone TEXT, email TEXT, address TEXT, notes TEXT, scope TEXT NOT NULL DEFAULT 'default', embedding BLOB, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP , email_whitelisted INTEGER DEFAULT 0, call_whitelisted INTEGER DEFAULT 0, embedding_provider TEXT, embedding_dim INTEGER)",
+   "CREATE UNIQUE INDEX idx_people_name_scope ON people(LOWER(name), scope)",
+   "CREATE INDEX idx_people_scope ON people(scope)",
+   "CREATE TABLE people_scopes ( name TEXT PRIMARY KEY, created DATETIME DEFAULT CURRENT_TIMESTAMP )"
+  ],
+  "seed": {
+   "knowledge_scopes": [
+    "default"
+   ],
+   "people_scopes": [
+    "default"
+   ]
+  }
+ }
+}

@@ -11,10 +11,8 @@ bug we fixed same day.
 
 Covers:
   - ChatSessionManager.reset_chat_scope_ref correctness
-  - Helper fires from memory_tools.delete_scope
-  - Helper fires from goals_tools.delete_scope
-  - Helper fires from knowledge_tools.delete_scope
-  - Helper fires from knowledge_tools.delete_people_scope
+  - Helper fires when the memory engine (Mind Palace) deletes a scope
+  - ...and from the classic engine's goal, knowledge and people scope deletes
   - Active-chat reload after sweep
 """
 import json
@@ -178,25 +176,29 @@ def _stub_system_with_session_manager(session_manager, monkeypatch):
     return released
 
 
-def test_memory_delete_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
-    from plugins.memory.tools import memory_tools
-    db_path = tmp_path / "memory.db"
-    monkeypatch.setattr(memory_tools, "_db_path", db_path, raising=False)
-    monkeypatch.setattr(memory_tools, "_db_initialized", False, raising=False)
-    memory_tools._ensure_db()
-    memory_tools.create_scope('work')
+def test_memory_delete_scope_triggers_sweep(session_manager_with_chats, palace_store, monkeypatch):
+    """The engine in core: Mind Palace. Deleting one of its scopes releases
+    every chat (and everyone else) that still named it."""
+    pt = palace_store[0]
+    assert pt.create_scope('work')
 
     released = _stub_system_with_session_manager(session_manager_with_chats, monkeypatch)
 
-    memory_tools.delete_scope('work')
+    assert 'error' not in pt.delete_scope('work')
     assert released == [('memory_scope', 'work', 'none')]       # and everyone else who held the name
 
     # chat_work is swept to NONE: 'default' is a real scope, somebody's memory
     conn = sqlite3.connect(session_manager_with_chats._db_path)
     s = json.loads(conn.execute("SELECT settings FROM chats WHERE name='chat_work'").fetchone()[0])
+    home = json.loads(conn.execute("SELECT settings FROM chats WHERE name='chat_home'").fetchone()[0])
     conn.close()
     assert s['memory_scope'] == 'none', "memory sweep didn't fire"
+    assert home['memory_scope'] == 'home', "a chat on another scope was touched"
 
+
+# The three below are the classic memory engine's own scope kinds (goal,
+# knowledge, people: Mind Palace keeps one memory scope). They need the classic
+# plugin and leave core with it (v3 rung 3I-5).
 
 def test_goals_delete_scope_triggers_sweep(session_manager_with_chats, tmp_path, monkeypatch):
     from plugins.memory.tools import goals_tools

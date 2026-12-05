@@ -9,7 +9,7 @@ from PIL import Image
 from pypdf import PdfWriter
 
 from core import documents as docs
-from plugins.memory.tools import knowledge_tools as kb
+import _old_rows as old
 
 
 class FakeEmbedder:
@@ -31,9 +31,6 @@ class FakeEmbedder:
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'knowledge.db')
-    monkeypatch.setattr(kb, '_db_initialized', False)
-    monkeypatch.setattr(kb, '_backfill_done', True)
-    monkeypatch.setattr(kb, '_get_embedder', lambda: FakeEmbedder())
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: FakeEmbedder())
     monkeypatch.setattr(docs, '_dir', lambda: tmp_path / 'documents')
     monkeypatch.setattr(docs, '_heal_later', lambda chat: None)
@@ -106,7 +103,6 @@ def test_crlf_file_splits_into_paragraphs(store):
 
 
 def test_no_embedder_still_stores_says_keyword_and_keyword_finds(store, monkeypatch):
-    monkeypatch.setattr(kb, '_get_embedder', lambda: None)
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: None)
     docs.add('c', 'n.txt', _long_text(needle="the widget serial is XK-4471 today"))
     assert docs.listing('c')[0]['status'] == 'keyword'
@@ -117,16 +113,13 @@ def test_other_providers_vectors_read_as_keyword(store, monkeypatch):
     docs.add('c', 'a.txt', b'hello world')
     other = FakeEmbedder()
     other.provider_id = 'other'
-    monkeypatch.setattr(kb, '_get_embedder', lambda: other)
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: other)
     assert docs.listing('c')[0]['status'] == 'keyword'
 
 
 def test_heal_embeds_what_was_missing(store, monkeypatch):
-    monkeypatch.setattr(kb, '_get_embedder', lambda: None)
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: None)
     docs.add('c', 'a.txt', b'hello world')
-    monkeypatch.setattr(kb, '_get_embedder', lambda: FakeEmbedder())
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: FakeEmbedder())
     docs._healing.add('c')
     docs._heal('c')
@@ -241,6 +234,19 @@ def test_sweep_takes_dead_chats_and_stray_files_keeps_the_living(store):
     docs.sweep_orphans(['alive'])
     assert keep.exists() and not gone.exists() and not stray.exists() and not (docs._dir() / 'abc.tmp').exists()
     assert docs.listing('dead') == [] and len(docs.listing('alive')) == 1
+
+
+def test_a_chat_that_holds_too_much_text_is_refused_and_nothing_is_stored(store, monkeypatch):
+    """The cap counts the chat's OTHER documents: replacing a file with a new
+    copy of itself is never refused for its own old chunks."""
+    monkeypatch.setattr('core.knowledge_db.MAX_ENTRIES_PER_SCOPE', 4)
+    assert docs.add('c', 'a.txt', _long_text(paragraphs=12))['chunks'] == 3
+    with pytest.raises(docs.Refused, match='too much document text'):
+        docs.add('c', 'b.txt', _long_text(paragraphs=12))                          # 3 held + 3 more
+    assert [d['filename'] for d in docs.listing('c')] == ['a.txt']
+    assert len(old.texts('__rag__:c')) == 3
+    assert docs.add('c', 'a.txt', _long_text(paragraphs=18))['chunks'] == 4        # its own old chunks are not counted against it
+    assert docs.add('other', 'b.txt', _long_text(paragraphs=12))['chunks'] == 3    # another chat has its own room
 
 
 def test_scan_write_failure_keeps_the_old_copy(store, monkeypatch):
@@ -442,9 +448,8 @@ def test_toolset_none_stays_none(store):
 
 def test_old_style_document_still_lists_and_reads(store):
     """Stored before this module: description NULL, chunks with overlap."""
-    kb.create_scope('__rag__:c')
-    tab = kb.create_tab('old.txt', scope='__rag__:c', tab_type='user')
-    kb.add_entry(tab, 'old words', chunk_index=0, source_filename='old.txt')
+    tab = old.tab('old.txt', scope='__rag__:c')
+    old.entry(tab, 'old words', chunk_index=0, source_filename='old.txt', embedder=FakeEmbedder())
     got = docs.listing('c')[0]
     assert got['filename'] == 'old.txt' and got['kind'] == 'text' and got['status'] == 'searchable'
     assert 'old words' in docs.context('c', 'old', 'normal')[0]

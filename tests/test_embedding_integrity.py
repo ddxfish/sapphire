@@ -5,28 +5,25 @@ Covers:
       provides the counts, save-time confirm blocks the swap if user cancels
 """
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
+import _old_rows as old
+
 
 # ─── integrity_report core function ───────────────────────────────────────
+# Over core's own vectors: the chunks of each chat's attached documents
+# (core/knowledge_db.py), on every install whatever the memory engine.
 
 @pytest.fixture
-def isolated_stores(tmp_path, monkeypatch):
-    """Point memory + knowledge DBs at tmp, initialize fresh."""
-    from plugins.memory.tools import memory_tools, knowledge_tools
-    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: True)   # these tables are walked only where classic memory is the engine
-    monkeypatch.setattr(memory_tools, '_db_path', tmp_path / 'mem.db')
-    monkeypatch.setattr(memory_tools, '_db_initialized', False)
-    monkeypatch.setattr(memory_tools, '_backfill_done', False)
+def store(tmp_path, monkeypatch):
+    """core's knowledge file on tmp, on an install that does not run a classic
+    memory plugin (its two tables then read zero)."""
     monkeypatch.setattr('core.knowledge_db._db_path', tmp_path / 'know.db')
-    monkeypatch.setattr(knowledge_tools, '_db_initialized', False)
-    monkeypatch.setattr(knowledge_tools, '_backfill_done', False)
-    memory_tools._ensure_db()
-    knowledge_tools._ensure_db()
-    return memory_tools, knowledge_tools
+    monkeypatch.setattr('core.plugin_loader.plugin_loader.classic_memory_on', lambda: False)
+    return old.tab('notes.txt', scope='__rag__:desk', description='{}')
 
 
 def _embedder(dim=128, pid='test:alpha'):
@@ -41,12 +38,15 @@ def _embedder(dim=128, pid='test:alpha'):
     return e
 
 
-def test_integrity_report_empty_db(isolated_stores, monkeypatch):
+def _active(monkeypatch, fake):
     import core.embeddings as emb
-    # Active provider = our fake with known identity
-    fake = _embedder(dim=128, pid='test:alpha')
     monkeypatch.setattr(emb, '_embedder', fake)
     monkeypatch.setattr(emb, 'get_embedder', lambda: fake)
+    return emb
+
+
+def test_integrity_report_empty_db(store, monkeypatch):
+    emb = _active(monkeypatch, _embedder(dim=128, pid='test:alpha'))
     report = emb.integrity_report()
     assert report['active']['provider'] == 'test:alpha'
     assert report['active']['dim'] == 128
@@ -56,61 +56,38 @@ def test_integrity_report_empty_db(isolated_stores, monkeypatch):
         assert report['tables'][t]['legacy_unstamped'] == 0
 
 
-def test_integrity_report_counts_matching_vectors(isolated_stores, monkeypatch):
-    mt, kt = isolated_stores
-    import core.embeddings as emb
+def test_integrity_report_counts_matching_vectors(store, monkeypatch):
     fake = _embedder(dim=128, pid='test:alpha')
-    monkeypatch.setattr(emb, '_embedder', fake)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: fake)
-    with patch.object(mt, '_get_embedder', return_value=fake), \
-         patch.object(kt, '_get_embedder', return_value=fake):
-        mt._save_memory('m1', scope='default')
-        mt._save_memory('m2', scope='default')
-        tab = kt.create_tab('t', 'default')
-        kt.add_entry(tab, 'e1')
-        kt.create_or_update_person('Alice', scope='default')
-    report = emb.integrity_report()
-    assert report['tables']['memories']['matching_active'] == 2
-    assert report['tables']['knowledge_entries']['matching_active'] == 1
-    assert report['tables']['people']['matching_active'] == 1
+    emb = _active(monkeypatch, fake)
+    old.entry(store, 'e1', 0, embedder=fake)
+    old.entry(store, 'e2', 1, embedder=fake)
+    old.entry(store, 'no vector yet', 2)
+    table = emb.integrity_report()['tables']['knowledge_entries']
+    assert table['matching_active'] == 2 and table['total'] == 2      # a row with no vector is not a vector to lose
 
 
-def test_integrity_report_detects_other_stamps(isolated_stores, monkeypatch):
+def test_integrity_report_detects_other_stamps(store, monkeypatch):
     """[REGRESSION_GUARD] Rows stamped with a non-active provider must show
     as 'other_stamps', not as matching. This is what powers the swap warning."""
-    mt, kt = isolated_stores
-    import core.embeddings as emb
-    # Save with provider A
-    fake_a = _embedder(dim=128, pid='test:provider-A')
-    with patch.object(mt, '_get_embedder', return_value=fake_a):
-        mt._save_memory('m1', scope='default')
-    # Report while provider B is active
-    fake_b = _embedder(dim=128, pid='test:provider-B')
-    monkeypatch.setattr(emb, '_embedder', fake_b)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: fake_b)
-    report = emb.integrity_report()
-    assert report['tables']['memories']['matching_active'] == 0
-    assert report['tables']['memories']['other_stamps'] == 1
+    old.entry(store, 'e1', embedder=_embedder(dim=128, pid='test:provider-A'))
+    emb = _active(monkeypatch, _embedder(dim=128, pid='test:provider-B'))
+    table = emb.integrity_report()['tables']['knowledge_entries']
+    assert table['matching_active'] == 0
+    assert table['other_stamps'] == 1
 
 
-def test_integrity_report_detects_legacy_unstamped(isolated_stores, monkeypatch):
+def test_integrity_report_detects_legacy_unstamped(store, monkeypatch):
     """[REGRESSION_GUARD] Rows with NULL provenance (pre-migration data) show
     as legacy_unstamped so the UI can prompt for backfill."""
-    mt, _kt = isolated_stores
-    import core.embeddings as emb
-    # Insert a legacy-style row directly (no stamp)
-    with mt._get_connection() as conn:
-        conn.execute(
-            "INSERT INTO memories (content, embedding) VALUES ('legacy', ?)",
-            (np.zeros(128, dtype=np.float32).tobytes(),)
-        )
+    from core import knowledge_db as kdb
+    with kdb.connection() as conn:
+        conn.execute("INSERT INTO knowledge_entries (tab_id, content, embedding) VALUES (?, 'legacy', ?)",
+                     (store, np.zeros(128, dtype=np.float32).tobytes()))
         conn.commit()
-    fake = _embedder(dim=128, pid='test:alpha')
-    monkeypatch.setattr(emb, '_embedder', fake)
-    monkeypatch.setattr(emb, 'get_embedder', lambda: fake)
-    report = emb.integrity_report()
-    assert report['tables']['memories']['legacy_unstamped'] == 1
-    assert report['tables']['memories']['matching_active'] == 0
+    emb = _active(monkeypatch, _embedder(dim=128, pid='test:alpha'))
+    table = emb.integrity_report()['tables']['knowledge_entries']
+    assert table['legacy_unstamped'] == 1
+    assert table['matching_active'] == 0
 
 
 # ─── settings.js pre-save confirm guard ───────────────────────────────────

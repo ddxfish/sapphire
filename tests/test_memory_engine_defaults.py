@@ -16,11 +16,9 @@ _REAL_DRIFT_ENGINE = _drift._engine       # taken at import: a conftest fixture 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_manifest_defaults_and_legacy_title():
-    mem = json.loads((ROOT / 'core/plugins/memory/plugin.json').read_text(encoding='utf-8'))
+def test_mind_palace_is_the_engine_a_fresh_install_gets():
     mp = json.loads((ROOT / 'core/plugins/mindpalace/plugin.json').read_text(encoding='utf-8'))
-    assert mem['default_enabled'] is False and mp['default_enabled'] is True
-    assert mem['short_display_name'] == 'Memory (legacy)' and mem['short_name'] == 'Memory System (legacy)'
+    assert mp['default_enabled'] is True and mp['essential'] == 'memory'
 
 
 def _classic(user_dir, memories=0, people=0, goals=0, rag_docs=0):
@@ -57,7 +55,11 @@ def _palace(user_dir, rows=0):
 
 @pytest.fixture
 def pin(tmp_path, monkeypatch):
-    """(run, state_path, user_dir, notices): run() is the guard against a tmp user/."""
+    """(run, state_path, user_dir, notices): run() is the guard against a tmp user/.
+    Both engines are installed here, the classic one too: it is not in core
+    (v3 rung 3I) but a copy from the store counts the same. The `gone` fixture
+    below is the install without it."""
+    monkeypatch.setattr(pl.PluginLoader, '_engine_installed', lambda self, name: True)
     user_dir = tmp_path / 'user'
     state = user_dir / 'webui' / 'plugins.json'
     monkeypatch.setattr(pl, 'USER_PLUGINS_JSON', state)
