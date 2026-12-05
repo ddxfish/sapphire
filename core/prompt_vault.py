@@ -56,19 +56,73 @@ REFS_PATH = _PROMPTS_DIR / "vault_refs.json"
 
 _RESERVED_NAMES = ('default', 'assembled')
 
-_lock = threading.RLock()
-_key = None            # derived AES key while unlocked, else None
-_salt = None           # header salt cached so saves reuse the derived key
-_data = None           # decrypted {"monoliths", "components", "scenario_presets"}
-_timer = None          # idle-lock threading.Timer
-_defer_timer = None    # the waiting idle seal's limit (cancelled on unlock/stop)
-_last_activity = 0.0   # time.monotonic() of last vault activity
-_refs = {}             # {name: "monolith"|"preset"} — referenced names only
-_refs_loaded = False
-_piece_salt = None     # random hex salt for the piece-refs hashes (sidecar)
-_piece_hashes = set()  # salted sha256 of plaintext piece keys vault presets use
-_own_hashes = None     # salted sha256 of the vault's OWN piece keys; None = sidecar predates it
-_epoch = 0             # bumped at every lock and unlock: what a per-seal cache is keyed on
+
+
+class Vault:
+    """One vault file, as this process holds it: its key and contents while it
+    is open, its idle clock, its refs index, the private turns in flight.
+
+    All of this was the module's until v3 rung 3, which was the same thing
+    while there was one vault. Each person gets their own: with the state in
+    the module, unlocking one opened "the vault" for both, and the second file
+    was read with the first one's key (tests/test_vault_two_vaults.py)."""
+
+    def __init__(self, path, refs_path):
+        self.path = Path(path)
+        self.refs_path = Path(refs_path)
+        self.lock = threading.RLock()
+        self.key = None             # derived AES key while unlocked, else None
+        self.salt = None            # header salt cached so saves reuse the derived key
+        self.data = None            # decrypted {"monoliths", "components", "scenario_presets"}
+        self.timer = None           # idle-lock threading.Timer
+        self.defer_timer = None     # the waiting idle seal's limit (cancelled on unlock/stop)
+        self.last_activity = 0.0    # time.monotonic() of last vault activity
+        self.refs = {}              # {name: "monolith"|"preset"} — referenced names only
+        self.refs_loaded = False
+        self.piece_salt = None      # random hex salt for the piece-refs hashes (sidecar)
+        self.piece_hashes = set()   # salted sha256 of plaintext piece keys vault presets use
+        self.own_hashes = None      # salted sha256 of the vault's OWN piece keys; None = sidecar predates it
+        self.epoch = 0              # bumped at every lock and unlock: what a per-seal cache is keyed on
+        self.sealed_rows_probe = None   # the chat store's "is any chat row sealed": the key mint guard asks it
+        self.leases = {}            # token → cancel fn of a private turn in flight
+        self.no_leases = threading.Event()
+        self.no_leases.set()
+        self.sealing = False        # a seal is between its decision and the key drop
+        self.pending = False        # the idle seal is waiting for the turns in flight
+        self.seal_mutex = threading.Lock()   # one seal at a time
+        self.survivors = 0          # private turns that outlived the last seal's stop (destroy asks)
+
+    def tending(self, fn):
+        """`fn`, to be run later on a thread of its own (the idle clock), acting
+        on THIS vault whatever vault that thread would find by itself."""
+        def run(*args, **kwargs):
+            token = _bound.set(self)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _bound.reset(token)
+        return run
+
+
+_vaults = {}                # (vault file, refs file) -> Vault; lives as long as the process
+_vaults_lock = threading.Lock()
+_bound: ContextVar = ContextVar('vault_bound', default=None)
+
+
+def _v() -> Vault:
+    """The vault this call works on: the one a thread was started for, else
+    the one whose file VAULT_PATH names now (a test points that at its own)."""
+    v = _bound.get()
+    if v is not None:
+        return v
+    key = (str(VAULT_PATH), str(REFS_PATH))
+    v = _vaults.get(key)
+    if v is None:
+        with _vaults_lock:
+            v = _vaults.get(key)
+            if v is None:
+                v = _vaults[key] = Vault(VAULT_PATH, REFS_PATH)
+    return v
 
 
 # ── the reader rule ──
@@ -257,18 +311,18 @@ def _normalize(raw):
 # ── status ──
 
 def vault_exists() -> bool:
-    return VAULT_PATH.exists()
+    return _v().path.exists()
 
 
 def vault_unlocked() -> bool:
-    with _lock:
-        return _key is not None
+    with _v().lock:
+        return _v().key is not None
 
 
 def epoch() -> int:
     """Changes whenever the vault locks or unlocks. Anything computed for one
     sealed (or open) stretch is stale once this moves."""
-    return _epoch
+    return _v().epoch
 
 
 def vault_status() -> dict:
@@ -281,12 +335,8 @@ _CHAT_ENC_PREFIX = "@enc1:"
 # vaulted=1 chat exists — ground truth for the mint guard below. Unregistered
 # (standalone vault tests, pre-boot) means no chat store is in play, so no
 # sealed rows can exist and minting is safe.
-_sealed_rows_probe = None
-
-
 def set_sealed_rows_probe(fn):
-    global _sealed_rows_probe
-    _sealed_rows_probe = fn
+    _v().sealed_rows_probe = fn
 
 
 def chat_data_key():
@@ -297,10 +347,10 @@ def chat_data_key():
     None while locked/absent. Lazily created and persisted on first use;
     an unpersistable key is never handed out (rows encrypted under a key
     that isn't saved would be lost at lock)."""
-    with _lock:
-        if _key is None or _data is None:
+    with _v().lock:
+        if _v().key is None or _v().data is None:
             return None
-        ck = _data.get('chat_key')
+        ck = _v().data.get('chat_key')
         if not ck:
             # Vault hunt G3: NEVER mint over existing sealed rows. If this
             # vault file is an older restore (predating the first vaulted
@@ -308,7 +358,7 @@ def chat_data_key():
             # the file and permanently orphan every '@enc1:' row — the old
             # key in the replaced file was the last recovery path. A probe
             # failure also refuses (can't verify → don't mint).
-            probe = _sealed_rows_probe
+            probe = _v().sealed_rows_probe
             if probe is not None:
                 try:
                     sealed_exist = bool(probe())
@@ -324,9 +374,9 @@ def chat_data_key():
                         "newer chat DB. Restore the matching vault backup.")
                     return None
             ck = os.urandom(32).hex()
-            _data['chat_key'] = ck
+            _v().data['chat_key'] = ck
             if not _save_locked():
-                _data.pop('chat_key', None)
+                _v().data.pop('chat_key', None)
                 logger.error("[VAULT] chat data key could not be persisted")
                 return None
             logger.info("[VAULT] chat data key created")
@@ -377,15 +427,15 @@ def vault_has_prompt(name) -> bool:
     keys on this; locked always answers False."""
     if not isinstance(name, str) or not name:
         return False
-    with _lock:
-        return bool(_data) and (name in _data['monoliths']
-                                or name in _data['scenario_presets'])
+    with _v().lock:
+        return bool(_v().data) and (name in _v().data['monoliths']
+                                or name in _v().data['scenario_presets'])
 
 
 def vault_has_piece(ctype, key) -> bool:
     """Is this piece a vault entry right now (unlocked and present)?"""
-    with _lock:
-        return bool(_data) and key in _data['components'].get(ctype, {})
+    with _v().lock:
+        return bool(_v().data) and key in _v().data['components'].get(ctype, {})
 
 
 # ── lifecycle ──
@@ -393,20 +443,19 @@ def vault_has_piece(ctype, key) -> bool:
 def setup(passphrase) -> tuple:
     """Create an empty vault and unlock it. (ok, code) — code '' | 'exists'
     | 'bad_passphrase' | 'write_failed'."""
-    global _key, _salt, _data
     if not isinstance(passphrase, str) or not passphrase:
         return False, 'bad_passphrase'
     if vault_exists():
         return False, 'exists'
     salt = os.urandom(16)
     key = _derive(passphrase, salt)   # slow (scrypt) — outside the lock
-    with _lock:
+    with _v().lock:
         if vault_exists():
             return False, 'exists'
-        _key, _salt = key, salt
-        _data = _normalize({})
+        _v().key, _v().salt = key, salt
+        _v().data = _normalize({})
         if not _save_locked():
-            _key = _salt = _data = None
+            _v().key = _v().salt = _v().data = None
             return False, 'write_failed'
         _touch_locked()
         _arm_timer_locked()
@@ -419,14 +468,13 @@ def setup(passphrase) -> tuple:
 def unlock(passphrase) -> tuple:
     """(ok, code) — code '' | 'no_vault' | 'wrong_key' | 'corrupt'.
     Corrupt files are quarantined (renamed .bad-<stamp>), never swallowed."""
-    global _key, _salt, _data, _defer_timer, _epoch
     if vault_unlocked():
         touch()
         return True, ''
     if not isinstance(passphrase, str) or not passphrase:
         return False, 'wrong_key'
     try:
-        blob = VAULT_PATH.read_bytes()
+        blob = _v().path.read_bytes()
     except OSError:
         return False, 'no_vault'
     try:
@@ -437,37 +485,37 @@ def unlock(passphrase) -> tuple:
         return False, 'wrong_key'
     except (VaultCorrupt, json.JSONDecodeError, UnicodeDecodeError) as e:
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        quarantine = VAULT_PATH.with_name(VAULT_PATH.name + f".bad-{stamp}")
+        quarantine = _v().path.with_name(_v().path.name + f".bad-{stamp}")
         try:
-            replace_with_retry(VAULT_PATH, quarantine)
+            replace_with_retry(_v().path, quarantine)
             logger.error(f"[VAULT] corrupt vault quarantined to {quarantine.name}: {e}")
         except OSError as qe:
             logger.error(f"[VAULT] corrupt vault, quarantine also failed: {e} / {qe}")
         return False, 'corrupt'
-    with _lock:
-        _key, _salt = key, salt
-        _epoch += 1
+    with _v().lock:
+        _v().key, _v().salt = key, salt
+        _v().epoch += 1
         # A waiting idle seal's limit must die here — firing after a
         # successful unlock would re-seal a vault the user just opened.
-        if _defer_timer is not None:
-            _defer_timer.cancel()
-            _defer_timer = None
+        if _v().defer_timer is not None:
+            _v().defer_timer.cancel()
+            _v().defer_timer = None
         try:
-            _data = _normalize(raw)
+            _v().data = _normalize(raw)
         except VaultCorrupt as e:
             # G3b: malformed chat_key — refuse WITHOUT quarantining (the
             # rest of the vault is intact; renaming it would take the
             # prompts hostage too). Manual recovery stays possible.
-            _key = _salt = None
-            _data = None
+            _v().key = _v().salt = None
+            _v().data = None
             logger.error(f"[VAULT] unlock refused — {e}; vault file left "
                          "in place for manual recovery")
             return False, 'corrupt'
         _touch_locked()
         _arm_timer_locked()
-        counts = {'monoliths': len(_data['monoliths']),
-                  'components': sum(len(v) for v in _data['components'].values()),
-                  'scenario_presets': len(_data['scenario_presets'])}
+        counts = {'monoliths': len(_v().data['monoliths']),
+                  'components': sum(len(v) for v in _v().data['components'].values()),
+                  'scenario_presets': len(_v().data['scenario_presets'])}
     logger.info(f"[VAULT] unlocked: {counts}")
     _warn_user_shadows()   # outside _lock — reads prompt_manager dicts
     _migrate_unvaulted_private_chats()   # Phase 2: encrypt stragglers
@@ -520,12 +568,6 @@ def _fire_plugin_hook(name):
 
 STOP_WAIT_S = 15.0      # how long a seal waits for the turns it stopped
 
-_leases = {}            # token → cancel fn of a private turn in flight
-_no_leases = threading.Event()
-_no_leases.set()
-_sealing = False        # a seal is between its decision and the key drop
-_pending = False        # the idle seal is waiting for the turns in flight
-_seal_mutex = threading.Lock()   # one seal at a time
 
 
 class Sealing(Exception):
@@ -539,14 +581,14 @@ def lease(cancel=None):
     own). Raises Sealing between a seal's decision and its key drop: a turn
     let in there would have been sealed under (hunt D4). `cancel`: what stops
     this turn, called by a seal that will not wait."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return None
-        if _sealing:
+        if _v().sealing:
             raise Sealing()
         token = object()
-        _leases[token] = cancel
-        _no_leases.clear()
+        _v().leases[token] = cancel
+        _v().no_leases.clear()
         return token
 
 
@@ -554,24 +596,24 @@ def release(token):
     """The turn's rows are written (or it never ran). Idempotent."""
     if token is None:
         return
-    with _lock:
-        if token not in _leases:
+    with _v().lock:
+        if token not in _v().leases:
             return
-        del _leases[token]
-        if _leases:
+        del _v().leases[token]
+        if _v().leases:
             return
-        _no_leases.set()
-        waiting = _pending
+        _v().no_leases.set()
+        waiting = _v().pending
     if waiting:
         # the idle seal was waiting on this turn: it looks again now, on its
         # own thread (this one is a turn's finally)
-        t = acting.house(target=_on_idle, name="vault-idle-seal", daemon=True)
+        t = acting.house(target=_v().tending(_on_idle), name="vault-idle-seal", daemon=True)
         t.start()
 
 
 def leases_held() -> int:
-    with _lock:
-        return len(_leases)
+    with _v().lock:
+        return len(_v().leases)
 
 
 def _stop_turns(cancels):
@@ -583,18 +625,16 @@ def _stop_turns(cancels):
                 cancel()
         except Exception as e:
             logger.warning(f"[VAULT] a private turn could not be told to stop: {e}")
-    global _survivors
-    if _no_leases.wait(STOP_WAIT_S):
-        _survivors = 0
+    if _v().no_leases.wait(STOP_WAIT_S):
+        _v().survivors = 0
         logger.info(f"[VAULT] stopped {len(cancels)} private turn(s) before the seal")
     else:
-        _survivors = leases_held()
-        logger.warning(f"[VAULT] {_survivors} private turn(s) still running "
+        _v().survivors = leases_held()
+        logger.warning(f"[VAULT] {_v().survivors} private turn(s) still running "
                        f"{STOP_WAIT_S:.0f}s after being stopped — sealing anyway; "
                        f"whatever they write now is refused")
 
 
-_survivors = 0       # private turns that outlived the last seal's stop (destroy asks)
 
 
 def lock(reason="", wait=False) -> bool:
@@ -605,51 +645,50 @@ def lock(reason="", wait=False) -> bool:
     key drops once it is gone or STOP_WAIT_S has passed. wait=True is the
     idle timer's: it returns False with the vault still open and seals when
     the last turn ends."""
-    global _key, _salt, _data, _timer, _defer_timer, _sealing, _pending, _epoch
-    with _seal_mutex:
-        with _lock:
-            if _key is None:
+    with _v().seal_mutex:
+        with _v().lock:
+            if _v().key is None:
                 return False
-            if wait and _leases:
-                if not _pending:
-                    _pending = True
-                    if _defer_timer is not None:
-                        _defer_timer.cancel()
-                    t = acting.house_timer(_idle_seconds(), _on_idle, kwargs={'stop': True})
+            if wait and _v().leases:
+                if not _v().pending:
+                    _v().pending = True
+                    if _v().defer_timer is not None:
+                        _v().defer_timer.cancel()
+                    t = acting.house_timer(_idle_seconds(), _v().tending(_on_idle), kwargs={'stop': True})
                     t.daemon = True
-                    _defer_timer = t
+                    _v().defer_timer = t
                     t.start()
-                    logger.info(f"[VAULT] idle lock waiting — {len(_leases)} private "
+                    logger.info(f"[VAULT] idle lock waiting — {len(_v().leases)} private "
                                 f"turn(s) in flight; sealing when they end")
                 return False
             # From here to the key drop nothing private starts (lease() raises).
             # Decision and flag are one critical section with lease(), so a
             # turn is either counted above or refused: never in between.
-            _sealing = True
-            held = list(_leases.values())
+            _v().sealing = True
+            held = list(_v().leases.values())
         try:
             if held:
                 _stop_turns(held)
             _flush_active_chat()   # key still present: the private chat saves encrypted
         finally:
-            with _lock:
-                gone = set((_data or {}).get('monoliths', {})) | \
-                    set((_data or {}).get('scenario_presets', {}))
+            with _v().lock:
+                gone = set((_v().data or {}).get('monoliths', {})) | \
+                    set((_v().data or {}).get('scenario_presets', {}))
                 # Best-effort key destruction: drop every reference (Python
                 # can't zero immutable bytes in place).
-                _key = _salt = _data = None
-                _epoch += 1
+                _v().key = _v().salt = _v().data = None
+                _v().epoch += 1
                 # a turn that did not stop holds nothing now: the key it
                 # was holding open is gone
-                _leases.clear()
-                _no_leases.set()
-                _sealing = _pending = False
-                if _timer is not None:
-                    _timer.cancel()
-                    _timer = None
-                if _defer_timer is not None:
-                    _defer_timer.cancel()
-                    _defer_timer = None
+                _v().leases.clear()
+                _v().no_leases.set()
+                _v().sealing = _v().pending = False
+                if _v().timer is not None:
+                    _v().timer.cancel()
+                    _v().timer = None
+                if _v().defer_timer is not None:
+                    _v().defer_timer.cancel()
+                    _v().defer_timer = None
     logger.info(f"[VAULT] locked{f' ({reason})' if reason else ''}")
     # Vault hunt R6: the replay ring outlives the seal — pre-lock
     # chat_switched / settings events carry names that just became secrets.
@@ -699,15 +738,13 @@ def destroy() -> tuple:
     a key with no rows is harmless). No passphrase asked — the person who
     needs this is the one who lost it. (ok, code) — '' | 'no_vault' |
     'busy' | 'purge_failed' | 'delete_failed'."""
-    global _refs, _refs_loaded, _piece_salt, _piece_hashes, _own_hashes
     if not vault_exists():
         return False, 'no_vault'
-    global _survivors
-    _survivors = 0
+    _v().survivors = 0
     lock(reason="deleting")       # stop private turns, flush, evict, hand off — the normal seal
     if vault_unlocked():
         return False, 'busy'      # unlocked again under us: keep it
-    if _survivors:
+    if _v().survivors:
         # A private turn did not stop. The vault is LOCKED now, and the delete
         # waits: purging under a turn that is still running let its next tool
         # image or tool result be saved in plaintext under the purged name
@@ -722,20 +759,20 @@ def destroy() -> tuple:
         n = None
     if n is None:
         return False, 'purge_failed'
-    with _lock:
-        if _key is not None:      # unlocked again mid-delete: keep it
+    with _v().lock:
+        if _v().key is not None:      # unlocked again mid-delete: keep it
             return False, 'busy'
         try:
             # the frame, its .tmp and any quarantined .bad-* copies; the refs
             # sidecar and its .tmp
-            for p in [*VAULT_PATH.parent.glob(VAULT_PATH.name + '*'),
-                      *REFS_PATH.parent.glob(REFS_PATH.name + '*')]:
+            for p in [*_v().path.parent.glob(_v().path.name + '*'),
+                      *_v().refs_path.parent.glob(_v().refs_path.name + '*')]:
                 p.unlink(missing_ok=True)
         except Exception as e:
             logger.error(f"[VAULT] delete: file removal failed: {e}")
             return False, 'delete_failed'
-        _refs, _refs_loaded = {}, True
-        _piece_salt, _piece_hashes, _own_hashes = None, set(), None
+        _v().refs, _v().refs_loaded = {}, True
+        _v().piece_salt, _v().piece_hashes, _v().own_hashes = None, set(), None
     logger.warning(f"[VAULT] deleted by the user ({n} private chat(s) removed)")
     _audit_row({'item': 'vault', 'action': 'deleted'})
     _publish("vault_changed")
@@ -753,13 +790,12 @@ def rekey(current, new) -> tuple:
     PRESERVES it: unlocked → re-encrypt the in-memory data (authoritative —
     may be ahead of a failed save) and stay unlocked; locked → re-frame the
     decrypted bytes untouched and stay locked. Fresh salt either way."""
-    global _key, _salt
     if not isinstance(new, str) or not new:
         return False, 'bad_passphrase'
     if not isinstance(current, str) or not current:
         return False, 'wrong_key'
     try:
-        blob = VAULT_PATH.read_bytes()
+        blob = _v().path.read_bytes()
     except OSError:
         return False, 'no_vault'
     try:
@@ -771,12 +807,12 @@ def rekey(current, new) -> tuple:
         return False, 'corrupt'
     new_salt = os.urandom(16)
     new_key = _derive(new, new_salt)   # slow — outside lock
-    with _lock:
-        if _key is not None:
-            old = (_key, _salt)
-            _key, _salt = new_key, new_salt
+    with _v().lock:
+        if _v().key is not None:
+            old = (_v().key, _v().salt)
+            _v().key, _v().salt = new_key, new_salt
             if not _save_locked():
-                _key, _salt = old   # disk still holds the old-key blob
+                _v().key, _v().salt = old   # disk still holds the old-key blob
                 return False, 'save_failed'
             _touch_locked()
         else:
@@ -784,12 +820,12 @@ def rekey(current, new) -> tuple:
             # decrypted plaintext never touches the prompt system or _data.
             try:
                 out = encrypt_bytes(plaintext, new_key, new_salt)
-                tmp = VAULT_PATH.with_suffix('.enc.tmp')
+                tmp = _v().path.with_suffix('.enc.tmp')
                 with open(tmp, 'wb') as f:
                     f.write(out)
                     f.flush()
                     os.fsync(f.fileno())
-                replace_with_retry(tmp, VAULT_PATH)
+                replace_with_retry(tmp, _v().path)
             except Exception as e:
                 logger.error(f"[VAULT] rekey write failed: {e}")
                 return False, 'save_failed'
@@ -882,12 +918,12 @@ def _warn_user_shadows():
     silent. Names go to the local log only (never the event bus)."""
     try:
         from core.prompt_manager import prompt_manager
-        with _lock:
-            if not _data:
+        with _v().lock:
+            if not _v().data:
                 return
-            names = {**{n: 'monolith' for n in _data['monoliths']},
-                     **{n: 'preset' for n in _data['scenario_presets']}}
-            pieces = [(t, k) for t, e in _data['components'].items() for k in e]
+            names = {**{n: 'monolith' for n in _v().data['monoliths']},
+                     **{n: 'preset' for n in _v().data['scenario_presets']}}
+            pieces = [(t, k) for t, e in _v().data['components'].items() for k in e]
         for n, kind in names.items():
             if n in prompt_manager._monoliths or n in prompt_manager._scenario_presets:
                 logger.warning(f"[VAULT] {kind} '{n}' is shadowed by a "
@@ -902,14 +938,13 @@ def _warn_user_shadows():
 
 def stop():
     """Teardown (sapphire.py stop list): cancel the timers. No events."""
-    global _timer, _defer_timer
-    with _lock:
-        if _timer is not None:
-            _timer.cancel()
-            _timer = None
-        if _defer_timer is not None:
-            _defer_timer.cancel()
-            _defer_timer = None
+    with _v().lock:
+        if _v().timer is not None:
+            _v().timer.cancel()
+            _v().timer = None
+        if _v().defer_timer is not None:
+            _v().defer_timer.cancel()
+            _v().defer_timer = None
 
 
 # ── idle auto-lock ──
@@ -928,8 +963,7 @@ def touch():
     names does NOT count (call sites enforce that). Timestamp-only — the
     armed timer re-checks activity when it fires, so no cancel/create churn
     on the hot path."""
-    global _last_activity
-    _last_activity = time.monotonic()
+    _v().last_activity = time.monotonic()
 
 
 def rearm() -> bool:
@@ -937,28 +971,26 @@ def rearm() -> bool:
     VAULT_IDLE_MINUTES changes: a GROWN timeout self-corrects at the next
     fire anyway, but a SHRUNK one would apply up to one old-timeout late
     without this. No-op while locked."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return False
         _arm_timer_locked()
     return True
 
 
 def _touch_locked():
-    global _last_activity
-    _last_activity = time.monotonic()
+    _v().last_activity = time.monotonic()
 
 
 def _arm_timer_locked(delay=None):
     """Caller holds _lock. daemon=True: a live 30-minute timer must never
     hold process exit hostage."""
-    global _timer
-    if _timer is not None:
-        _timer.cancel()
-    t = acting.house_timer(delay if delay is not None else _idle_seconds(), _on_idle)
+    if _v().timer is not None:
+        _v().timer.cancel()
+    t = acting.house_timer(delay if delay is not None else _idle_seconds(), _v().tending(_on_idle))
     t.daemon = True
     t.start()
-    _timer = t
+    _v().timer = t
 
 
 def _on_idle(stop=False):
@@ -967,17 +999,16 @@ def _on_idle(stop=False):
     Also what a waiting idle seal runs when the last private turn ends, and
     (stop=True) when its limit is up: the person came back meanwhile → the
     wait is over and the clock runs again; else seal."""
-    global _pending, _defer_timer
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return
-        idle = time.monotonic() - _last_activity
+        idle = time.monotonic() - _v().last_activity
         timeout = _idle_seconds()
         if idle < timeout - 0.05:
-            _pending = False
-            if _defer_timer is not None:
-                _defer_timer.cancel()
-                _defer_timer = None
+            _v().pending = False
+            if _v().defer_timer is not None:
+                _v().defer_timer.cancel()
+                _v().defer_timer = None
             _arm_timer_locked(timeout - idle)
             return
     lock(reason="idle timeout", wait=not stop)
@@ -986,18 +1017,18 @@ def _on_idle(stop=False):
 # ── overlays (the read surface step 2 merges) ──
 
 def overlay_monoliths() -> dict:
-    with _lock:
-        return dict(_data['monoliths']) if _data else {}
+    with _v().lock:
+        return dict(_v().data['monoliths']) if _v().data else {}
 
 
 def overlay_components() -> dict:
-    with _lock:
-        return {t: dict(e) for t, e in _data['components'].items()} if _data else {}
+    with _v().lock:
+        return {t: dict(e) for t, e in _v().data['components'].items()} if _v().data else {}
 
 
 def overlay_presets() -> dict:
-    with _lock:
-        return dict(_data['scenario_presets']) if _data else {}
+    with _v().lock:
+        return dict(_v().data['scenario_presets']) if _v().data else {}
 
 
 # ── persistence ──
@@ -1007,15 +1038,15 @@ def _save_locked() -> bool:
     Returns False on failure (memory then runs ahead of disk until the next
     successful save — callers surface that)."""
     try:
-        plaintext = json.dumps(_data, ensure_ascii=False).encode("utf-8")
-        blob = encrypt_bytes(plaintext, _key, _salt)
-        VAULT_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = VAULT_PATH.with_suffix('.enc.tmp')
+        plaintext = json.dumps(_v().data, ensure_ascii=False).encode("utf-8")
+        blob = encrypt_bytes(plaintext, _v().key, _v().salt)
+        _v().path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _v().path.with_suffix('.enc.tmp')
         with open(tmp, 'wb') as f:
             f.write(blob)
             f.flush()
             os.fsync(f.fileno())
-        replace_with_retry(tmp, VAULT_PATH)
+        replace_with_retry(tmp, _v().path)
         return True
     except Exception as e:
         logger.error(f"[VAULT] save failed: {e}")
@@ -1024,8 +1055,8 @@ def _save_locked() -> bool:
 
 def save() -> bool:
     """Persist the unlocked vault + reconcile the refs index."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return False
         ok = _save_locked()
         if ok:
@@ -1057,17 +1088,16 @@ def _mutate(fn, audit_event=None) -> tuple:
     place before the save meant a refused save (disk full, replace failure)
     left the edit LIVE in memory — served as saved by every read until the
     idle lock dropped it, or persisted by the next successful save."""
-    global _data
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return False, 'locked'
-        work = copy.deepcopy(_data)
+        work = copy.deepcopy(_v().data)
         code = fn(work)
         if code:
             return False, code
-        prev, _data = _data, work
+        prev, _v().data = _v().data, work
         if not _save_locked():
-            _data = prev
+            _v().data = prev
             return False, 'save_failed'
         _touch_locked()
         _reconcile_refs_locked()
@@ -1140,10 +1170,10 @@ def trash_piece(ctype, key) -> tuple:
 
 def trash_list() -> list:
     """Vault trash entries — [] while locked (sealed content stays sealed)."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return []
-        return [dict(it) for it in _data.get('trash', [])]
+        return [dict(it) for it in _v().data.get('trash', [])]
 
 
 def trash_restore(ctype, key) -> tuple:
@@ -1167,18 +1197,17 @@ def trash_restore(ctype, key) -> tuple:
 
 def trash_purge() -> tuple:
     """Empty the vault trash. (ok, count) on success, (False, code) else."""
-    global _data
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return False, 'locked'
-        n = len(_data.get('trash', []))
+        n = len(_v().data.get('trash', []))
         if not n:
             return True, 0
-        work = copy.deepcopy(_data)
+        work = copy.deepcopy(_v().data)
         work['trash'] = []
-        prev, _data = _data, work
+        prev, _v().data = _v().data, work
         if not _save_locked():
-            _data = prev
+            _v().data = prev
             return False, 'save_failed'
         _touch_locked()
     logger.info(f"[VAULT] purged {n} trashed piece(s)")
@@ -1190,12 +1219,11 @@ def rewrite_piece_refs(ctype, old_key, new_key=None):
     ctype/old_key. UNLOCKED only. Repointing onto a key the list already
     holds just drops the old one (no duplicates). Returns (changed_names,
     code) — code '' | 'locked' | 'save_failed'; no-op saves nothing."""
-    global _data
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return [], 'locked'
         changed = []
-        work = copy.deepcopy(_data)
+        work = copy.deepcopy(_v().data)
         for name, comps in work['scenario_presets'].items():
             if not isinstance(comps, dict):
                 continue
@@ -1212,9 +1240,9 @@ def rewrite_piece_refs(ctype, old_key, new_key=None):
                 changed.append(name)
         if not changed:
             return [], ''
-        prev, _data = _data, work
+        prev, _v().data = _v().data, work
         if not _save_locked():
-            _data = prev
+            _v().data = prev
             return [], 'save_failed'
         _touch_locked()
         _reconcile_refs_locked()
@@ -1250,46 +1278,45 @@ def delete_preset(name) -> tuple:
 # ── references index (in-use names ONLY — ruling C amendment) ──
 
 def _load_refs_locked():
-    global _refs, _refs_loaded, _piece_salt, _piece_hashes, _own_hashes
-    if _refs_loaded:
+    if _v().refs_loaded:
         return
-    _refs_loaded = True
-    _refs = {}
-    _piece_salt, _piece_hashes, _own_hashes = None, set(), None
-    if not REFS_PATH.exists():
+    _v().refs_loaded = True
+    _v().refs = {}
+    _v().piece_salt, _v().piece_hashes, _v().own_hashes = None, set(), None
+    if not _v().refs_path.exists():
         return
     try:
-        data = json.loads(REFS_PATH.read_text(encoding='utf-8-sig'))
+        data = json.loads(_v().refs_path.read_text(encoding='utf-8-sig'))
         names = data.get('names', {}) if isinstance(data, dict) else {}
         if isinstance(names, dict):
-            _refs = {k: v for k, v in names.items()
+            _v().refs = {k: v for k, v in names.items()
                      if isinstance(k, str) and isinstance(v, str)}
         salt = data.get('piece_salt') if isinstance(data, dict) else None
         if isinstance(salt, str) and salt:
-            _piece_salt = salt
+            _v().piece_salt = salt
             hashes = data.get('piece_refs', [])
             if isinstance(hashes, list):
-                _piece_hashes = {h for h in hashes if isinstance(h, str)}
+                _v().piece_hashes = {h for h in hashes if isinstance(h, str)}
             own = data.get('piece_keys')
             if isinstance(own, list):
-                _own_hashes = {h for h in own if isinstance(h, str)}
+                _v().own_hashes = {h for h in own if isinstance(h, str)}
     except Exception as e:
         logger.error(f"[VAULT] refs index unreadable — starting empty: {e}")
 
 
 def _save_refs_locked() -> bool:
     try:
-        REFS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        out = {"version": 2, "names": _refs}
-        if _piece_salt is not None:
-            out["piece_salt"] = _piece_salt
-            out["piece_refs"] = sorted(_piece_hashes)
-            if _own_hashes is not None:
-                out["piece_keys"] = sorted(_own_hashes)
-        tmp = REFS_PATH.with_suffix('.json.tmp')
+        _v().refs_path.parent.mkdir(parents=True, exist_ok=True)
+        out = {"version": 2, "names": _v().refs}
+        if _v().piece_salt is not None:
+            out["piece_salt"] = _v().piece_salt
+            out["piece_refs"] = sorted(_v().piece_hashes)
+            if _v().own_hashes is not None:
+                out["piece_keys"] = sorted(_v().own_hashes)
+        tmp = _v().refs_path.with_suffix('.json.tmp')
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(out, f, indent=2, ensure_ascii=False)
-        replace_with_retry(tmp, REFS_PATH)
+        replace_with_retry(tmp, _v().refs_path)
         return True
     except Exception as e:
         logger.error(f"[VAULT] refs index save failed: {e}")
@@ -1299,39 +1326,39 @@ def _save_refs_locked() -> bool:
 def refs_names() -> dict:
     """{name: kind} of vault names referenced by main-app entities. This is
     the ONLY vault-name surface that exists while locked."""
-    with _lock:
+    with _v().lock:
         _load_refs_locked()
-        return dict(_refs)
+        return dict(_v().refs)
 
 
 def refs_stamp(name) -> tuple:
     """Record that a main-app entity now references a vault name. Requires
     the vault UNLOCKED (locked names aren't offered anywhere, so a stamp
     while sealed is a bug, not a feature — the index never grows sealed)."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return False, 'locked'
-        if name in _data['monoliths']:
+        if name in _v().data['monoliths']:
             kind = 'monolith'
-        elif name in _data['scenario_presets']:
+        elif name in _v().data['scenario_presets']:
             kind = 'preset'
         else:
             return False, 'not_in_vault'
         _load_refs_locked()
-        if _refs.get(name) == kind:
+        if _v().refs.get(name) == kind:
             return True, ''
-        _refs[name] = kind
+        _v().refs[name] = kind
         return (True, '') if _save_refs_locked() else (False, 'save_failed')
 
 
 def refs_drop(name) -> bool:
     """Remove a name from the index (last referrer gone). Works in ANY lock
     state — removal is the one sealed-state mutation allowed. Idempotent."""
-    with _lock:
+    with _v().lock:
         _load_refs_locked()
-        if name not in _refs:
+        if name not in _v().refs:
             return True
-        del _refs[name]
+        del _v().refs[name]
         return _save_refs_locked()
 
 
@@ -1339,44 +1366,43 @@ def refs_reconcile(referenced=None) -> bool:
     """While unlocked: prune index entries no longer in the vault; if the
     caller supplies the current externally-referenced name set, also prune
     names nothing references anymore. Runs on every vault save."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return False
         return _reconcile_refs_locked(referenced)
 
 
 def _reconcile_refs_locked(referenced=None) -> bool:
-    global _piece_salt, _piece_hashes, _own_hashes
     _load_refs_locked()
-    valid = set(_data['monoliths']) | set(_data['scenario_presets'])
-    keep = {k: v for k, v in _refs.items()
+    valid = set(_v().data['monoliths']) | set(_v().data['scenario_presets'])
+    keep = {k: v for k, v in _v().refs.items()
             if k in valid and (referenced is None or k in referenced)}
     # Piece-refs snapshot: salted hashes of the PLAINTEXT piece keys vault
     # presets reference. Regenerated on every save while unlocked, so it is
     # exact-by-construction while locked (a sealed vault can't gain refs).
     # This is the only surface that lets a locked-vault cleanup skip pieces
     # a hidden prompt still needs — nothing readable leaks, only hashes.
-    if _piece_salt is None:
-        _piece_salt = os.urandom(16).hex()
-    new_hashes = {_hash_piece(_piece_salt, t, k) for t, k in _piece_pairs_locked()}
+    if _v().piece_salt is None:
+        _v().piece_salt = os.urandom(16).hex()
+    new_hashes = {_hash_piece(_v().piece_salt, t, k) for t, k in _piece_pairs_locked()}
     # The vault's OWN piece keys, hashed the same way: the sealed-key check
     # (sealed_piece). Prompts had one through the names above; pieces had
     # none, so seven writers could plant a plaintext piece under a sealed
     # vault key, and after unlock the plaintext copy won the merge with no
     # vault badge (isolation hunt C2, 2026-11-23).
-    new_own = {_hash_piece(_piece_salt, t, k)
-               for t, entries in _data.get('components', {}).items() for k in entries}
+    new_own = {_hash_piece(_v().piece_salt, t, k)
+               for t, entries in _v().data.get('components', {}).items() for k in entries}
     # ...and its prompt names, under the type '_PROMPT' (no piece type): the
     # names index above lists only names something references, so an
     # unreferenced vault prompt had no sealed check at all, and its old ledger
     # rows could not be told apart while locked (isolation hunt F5).
-    new_own |= {_hash_piece(_piece_salt, _PROMPT, n) for n in valid}
-    if keep == _refs and new_hashes == _piece_hashes and new_own == _own_hashes:
+    new_own |= {_hash_piece(_v().piece_salt, _PROMPT, n) for n in valid}
+    if keep == _v().refs and new_hashes == _v().piece_hashes and new_own == _v().own_hashes:
         return True
-    _refs.clear()
-    _refs.update(keep)
-    _piece_hashes = new_hashes
-    _own_hashes = new_own
+    _v().refs.clear()
+    _v().refs.update(keep)
+    _v().piece_hashes = new_hashes
+    _v().own_hashes = new_own
     return _save_refs_locked()
 
 
@@ -1393,8 +1419,8 @@ def _piece_pairs_locked():
     counts as outside: deleting the plaintext shadow reveals the vault copy,
     but the plaintext copy is what currently resolves."""
     pairs = set()
-    vault_pieces = _data.get('components', {})
-    for comps in _data.get('scenario_presets', {}).values():
+    vault_pieces = _v().data.get('components', {})
+    for comps in _v().data.get('scenario_presets', {}).values():
         if not isinstance(comps, dict):
             continue
         for ctype, val in comps.items():
@@ -1413,13 +1439,13 @@ def sealed_piece(ctype, key):
     already has the key can ask about it). None = no answer here: the vault
     is unlocked (ask vault_has_piece), or its sidecar predates this index and
     one unlock writes it."""
-    with _lock:
-        if _key is not None:
+    with _v().lock:
+        if _v().key is not None:
             return None
         _load_refs_locked()
-        if _piece_salt is None or _own_hashes is None:
+        if _v().piece_salt is None or _v().own_hashes is None:
             return None
-        return _hash_piece(_piece_salt, ctype, key) in _own_hashes
+        return _hash_piece(_v().piece_salt, ctype, key) in _v().own_hashes
 
 
 def holds_piece(ctype, key) -> bool:
@@ -1443,8 +1469,8 @@ def holds_prompt(name) -> bool:
 def piece_ref_pairs():
     """Actual (ctype, key) plaintext-piece refs from vault presets — UNLOCKED
     only (returns None while locked). Trash reconcile uses this on unlock."""
-    with _lock:
-        if _key is None:
+    with _v().lock:
+        if _v().key is None:
             return None
         return sorted(_piece_pairs_locked())
 
@@ -1452,19 +1478,19 @@ def piece_ref_pairs():
 def piece_refs_available() -> bool:
     """Sidecar carries piece-refs data. False = vault predates the index and
     hasn't been unlocked since — locked cleanups must fall back to warning."""
-    with _lock:
+    with _v().lock:
         _load_refs_locked()
-        return _piece_salt is not None
+        return _v().piece_salt is not None
 
 
 def piece_vault_referenced(ctype, key):
     """Tri-state, works while LOCKED (consults only salted hashes):
     True/False = sidecar answer; None = no data yet (needs one unlock)."""
-    with _lock:
+    with _v().lock:
         _load_refs_locked()
-        if _piece_salt is None:
+        if _v().piece_salt is None:
             return None
-        return _hash_piece(_piece_salt, ctype, key) in _piece_hashes
+        return _hash_piece(_v().piece_salt, ctype, key) in _v().piece_hashes
 
 
 # ── events ──
@@ -1477,3 +1503,40 @@ def _publish(action):
         publish(Events.PROMPT_CHANGED, {"name": "", "action": action})
     except Exception:
         pass  # Event bus may not be up during early boot / tests
+
+
+# ── The old module names ──
+# `_key`, `_data`, `_refs_loaded` and the rest were module globals. The vault's
+# tests set and read them from outside (about 160 places). They still can: on
+# this module each one is now the CURRENT vault's field (the vault whose file
+# VAULT_PATH names), so a test that clears `_key` clears that vault's key and
+# nothing it sets is quietly ignored. Inside this file nothing uses them.
+
+_OLD_NAMES = {'_lock': 'lock', '_key': 'key', '_salt': 'salt', '_data': 'data', '_timer': 'timer',
+              '_defer_timer': 'defer_timer', '_last_activity': 'last_activity', '_refs': 'refs',
+              '_refs_loaded': 'refs_loaded', '_piece_salt': 'piece_salt', '_piece_hashes': 'piece_hashes',
+              '_own_hashes': 'own_hashes', '_epoch': 'epoch', '_leases': 'leases', '_no_leases': 'no_leases',
+              '_sealing': 'sealing', '_pending': 'pending', '_seal_mutex': 'seal_mutex', '_survivors': 'survivors',
+              '_sealed_rows_probe': 'sealed_rows_probe'}
+
+
+def _old_name(field):
+    return property(lambda self: getattr(_v(), field), lambda self, value: setattr(_v(), field, value))
+
+
+class _VaultModule(type(threading)):
+    pass
+
+
+for _name, _field in _OLD_NAMES.items():
+    setattr(_VaultModule, _name, _old_name(_field))
+
+
+def _install_old_names():
+    import sys
+    me = sys.modules.get(__name__)
+    if me is not None and me.__dict__ is globals():
+        me.__class__ = _VaultModule
+
+
+_install_old_names()
