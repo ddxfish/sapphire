@@ -10,7 +10,7 @@
     "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
     "README.md": "4dd5079e9fa13468993e45c592eb1ae28007e06a0304b2d072cbfe6446d68acc",
     "THIRD_PARTY_NOTICES.md": "3098650489cc62248ec49431a51e6cacb0734a8d85a82db77d33a5295957abfe",
-    "VERSION": "562611ede2d038cfd5dce5621c57663c794266d64024dfb960f0dd973e403285",
+    "VERSION": "6d318daf90f37a69a1c6308d372d22c5042dd63099c24d0f909cff1110e3ab52",
     "config.py": "6bfc07eef0b8e33805cbf177587e087e4eb7a2459c13e0401d9f1821e8c1facb",
     "conftest.py": "13e8ee8072a0b1952ee83ab436b2072b84bf65c0741030268e006c0a617be3dc",
     "core/acting.py": "567349d6266df7fc3759bb3744edd2139a00b58db2c51db6c9cde75d7fe2a29f",
@@ -1036,7 +1036,7 @@
     "docs/API.md": "18d1ca59b5b57bad282f92829e52dca350c6026091392435f2f59f9534a78b90",
     "docs/APPEARANCE.md": "eb034e746bd6e6419981e439f6551e3fda9f9aa432beeb801cf5535b45bbce18",
     "docs/BACKUPS.md": "714753e14d76208d709431f011113be7f8f08d8e98c944c80ef7367030e20d59",
-    "docs/CHANGELOG.md": "eb2fb4be22d27d38fc788129a776761c7e11cf7e137951c9bf030ed6ea4782f7",
+    "docs/CHANGELOG.md": "953867c15dae75a6e4f5552c68e8ca3d287c1db1c24c058460c0e9c6ff69a6f8",
     "docs/CHAT-ROOM.md": "c5c5e38d794a560cbb02a2574967db6057e30afd1c87ad4d5f4dbf504b57ddaa",
     "docs/CHATS.md": "ecee7ec16a9e2431314c4dd16439dda40a7cda2dba20877130e1bf51ed714239",
     "docs/CONTEXT.md": "9a8a20dddadab9d8c35de77827cd3b200f28e24e2a1386bc3b7976dc69f1d064",
@@ -1858,5 +1858,5 @@
     "tools/windows_smoke.bat": "a98212c12faccab199c7f01e29aaeae66b11817098c67ef456018c51bc9e5ba5",
     "tools/windows_smoke.py": "035f9676a81c36d4bf9009e5ab1fcd9f8b001e13cedf0e85228c50d2e39c4390"
   },
-  "version": "2.17.4"
+  "version": "2.17.5"
 }
