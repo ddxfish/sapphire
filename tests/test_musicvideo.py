@@ -1080,3 +1080,9 @@ def test_a_bridge_is_filmed_from_the_end_of_one_song_to_the_start_of_the_next_an
     runs = len(mv.c.runs); run_set(mv, name); assert len(mv.c.runs) == runs                         # kept
     mv.jobs.set_save(name, sets.path(name).read_text().replace("She bows.", "She waves.")); run_set(mv, name)
     assert len(mv.c.runs) == runs + 1                                                                # new words: filmed again
+
+
+def test_a_song_model_that_dies_says_how_and_its_progress_lines_never_hide_the_why(mv):
+    from plugins.musicvideo.engine import song
+    assert "SIGKILL" in song.ended(-9) and "RAM" in song.ended(-9) and "Xid" in song.ended(-11)
+    assert "0xc0000005" in song.ended(0xC0000005) and song.ended(0) == "" and "code 1" in song.ended(1)

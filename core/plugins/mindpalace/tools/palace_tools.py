@@ -48,9 +48,74 @@ EMOJI = '🏛️'
 TOOL_CATEGORY = 'memory'
 GROUP = 'Mind Palace'   # Toolsets UI merges same-GROUP modules
 
-_db_path = None
-_db_initialized = False
-_db_lock = threading.Lock()
+_db_path = None             # a test points this at its own file. Production never writes it.
+
+
+class PalaceStore:
+    """One memory file, as this process knows it: whether it has been opened
+    and checked, its recall matrix, its sweep for rows without vectors, the
+    instance name its rows were last matched to.
+
+    This state was the module's until v3 rung 3, which was the same thing
+    while there was one file. With two (one per person) the second file was
+    never checked, was searched by meaning with the first one's vectors, and
+    was never swept (tests/test_palace_two_stores.py).
+
+    A store lives as long as the process and is never forgotten: its `ready`
+    is the verdict of the integrity check at open, the check that can move her
+    memory file aside. It runs once per file."""
+
+    def __init__(self, path, seed=None):
+        self.path = Path(path)
+        self.lock = threading.Lock()            # the open check
+        self.ready = False                      # opened, checked, tables in place
+        self.backfill_done = False              # False, True (any provider), or the (provider, dim) it completed under
+        self.backfill_running = False
+        self.backfill_guard = threading.Lock()
+        self.latch_resets = 0                   # bumped by every reset: a sweep latches only if none came while it looked
+        self.name_seen = None                   # the instance name origin_name rows were last matched to
+        self.dark_cache = None                  # (registry_generation, frozenset_of_dark_keys)
+        self.mem_matrix = {}                    # (scope, provider, dim) -> (stamp, ids, scales, int8 matrix)
+        self.mem_matrix_lock = threading.Lock()
+        for field, value in (seed or {}).items():
+            setattr(self, field, dict(value) if isinstance(value, dict) else value)
+
+    @contextmanager
+    def bound(self):
+        """Work on THIS file for the block, whatever file the caller's context
+        would name. For a thread started to tend one store (the sweep): a new
+        thread has no context of its own, and "whoever is acting" is nobody."""
+        token = _bound.set(self)
+        try:
+            yield self
+        finally:
+            _bound.reset(token)
+
+
+_stores = {}                # the file's path -> PalaceStore
+_stores_lock = threading.Lock()
+_bound = ContextVar('palace_store', default=None)
+# What a NEW store starts with when a test set one of the old module names
+# (below) before it said which file. Empty outside tests.
+_seed = {}
+
+
+def store_for(path) -> PalaceStore:
+    key = str(path)
+    st = _stores.get(key)
+    if st is None:
+        with _stores_lock:
+            st = _stores.get(key)
+            if st is None:
+                st = _stores[key] = PalaceStore(path, _seed)
+    return st
+
+
+def _store() -> PalaceStore:
+    """The store this call works on: the one a thread was bound to, else the
+    file this process's memory lives in."""
+    st = _bound.get()
+    return st if st is not None else store_for(_get_db_path())
 
 from core.embeddings import get_embedder as _get_embedder
 
@@ -417,16 +482,18 @@ def _now() -> str:
 # ─── Database ────────────────────────────────────────────────────────────────
 
 def _get_db_path():
-    global _db_path
-    if _db_path is None and 'pytest' in sys.modules:
+    st = _bound.get()
+    if st is not None:
+        return st.path
+    if _db_path is not None:
+        return _db_path                 # a test's own file. READ here, never written: whoever resolved first used to pin everyone
+    if 'pytest' in sys.modules:
         # Fail loud, never write: a test that reaches the palace without
         # redirecting _db_path (a second module copy, a sink or thread that
         # outlives its fixture) wrote fixture rows into the real mind.db on
         # 2026-11-01. The real store is never a test's default.
         raise RuntimeError("palace tests must redirect palace_tools._db_path; the real user/memory/mind.db is off limits")
-    if _db_path is None:
-        _db_path = paths.user("memory", "mind.db")
-    return _db_path
+    return paths.user("memory", "mind.db")
 
 
 @contextmanager
@@ -507,14 +574,14 @@ def _setup_fts(cursor):
 
 
 def _ensure_db():
-    global _db_initialized
-    if _db_initialized:
+    st = _store()
+    if st.ready:
         return True
-    with _db_lock:
-        if _db_initialized:
+    with st.lock:
+        if st.ready:
             return True
         try:
-            db_path = _get_db_path()
+            db_path = st.path
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
             if db_path.exists():
@@ -856,7 +923,7 @@ def _ensure_db():
             conn.commit()
             conn.close()
 
-            _db_initialized = True
+            st.ready = True
             logger.info(f"[MINDPALACE] Mind database ready at {db_path} "
                         f"({len(LAYERS)} layers, FTS5 + embeddings)")
             return True
@@ -935,10 +1002,7 @@ def _row_held_back(cursor, chunk_id, embedder) -> bool:
                           (chunk_id,)).fetchone() is not None
 
 
-_backfill_done = False          # False, True (any provider), or the (provider, dim) it completed under
-_backfill_running = False
-_backfill_stop = False          # shutdown(): finish the batch, then stop
-_backfill_guard = threading.Lock()
+_backfill_stop = False          # shutdown(): finish the batch, then stop. The process's, not a store's.
 
 
 def _active_provenance():
@@ -964,23 +1028,23 @@ def _backfill_embeddings(background=False):
     it on a thread: a swap's re-embed of every row must not block the first
     search, FTS answers in the meantime. Latches only on clean completion
     (transient-failure retry, v2 lesson)."""
-    global _backfill_running
-    if _backfill_done is True or _backfill_done == _active_provenance():
+    st = _store()
+    if st.backfill_done is True or st.backfill_done == _active_provenance():
         return
-    with _backfill_guard:
-        if _backfill_running:
+    with st.backfill_guard:
+        if st.backfill_running:
             return
-        _backfill_running = True
+        st.backfill_running = True
 
     def _done():
-        global _backfill_running
-        with _backfill_guard:
-            _backfill_running = False
+        with st.backfill_guard:
+            st.backfill_running = False
 
     if background:
         def _run():
             try:
-                _sweep()
+                with st.bound():        # the file this sweep was started for, whatever the thread would find by itself
+                    _sweep()
             finally:
                 _done()
         acting.house(target=_run, name='mindpalace-backfill', daemon=True).start()   # every scope's rows, one sweep for the install: the house's
@@ -1000,7 +1064,7 @@ def _sweep():
     still the ones embedded: an edit during the sweep keeps its own vector
     and the next pass sees the new text (H4). Bounded, so a flapping
     embedder cannot spin."""
-    global _backfill_done
+    st = _store()
     from core.embeddings import stamp_embedding
     for n_pass in range(8):
         current = _active_provenance()
@@ -1018,7 +1082,7 @@ def _sweep():
             where.append('embedding_provider != ?'); params.append(pid)
         if dim:
             where.append('embedding_dim != ?'); params.append(dim)
-        resets = _latch_resets
+        resets = st.latch_resets
         with _get_connection() as conn:
             rows = conn.execute(f"SELECT id, content FROM chunks WHERE ({' OR '.join(where)})"
                                 + _not_for_embedder_sql(embedder), params).fetchall()
@@ -1026,8 +1090,8 @@ def _sweep():
             # Rows committed after that look (a night's days, an import) reset
             # the latch; closing it now would leave them without vectors
             # until something else reset it (race scout, 2026-11-20).
-            if resets == _latch_resets:
-                _backfill_done = current
+            if resets == st.latch_resets:
+                st.backfill_done = current
             return
         logger.info(f"[MINDPALACE] Backfilling embeddings for {len(rows)} chunks (pass {n_pass + 1})...")
         filled = 0
@@ -1062,15 +1126,12 @@ def _sweep():
     logger.warning("[MINDPALACE] Backfill: rows kept arriving for 8 passes; the latch stays open")
 
 
-_latch_resets = 0     # bumped by every reset: a sweep latches only if none came while it looked
-
-
 def reset_backfill_latch():
     """Clear the backfill latch so the next search sweeps for unembedded rows.
     Called by import_tools after bulk-copying rows that may lack vectors."""
-    global _backfill_done, _latch_resets
-    _latch_resets += 1
-    _backfill_done = False
+    st = _store()
+    st.latch_resets += 1
+    st.backfill_done = False
     bump_matrix_gen()   # bulk writes → recall matrix rebuilds on next search
 
 
@@ -1143,7 +1204,6 @@ def _added_by():
 # sheet is outside it (its rows are always public). tmp/private-memory-plan.md
 
 _reader = ContextVar('palace_reader', default=None)   # None = work it out; True/False = said
-_name_seen = None      # the instance name origin_name rows were last matched to
 
 
 @contextmanager
@@ -1290,7 +1350,6 @@ def _follow_instance_name(cursor):
     The database remembers which Sapphire last tended it. One that arrives
     from another Sapphire (a backup restored on a different machine) is
     recognised by that id: its rows are not claimed and not renamed."""
-    global _name_seen
     name, iid = _instance_name(), _instance_id()
     kv = dict(cursor.execute("SELECT key, value FROM palace_kv WHERE key IN "
                              "('instance_name', 'instance_id')").fetchall())
@@ -1318,7 +1377,7 @@ def _follow_instance_name(cursor):
             logger.info(f"[MINDPALACE] instance renamed '{old}' -> '{name}': her rows follow")
     if iid and old_id != iid:
         cursor.execute("INSERT OR REPLACE INTO palace_kv (key, value) VALUES ('instance_id', ?)", (iid,))
-    _name_seen = name
+    _store().name_seen = name
 
 
 def _stamp_writer(cursor, row_id, table='chunks', private=None, imported=False, writer=None):
@@ -1335,12 +1394,13 @@ def _stamp_writer(cursor, row_id, table='chunks', private=None, imported=False, 
     if imported:
         private = False
     private = int(bool(_provider_private(key) if private is None else private))
-    if _instance_name() != _name_seen:
+    st = _store()
+    if _instance_name() != st.name_seen:
         _follow_instance_name(cursor)
     cursor.execute(
         f'UPDATE {table} SET wr_model = ?, wr_provider = ?, wr_private = ?, '
         f'origin_name = ?, origin = ? WHERE id = ?',
-        (model, key, private, _name_seen, _instance_id(), row_id))
+        (model, key, private, st.name_seen, _instance_id(), row_id))
     return private
 
 
@@ -1427,7 +1487,6 @@ def _validate_layer(layer):
 # excludes them until re-enable. Cached per registry generation — zero cost
 # when no plugin layers exist (the common case).
 
-_dark_cache = None   # (registry_generation, frozenset_of_dark_keys)
 
 
 def _sync_layer_rows(cursor):
@@ -1444,12 +1503,12 @@ def _sync_layer_rows(cursor):
 
 
 def _dark_layers():
-    global _dark_cache
     try:
+        st = _store()
         from core import memory_layers
         gen = memory_layers.generation()
-        if _dark_cache is not None and _dark_cache[0] == gen:
-            return _dark_cache[1]
+        if st.dark_cache is not None and st.dark_cache[0] == gen:
+            return st.dark_cache[1]
         registered = set(memory_layers.get_layers())
         with _get_connection() as conn:
             cursor = conn.cursor()
@@ -1458,7 +1517,7 @@ def _dark_layers():
                 "SELECT key FROM layers WHERE owner != 'mindpalace'").fetchall()
             conn.commit()
         dark = frozenset(r[0] for r in rows) - registered
-        _dark_cache = (gen, dark)
+        st.dark_cache = (gen, dark)
         return dark
     except Exception as e:
         logger.warning(f"[MINDPALACE] Dark-layer check failed (treating as none): {e}")
@@ -2336,8 +2395,7 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
             conn.commit()
 
         if embed_failed_mid_session:
-            global _backfill_done
-            _backfill_done = False
+            _store().backfill_done = False
 
         _publish_mind(layer, scope, 'save')
 
@@ -2385,8 +2443,6 @@ def _fts_search(cursor, fts_query, scope, labels, limit, private_key=None, layer
 
 
 _last_query_vec = (None, None, None, 0.0)    # (provider, query text, vector or None, when): see _vector_search
-_mem_matrix_cache = {}
-_mem_matrix_lock = threading.Lock()
 _mem_matrix_gen = 0   # bumped on in-place re-embeds the row-count stamp can't see
 
 
@@ -2409,6 +2465,7 @@ def _mem_matrix(scope, provider, dim):
     matrix held `scope = ?` only, so a global memory with no word in common
     with the query could never be recalled by meaning, while both text passes
     found global rows. Who may SEE a row is still the caller's mask."""
+    st = _store()               # the matrix is this FILE's: keyed by scope alone, B was ranked with A's vectors
     key = (scope, provider, dim)
     in_scope, scope_params = _scope_condition(scope)
     params = (*scope_params, provider, dim)
@@ -2419,8 +2476,8 @@ def _mem_matrix(scope, provider, dim):
         stamp = cursor.execute(
             f'SELECT COUNT(*), COALESCE(MAX(id), 0) {base}',
             params).fetchone() + (_mem_matrix_gen,)
-        with _mem_matrix_lock:
-            cached = _mem_matrix_cache.get(key)
+        with st.mem_matrix_lock:
+            cached = st.mem_matrix.get(key)
             if cached and cached[0] == stamp:
                 return cached[1], cached[2], cached[3]
         rows = cursor.execute(
@@ -2439,8 +2496,8 @@ def _mem_matrix(scope, provider, dim):
     if not ids:
         empty = (np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32),
                  np.empty((0, dim), dtype=np.int8))
-        with _mem_matrix_lock:
-            _mem_matrix_cache[key] = (stamp, *empty)
+        with st.mem_matrix_lock:
+            st.mem_matrix[key] = (stamp, *empty)
         return empty
     mat = np.stack(vecs)
     scales = np.abs(mat).max(axis=1)
@@ -2448,8 +2505,8 @@ def _mem_matrix(scope, provider, dim):
     q8 = np.clip(np.rint(mat / scales[:, None] * 127.0),
                  -127, 127).astype(np.int8)
     out = (np.array(ids, dtype=np.int64), scales.astype(np.float32), q8)
-    with _mem_matrix_lock:
-        _mem_matrix_cache[key] = (stamp, *out)
+    with st.mem_matrix_lock:
+        st.mem_matrix[key] = (stamp, *out)
     return out
 
 
@@ -3301,8 +3358,7 @@ def _update_memory(memory_id: int, scope: str, content: str = None,
         if new_content is not None:
             bump_matrix_gen()   # same id, new vector — the stamp can't see it
         if embed_failed:
-            global _backfill_done
-            _backfill_done = False
+            _store().backfill_done = False
         _publish_mind(layer, scope, 'update')
         bits = [f"ID: {memory_id}", f"layer: {layer}"]
         if new_label:
@@ -3592,3 +3648,54 @@ def shutdown():
             pa.flush(force=True)
         except Exception as e:
             logger.debug(f"[MINDPALACE] shutdown flush skipped: {e}")
+
+
+
+# ── The old module names ──
+# `_db_initialized`, `_backfill_done`, `_name_seen` and the rest were module
+# globals. Tests set them from outside (about a hundred places), and so does a
+# layer plugin. They still can: on THIS module they are now the current
+# store's fields, so a test that sets one acts on the store its file belongs
+# to, and nothing it sets is quietly ignored. Inside this file nothing uses
+# them. A name set before the test has said which file (no store to give it
+# to yet) is kept as the starting value of the store that file gets.
+# (A second copy of this file loaded by path has no module object to hang
+# them on; there they are plain attributes nobody reads.)
+
+_OLD_NAMES = {'_db_initialized': ('ready', False), '_backfill_done': ('backfill_done', False),
+              '_backfill_running': ('backfill_running', False), '_latch_resets': ('latch_resets', 0),
+              '_name_seen': ('name_seen', None), '_dark_cache': ('dark_cache', None),
+              '_mem_matrix_cache': ('mem_matrix', None)}
+
+
+def _store_or_none():
+    try:
+        return _store()
+    except RuntimeError:        # a test that has not said which file yet
+        return None
+
+
+def _old_name(field, default):
+    def get(self):
+        st = _store_or_none()
+        if st is not None:
+            return getattr(st, field)
+        return _seed.setdefault(field, {}) if field == 'mem_matrix' else _seed.get(field, default)
+
+    def put(self, value):
+        st = _store_or_none()
+        if st is not None:
+            setattr(st, field, value)
+        else:
+            _seed[field] = value
+    return property(get, put)
+
+
+class _PalaceModule(type(sys)):
+    pass
+
+
+for _name, (_field, _default) in _OLD_NAMES.items():
+    setattr(_PalaceModule, _name, _old_name(_field, _default))
+if sys.modules.get(__name__) is not None and sys.modules[__name__].__dict__ is globals():
+    sys.modules[__name__].__class__ = _PalaceModule

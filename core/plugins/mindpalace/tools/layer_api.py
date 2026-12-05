@@ -141,7 +141,7 @@ def bulk_save(items, layer, scope='default'):
                                 f"into {layer}"
                                 + (f" ({skipped} skipped)" if skipped else '')))
             conn.commit()
-        pt._backfill_done = False    # NULL vectors → swept on next search
+        pt._store().backfill_done = False    # NULL vectors → swept on next search
         pt._publish_mind(layer, scope, 'save')
         return ids, f"Synced {len(ids)} items into '{layer}'" + \
                     (f", {skipped} skipped (empty or >{pt.MAX_CHUNK_LENGTH} chars)" if skipped else '')

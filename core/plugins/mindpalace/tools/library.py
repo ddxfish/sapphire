@@ -22,6 +22,7 @@ import logging
 import re
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,11 +54,79 @@ _BROWSER_SAFE = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}
 THUMB_SIZE = 512
 RENDER_SIZE = 1600
 
-_db_path = None            # tests monkeypatch; None = beside mind.db
-_db_initialized = False
-_worker_lock = threading.Lock()
-_worker_running = False
-_stopping = False               # shutdown(): the drain ends after its slice
+_db_path = None            # a test points this at its own file. None = beside mind.db. Production never writes it.
+_stopping = False               # shutdown(): the drain ends after its slice. The process's, not a file's.
+
+
+class LibraryState:
+    """One library file, as this process knows it: whether its tables are in
+    place, its search matrices, its import drain and its watch-folder scan.
+
+    The module's until v3 rung 3. With two libraries (one beside each person's
+    palace) the second had no tables, was searched with the first one's
+    matrix, and its documents were filed beside the first palace: the path
+    was remembered the first time anyone asked (tests/test_palace_two_stores.py)."""
+
+    def __init__(self, path, seed=None):
+        self.path = Path(path)
+        self.ready = False                  # tables in place
+        self.matrix = {}                    # (scope, provider, dim) / ('img', scope, dim) -> (stamp, ids, scales, matrix)
+        self.portable_hits = set()          # documents found under this install's sources though stored elsewhere
+        self.worker_lock = threading.Lock()
+        self.worker_running = False
+        self.scan_state_lock = threading.Lock()
+        self.scan_running = False
+        self.last_scan_mono = 0.0
+        self.folder_locks = {}              # watch folder id -> its scan lock
+        for field, value in (seed or {}).items():
+            setattr(self, field, dict(value) if isinstance(value, dict) else value)
+
+
+_states = {}                # the file's path -> LibraryState
+_states_lock = threading.Lock()
+_bound = ContextVar('library_state', default=None)
+_seed = {}                  # see palace_tools: an old module name set by a test before it said which file
+
+
+def _state() -> LibraryState:
+    """The library this call works on: the one a thread was started for, else
+    the one beside the palace this process's memory lives in."""
+    st = _bound.get()
+    if st is not None:
+        return st
+    key = str(get_db_path())
+    st = _states.get(key)
+    if st is None:
+        with _states_lock:
+            st = _states.get(key)
+            if st is None:
+                st = _states[key] = LibraryState(key, _seed)
+    return st
+
+
+def _tending():
+    """For a thread started to tend one library (the import drain, the watch
+    scan): `with here():` inside the thread works on the library and the
+    palace beside it as they were for whoever started it. A new thread has no
+    context of its own."""
+    lib = _state()
+    try:
+        palace = _pt()._store()
+    except RuntimeError:        # a test that gave the library a file and the palace none
+        palace = None
+
+    @contextmanager
+    def here():
+        token = _bound.set(lib)
+        try:
+            if palace is not None:
+                with palace.bound():
+                    yield
+            else:
+                yield
+        finally:
+            _bound.reset(token)
+    return here
 
 
 def _now():
@@ -83,19 +152,18 @@ def _vision():
 
 
 def get_db_path() -> Path:
-    global _db_path
-    if _db_path is None:
-        _db_path = Path(_pt()._get_db_path()).parent / 'library.db'
-    return Path(_db_path)
+    st = _bound.get()
+    if st is not None:
+        return st.path
+    if _db_path is not None:
+        return Path(_db_path)           # a test's own file. READ, never written: the first palace used to be remembered for good
+    return Path(_pt()._get_db_path()).parent / 'library.db'
 
 
 def sources_dir() -> Path:
     d = get_db_path().parent / 'library'
     d.mkdir(parents=True, exist_ok=True)
     return d
-
-
-_portable_hits = set()
 
 
 def _local_path(doc_id, stored):
@@ -111,10 +179,11 @@ def _local_path(doc_id, stored):
         return p
     alt = sources_dir() / str(doc_id) / p.name
     if alt.exists():
-        if not _portable_hits:
+        hits = _state().portable_hits
+        if not hits:
             logger.info(f"[LIBRARY] doc {doc_id}: stored path missing, resolved under "
                         f"{sources_dir()} — library restored from another install")
-        _portable_hits.add(int(doc_id))
+        hits.add(int(doc_id))
         return alt
     return None
 
@@ -177,13 +246,13 @@ def get_connection():
     """Closes on exit (sqlite3's own ctx manager commits but never closes —
     a drain loop would leak handles). Commits are explicit at call sites."""
     import sqlite3
-    global _db_initialized
-    path = get_db_path()
+    st = _state()
+    path = st.path
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=15)
     try:
         conn.execute('PRAGMA journal_mode=WAL')
-        if not _db_initialized:
+        if not st.ready:
             conn.executescript(_SCHEMA)
             # Private-model memory (2026-11-17): a document carries its
             # writer like a memory row does (palace_tools, same columns).
@@ -196,7 +265,7 @@ def get_connection():
                     conn.execute(f'ALTER TABLE documents ADD COLUMN {col} {kind}')
             _claim_documents(conn, first='origin' not in have)
             conn.commit()
-            _db_initialized = True
+            st.ready = True
         yield conn
     finally:
         conn.close()
@@ -331,7 +400,7 @@ def _write_image_working(scope, doc_id, title, description, meta):
         cur.execute('UPDATE documents SET working_path = ?, updated = ? '
                     'WHERE id = ?', (str(working), _now(), doc_id))
         conn.commit()
-    _matrix_cache.clear()
+    _state().matrix.clear()
     _seed_doc_edges(scope, doc_id, f"{title}\n{description or ''}\n{md}")
     return working
 
@@ -595,9 +664,6 @@ WATCH_MAX_FILES = 20_000          # per folder, foot-gun guard
 SCAN_THROTTLE_S = 30.0
 WATCH_SETTLE_S = 3.0              # files younger than this are still copying
 
-_scan_state_lock = threading.Lock()
-_scan_running = False
-_last_scan_mono = 0.0
 
 
 def add_watch_folder(scope, path, collection_id=None):
@@ -800,7 +866,7 @@ def _watch_refresh(scope, doc_id, full: Path, mtime, size):
             cur.execute('INSERT INTO jobs (doc_id, stage, created, updated) '
                         'VALUES (?, ?, ?, ?)', (doc_id, 'vision', now, now))
             conn.commit()
-        _matrix_cache.clear()
+        _state().matrix.clear()
         _write_image_working(scope, doc_id, title, desc, meta)
         return
     try:
@@ -825,9 +891,6 @@ def _watch_refresh(scope, doc_id, full: Path, mtime, size):
         conn.commit()
 
 
-_folder_locks = {}
-
-
 def scan_folder(fid):
     """One stat-diff pass: new files ingest, changed re-derive, vanished go
     missing, returned revive. stat-only until something actually differs —
@@ -838,8 +901,9 @@ def scan_folder(fid):
     scans of one folder each snapshot `known` and double-ingest every new
     file. The second scan waits, re-reads, and skips them instead."""
     fid = int(fid)
-    with _scan_state_lock:
-        lock = _folder_locks.setdefault(fid, threading.Lock())
+    st = _state()
+    with st.scan_state_lock:
+        lock = st.folder_locks.setdefault(fid, threading.Lock())
     with lock:
         return _scan_folder_inner(fid)
 
@@ -932,26 +996,28 @@ def scan_all():
 def ensure_scan_async(min_interval=SCAN_THROTTLE_S):
     """Search-time freshness kick: at most one background sweep per
     throttle window. No folders = no thread, ever."""
-    global _scan_running, _last_scan_mono
     import time
     with get_connection() as conn:
         if not conn.execute('SELECT 1 FROM watch_folders LIMIT 1').fetchone():
             return False
-    with _scan_state_lock:
-        if _scan_running:
+    st = _state()
+    with st.scan_state_lock:
+        if st.scan_running:
             return False
-        if time.monotonic() - _last_scan_mono < min_interval:
+        if time.monotonic() - st.last_scan_mono < min_interval:
             return False
-        _scan_running = True
+        st.scan_running = True
+
+    here = _tending()               # the scan belongs to THIS library, whatever its thread would find by itself
 
     def _go():
-        global _scan_running, _last_scan_mono
         try:
-            scan_all()
+            with here():
+                scan_all()
         finally:
-            with _scan_state_lock:
-                _last_scan_mono = __import__('time').monotonic()
-                _scan_running = False
+            with st.scan_state_lock:
+                st.last_scan_mono = __import__('time').monotonic()
+                st.scan_running = False
 
     acting.house(target=_go, name='watch-scan', daemon=True).start()
     return True
@@ -1183,7 +1249,7 @@ def _embed_and_store(cursor, rows):
             'INSERT OR REPLACE INTO doc_vectors (chunk_id, provider, dim, scale, q) '
             'VALUES (?, ?, ?, ?, ?)', (cid, provider, int(np.asarray(v).shape[0]),
                                        scale, blob))
-    _matrix_cache.clear()   # any vector write invalidates the scan cache
+    _state().matrix.clear()   # any vector write invalidates the scan cache
     return len(rows)
 
 
@@ -1469,7 +1535,7 @@ def work_once() -> bool:
                 cur.execute("UPDATE jobs SET state = 'done', updated = ? "
                             "WHERE id = ?", (now, jid))
                 conn.commit()
-                _matrix_cache.clear()
+                _state().matrix.clear()
                 return True
             raise ValueError(f"unknown stage '{stage}'")
         except Exception as e:
@@ -1486,26 +1552,29 @@ def work_once() -> bool:
 def ensure_worker():
     """Spawn the drain thread if it isn't running. Daemon — dies with the app;
     the jobs table IS the durable state, so nothing is lost."""
-    global _worker_running, _stopping
-    with _worker_lock:
-        if _worker_running:
+    global _stopping
+    st = _state()
+    with st.worker_lock:
+        if st.worker_running:
             return
-        _worker_running = True
+        st.worker_running = True
         _stopping = False
 
+    here = _tending()               # the drain belongs to THIS library and the palace beside it
+
     def _drain():
-        global _worker_running
         try:
-            while not _stopping:
-                try:
-                    if not work_once():
+            with here():
+                while not _stopping:
+                    try:
+                        if not work_once():
+                            break
+                    except Exception:
+                        logger.exception("[LIBRARY] worker slice crashed")
                         break
-                except Exception:
-                    logger.exception("[LIBRARY] worker slice crashed")
-                    break
         finally:
-            with _worker_lock:
-                _worker_running = False
+            with st.worker_lock:
+                st.worker_running = False
 
     acting.house(target=_drain, name='library-import', daemon=True).start()
 
@@ -2098,7 +2167,7 @@ def delete_document(scope, doc_id):
         cur.execute('DELETE FROM jobs WHERE doc_id = ?', (int(doc_id),))
         cur.execute('DELETE FROM documents WHERE id = ?', (int(doc_id),))
         conn.commit()
-    _matrix_cache.clear()
+    _state().matrix.clear()
     try:   # graph edges live in mind.db — no ghosts left behind
         pt = _pt()
         with pt._get_connection() as conn:
@@ -2423,7 +2492,7 @@ def delete_scope_library(scope):
         conn.execute('DELETE FROM collections WHERE scope = ?', (scope,))
         conn.execute('DELETE FROM watch_folders WHERE scope = ?', (scope,))
         conn.commit()
-    _matrix_cache.clear()
+    _state().matrix.clear()
     if doc_ids:
         logger.info(f"[LIBRARY] deleted scope '{scope}' library: "
                     f"{deleted}/{len(doc_ids)} docs")
@@ -2487,7 +2556,6 @@ STITCH_EDGE = 300
 PAGE_CHUNKS = 5
 RANGE_MAX = 12
 
-_matrix_cache = {}
 
 # ─── Gates are RELATIVE, not absolute (2026-10-03) ───────────────────────────
 # nomic's spaces are anisotropic: unrelated text-text sits ~0.36-0.46,
@@ -2550,7 +2618,7 @@ def _scope_matrix(scope, provider, dim):
                 'WHERE d.scope = ? AND v.provider = ? AND v.dim = ?')
         stamp = cur.execute(f'SELECT COUNT(*), COALESCE(MAX(v.chunk_id), 0) '
                             f'{base}', (scope, provider, dim)).fetchone()
-        cached = _matrix_cache.get(key)
+        cached = _state().matrix.get(key)
         if cached and cached[0] == stamp:
             return cached[1], cached[2], cached[3]
         rows = cur.execute(f'SELECT v.chunk_id, v.scale, v.q {base} '
@@ -2558,13 +2626,13 @@ def _scope_matrix(scope, provider, dim):
     if not rows:
         empty = (np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32),
                  np.empty((0, dim), dtype=np.int8))
-        _matrix_cache[key] = (stamp, *empty)
+        _state().matrix[key] = (stamp, *empty)
         return empty
     ids = np.array([r[0] for r in rows], dtype=np.int64)
     scales = np.array([r[1] for r in rows], dtype=np.float32)
     matrix = np.frombuffer(b''.join(r[2] for r in rows),
                            dtype=np.int8).reshape(len(rows), dim)
-    _matrix_cache[key] = (stamp, ids, scales, matrix)
+    _state().matrix[key] = (stamp, ids, scales, matrix)
     return ids, scales, matrix
 
 
@@ -2621,7 +2689,7 @@ def _img_matrix(scope, dim):
                 'WHERE d.scope = ? AND v.dim = ?')
         stamp = cur.execute(f'SELECT COUNT(*), COALESCE(MAX(v.doc_id), 0) '
                             f'{base}', (scope, dim)).fetchone()
-        cached = _matrix_cache.get(key)
+        cached = _state().matrix.get(key)
         if cached and cached[0] == stamp:
             return cached[1], cached[2], cached[3]
         rows = cur.execute(f'SELECT v.doc_id, v.scale, v.q {base} '
@@ -2629,13 +2697,13 @@ def _img_matrix(scope, dim):
     if not rows:
         empty = (np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float32),
                  np.empty((0, dim), dtype=np.int8))
-        _matrix_cache[key] = (stamp, *empty)
+        _state().matrix[key] = (stamp, *empty)
         return empty
     ids = np.array([r[0] for r in rows], dtype=np.int64)
     scales = np.array([r[1] for r in rows], dtype=np.float32)
     matrix = np.frombuffer(b''.join(r[2] for r in rows),
                            dtype=np.int8).reshape(len(rows), dim)
-    _matrix_cache[key] = (stamp, ids, scales, matrix)
+    _state().matrix[key] = (stamp, ids, scales, matrix)
     return ids, scales, matrix
 
 
@@ -3164,3 +3232,45 @@ def catalog_text(scope):
             for r in loose:
                 lines.append(_doc_line(r, '  '))
     return '\n'.join(lines), True
+
+
+# ── The old module names ── (see the end of palace_tools.py: the same thing)
+# `_db_initialized` and `_matrix_cache` were module globals that tests set and
+# clear from outside. On this module they are the current library's fields.
+
+def _state_or_none():
+    try:
+        return _state()
+    except RuntimeError:        # a test that has not said which file yet
+        return None
+
+
+def _old_name(field, default):
+    def get(self):
+        st = _state_or_none()
+        if st is not None:
+            return getattr(st, field)
+        return _seed.setdefault(field, {}) if field == 'matrix' else _seed.get(field, default)
+
+    def put(self, value):
+        st = _state_or_none()
+        if st is not None:
+            setattr(st, field, value)
+        else:
+            _seed[field] = value
+    return property(get, put)
+
+
+class _LibraryModule(type(threading)):
+    _db_initialized = _old_name('ready', False)
+    _matrix_cache = _old_name('matrix', None)
+
+
+def _install_old_names():
+    import sys
+    me = sys.modules.get(__name__)
+    if me is not None and me.__dict__ is globals():
+        me.__class__ = _LibraryModule
+
+
+_install_old_names()
