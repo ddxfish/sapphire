@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from core.fs_utils import replace_with_retry
 from core import paths
+from core import layers
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ def __getattr__(name):
 class PersonaManager:
     """Manages persona definitions with user overrides and avatar storage."""
 
+    _beneath = layers.NoLayer()
+
     def __init__(self):
         self.BASE_DIR = Path(__file__).parent
         project_root = self.BASE_DIR.parent
@@ -68,6 +71,7 @@ class PersonaManager:
         self.BUILTIN_AVATARS = project_root / "interfaces" / "web" / "static" / "personas" / "avatars"
 
         self._personas = {}
+        self._beneath = layers.Beneath('personas', self.BASE_DIR / "personas.json")
         self._scopes_stated = False     # see pin_absent_scopes
         self._lock = threading.Lock()
 
@@ -80,6 +84,18 @@ class PersonaManager:
         self._load()
 
     def _load(self):
+        """The person's own personas (_load_own), then what ships laid beneath
+        them: an item that shipped after the person's file was made, which
+        that file never got (core/layers.py). Today that is none."""
+        self._beneath.unlay(self._personas)
+        self._load_own()
+        laid = self._beneath.lay(self._personas)
+        for name in laid:
+            self._seed_avatar(self._personas[name].get('avatar'))
+        if laid:
+            logger.info(f"{len(laid)} shipped personas shown beneath the person's own: {laid}")
+
+    def _load_own(self):
         """Load personas from user file. Seeds from core defaults on first run only.
 
         After first run, user/personas/personas.json is authoritative — deleted
@@ -170,7 +186,7 @@ class PersonaManager:
             data = {"_comment": "Your personas"}
             if self._scopes_stated:
                 data[self._STATED] = True
-            data.update(self._personas)
+            data.update(self._beneath.own(self._personas))     # the person's own: not what is laid beneath, still as shipped
             tmp_path = user_path.with_suffix('.tmp')
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)

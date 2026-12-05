@@ -6,12 +6,15 @@ import time
 from pathlib import Path
 from core.fs_utils import replace_with_retry
 from core import paths
+from core import layers
 from core import acting
 
 logger = logging.getLogger(__name__)
 
 class ToolsetManager:
     """Manages toolset definitions with hot-reload and user overrides."""
+
+    _beneath = layers.NoLayer()
     
     def __init__(self):
         self.BASE_DIR = Path(__file__).parent
@@ -23,6 +26,7 @@ class ToolsetManager:
         self._watcher_thread = None
         self._watcher_running = False
         self._last_mtimes = {}  # Per-file mtime tracking
+        self._beneath = layers.Beneath('toolsets', self.BASE_DIR / "toolsets.json")
         
         # Ensure user directory exists
         try:
@@ -34,6 +38,16 @@ class ToolsetManager:
         self._load()
     
     def _load(self):
+        """The person's own toolsets (_load_own), then what ships laid beneath
+        them: an item that shipped after the person's file was made, which
+        that file never got (core/layers.py). Today that is none."""
+        self._beneath.unlay(self._toolsets)
+        self._load_own()
+        laid = self._beneath.lay(self._toolsets)
+        if laid:
+            logger.info(f"{len(laid)} shipped toolsets shown beneath the person's own: {laid}")
+
+    def _load_own(self):
         """Load toolsets from user file. Seeds from core defaults on first run only.
 
         After first run, user/toolsets.json is authoritative — deleted toolsets
@@ -412,7 +426,7 @@ class ToolsetManager:
             migrations = getattr(self, "_migrations", None)
             if migrations:
                 data["_migrations"] = migrations
-            data.update(self._toolsets)
+            data.update(self._beneath.own(self._toolsets))     # the person's own: not what is laid beneath, still as shipped
             
             tmp_path = user_path.with_suffix('.tmp')
             with open(tmp_path, 'w', encoding='utf-8') as f:

@@ -7,11 +7,14 @@ from pathlib import Path
 from core.fs_utils import replace_with_retry
 from core import paths
 from core import acting
+from core import layers
 
 logger = logging.getLogger(__name__)
 
 class SpiceSetManager:
     """Manages spice set definitions with hot-reload and user overrides."""
+
+    _beneath = layers.NoLayer()
 
     def __init__(self):
         self.BASE_DIR = Path(__file__).parent
@@ -25,6 +28,7 @@ class SpiceSetManager:
         self._watcher_thread = None
         self._watcher_running = False
         self._last_mtimes = {}
+        self._beneath = layers.Beneath('spice_sets', self.BASE_DIR / "spice_sets.json")
 
         try:
             self.USER_DIR.mkdir(parents=True, exist_ok=True)
@@ -35,6 +39,16 @@ class SpiceSetManager:
         self._load()
 
     def _load(self):
+        """The person's own spice sets (_load_own), then what ships laid beneath
+        them: an item that shipped after the person's file was made, which
+        that file never got (core/layers.py). Today that is none."""
+        self._beneath.unlay(self._sets)
+        self._load_own()
+        laid = self._beneath.lay(self._sets)
+        if laid:
+            logger.info(f"{len(laid)} shipped spice sets shown beneath the person's own: {laid}")
+
+    def _load_own(self):
         """Load spice sets from user file. Seeds from core defaults on first run only.
 
         After first run, user/spice_sets.json is authoritative — deleted sets
@@ -218,7 +232,7 @@ class SpiceSetManager:
         try:
             self.USER_DIR.mkdir(parents=True, exist_ok=True)
             data = {"_comment": "Your spice sets"}
-            data.update(self._sets)
+            data.update(self._beneath.own(self._sets))     # the person's own: not what is laid beneath, still as shipped
             tmp_path = user_path.with_suffix('.tmp')
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
