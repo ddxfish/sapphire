@@ -34,7 +34,7 @@ TOOL_CATEGORY = 'knowledge'
 GROUP = 'Mind Palace'
 
 AVAILABLE_FUNCTIONS = ['library', 'read_document', 'memory_view_image',
-                       'local_view_images', 'memory_save_image']
+                       'local_view_images', 'memory_save_image', 'delete_document']
 
 TOOLS = [
     {
@@ -128,6 +128,26 @@ TOOLS = [
                     "private_key": {"type": "string", "description": "Gate word to keep it private"}
                 },
                 "required": ["source", "topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "writes": True,
+        "is_local": True,
+        "function": {
+            "name": "delete_document",
+            "description": ("Delete a library document by id ([doc N]), with its file. Documents only, not memories "
+                            "([N]). It goes to the trash, where the user can restore it for 30 days."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "document_id": {"type": "integer"},
+                    "private_key": {"type": "string", "description": "Required for a keyed document"},
+                    "permanent": {"type": "boolean",
+                                  "description": "true = skip the trash: gone at once, cannot be restored. Default false."}
+                },
+                "required": ["document_id"]
             }
         }
     },
@@ -356,6 +376,19 @@ def execute(function_name, arguments, config):
                 scope, arguments.get('source'), arguments.get('topic'),
                 caption=arguments.get('caption'),
                 private_key=arguments.get('private_key'))
+        if function_name == 'delete_document':
+            if scope == 'global':      # the same rule as every write of hers
+                return ("Cannot write to the global scope. Global is read-only for the AI — "
+                        "only the user can change entries there via the UI."), False
+            from plugins.mindpalace.tools import handles
+            document_id, err = handles.parse(arguments.get('document_id'), 'document')
+            if err:
+                return err, False
+            permanent = arguments.get('permanent')
+            return lib.remove_document(
+                scope, document_id, private_key=arguments.get('private_key'),
+                permanent=permanent is True or str(permanent).strip().lower() == 'true',
+                by=pt._added_by())
         return f"Unknown library function: {function_name}", False
     except Exception as e:
         logger.error(f"[LIBRARY] {function_name} error: {e}", exc_info=True)

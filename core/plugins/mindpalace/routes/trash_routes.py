@@ -37,16 +37,37 @@ def _row(cur, tid, stranger):
                        'WHERE id = ?' + (_trash().STRANGER if stranger else ''), (tid,)).fetchone()
 
 
+def _lib():
+    from plugins.mindpalace.tools import library
+    return library
+
+
 def list_trash(query=None, **_):
+    """Memories, goals and library documents deleted in this scope, newest
+    first: one list, because one counter numbers them all."""
     pt = _pt()
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500
     scope = (query or {}).get('scope') or 'default'
+    stranger = pt.token_at_the_page()
     with pt._get_connection() as conn:
         cur = conn.cursor()
-        rows = _trash().listing(cur, scope, stranger=pt.token_at_the_page())
+        rows = _trash().listing(cur, scope, stranger=stranger)
         conn.commit()                       # the listing removes what is past its days
+    try:
+        rows += _lib().trash_listing(scope, stranger=stranger)
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] the library's trash could not be read: {e}")
+    rows.sort(key=lambda r: (r.get('trashed_at') or '', r['id']), reverse=True)
     return {'trash': rows, 'count': len(rows), 'keep_days': _trash().KEEP_DAYS}
+
+
+def _document(tid, stranger):
+    """Is this number a trashed document's (that the caller is shown)?"""
+    try:
+        return _lib().trash_has(tid, stranger=stranger)
+    except Exception:
+        return False
 
 
 def restore(tid=None, **_):
@@ -57,6 +78,21 @@ def restore(tid=None, **_):
         tid = int(tid)
     except (TypeError, ValueError):
         return {'error': 'Invalid id'}, 400
+    with pt._get_connection() as conn:
+        row = _row(conn.cursor(), tid, pt.token_at_the_page())
+    if not row and _document(tid, pt.token_at_the_page()):
+        lib = _lib()
+        with lib.get_connection() as lconn:
+            doc = lconn.execute('SELECT scope, title, private_key, wr_private FROM documents_trash WHERE id = ?',
+                                (tid,)).fetchone()
+        ok, err = lib.restore_document(tid)
+        if not ok:
+            return {'error': err}, 409
+        pt._ledger(doc[0], 'user', 'restored', layer='knowledge', target=tid, private=doc[3],
+                   summary=f"restored [doc {tid}] from the trash: "
+                           f"{'[keyed]' if doc[2] else chr(34) + (doc[1] or '')[:60] + chr(34)}")
+        _publish('knowledge', doc[0], 'update')
+        return {'success': True, 'restored': [tid]}
     with pt._get_connection() as conn:
         cur = conn.cursor()
         row = _row(cur, tid, pt.token_at_the_page())
@@ -88,6 +124,8 @@ def delete_for_good(tid=None, **_):
     with pt._get_connection() as conn:
         cur = conn.cursor()
         if not _row(cur, tid, pt.token_at_the_page()):
+            if _document(tid, pt.token_at_the_page()):
+                return {'success': True, 'removed': _lib().purge_trashed(doc_id=tid)}
             return {'error': 'Not in the trash'}, 404
         n = _trash().purge(cur, tid=tid)
         conn.commit()
@@ -109,4 +147,8 @@ def empty(query=None, body=None, **_):
         else:
             n = _trash().purge(cur, scope=scope)
         conn.commit()
+    try:
+        n += _lib().purge_trashed(scope=scope, stranger=pt.token_at_the_page())
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] the library's trash was not emptied: {e}")
     return {'success': True, 'removed': n}

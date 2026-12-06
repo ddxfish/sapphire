@@ -264,3 +264,207 @@ def test_the_trash_keeps_in_step_with_the_memory_table_and_the_vault_scrub_reach
         cur = conn.cursor()
         assert trash.restore(cur, mid) == ([mid], None)
         assert conn.execute('SELECT a_later_column FROM chunks WHERE id = ?', (mid,)).fetchone() == ('kept',)
+
+
+# ── documents: her delete_document, and the same trash ──
+
+from plugins.mindpalace.routes import library_routes
+from plugins.mindpalace.tools import library as lib
+from plugins.mindpalace.tools import library_tools
+
+
+def _note(title, text, **kw):
+    doc, err = lib.import_note('default', title, text, **kw)
+    assert doc and not err, err
+    folder = lib.sources_dir() / str(doc)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'original.txt').write_text(text, encoding='utf-8')
+    return doc
+
+
+def _doc_ids(table='documents'):
+    with lib.get_connection() as conn:
+        return [r[0] for r in conn.execute(f'SELECT id FROM {table} ORDER BY id')]
+
+
+def _find(word):
+    return lib.search_library('default', word)[0]
+
+
+def test_she_deletes_a_document_and_it_waits_in_the_trash_out_of_her_reach(palace):
+    keep, gone = _note('Tea notes', 'oolong at ninety degrees'), _note('Boat notes', 'the ketch draws five feet')
+    out, ok = library_tools.execute('delete_document', {'document_id': gone}, None)
+    assert ok and f'[doc {gone}]' in out and 'trash for 30 days' in out
+    assert _doc_ids() == [keep] and _doc_ids('documents_trash') == [gone]
+    assert 'draws five feet' not in _find('ketch') and 'ninety degrees' in _find('oolong')
+    assert lib.read_document_text('default', gone) == (f"No document [doc {gone}] in the library.", False)
+    assert 'Boat notes' not in lib.catalog_text('default')[0]
+    with lib.get_connection() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM doc_chunks WHERE doc_id = ?', (gone,)).fetchone()[0] == 0
+        assert conn.execute('SELECT COUNT(*) FROM doc_chunks_trash WHERE doc_id = ?', (gone,)).fetchone()[0] >= 1
+    assert (lib.sources_dir() / str(gone) / 'original.txt').exists(), "its files are not moved, so they cannot be lost in a move"
+    with pt._get_connection() as conn:
+        assert '(in the trash)' in conn.execute("SELECT summary FROM ledger WHERE action = 'deleted' AND target = ?",
+                                                (str(gone),)).fetchone()[0]
+
+
+def test_a_restored_document_is_whole_under_its_own_number(palace):
+    doc = _note('Boat notes', 'the ketch draws five feet')
+    with lib.get_connection() as conn:
+        cid = conn.execute('SELECT id FROM doc_chunks WHERE doc_id = ?', (doc,)).fetchone()[0]
+        conn.execute("INSERT OR REPLACE INTO doc_vectors (chunk_id, provider, dim, scale, q) VALUES (?, 'p', 2, 0.5, x'0102')", (cid,))
+        conn.execute("INSERT OR REPLACE INTO img_vectors (doc_id, provider, dim, scale, q) VALUES (?, 'v', 2, 0.25, x'0304')", (doc,))
+        before = conn.execute('SELECT * FROM documents WHERE id = ?', (doc,)).fetchone()
+        conn.commit()
+    with pt._get_connection() as conn:
+        conn.execute("INSERT INTO entities (id, name, scope, created, updated) VALUES (4, 'Krem', 'default', 'x', 'x')")
+        conn.execute("INSERT INTO edges (src_type, src_id, dst_type, dst_id, kind, weight, created) "
+                     "VALUES ('document', ?, 'entity', 4, 'mentions', 0.5, 'x')", (doc,))
+        conn.execute("INSERT INTO edges (src_type, src_id, dst_type, dst_id, kind, weight, created) "
+                     "VALUES ('document', ?, 'entity', 99, 'mentions', 0.5, 'x')", (doc,))     # a person gone by the time it returns
+        conn.commit()
+    assert library_tools.execute('delete_document', {'document_id': doc}, None)[1]
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM edges WHERE src_type = 'document'").fetchone()[0] == 0
+    assert trash_routes.restore(tid=doc) == {'success': True, 'restored': [doc]}
+    with lib.get_connection() as conn:
+        assert conn.execute('SELECT * FROM documents WHERE id = ?', (doc,)).fetchone() == before, "every column, as it was"
+        new_cid = conn.execute('SELECT id FROM doc_chunks WHERE doc_id = ?', (doc,)).fetchone()[0]
+        assert conn.execute('SELECT provider, dim, scale, q FROM doc_vectors WHERE chunk_id = ?', (new_cid,)).fetchone() == ('p', 2, 0.5, b'\x01\x02')
+        assert conn.execute('SELECT provider, q FROM img_vectors WHERE doc_id = ?', (doc,)).fetchone() == ('v', b'\x03\x04')
+        assert conn.execute('SELECT COUNT(*) FROM documents_trash').fetchone()[0] == 0
+        assert conn.execute('SELECT COUNT(*) FROM doc_chunks_trash').fetchone()[0] == 0
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT dst_id FROM edges WHERE src_type = 'document'").fetchall() == [(4,)], "no link to nobody"
+    assert 'draws five feet' in _find('ketch') and lib.read_document_text('default', doc)[1] is True
+
+
+def test_delete_document_for_good_takes_the_file_too(palace):
+    doc = _note('Scrap', 'nothing worth keeping')
+    out, ok = library_tools.execute('delete_document', {'document_id': doc, 'permanent': True}, None)
+    assert ok and 'for good' in out
+    assert _doc_ids() == [] and _doc_ids('documents_trash') == [] and not (lib.sources_dir() / str(doc)).exists()
+
+
+def test_delete_document_knows_what_a_number_is(palace):
+    mem = _memory('a memory, not a document')
+    msg, _ok = gt._create('default', 'A goal')
+    goal = int(msg.split('[')[1].split(']')[0])
+    out, ok = library_tools.execute('delete_document', {'document_id': mem}, None)
+    assert not ok and 'is a memory, not a document' in out and f'delete_memory(memory_id={mem})' in out
+    out, ok = library_tools.execute('delete_document', {'document_id': goal}, None)
+    assert not ok and 'is a goal' in out and 'delete_goal' in out
+    assert _ids() == sorted([mem, goal]), "nothing was touched"
+    out, ok = library_tools.execute('delete_document', {'document_id': 987654}, None)
+    assert not ok and out == "No document [doc 987654] in the library."
+    out, ok = library_tools.execute('delete_document', {'document_id': 'the boat one'}, None)
+    assert not ok and 'Invalid' in out
+
+
+def test_what_she_may_not_delete(palace, monkeypatch):
+    keyed = _note('Keyed', 'behind a word', private_key='swordfish')
+    private = _note('Private', 'kept for private models')
+    watched = _note('Watched', 'from a folder the person watches')
+    with lib.get_connection() as conn:
+        conn.execute('UPDATE documents SET wr_private = 1 WHERE id = ?', (private,))
+        conn.execute("UPDATE documents SET meta = json_set(COALESCE(meta, '{}'), '$.watch', 3, '$.relpath', 'w.txt') WHERE id = ?", (watched,))
+        conn.commit()
+    out, ok = library_tools.execute('delete_document', {'document_id': keyed}, None)
+    assert not ok and out == f"No document [doc {keyed}] in the library.", "without its word it is not there"
+    monkeypatch.setattr(lib, '_withheld', lambda wr_private, lenient=False: bool(wr_private))      # a cloud model's turn
+    out, ok = library_tools.execute('delete_document', {'document_id': private}, None)
+    assert not ok and 'private models' in out
+    out, ok = library_tools.execute('delete_document', {'document_id': watched}, None)
+    assert not ok and 'watch' in out and 'Nothing was changed' in out
+    assert _doc_ids() == sorted([keyed, private, watched])
+    out, ok = library_tools.execute('delete_document', {'document_id': keyed, 'private_key': 'swordfish'}, None)
+    assert ok and _doc_ids('documents_trash') == [keyed]
+
+
+def test_for_good_takes_the_number_a_document_has_now(palace):
+    """An old number opens a document and may trash it (the trash is the net).
+    It may not destroy one: `permanent` asks for the number it has now."""
+    doc = _note('Renumbered', 'it used to be number 12')
+    with lib.get_connection() as conn:
+        conn.execute('UPDATE documents SET was = 12 WHERE id = ?', (doc,))
+        conn.commit()
+    out, ok = library_tools.execute('delete_document', {'document_id': 12, 'permanent': True}, None)
+    assert not ok and f'[doc {doc}]' in out and _doc_ids() == [doc]
+    out, ok = library_tools.execute('delete_document', {'document_id': 12}, None)
+    assert ok and f'[doc {doc}]' in out and _doc_ids('documents_trash') == [doc]
+
+
+def test_one_trash_for_the_scope_memories_and_documents_together(palace):
+    mem, doc = _memory('a memory'), _note('A document', 'its text')
+    pt.execute('delete_memory', {'memory_id': mem}, None)
+    assert library_routes.delete_document(did=doc, query={'scope': 'default'}) == {'success': True, 'trash': True}
+    listed = trash_routes.list_trash(query={'scope': 'default'})
+    assert {(r['id'], r['layer']) for r in listed['trash']} == {(mem, 'events'), (doc, 'document')}
+    assert browse.list_chunks(query={'scope': 'default', 'layer': 'events'})['counts']['trash'] == 2
+    assert trash_routes.restore(tid=doc)['restored'] == [doc] and _doc_ids() == [doc]       # one number, one thing: no kind in the URL
+    library_routes.delete_document(did=doc, query={'scope': 'default'})
+    assert trash_routes.delete_for_good(tid=doc) == {'success': True, 'removed': 1}
+    assert not (lib.sources_dir() / str(doc)).exists(), "for good is the file too"
+    doc2 = _note('Another', 'more text')
+    library_routes.delete_document(did=doc2, query={'scope': 'default'})
+    assert trash_routes.empty(body={'scope': 'default'}) == {'success': True, 'removed': 2}
+    assert _ids('chunks_trash') == [] and _doc_ids('documents_trash') == [] and not (lib.sources_dir() / str(doc2)).exists()
+
+
+def test_a_trashed_document_leaves_after_thirty_days_file_and_all(palace, monkeypatch):
+    old, young = _note('Old', 'long gone'), _note('Young', 'recently gone')
+    for doc in (old, young):
+        library_routes.delete_document(did=doc, query={'scope': 'default'})
+    stamp = lambda days: (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec='seconds')
+    with lib.get_connection() as conn:
+        conn.execute('UPDATE documents_trash SET trashed_at = ? WHERE id = ?', (stamp(31), old))
+        conn.execute('UPDATE documents_trash SET trashed_at = ? WHERE id = ?', (stamp(3), young))
+        conn.commit()
+    assert [r['id'] for r in trash_routes.list_trash(query={'scope': 'default'})['trash']] == [young]
+    assert not (lib.sources_dir() / str(old)).exists() and (lib.sources_dir() / str(young)).exists()
+    with lib.get_connection() as conn:
+        conn.execute("UPDATE documents_trash SET trashed_at = '2020-01-01T00:00:00+00:00'")
+        conn.commit()
+    monkeypatch.setattr(lib, '_states', {})                     # a fresh process: the library opening sweeps too
+    assert _doc_ids('documents_trash') == [] and not (lib.sources_dir() / str(young)).exists()
+
+
+def test_a_watched_folders_file_is_not_imported_again_while_its_document_is_in_the_trash(palace, tmp_path):
+    folder = tmp_path / 'watched'
+    folder.mkdir()
+    (folder / 'manual.txt').write_text('how to reef the mainsail', encoding='utf-8')
+    with lib.get_connection() as conn:
+        conn.execute("INSERT INTO watch_folders (id, scope, path, created) VALUES (1, 'default', ?, 'x')", (str(folder),))
+        conn.commit()
+    import os
+    past = datetime.now().timestamp() - 3600
+    os.utime(folder / 'manual.txt', (past, past))               # settled, not mid-copy
+    assert lib.scan_folder(1)['added'] == 1
+    doc = _doc_ids()[0]
+    assert library_routes.delete_document(did=doc, query={'scope': 'default'})['success']
+    assert lib.scan_folder(1)['added'] == 0 and _doc_ids() == [], "the person can still restore the one they deleted"
+    assert trash_routes.restore(tid=doc)['restored'] == [doc] and lib.scan_folder(1)['added'] == 0
+    assert _doc_ids() == [doc], "and restoring it leaves one document, not two"
+
+
+def test_a_scope_deleted_takes_its_document_trash_with_it(palace):
+    doc = _note('Doomed', 'in a scope about to go')
+    library_routes.delete_document(did=doc, query={'scope': 'default'})
+    lib.delete_scope_library('default')
+    assert _doc_ids('documents_trash') == [] and not (lib.sources_dir() / str(doc)).exists()
+
+
+def test_an_api_key_is_not_shown_private_documents_in_the_trash(palace, monkeypatch):
+    plain, private, keyed = _note('Plain', 'a'), _note('Private', 'b'), _note('Keyed', 'c', private_key='word')
+    with lib.get_connection() as conn:
+        conn.execute('UPDATE documents SET wr_private = 1 WHERE id = ?', (private,))
+        conn.commit()
+    for doc in (plain, private, keyed):
+        library_routes.delete_document(did=doc, query={'scope': 'default'})
+    assert len(trash_routes.list_trash(query={'scope': 'default'})['trash']) == 3
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)
+    assert [r['id'] for r in trash_routes.list_trash(query={'scope': 'default'})['trash']] == [plain]
+    for hidden in (private, keyed):
+        assert trash_routes.restore(tid=hidden)[1] == 404 and trash_routes.delete_for_good(tid=hidden)[1] == 404
+    assert trash_routes.empty(body={'scope': 'default'})['removed'] == 1
+    assert _doc_ids('documents_trash') == sorted([private, keyed])

@@ -97,22 +97,23 @@ async function _paintWaiting(el) {
     });
 }
 
-// The trash: memories, goals and anything else deleted in this scope, waiting
-// out their 30 days (core/plugins/mindpalace/tools/trash.py). She sees none of
-// it; the person restores, deletes for good, or empties it here.
-const TRASH_LAYER = { events: 'memory', goals: 'goal', self: 'self note', entities: 'about a person' };
+// The trash: memories, goals, library documents and anything else deleted in
+// this scope, waiting out their 30 days (core/plugins/mindpalace/tools/trash.py,
+// library.py for documents). She sees none of it; the person restores, deletes
+// for good, or empties it here. One list: one counter numbers them all.
+const TRASH_LAYER = { events: 'memory', goals: 'goal', self: 'self note', entities: 'about a person', document: 'document' };
 function trashCard(r) {
     const who = r.trashed_by === 'ai' ? 'Sapphire' : 'you';
     const left = r.days_left == null ? '' : (r.days_left < 1 ? 'gone today' : `gone in ${r.days_left} day${r.days_left === 1 ? '' : 's'}`);
     return `
         <div class="ui-card palace-chunk palace-chunk-pruned" data-id="${r.id}">
             <div class="ui-card-meta" style="margin-top:0">
-                <span class="palace-pruned-pill">\u{1F5D1} ${escHtml(TRASH_LAYER[r.layer] || r.layer)}</span>
+                <span class="palace-pruned-pill">\u{1F5D1} ${escHtml(r.layer === 'document' && r.kind === 'image' ? 'picture' : (TRASH_LAYER[r.layer] || r.layer))}</span>
                 ${r.group != null ? `<span class="palace-pruned-pill" title="Deleted together: restoring or deleting one takes the others with it">goes with [${r.group}]</span>` : ''}
                 ${r.entity_name ? `<span class="palace-ent-chip">${escHtml(r.entity_name)}</span>` : ''}
                 ${r.private_key ? '<span class="palace-pruned-pill" title="Saved with a private key">\u{1F512} keyed</span>' : ''}
                 ${r.private_model ? '<span class="palace-pruned-pill" title="Kept for private models">\u{1F3E0}</span>' : ''}
-                <span class="ui-meta-text" style="margin-left:auto">deleted ${escHtml(timeAgo(r.trashed_at))} by ${who} · ${escHtml(left)} · [${r.id}]</span>
+                <span class="ui-meta-text" style="margin-left:auto">deleted ${escHtml(timeAgo(r.trashed_at))} by ${who} · ${escHtml(left)} · [${r.layer === 'document' ? 'doc ' : ''}${r.id}]</span>
             </div>
             <div class="ui-card-body">${escHtml(r.content)}</div>
             <div class="ui-card-actions">
@@ -136,7 +137,7 @@ async function renderTrash(el) {
         <div class="ui-rows">
             <div class="ui-row">
                 <button class="ui-pill ui-pill-on" id="pal-mem-trash" title="Back to her memories">\u{1F5D1} Trash · ${rows.length}</button>
-                <span class="palace-count">Deleted in this scope. She cannot see or recall any of it. Each is removed for good ${data.keep_days || 30} days after it was deleted.</span>
+                <span class="palace-count">Memories, goals and documents deleted in this scope. She cannot see or recall any of it. Each is removed for good ${data.keep_days || 30} days after it was deleted.</span>
             </div>
             ${rows.length ? '<div class="ui-row"><button class="mind-btn" id="pal-trash-empty">Empty the trash</button></div>' : ''}
         </div>
@@ -205,7 +206,7 @@ async function renderList() {
                 <button class="ui-pill ${_keyed ? 'ui-pill-on' : ''}" id="pal-mem-keyed" title="Only memories saved with a private key">🔒 Keyed</button>
                 <button class="ui-pill ${_privOnly ? 'ui-pill-on' : ''}" id="pal-mem-priv" title="Only memories kept for private models: written by a model marked private, or marked by you. A cloud model is not shown these.">\u{1F3E0} Private-model</button>
                 <button class="ui-pill ${_retired ? 'ui-pill-on' : ''}" id="pal-mem-retired" title="The librarian's archive: retired memories, hidden from her recall, restorable here">\u{1F9F9} Retired</button>
-                <button class="ui-pill" id="pal-mem-trash" title="Deleted memories and goals of this scope: restorable for 30 days, then gone for good">\u{1F5D1} Trash${counts.trash ? ' · ' + counts.trash : ''}</button>
+                <button class="ui-pill" id="pal-mem-trash" title="Deleted memories, goals and documents of this scope: restorable for 30 days, then gone for good">\u{1F5D1} Trash${counts.trash ? ' · ' + counts.trash : ''}</button>
             </div>
             <div class="ui-row">
                 <button class="mind-btn" id="pal-mem-add">+ Add Memory</button>

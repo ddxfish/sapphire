@@ -755,6 +755,7 @@ const TOOL_SCOPE_MAP = {
     'delete_goal':    ['goal'],
     'save_memory':    ['memory'],
     'delete_memory':  ['memory'],
+    'delete_document': ['knowledge'],
     'save_knowledge': ['knowledge'],
     'save_person':    ['knowledge', 'people'],
 };

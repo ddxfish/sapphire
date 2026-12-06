@@ -52,6 +52,7 @@ The Mind Palace plugin (**on**) is the memory engine — see [MEMORY.md](MEMORY.
 | `create_goal` / `list_goals` / `update_goal` / `delete_goal` | Goals and subtasks with a progress journal |
 | `library` | The library's catalog: categories, topics, documents |
 | `read_document` | Read a library document (`[doc N]`) by page or around a section |
+| `delete_document` | Delete a library document by id (`[doc N]`), with its file. It goes to the trash for 30 days; `permanent=true` skips it |
 | `import_v2` | Copy the classic memory system's data (memories, people, knowledge, goals) into the palace; old DBs untouched, safe to re-run |
 | `run_librarian` | Start a librarian pass over the current scope |
 | `atomize_memory`, `merge_memories`, `keep_separate`, `promote_memory`, `prune_memory`, `set_links`, `set_event_dates`, `mark_processed` | Librarian verbs — act only on memories inside the open pass; nothing is hard-deleted. The librarian is Beta and off until you enable it (Mind > Settings > Librarian) |

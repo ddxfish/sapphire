@@ -308,8 +308,8 @@ function bindShelf(el) {
             window.open(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=original`, '_blank');
         });
         row.querySelector('.plib-doc-del')?.addEventListener('click', () => {
-            showConfirm(`Delete "${d?.title}"? The document, its sections, and its files all go.`, async () => {
-                try { await palaceSend(`library/documents/${did}?scope=${encodeURIComponent(scope)}`, 'DELETE'); ui.showToast('Deleted', 'success'); renderShelf(); }
+            showConfirm(`Move "${d?.title}" to the trash? It can be restored from Mind › Memories › Trash for 30 days; after that the document, its sections, and its files all go.`, async () => {
+                try { await palaceSend(`library/documents/${did}?scope=${encodeURIComponent(scope)}`, 'DELETE'); ui.showToast('Moved to the trash', 'success'); renderShelf(); }
                 catch (e) { ui.showToast(e.message, 'error'); }
             }, { title: 'Delete document', saveLabel: 'Delete' });
         });
@@ -586,8 +586,8 @@ function openLightbox(did) {
     box.querySelector('#plib-lb-edit')?.addEventListener('click', () => { closeLightbox(); docModal(d); });
     box.querySelector('#plib-lb-del')?.addEventListener('click', () => {
         closeLightbox();
-        showConfirm(`Delete "${d.title}"? The image and its metadata all go.`, async () => {
-            try { await palaceSend(`library/documents/${did}?scope=${encodeURIComponent(scope)}`, 'DELETE'); ui.showToast('Deleted', 'success'); renderShelf(); }
+        showConfirm(`Move "${d.title}" to the trash? It can be restored from Mind › Memories › Trash for 30 days; after that the image and its metadata all go.`, async () => {
+            try { await palaceSend(`library/documents/${did}?scope=${encodeURIComponent(scope)}`, 'DELETE'); ui.showToast('Moved to the trash', 'success'); renderShelf(); }
             catch (e) { ui.showToast(e.message, 'error'); }
         }, { title: 'Delete image', saveLabel: 'Delete' });
     });

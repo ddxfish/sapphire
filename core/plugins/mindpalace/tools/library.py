@@ -282,6 +282,7 @@ def get_connection():
                             conn.execute(f'ALTER TABLE documents ADD COLUMN {col} {kind}')
                     conn.execute('CREATE INDEX IF NOT EXISTS idx_documents_was ON documents(was)')
                     _claim_documents(conn, first='origin' not in have)
+                    _trash_ensure(conn)         # the documents' trash, in step with the table it mirrors
                     conn.commit()
                     try:
                         _renumber(conn)
@@ -743,6 +744,7 @@ def remove_watch_folder(scope, fid):
             (int(fid),)).fetchall()]
     for did in dids:
         delete_document(scope, did)
+    purge_trashed(watch=fid)            # and what of this folder waited in the trash
     with get_connection() as conn:
         conn.execute('DELETE FROM watch_folders WHERE id = ?', (int(fid),))
         conn.commit()
@@ -961,6 +963,15 @@ def _scan_folder_inner(fid):
             except Exception:
                 m = {}
             known[m.get('relpath')] = (did, status, m)
+        # A document in the trash is still this folder's file: not "new", or the next
+        # scan would import it again while the person can still restore the one they deleted.
+        trashed = set()
+        for (meta_raw,) in conn.execute(
+                "SELECT meta FROM documents_trash WHERE json_extract(meta, '$.watch') = ?", (int(fid),)).fetchall():
+            try:
+                trashed.add(json.loads(meta_raw or '{}').get('relpath'))
+            except Exception:
+                pass
     if not root.is_dir():
         # Whole folder gone (drive unplugged) — everything sleeps, nothing dies.
         with get_connection() as conn:
@@ -981,7 +992,7 @@ def _scan_folder_inner(fid):
         # age them, and skipping forever would be worse than a rare torn read.
         settling = 0 <= (wall - mt) < WATCH_SETTLE_S
         if hit is None:
-            if settling:
+            if settling or rel in trashed:
                 continue
             if _watch_ingest(scope, int(fid), root, rel, mt, sz,
                              collection_id) is not None:
@@ -2701,6 +2712,299 @@ def import_scope_zip(scope, zip_path):
     return report, None
 
 
+# ─── The trash: a deleted document waits here (2026-12-06) ───────────────────
+# The same promise as a memory's (tools/trash.py): a document the person or
+# she deleted is MOVED out of `documents`, so no search, catalog, reader,
+# export or picture door can see it, by construction; it comes back whole
+# under its own number; it is removed for good after its 30 days.
+#
+# What moves: the row (documents_trash mirrors documents, column for column),
+# its sections WITH their search vectors (doc_chunks_trash: a section gets a
+# new row id when it returns, so the vector is kept beside the text), its
+# picture vector, and its links to people (they live in the palace's file).
+# What stays put: the folder `library/<id>/`. Nothing finds a folder but by a
+# row's number, the number is never given out again, and a file that is not
+# moved cannot be lost in the moving. The folder goes when the row is purged.
+
+_DOC_TRASH_EXTRA = (('trashed_at', 'TEXT'), ('trashed_by', 'TEXT'), ('edges_json', 'TEXT'),
+                    ('img_provider', 'TEXT'), ('img_dim', 'INTEGER'), ('img_scale', 'REAL'), ('img_q', 'BLOB'))
+
+
+def _doc_cols(conn):
+    return [r[1] for r in conn.execute('PRAGMA table_info(documents)').fetchall()]
+
+
+def _trash_ensure(conn):
+    conn.execute('CREATE TABLE IF NOT EXISTS documents_trash (id INTEGER PRIMARY KEY)')
+    have = {r[1] for r in conn.execute('PRAGMA table_info(documents_trash)').fetchall()}
+    for name, kind in ([(r[1], r[2] or '') for r in conn.execute('PRAGMA table_info(documents)').fetchall()]
+                       + list(_DOC_TRASH_EXTRA)):
+        if name not in have:
+            conn.execute(f'ALTER TABLE documents_trash ADD COLUMN {name} {kind}')
+    conn.execute('CREATE TABLE IF NOT EXISTS doc_chunks_trash (doc_id INTEGER NOT NULL, seq INTEGER NOT NULL, '
+                 'chapter TEXT, content TEXT NOT NULL, created TEXT, '
+                 'v_provider TEXT, v_dim INTEGER, v_scale REAL, v_q BLOB)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_doc_chunks_trash ON doc_chunks_trash(doc_id, seq)')
+    _trash_sweep(conn)
+
+
+def _keep_days():
+    from plugins.mindpalace.tools import trash
+    return trash.KEEP_DAYS
+
+
+def trash_document(scope, doc_id, by='user'):
+    """Delete a document TO the trash. Returns (ok, error)."""
+    doc_id = int(doc_id)
+    edges = []
+    pt = _palace()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        row = cur.execute('SELECT scope FROM documents WHERE id = ?', (doc_id,)).fetchone()
+        if not row or row[0] != scope:
+            return False, f"No document [doc {doc_id}] in this scope."
+        if pt is not None:
+            try:
+                with pt._get_connection() as mind:
+                    edges = [list(e) for e in mind.execute(
+                        "SELECT src_type, src_id, dst_type, dst_id, kind, weight, created FROM edges "
+                        "WHERE src_type = 'document' AND src_id = ?", (doc_id,)).fetchall()]
+            except Exception as e:
+                logger.warning(f"[LIBRARY] the links of [doc {doc_id}] were not kept with it: {e}")
+        img = cur.execute('SELECT provider, dim, scale, q FROM img_vectors WHERE doc_id = ?', (doc_id,)).fetchone()
+        cols = ', '.join(_doc_cols(conn))
+        cur.execute(
+            f'INSERT OR REPLACE INTO documents_trash ({cols}, trashed_at, trashed_by, edges_json, img_provider, '
+            f'img_dim, img_scale, img_q) SELECT {cols}, ?, ?, ?, ?, ?, ?, ? FROM documents WHERE id = ?',
+            (_now(), str(by or 'user'), json.dumps(edges) if edges else None) + tuple(img or (None,) * 4) + (doc_id,))
+        cur.execute('DELETE FROM doc_chunks_trash WHERE doc_id = ?', (doc_id,))
+        cur.execute(
+            'INSERT INTO doc_chunks_trash (doc_id, seq, chapter, content, created, v_provider, v_dim, v_scale, v_q) '
+            'SELECT c.doc_id, c.seq, c.chapter, c.content, c.created, v.provider, v.dim, v.scale, v.q '
+            'FROM doc_chunks c LEFT JOIN doc_vectors v ON v.chunk_id = c.id WHERE c.doc_id = ? ORDER BY c.seq',
+            (doc_id,))
+        cur.execute('DELETE FROM doc_vectors WHERE chunk_id IN (SELECT id FROM doc_chunks WHERE doc_id = ?)', (doc_id,))
+        cur.execute('DELETE FROM doc_chunks WHERE doc_id = ?', (doc_id,))
+        cur.execute('DELETE FROM img_vectors WHERE doc_id = ?', (doc_id,))
+        cur.execute('DELETE FROM jobs WHERE doc_id = ?', (doc_id,))
+        cur.execute('DELETE FROM documents WHERE id = ?', (doc_id,))
+        conn.commit()
+    _state().matrix.clear()
+    if pt is not None:
+        try:   # out of the graph while it is out of the library
+            with pt._get_connection() as mind:
+                mind.execute("DELETE FROM edges WHERE src_type = 'document' AND src_id = ?", (doc_id,))
+                mind.commit()
+        except Exception as e:
+            logger.warning(f"[LIBRARY] doc edge cleanup skipped: {e}")
+    return True, None
+
+
+def restore_document(doc_id):
+    """Put a trashed document back, under its own number, searchable as it
+    was. Returns (ok, error). Its topic, when that is gone: none (it shows
+    unfiled). A section that had no vector yet is queued to get one."""
+    doc_id = int(doc_id)
+    pt = _palace()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        row = cur.execute('SELECT scope, kind, collection_id, edges_json, img_provider, img_dim, img_scale, img_q '
+                          'FROM documents_trash WHERE id = ?', (doc_id,)).fetchone()
+        if not row:
+            return False, 'That is not in the trash (it may have been removed after its 30 days).'
+        if cur.execute('SELECT 1 FROM documents WHERE id = ?', (doc_id,)).fetchone():
+            return False, f"[doc {doc_id}] is already in the library: nothing was changed."
+        scope, kind, collection_id, edges_json, img = row[0], row[1], row[2], row[3], row[4:]
+        cols = ', '.join(_doc_cols(conn))
+        cur.execute(f'INSERT INTO documents ({cols}) SELECT {cols} FROM documents_trash WHERE id = ?', (doc_id,))
+        if collection_id is not None and not cur.execute('SELECT 1 FROM collections WHERE id = ?',
+                                                         (collection_id,)).fetchone():
+            cur.execute('UPDATE documents SET collection_id = NULL WHERE id = ?', (doc_id,))
+        bare = 0
+        for seq, chapter, content, created, vp, vd, vs, vq in cur.execute(
+                'SELECT seq, chapter, content, created, v_provider, v_dim, v_scale, v_q FROM doc_chunks_trash '
+                'WHERE doc_id = ? ORDER BY seq', (doc_id,)).fetchall():
+            cur.execute('INSERT INTO doc_chunks (doc_id, seq, chapter, content, created) VALUES (?, ?, ?, ?, ?)',
+                        (doc_id, seq, chapter, content, created))
+            if vq is not None:
+                cur.execute('INSERT OR REPLACE INTO doc_vectors (chunk_id, provider, dim, scale, q) VALUES (?, ?, ?, ?, ?)',
+                            (cur.lastrowid, vp, vd, vs, vq))
+            else:
+                bare += 1
+        now = _now()
+        if img[3] is not None:
+            cur.execute('INSERT OR REPLACE INTO img_vectors (doc_id, provider, dim, scale, q) VALUES (?, ?, ?, ?, ?)',
+                        (doc_id,) + tuple(img))
+        elif kind == 'image':
+            cur.execute('INSERT INTO jobs (doc_id, stage, created, updated) VALUES (?, ?, ?, ?)', (doc_id, 'vision', now, now))
+        if bare:
+            cur.execute("INSERT INTO jobs (doc_id, stage, created, updated) VALUES (?, 'embed', ?, ?)", (doc_id, now, now))
+        cur.execute('DELETE FROM doc_chunks_trash WHERE doc_id = ?', (doc_id,))
+        cur.execute('DELETE FROM documents_trash WHERE id = ?', (doc_id,))
+        conn.commit()
+    _state().matrix.clear()
+    if pt is not None and edges_json:
+        try:   # a link comes back when its person is still there
+            with pt._get_connection() as mind:
+                for st, si, dt, di, k, w, c in json.loads(edges_json):
+                    if dt == 'entity' and not mind.execute('SELECT 1 FROM entities WHERE id = ?', (di,)).fetchone():
+                        continue
+                    if mind.execute('SELECT 1 FROM edges WHERE src_type = ? AND src_id = ? AND dst_type = ? '
+                                    'AND dst_id = ? AND kind = ?', (st, si, dt, di, k)).fetchone():
+                        continue
+                    mind.execute('INSERT INTO edges (src_type, src_id, dst_type, dst_id, kind, weight, created) '
+                                 'VALUES (?, ?, ?, ?, ?, ?, ?)', (st, si, dt, di, k, w, c))
+                mind.commit()
+        except Exception as e:
+            logger.warning(f"[LIBRARY] the links of restored [doc {doc_id}] were not put back: {e}")
+    if bare or (kind == 'image' and img[3] is None):
+        ensure_worker()
+    return True, None
+
+
+def _trash_purge(conn, ids):
+    """Remove these trashed documents for good: their rows, and their folders."""
+    import shutil
+    ids = [int(i) for i in ids]
+    for did in ids:
+        conn.execute('DELETE FROM doc_chunks_trash WHERE doc_id = ?', (did,))
+        conn.execute('DELETE FROM documents_trash WHERE id = ?', (did,))
+        if not conn.execute('SELECT 1 FROM documents WHERE id = ?', (did,)).fetchone():
+            ddir = sources_dir() / str(did)
+            if ddir.exists():
+                shutil.rmtree(ddir, ignore_errors=True)
+    return len(ids)
+
+
+def _trash_sweep(conn):
+    """Past their days: removed for good (tools/trash.py has the ruling)."""
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=_keep_days())).isoformat(timespec='seconds')
+    old = [r[0] for r in conn.execute('SELECT id FROM documents_trash WHERE trashed_at < ?', (cutoff,)).fetchall()]
+    if old:
+        _trash_purge(conn, old)
+        logger.info(f"[LIBRARY] {len(old)} document(s) left the trash after {_keep_days()} days")
+    return len(old)
+
+
+_DOC_STRANGER = ' AND COALESCE(wr_private, 0) = 0 AND private_key IS NULL'
+
+
+def trash_listing(scope, stranger=False):
+    """The scope's trashed documents, newest first. `stranger` (an API key at
+    the page) is not shown private-model or keyed ones."""
+    from plugins.mindpalace.tools import trash
+    with get_connection() as conn:
+        _trash_sweep(conn)
+        conn.commit()
+        rows = conn.execute(
+            'SELECT id, title, kind, description, private_key, wr_private, trashed_at, trashed_by '
+            'FROM documents_trash WHERE scope = ?' + (_DOC_STRANGER if stranger else '')
+            + ' ORDER BY trashed_at DESC, id DESC', (scope,)).fetchall()
+    return [{'id': r[0], 'layer': 'document', 'kind': r[2], 'content': r[1] + (f' — {r[3]}' if r[3] else ''),
+             'private_key': r[4], 'private_model': bool(r[5]), 'trashed_at': r[6], 'trashed_by': r[7],
+             'group': None, 'entity_name': None, 'days_left': trash.days_left(r[6])} for r in rows]
+
+
+def trash_count(scope, stranger=False):
+    with get_connection() as conn:
+        return conn.execute('SELECT COUNT(*) FROM documents_trash WHERE scope = ?'
+                            + (_DOC_STRANGER if stranger else ''), (scope,)).fetchone()[0]
+
+
+def trash_has(doc_id, scope=None, stranger=False):
+    """Is this number a trashed document's (that the caller may act on)?"""
+    with get_connection() as conn:
+        row = conn.execute('SELECT scope FROM documents_trash WHERE id = ?' + (_DOC_STRANGER if stranger else ''),
+                           (int(doc_id),)).fetchone()
+    return bool(row) and (scope is None or row[0] == scope)
+
+
+def purge_trashed(doc_id=None, scope=None, stranger=False, watch=None):
+    """Delete for good from the trash: one document, a scope's (the person's
+    "empty trash", or the scope's end), or a watched folder's. Returns how many."""
+    with get_connection() as conn:
+        if doc_id is not None:
+            ids = [int(doc_id)] if conn.execute('SELECT 1 FROM documents_trash WHERE id = ?',
+                                                (int(doc_id),)).fetchone() else []
+        elif watch is not None:
+            ids = [r[0] for r in conn.execute(
+                "SELECT id FROM documents_trash WHERE json_extract(meta, '$.watch') = ?", (int(watch),)).fetchall()]
+        elif scope is not None:
+            ids = [r[0] for r in conn.execute('SELECT id FROM documents_trash WHERE scope = ?'
+                                              + (_DOC_STRANGER if stranger else ''), (scope,)).fetchall()]
+        else:
+            ids = []
+        n = _trash_purge(conn, ids)
+        conn.commit()
+    return n
+
+
+def remove_document(scope, doc_id, private_key=None, permanent=False, by='ai'):
+    """Her delete_document. Returns (text, ok). To the trash unless
+    `permanent`. Refused, with what to do instead: a number that is a memory's
+    (one counter numbers the palace, so that is certain); a keyed document
+    without its word (it reads as not there, like read_document); one kept
+    for private models, from a cloud turn; one that comes from a watched
+    folder (its file is the person's, and the next scan would bring it back);
+    and `permanent` by a number the document no longer has."""
+    try:
+        asked = int(doc_id)
+    except (TypeError, ValueError):
+        return f"Invalid document_id: {doc_id!r}. Use the number shown as [doc N].", False
+    pt = _palace()
+    with get_connection() as conn:
+        cur = conn.cursor()
+        did = doc_number(cur, asked)
+        row = cur.execute('SELECT scope, title, private_key, wr_private, meta FROM documents WHERE id = ?',
+                          (did,)).fetchone()
+    gone = f"No document [doc {asked}] in the library."
+    if not row or row[0] != scope:
+        if pt is not None:
+            try:
+                with pt._get_connection() as mind:
+                    layer = mind.execute('SELECT layer FROM chunks WHERE id = ? AND scope = ?', (asked, scope)).fetchone()
+                if layer:
+                    verb = 'delete_goal(goal_id' if layer[0] == 'goals' else 'delete_memory(memory_id'
+                    return (f"[{asked}] is a {'goal' if layer[0] == 'goals' else 'memory'}, not a document: "
+                            f"{verb}={asked}) deletes it. Nothing was changed."), False
+            except Exception:
+                pass
+        return gone, False
+    title, key, private, meta_raw = row[1], row[2], row[3], row[4]
+    if key and key != (private_key or '').strip():
+        return gone, False
+    if _withheld(private):
+        return (f"Document [doc {did}] is kept for private models: this model is not marked private, "
+                f"so it cannot delete it."), False
+    try:
+        watched = json.loads(meta_raw or '{}').get('watch') is not None
+    except Exception:
+        watched = False
+    if watched:
+        return (f"[doc {did}] \"{title}\" comes from a folder the user has Sapphire watch. Its file is theirs, and "
+                f"the next scan would bring it back: tell them to remove the file from that folder, or to stop "
+                f"watching it. Nothing was changed."), False
+    if permanent and did != asked:
+        return (f"[doc {asked}] is the number this document had before; it is [doc {did}] \"{title}\" now. "
+                f"Deleting for good takes its number now. Nothing was changed."), False
+    ok, err = (delete_document if permanent else trash_document)(scope, did, **({} if permanent else {'by': by}))
+    if not ok:
+        return err, False
+    if pt is not None:
+        try:
+            pt._ledger(scope, by, 'deleted', layer='knowledge', target=did, private=private,
+                       summary=f"deleted [doc {did}]{'' if permanent else ' (in the trash)'}: "
+                               f"{'[keyed]' if key else chr(34) + title[:60] + chr(34)}")
+            pt._publish_mind('knowledge', scope, 'delete')
+        except Exception as e:
+            logger.debug(f"[LIBRARY] delete not written to the ledger: {e}")
+    if permanent:
+        return f"Deleted [doc {did}] \"{title}\" for good, with its file.", True
+    return (f"Deleted [doc {did}] \"{title}\".\n(It is in the trash for {_keep_days()} days: the user can restore "
+            f"it in Mind > Memories > Trash.)"), True
+
+
 def delete_scope_library(scope):
     """Scope teardown — called by palace delete_scope so the library side
     goes WITH the mind side (docs, chunks, vectors, jobs, source files on
@@ -2716,6 +3020,7 @@ def delete_scope_library(scope):
             deleted += 1
         else:
             logger.warning(f"[LIBRARY] scope teardown: doc {did}: {err}")
+    purge_trashed(scope=scope)          # "ALL of it goes": what waited in its trash too
     with get_connection() as conn:
         conn.execute('DELETE FROM collections WHERE scope = ?', (scope,))
         conn.execute('DELETE FROM watch_folders WHERE scope = ?', (scope,))

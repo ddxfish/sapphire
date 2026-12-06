@@ -52,6 +52,7 @@ TOOLS:
 - library() — the catalog: every category, topic and document.
 - search_memory(query, layer='knowledge') — search inside documents (mixed searches include knowledge_search_chunks per document, default 2).
 - read_document(document_id, page?, around?, start?, end?, private_key?) — [doc N]; page=N reads in order (5 sections a page); around=N = section N with neighbors (follow a search hit); start/end = a range.
+- delete_document(document_id, private_key?, permanent?) — delete a [doc N] with its file: to the TRASH by default (the user can restore it for 30 days in Mind > Memories > Trash); permanent=true = gone at once. Documents only: a memory's or goal's number is refused and you are told which verb takes it. Refused for a document from a watched folder (the file is the user's).
 - memory_save_image(source, topic, caption?, private_key?) — keep an image (img:<id>, doc:<N>, absolute path, URL) under a topic, searchable by pixels + caption.
 - memory_view_image(query? | document_id? | image_id?, count?) — library pictures by what's in them; the user sees them too; matches are relative to the scope's own scores, so 'none look like that' lists the nearest.
 - local_view_images(paths | folder, page?, count?) — image files on this computer as numbered tiles (folders paged).

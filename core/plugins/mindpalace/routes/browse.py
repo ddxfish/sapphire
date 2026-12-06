@@ -231,6 +231,11 @@ def list_chunks(query=None, **_):
         # what waits in this scope's trash, of every layer (the page's Trash pill; tools/trash.py)
         from plugins.mindpalace.tools import trash
         counts['trash'] = trash.count(cur, scope, stranger=pt.page_stranger())
+        try:        # and its deleted documents: one trash for the scope
+            from plugins.mindpalace.tools import library
+            counts['trash'] += library.trash_count(scope, stranger=pt.page_stranger())
+        except Exception as e:
+            logger.debug(f"[MINDPALACE] document trash not counted: {e}")
     return {'chunks': [_chunk_row(r) for r in rows], 'total': total,
             'counts': counts, 'limit': limit, 'offset': offset}
 

@@ -294,8 +294,22 @@ def delete_document(did=None, query=None, **_):
     scope = (q.get('scope') or '').strip()
     if not scope:
         return {'error': 'scope required'}, 400
-    ok, err = _lib().delete_document(scope, did)
-    return ({'success': True} if ok else ({'error': err}, 404))
+    # To the trash (library.trash_document): the person restores it or deletes it for good on
+    # Mind > Memories > Trash, and after its 30 days it goes by itself, files and all.
+    lib, pt = _lib(), _pt()
+    try:
+        with lib.get_connection() as conn:
+            row = conn.execute('SELECT title, private_key, wr_private FROM documents WHERE id = ?', (int(did),)).fetchone()
+    except (TypeError, ValueError):
+        row = None
+    ok, err = lib.trash_document(scope, did, by='user')
+    if not ok:
+        return {'error': err}, 404
+    if row:
+        pt._ledger(scope, 'user', 'deleted', layer='knowledge', target=int(did), private=row[2],
+                   summary=f"deleted [doc {int(did)}] (in the trash): "
+                           f"{'[keyed]' if row[1] else chr(34) + (row[0] or '')[:60] + chr(34)}")
+    return {'success': True, 'trash': True}
 
 
 def list_folders(query=None, **_):
