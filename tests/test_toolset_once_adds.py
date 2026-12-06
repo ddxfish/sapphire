@@ -67,7 +67,7 @@ def test_first_run_ledgers_everything_as_done(tmp_path):
 WRITERS = {"save_memory", "update_memory", "delete_memory", "update_self", "create_goal",
            "update_goal", "delete_goal", "notepad_append_lines", "notepad_delete_lines",
            "notepad_insert_line", "memory_save_image", "schedule_task", "prompt_pieces",
-           "prompt_edit", "prompt_create", "switch_toolset", "reset_chat"}
+           "prompt_edit", "prompt_create", "switch_toolset", "reset_chat", "delete_document"}
 
 
 def test_an_existing_install_gets_the_read_only_toolset_once(tmp_path):
@@ -123,3 +123,29 @@ def test_the_shipped_read_only_toolset_names_only_tools_that_do_not_write():
     for name in funcs:
         mine = [b for b in blocks if re.search(rf'["\']name["\']: ["\']{name}["\']', b)]
         assert not any(re.search(r'["\']writes["\']: True', b) for b in mine), f"{name} is marked as a writer"
+
+
+# ── delete_document (2026-12-06): for new installs, never reached into an existing one ──
+
+def test_delete_document_ships_beside_delete_memory_and_is_not_added_to_an_install_that_exists(tmp_path):
+    """Her document delete is a new destructive verb. A NEW install gets it in
+    the shipped toolsets that already let her delete a memory. An install that
+    exists keeps its toolsets as they are: no one-time addition carries it
+    (Krem, 2026-12-06: "for users in the future", "not retroactive"). It is in
+    `all` either way, and anyone can add it by hand."""
+    core = json.loads((Path(inspect.getfile(ToolsetManager)).parent / "toolsets.json").read_text(encoding="utf-8"))
+    carrying = {name for name, ts in core.items() if isinstance(ts, dict) and "delete_memory" in (ts.get("functions") or [])}
+    assert carrying, "the shipped file lost its delete_memory toolsets"
+    for name in carrying:
+        assert "delete_document" in core[name]["functions"], name
+    assert {name for name, ts in core.items() if isinstance(ts, dict)
+            and "delete_document" in (ts.get("functions") or [])} == carrying, "nowhere else"
+    assert not any("delete_document" in tools for adds in ToolsetManager._ONCE_ADDS.values() for tools in adds.values())
+
+    mine = {name: {"functions": ["save_memory", "delete_memory"]} for name in carrying}
+    _write(tmp_path, mine)
+    tm = _mgr(tmp_path)
+    tm._load()
+    on_disk = _read(tmp_path)
+    for name in carrying:
+        assert "delete_document" not in on_disk[name]["functions"], f"{name}: an existing install's toolset was changed"

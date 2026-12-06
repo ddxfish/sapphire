@@ -57,7 +57,7 @@ The `switch_toolset` tool lets the AI change its active toolset itself (e.g. gra
 Toolsets are named groups of tools/functions the AI can access. Enabled tools = the chat's base toolset UNION its extra_toolsets list.
 
 BUILT-IN TOOLSETS:
-- limited_web: factory NEW-CHAT default — ask_user, web_search, get_website, web_view_images, browser_open/look/act/tabs/console, open_stage, save/search/get_recent/update/delete_memory, list_entities, read_self, update_self, read_ledger, create/list/update_goal, read_document, memory_view_image, local_view_images, memory_save_image, search_help_docs
+- limited_web: factory NEW-CHAT default — ask_user, web_search, get_website, web_view_images, browser_open/look/act/tabs/console, open_stage, save/search/get_recent/update/delete_memory, list_entities, read_self, update_self, read_ledger, create/list/update_goal, read_document, delete_document, memory_view_image, local_view_images, memory_save_image, search_help_docs (delete_document ships in limited_web and personality from 2.17 for NEW installs; an existing install's toolsets are not changed: add it by hand in the Toolset Editor, or use `all`)
 - default: lean baseline for background workers/agents — web research, memory, list_entities, goals, notepad, search_help_docs, get_time
 - work: ask_user, web research + web_view_images, memory_view_image, local_view_images, goals, notepad, search_help_docs
 - smarthome: ask_user + device_list, device_status, device_action (a Home Assistant is a device)
