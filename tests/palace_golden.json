@@ -1,95 +1,95 @@
 {
  "search: kettle": {
   "ok": true,
-  "text": "Found 2 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 2 memories:\n[23] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 37]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: kettle, again (the matrix is built now)": {
   "ok": true,
-  "text": "Found 2 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 2 memories:\n[23] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 37]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: two words": {
   "ok": true,
-  "text": "Found 2 memories:\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n[9] (Nov 20) [routines] Morning tea happens on the porch when it is warm."
+  "text": "Found 2 memories:\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n[17] (Nov 20) [routines] Morning tea happens on the porch when it is warm."
  },
  "search: by meaning only": {
   "ok": true,
-  "text": "Found 2 memories:\n[7] (Nov 20) [routines] The boat needs a new bilge pump before spring.\n[18] (1d ago) [goals] fix the bilge pump"
+  "text": "Found 2 memories:\n[13] (Nov 20) [routines] The boat needs a new bilge pump before spring.\n[35] (1d ago) [goals] fix the bilge pump"
  },
  "search: a global row from another scope": {
   "ok": true,
-  "text": "Found 1 memories:\n[11] (Nov 23) House rule: shoes off at the door."
+  "text": "Found 1 memories:\n[21] (Nov 23) House rule: shoes off at the door."
  },
  "search: nothing there": {
   "ok": true,
-  "text": "Found 1 memories:\n[17] (1d ago) [goals] learn the rig"
+  "text": "Found 1 memories:\n[33] (1d ago) [goals] learn the rig"
  },
  "search: label": {
   "ok": true,
-  "text": "Found 1 memories:\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 1 memories:\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 37]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: layer events": {
   "ok": true,
-  "text": "Found 2 memories:\n[5] (Nov 20) Ada visits on Sundays and brings sourdough bread.\n[6] (Nov 20) Ada's birthday is the ninth of March."
+  "text": "Found 2 memories:\n[9] (Nov 20) Ada visits on Sundays and brings sourdough bread.\n[11] (Nov 20) Ada's birthday is the ninth of March."
  },
  "search: a person": {
   "ok": true,
-  "text": "Found 1 memories:\n[6] (Nov 20) Ada's birthday is the ninth of March."
+  "text": "Found 1 memories:\n[11] (Nov 20) Ada's birthday is the ninth of March."
  },
  "search: keyed, no key": {
   "ok": true,
-  "text": "Found 1 memories:\n[11] (Nov 23) House rule: shoes off at the door."
+  "text": "Found 1 memories:\n[21] (Nov 23) House rule: shoes off at the door."
  },
  "search: keyed, with key": {
   "ok": true,
-  "text": "Found 1 memories:\n[8] (Nov 20) The door code is four seven one nine."
+  "text": "Found 1 memories:\n[15] (Nov 20) The door code is four seven one nine."
  },
  "search: depth 1": {
   "ok": true,
-  "text": "Found 1 memories:\n[10] (Nov 23) [technical] The pendant firmware wakes on a double tap."
+  "text": "Found 1 memories:\n[19] (Nov 23) [technical] The pendant firmware wakes on a double tap."
  },
  "search: limit 2": {
   "ok": true,
-  "text": "Found 2 memories:\n[17] (1d ago) [goals] learn the rig\n[18] (1d ago) [goals] fix the bilge pump\n\n🏛 From the library:\n📝 Boat manual (note, high) [doc 20]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season.\n\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 2 memories:\n[33] (1d ago) [goals] learn the rig\n[35] (1d ago) [goals] fix the bilge pump\n\n🏛 From the library:\n📝 Boat manual (note, high) [doc 38]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season.\n\n📝 Tea notes (note, high) [doc 37]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: other scope": {
   "ok": true,
-  "text": "Found 1 memories:\n[14] (Nov 23) [technical] The lathe needs new belts."
+  "text": "Found 1 memories:\n[27] (Nov 23) [technical] The lathe needs new belts."
  },
  "search: the global scope itself": {
   "ok": true,
-  "text": "Found 1 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly."
+  "text": "Found 1 memories:\n[23] (Nov 23) The house kettle rule: descale it monthly."
  },
  "search: knowledge layer": {
   "ok": true,
-  "text": "Library matches for 'bilge pump' (1 document):\n\n📝 Boat manual (note, high) [doc 20]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season."
+  "text": "Library matches for 'bilge pump' (1 document):\n\n📝 Boat manual (note, high) [doc 38]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season."
  },
  "recent: five": {
   "ok": true,
-  "text": "Recent 5 memories:\n[18] (1d ago) [goals] fix the bilge pump\n[17] (1d ago) [goals] learn the rig\n[16] (1d ago) [preferences] Krem said the green lamp should stay in the reading corner.\n[15] (1d ago) [stories] The cabin trip is planned for late winter.\n[12] (Nov 23) The house kettle rule: descale it monthly."
+  "text": "Recent 5 memories:\n[35] (1d ago) [goals] fix the bilge pump\n[33] (1d ago) [goals] learn the rig\n[31] (1d ago) [preferences] Krem said the green lamp should stay in the reading corner.\n[29] (1d ago) [stories] The cabin trip is planned for late winter.\n[23] (Nov 23) The house kettle rule: descale it monthly."
  },
  "recent: label technical": {
   "ok": true,
-  "text": "Recent 2 memories:\n[10] (Nov 23) [technical] The pendant firmware wakes on a double tap.\n[3] (Nov 20) [technical] Sapphire's lip-sync runs best at twenty-five frames per second."
+  "text": "Recent 2 memories:\n[19] (Nov 23) [technical] The pendant firmware wakes on a double tap.\n[5] (Nov 20) [technical] Sapphire's lip-sync runs best at twenty-five frames per second."
  },
  "recent: workshop": {
   "ok": true,
-  "text": "Recent 4 memories:\n[14] (Nov 23) [technical] The lathe needs new belts.\n[13] (Nov 23) Workshop inventory: three torque wrenches, one bench vise.\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[11] (Nov 23) House rule: shoes off at the door."
+  "text": "Recent 4 memories:\n[27] (Nov 23) [technical] The lathe needs new belts.\n[25] (Nov 23) Workshop inventory: three torque wrenches, one bench vise.\n[23] (Nov 23) The house kettle rule: descale it monthly.\n[21] (Nov 23) House rule: shoes off at the door."
  },
  "library: tea": {
   "ok": true,
-  "text": "Library matches for 'tea kettle' (1 document):\n\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Library matches for 'tea kettle' (1 document):\n\n📝 Tea notes (note, high) [doc 37]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "library: other scope": {
   "ok": true,
-  "text": "Library matches for 'belts' (1 document):\n\n📝 Lathe manual (note, high) [doc 21]\nBelts are changed with the motor mount loosened."
+  "text": "Library matches for 'belts' (1 document):\n\n📝 Lathe manual (note, high) [doc 39]\nBelts are changed with the motor mount loosened."
  },
  "library: catalog": {
   "ok": true,
-  "text": "🏛 Library — scope 'default' (2 documents)\n\n▸ (unfiled)\n  [doc 19] Tea notes (note, high)\n  [doc 20] Boat manual (note, high)"
+  "text": "🏛 Library — scope 'default' (2 documents)\n\n▸ (unfiled)\n  [doc 37] Tea notes (note, high)\n  [doc 38] Boat manual (note, high)"
  },
  "goals: list": {
   "ok": true,
-  "text": "=== Active goals (scope: default) ===\n[18] fix the bilge pump (high)\n[17] learn the rig (medium)"
+  "text": "=== Active goals (scope: default) ===\n[35] fix the bilge pump (high)\n[33] learn the rig (medium)"
  },
  "entities: list": {
   "ok": true,

@@ -76,10 +76,35 @@ def _row_private(cur, pt, layer, target, private):
     return 0
 
 
+def _number(cursor):
+    """A new entry's number, off the palace's one counter (tools/ids.py): she
+    is shown an entry as `[N]`, exactly like a memory, and the two must never
+    be the same number. On the caller's cursor, inside its transaction (the
+    store's open lock is not reentrant, and its migrations write entries).
+    Above every entry there is, so newest is still the highest number even
+    where old entries could not be moved onto the counter."""
+    from plugins.mindpalace.tools import ids
+    top = cursor.execute('SELECT COALESCE(MAX(id), 0) FROM ledger').fetchall()[0][0]
+    return ids.reserve(cursor, above=top)
+
+
+def entry_number(cursor, n):
+    """The id of the entry a number from OUTSIDE names (read_ledger's id=):
+    its own, else the one it carried before the ledger was renumbered, so
+    "reverted run [812]" in an old line still opens that run. Unknown: as
+    given, and the caller's own "no such entry" speaks."""
+    if cursor.execute('SELECT 1 FROM ledger WHERE id = ?', (n,)).fetchone():
+        return n
+    row = cursor.execute('SELECT id FROM ledger WHERE was = ? ORDER BY id LIMIT 1', (n,)).fetchone()
+    return row[0] if row else n
+
+
 def record(scope, actor, action, layer=None, target=None, summary='',
            detail=None, parent_id=None, cursor=None, private=None):
-    """Append one ledger row. Returns the row id, or None on failure —
-    logged, never raised. private: see _row_private (None = work it out)."""
+    """Append one ledger row. Returns the row id (the number it was given,
+    never `lastrowid`: another insert on the cursor would answer for it), or
+    None on failure — logged, never raised. private: see _row_private (None =
+    work it out)."""
     try:
         pt = _pt()
         row = (_now(), scope, actor, action, layer,
@@ -87,16 +112,18 @@ def record(scope, actor, action, layer=None, target=None, summary='',
                (summary or '')[:SUMMARY_MAX],
                json.dumps(detail, ensure_ascii=False) if detail else None,
                parent_id)
-        sql = ('INSERT INTO ledger (ts, scope, actor, action, layer, target, '
-               'summary, detail, parent_id, wr_private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        sql = ('INSERT INTO ledger (id, numbered, ts, scope, actor, action, layer, target, '
+               'summary, detail, parent_id, wr_private) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         if cursor is not None:
-            cursor.execute(sql, row + (_row_private(cursor, pt, layer, target, private),))
-            return cursor.lastrowid
+            rid = _number(cursor)
+            cursor.execute(sql, (rid,) + row + (_row_private(cursor, pt, layer, target, private),))
+            return rid
         with pt._get_connection() as conn:
             cur = conn.cursor()
-            cur.execute(sql, row + (_row_private(cur, pt, layer, target, private),))
+            rid = _number(cur)
+            cur.execute(sql, (rid,) + row + (_row_private(cur, pt, layer, target, private),))
             conn.commit()
-            return cur.lastrowid
+            return rid
     except Exception as e:
         logger.warning(f"[MINDPALACE] Ledger write skipped ({actor}/{action}): {e}")
         return None
@@ -314,17 +341,20 @@ def detail_block(cursor, scope, ids):
     Scope-guarded: another scope's ids read as not found. Returns
     (text, shown)."""
     out, shown = [], 0
-    for rid in ids:
+    for asked in ids:
+        rid = entry_number(cursor, asked)       # the number it had before the renumbering opens it too
         row = cursor.execute(
             'SELECT id, ts, actor, action, layer, target, summary, detail '
             'FROM ledger WHERE id = ? AND scope = ?' + _gate(), (rid, scope)).fetchone()
         if not row:
-            out.append(f"[{rid}] — no such entry in this scope")
+            out.append(f"[{asked}] — no such entry in this scope")
             out.append('')
             continue
         rid, ts, actor, action, layer, target, summary, detail = row
         when = (ts or '')[:16].replace('T', ' ')
         head = f"[{rid}] {when} · {actor} {action}" + (f" ({layer})" if layer else '')
+        if rid != asked:
+            head += f" (was [{asked}])"
         if target:
             head += f" → {target}"
         out.append(head)

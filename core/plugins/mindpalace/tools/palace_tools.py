@@ -762,6 +762,18 @@ def _ensure_db():
                     last_read_ts TEXT NOT NULL
                 )
             ''')
+            # One number, one thing (2026-12-06, tools/ids.py): a ledger entry is
+            # shown to her as `[N]`, exactly like a memory, and had a counter of
+            # its own. numbered = 1: this id came off the palace's counter; was =
+            # the number the entry had before. Here, BEFORE the migrations below
+            # write their own entries: those are numbered off the counter, and an
+            # old entry still carrying that number would refuse them.
+            lcols = {r[1] for r in cursor.execute('PRAGMA table_info(ledger)').fetchall()}
+            for col in ('numbered', 'was'):
+                if col not in lcols:
+                    cursor.execute(f'ALTER TABLE ledger ADD COLUMN {col} INTEGER')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_ledger_was ON ledger(was)')
+            _renumber_ledger(cursor)
 
             # Migration (2026-07-11, idempotent): knowledge chunks gain
             # meta.added_by — human and AI knowledge are ONE layer, the author
@@ -939,6 +951,60 @@ def _ensure_db():
                 conn.rollback()
                 conn.close()
             return False
+
+
+def _renumber_ledger(cursor):
+    """Every ledger entry whose number did not come off the palace's counter
+    gets one that did (tools/ids.py). On the first start with this code that
+    is the whole ledger; after it, only what an OLDER version wrote while it
+    ran here, and usually nothing. Memories are never renumbered.
+
+    One block above the counter AND above every number an entry has now, so
+    an old number and a new one never meet: `was` answers for the old one
+    (ledger.entry_number) and nothing is in the way while they move. Oldest
+    first: the ledger is read newest-first BY its number everywhere.
+
+    What points at an entry moves with it: parent_id, and `target` on the
+    three kinds of row whose target is an entry (a note on one, a pass's
+    report, a revert). Every other target is a memory's number, or a name,
+    and is left alone. "reverted run [N]" inside a summary stays as written
+    and still opens through `was`.
+
+    Under the store's open lock, on its cursor, inside its transaction, and
+    behind a savepoint: if this cannot be done, it is undone alone, said in
+    the log, and her memory still opens."""
+    from plugins.mindpalace.tools import ids
+    rows = [r[0] for r in cursor.execute('SELECT id FROM ledger WHERE numbered IS NULL ORDER BY id')]
+    if not rows:
+        return
+    cursor.execute('SAVEPOINT ledger_renumber')
+    try:
+        top = cursor.execute('SELECT COALESCE(MAX(id), 0) FROM ledger').fetchall()[0][0]
+        first = ids.reserve(cursor, n=len(rows), above=top)
+        cursor.execute('CREATE TEMP TABLE IF NOT EXISTS ledger_moved (old INTEGER PRIMARY KEY, new INTEGER NOT NULL)')
+        cursor.execute('DELETE FROM ledger_moved')
+        cursor.executemany('INSERT INTO ledger_moved (old, new) VALUES (?, ?)',
+                           [(old, first + i) for i, old in enumerate(rows)])
+        # the pointers first, while the rows they name still carry their old numbers
+        cursor.execute(
+            "UPDATE ledger SET target = (SELECT CAST(m.new AS TEXT) FROM ledger_moved m WHERE m.old = CAST(ledger.target AS INTEGER)) "
+            "WHERE action IN ('report', 'noted', 'reverted') AND target IS NOT NULL AND target != '' "
+            "AND target NOT GLOB '*[^0-9]*' AND CAST(target AS INTEGER) IN (SELECT old FROM ledger_moved)")
+        cursor.execute(
+            "UPDATE ledger SET parent_id = (SELECT m.new FROM ledger_moved m WHERE m.old = ledger.parent_id) "
+            "WHERE parent_id IN (SELECT old FROM ledger_moved)")
+        cursor.execute(
+            "UPDATE ledger SET was = COALESCE(was, id), numbered = 1, "
+            "id = (SELECT m.new FROM ledger_moved m WHERE m.old = ledger.id) WHERE numbered IS NULL")
+        cursor.execute('DROP TABLE ledger_moved')
+        cursor.execute('RELEASE ledger_renumber')
+        logger.info(f"[MINDPALACE] {len(rows)} ledger entr{'y' if len(rows) == 1 else 'ies'} renumbered onto the palace's "
+                    f"counter: [{rows[0]}]..[{rows[-1]}] are now [{first}]..[{first + len(rows) - 1}]")
+    except Exception as e:
+        cursor.execute('ROLLBACK TO ledger_renumber')
+        cursor.execute('RELEASE ledger_renumber')
+        logger.error(f"[MINDPALACE] the ledger was not renumbered onto the palace's counter this start "
+                     f"({type(e).__name__}: {e}); it is tried again at the next")
 
 
 # ── kept near: text that is not a far embedder's to have ──
@@ -3098,6 +3164,20 @@ def _doc_id_hint(memory_id, scope):
     return ""
 
 
+def _number_hint(cursor, memory_id, scope):
+    """A memory verb was given a number that is no memory here: say what the
+    number IS, when it is something. One counter numbers the whole palace
+    (tools/ids.py), so this is certain, never a guess: a ledger entry (she is
+    shown those as `[N]` too), or a library document."""
+    try:
+        if cursor.execute('SELECT 1 FROM ledger WHERE id = ? AND scope = ?', (memory_id, scope)).fetchone():
+            return (f" ([{memory_id}] is a ledger entry, a record of a change, not a memory: "
+                    f"read_ledger(id={memory_id}) shows it, and it names the memory it was about.)")
+    except Exception:
+        pass
+    return _doc_id_hint(memory_id, scope)
+
+
 def _ledger_preview(content, private_key):
     """The content preview a ledger summary carries. Keyed rows show no
     text: the tail rides read_self into every persona's wake (the save
@@ -3139,7 +3219,7 @@ def _delete_memory(memory_id: int, scope: str, private_key: str = None) -> tuple
                 if _global_row(cursor, memory_id):
                     return GLOBAL_ROW_MSG.format(memory_id), False
                 return (f"Memory [{memory_id}] not found in current memory "
-                        f"slot.{_doc_id_hint(memory_id, scope)}"), False
+                        f"slot.{_number_hint(cursor, memory_id, scope)}"), False
             if not reader_private() and _chunk_is_private(cursor, memory_id):
                 return PRIVATE_MODEL_ROW.format(memory_id, 'deleted'), False
             if row[3] in READ_ONLY_LAYERS:
@@ -3364,7 +3444,7 @@ def _update_memory(memory_id: int, scope: str, content: str = None,
                 if _global_row(cursor, memory_id):
                     return GLOBAL_ROW_MSG.format(memory_id), False
                 return (f"Memory [{memory_id}] not found in current memory "
-                        f"slot.{_doc_id_hint(memory_id, scope)}"), False
+                        f"slot.{_number_hint(cursor, memory_id, scope)}"), False
             if not reader_private() and _chunk_is_private(cursor, memory_id):
                 return PRIVATE_MODEL_ROW.format(memory_id, 'updated'), False
             if row[2] is not None and row[2] != private_key:
