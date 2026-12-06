@@ -1359,11 +1359,19 @@ class VoiceChatSystem:
         except Exception:
             return False
 
+    def _settings_of(self, chat):
+        """A named chat's settings for a privacy gate. One that cannot be read
+        is judged as private."""
+        try:
+            return self.llm_chat.session_manager.get_settings_for(chat) or {'private_chat': True}
+        except Exception:
+            return {'private_chat': True}
+
     def process_llm_query(self, query, skip_tts=False, voice_turn=False):
         """A blocking turn. A request that reaches it already acts as its
         caller; the wake word's listen thread names nobody, so there it acts
         as the owner of this computer's microphone (core/acting.py)."""
-        with acting.unless_someone(acting.device_owner('this-computer'), 'voice'):
+        with acting.unless_someone(acting.mic_owner(), 'voice'):
             return self._process_llm_query(query, skip_tts, voice_turn)
 
     def _process_llm_query(self, query, skip_tts=False, voice_turn=False):
@@ -1397,13 +1405,29 @@ class VoiceChatSystem:
             _turn_chat = self.llm_chat.get_active_chat()
         except Exception:
             _turn_chat = None
+        # The chat the words LAND in (llm_chat.chat queues there): a chat
+        # room open on the screen, else the open chat. The events name it.
+        # In a room the words become the person's line and the seats answer
+        # with their own turns (core/rooms.py): no turn of hers runs at this
+        # door, so nothing is framed as one. It used to be named as the open
+        # chat's own turn, and a tab on the Chat view painted it.
+        _chat_name, _in_room = _turn_chat, False
+        try:
+            from core.chat.history import landing_chat
+            from core import rooms
+            _lands = landing_chat(self.llm_chat.session_manager)
+            if isinstance(_lands, str) and _lands:
+                _chat_name, _in_room = _lands, bool(rooms.is_room(_lands))
+        except Exception:
+            pass
+        _foreign = _chat_name != _turn_chat
+        voice_turn = voice_turn and not _in_room
         if voice_turn:
             import uuid as _uuid
             _mid = _uuid.uuid4().hex
-            _chat_name = _turn_chat
             publish(Events.VOICE_TURN_START,
                     {"message_id": _mid, "user_text": query,
-                     "chat": _chat_name, "foreign": False})
+                     "chat": _chat_name, "foreign": _foreign})
 
             def on_event(ev):
                 if not isinstance(ev, dict):
@@ -1412,7 +1436,7 @@ class VoiceChatSystem:
                 if et == "content":
                     publish(Events.VOICE_TURN_CHUNK,
                             {"message_id": _mid, "text": ev.get("text", ""),
-                             "chat": _chat_name, "foreign": False})
+                             "chat": _chat_name, "foreign": _foreign})
                 elif et == "final" and ev.get("cancelled"):
                     turn_state["cancelled"] = True
         try:
@@ -1436,6 +1460,10 @@ class VoiceChatSystem:
                         # the answer is the room's note ("Posted to the room..."),
                         # never speech. The seats speak their own turns (hunt 21).
                         logger.info("[VOICE] wake line landed in a room — the seats answer, nothing spoken here")
+                    elif _foreign:
+                        # it ran in another chat than the open one: THAT chat's
+                        # privacy decides whether its words may be spoken
+                        self.tts.speak(response_text, chat_settings=self._settings_of(_chat_name))
                     else:
                         self.tts.speak(response_text)
                 return response_text
@@ -1452,7 +1480,7 @@ class VoiceChatSystem:
                 # with saved history on END (error/cancel paths included).
                 publish(Events.VOICE_TURN_END,
                         {"message_id": _mid, "chat": _chat_name,
-                         "foreign": False,
+                         "foreign": _foreign,
                          "cancelled": turn_state["cancelled"]})
             # Voice path has no toast channel — drain notices so they don't
             # accumulate and leak into the next web turn as stale toasts

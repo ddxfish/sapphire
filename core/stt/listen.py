@@ -32,11 +32,12 @@ def _refusal(system):
         return "This Sapphire has no microphone recorder of its own."
     if getattr(system, 'conversation_mode_enabled', False):
         return "She is in a live conversation and the microphone is hers."
-    # The same gate as the wake path, on the same chat: a private chat with a
+    # The same gate as the wake path, on the same chat (where voice lands: a
+    # chat room on the screen, else the open chat): a private chat with a
     # cloud transcriber means this room's audio would leave the machine.
     try:
-        from core.voice_privacy import stt_gate_reason
-        return stt_gate_reason(system.llm_chat.session_manager.get_chat_settings())
+        from core.routes.tts import _stt_gate_for
+        return _stt_gate_for(system)
     except Exception:
         return ''
 

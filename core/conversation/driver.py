@@ -67,10 +67,14 @@ def match_start_word(text, phrases_csv, threshold=0.7):
 class ConversationDriver:
     def __init__(self, system, transcribe_fn=None, sink_factory=None,
                  sample_rate=16000, start_word="", start_word_fuzzy=0.7,
-                 chat_name=None, tts_split=None, **engine_kw):
+                 chat_name=None, tts_split=None, person=None, **engine_kw):
         self.system = system
         self.sample_rate = sample_rate
         self._chat_name = chat_name     # None = default chat (local/browser); set for phone calls
+        # Whose session this is, kept from where it was made (a person's
+        # switch or socket, a call's chat): the microphone threads that feed
+        # it are the house's and name nobody (core/acting.py).
+        self.person = person if person is not None else acting.key(chat_name or '', 'a voice session starting')[0]
         # Hands-free follows the open chat. It remembers the chat it last
         # heard the person in: if that was a PRIVATE chat and it is no longer
         # where voice lands (the vault locked, a restart, an eviction), the
@@ -141,6 +145,11 @@ class ConversationDriver:
         self._spawn(self._run_turn, pcm)           # non-blocking: STT/LLM/TTS off the audio path
 
     def _on_barge_in(self):
+        # on the source's thread: as the session's person, like the turn it cuts
+        with acting.unless_someone(getattr(self, 'person', None), 'voice'):
+            self._barge_in()
+
+    def _barge_in(self):
         logger.info("[CONV] barge-in fired -> cancelling LLM + cutting audio")
         try:
             # Scope the cancel to THIS conversation's chat. cancel_streams
@@ -205,8 +214,8 @@ class ConversationDriver:
     def _run_turn(self, pcm):
         """A spoken turn, as whoever the voice session belongs to: the person
         whose browser started it (that source's thread carries them), else the
-        owner of the chat the session speaks in (a call, a channel, the desk)."""
-        with acting.unless_someone(acting.chat_owner(self._chat_name), 'voice'):
+        person the session was made for (self.person)."""
+        with acting.unless_someone(getattr(self, 'person', None), 'voice'):
             return self._run_turn_as_owner(pcm)
 
     def _run_turn_as_owner(self, pcm):
@@ -258,7 +267,7 @@ class ConversationDriver:
         # sees a mismatch and leaves the NEW turn's sink and engine state alone.
         entry_gen = self._turn_gen
         my_gen = None
-        _foreign = False
+        _foreign, _queue_chat = False, ''
         try:
             # stt_audio: plugins read the voice while Whisper reads the words.
             # Skipped when Discord's per-speaker bridge already holds the text
@@ -318,21 +327,28 @@ class ConversationDriver:
                     return
             logger.info("[CONV] turn: transcribed user utterance -> streaming")
 
+            # ONE chat for the whole turn, read once: a call's own, else the
+            # open chat. It is where the turn is queued and what its events name.
+            try:
+                _active = self.system.llm_chat.session_manager.get_active_chat_name()
+            except Exception:
+                _active = None
+            _queue_chat = self._chat_name or _active or ''
+            _foreign = bool(_queue_chat and _queue_chat != _active)
+
             sink = self._ensure_sink()
             self._turn_gen += 1
             my_gen = self._turn_gen
             sink.start()
             self._active_sink = sink
-            # `foreign`: this turn runs in an explicit non-active chat (a phone
-            # call's side chat) — the web UI must NOT render it into whatever
-            # chat is being viewed (it streamed in, then vanished on reconcile).
-            try:
-                _active = self.system.llm_chat.session_manager.get_active_chat_name()
-            except Exception:
-                _active = None
-            _foreign = bool(self._chat_name and self._chat_name != _active)
+            # `foreign`: this turn runs in a chat that is not the open one (a
+            # phone call's side chat) — the web UI must NOT render it into
+            # whatever chat is being viewed (it streamed in, then vanished on
+            # reconcile). The events NAME the chat the turn is queued on: the
+            # desk microphone's used to carry no chat at all, so every tab
+            # painted them and nothing could tell whose they were.
             publish(Events.VOICE_TURN_START, {"message_id": message_id, "user_text": text,
-                                              "chat": self._chat_name, "foreign": _foreign})
+                                              "chat": _queue_chat or None, "foreign": _foreign})
 
             def _body():
                 # Inbox (2026-10-06): this runs when it is the chat's turn, on
@@ -388,7 +404,7 @@ class ConversationDriver:
                         if et == "content":
                             publish(Events.VOICE_TURN_CHUNK,
                                     {"message_id": message_id, "text": event.get("text", ""),
-                                     "chat": self._chat_name, "foreign": _foreign})
+                                     "chat": _queue_chat or None, "foreign": _foreign})
                         elif et == "tts_chunk":
                             sink.feed_chunk(event)
                         elif et == "error":
@@ -400,11 +416,12 @@ class ConversationDriver:
                             break
                 finally:
                     self.system.llm_chat.end_stream(sid, chat)
-                    if getattr(self, '_turn_chat', None) == chat:
-                        self._turn_chat = None
+                    # _turn_chat is kept until her audio has finished (the
+                    # outer finally): a barge-in during her last words used to
+                    # find it gone and cancel wherever voice lands instead,
+                    # which with a chat room open was the ROOM's live turns.
 
             from core.chat import inbox
-            _queue_chat = self._chat_name or _active or ''
             if _queue_chat:
                 # (a bound rail's own chat, else the active chat right now)
                 inbox.turn(_queue_chat, _body, source='conversation', lane='now', text=text)
@@ -438,12 +455,14 @@ class ConversationDriver:
                     except Exception as _e:
                         logger.debug(f"[CONV] sink wait failed: {_e}")
                     publish(Events.VOICE_TURN_END, {"message_id": message_id,
-                                                    "chat": self._chat_name, "foreign": _foreign})
+                                                    "chat": _queue_chat or None, "foreign": _foreign})
                 # Re-check AFTER the drain: a surface can replace this turn while
                 # its audio is still playing (H14's test), and then the sink and
                 # engine belong to the newer turn.
                 if self._turn_gen == owner:
                     self._active_sink = None
+                    if my_gen is not None:
+                        self._turn_chat = None     # her audio is over: nothing of this turn is left to cancel
                     self.engine.turn_finished()    # no-op if a barge-in already moved us on
                 else:
                     logger.debug("[CONV] turn replaced during its drain — cleanup left to the newer turn")

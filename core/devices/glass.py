@@ -132,7 +132,8 @@ def sync(device_id):
                 screen = satellite._health(device, config, secrets, fresh=True).get('screen')
                 if not isinstance(screen, dict) or 'chat' not in screen:      # no screen, or a program before 0.5.3
                     continue
-                want = wanted(part)
+                with acting.unless_someone(acting.device_owner(row), 'device'):    # its owner's chats: the callers are house threads
+                    want = wanted(part)
                 scene = want['scene']
                 if _words_differ(screen, want):
                     satellite.screen_chat(config, secrets, want['chat'], want['brain'], want['trim'])

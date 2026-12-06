@@ -133,6 +133,13 @@ def device_owner(row=None):
     return ONE
 
 
+def mic_owner():
+    """Whose this computer's own microphone is: the wake word, hands-free at
+    the desk. The one place that says so, until the mic has a device row with
+    an owner on it."""
+    return device_owner('this-computer')
+
+
 def task_owner(task=None):
     return ONE
 

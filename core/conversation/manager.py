@@ -92,7 +92,12 @@ class ConversationManager:
 
     def resume(self):
         """Boot: bring local mode back if it was on at shutdown. Browser mode
-        resumes from its own tab (it owns the mic), so there is nothing to do here."""
+        resumes from its own tab (it owns the mic), so there is nothing to do here.
+        Nobody is at the switch at boot: the session is the microphone's owner's."""
+        with acting.unless_someone(acting.mic_owner(), 'voice'):
+            self._resume()
+
+    def _resume(self):
         import config
         if getattr(config, "CONVERSATION_LAST_MODE", "off") != "local":
             return
@@ -120,7 +125,7 @@ class ConversationManager:
     def active(self):
         return bool(getattr(self.system, "conversation_mode_enabled", False))
 
-    def _build_driver(self, chat_name=None, tuning=None, tts_split=None):
+    def _build_driver(self, chat_name=None, tuning=None, tts_split=None, person=None):
         """Fresh driver from current settings so tuning applies without restart.
         chat_name targets a specific chat (phone calls); None = default (local/browser).
         `tuning` overrides individual engine knobs per session (a phone profile);
@@ -136,6 +141,7 @@ class ConversationManager:
             self.system,
             chat_name=chat_name,
             tts_split=tts_split,
+            person=person,
             # A surface may pin its own start word — "" for a Discord voice
             # channel, where everything said is already addressed by the plugin's
             # own gate (S6, 2026-09-22). Absent from tuning = the global setting.
@@ -315,7 +321,7 @@ class ConversationManager:
                                f"chat '{chat_name}' already has a live session")
                 return None
             driver = self._build_driver(chat_name=chat_name, tuning=tuning,
-                                        tts_split=tts_split)
+                                        tts_split=tts_split, person=whose)
             gate = self._build_gate(tuning=tuning)
             try:
                 src = source_ctor(driver, gate)

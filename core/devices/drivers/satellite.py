@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from core import acting
 from core import net
 from core.backup_targets import Target
 from core.devices.storage import KEEP_FIELDS, keep_from
@@ -1127,7 +1128,9 @@ def status(device, config, secrets):
         ago = f", {_span(max(0, time.time() - when))} ago" if isinstance(when, (int, float)) and when > 0 else ''
         readings['last went down'] = f"{words['reason']}{ago}"[:80]
     from core.devices import glass
-    if glass.behind(config, h.get('screen')):                         # its screen shows another chat or scene: put right
+    with acting.unless_someone(acting.device_owner(device), 'device'):    # "its chat" is its owner's: the health keeper names nobody
+        behind = glass.behind(config, h.get('screen'))
+    if behind:                                                        # its screen shows another chat or scene: put right
         glass.sync_soon(device['id'])
     if h.get('firmware'):
         readings['program'] = ' '.join(str(x) for x in (h.get('board'), h['firmware']) if x)[:60]

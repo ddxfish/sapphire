@@ -592,16 +592,15 @@ def test_a_spoken_turn_in_voice_mode(monkeypatch):
     import core.api_fastapi  # noqa: F401
     from core.conversation.driver import ConversationDriver
     seen = []
-    monkeypatch.setattr(ConversationDriver, '_run_turn_as_owner', lambda self, pcm: seen.append(acting.who().door))
-    asked = []
-    monkeypatch.setattr(acting, 'chat_owner', lambda chat=None: asked.append(chat) or acting.ONE)
+    monkeypatch.setattr(ConversationDriver, '_run_turn_as_owner', lambda self, pcm: seen.append(acting.who()))
     driver = ConversationDriver.__new__(ConversationDriver)
     driver._chat_name = 'the-call'
+    driver.person = 'whoever-the-line-was-opened-for'     # kept from where the session was made (rung 4-5c)
     driver._run_turn(b'pcm')
     with acting.as_(acting.ONE, 'browser'):             # the browser source's thread carries whoever started it
         driver._run_turn(b'pcm')
-    assert seen == ['voice', 'browser'] and acting.who() is None
-    assert asked[0] == 'the-call', "the owner is asked of the chat the session speaks in, not of nothing"
+    assert seen == [acting.Who('whoever-the-line-was-opened-for', 'voice'), acting.Who(acting.ONE, 'browser')]
+    assert acting.who() is None
 
 
 @pytest.mark.nobody_acting

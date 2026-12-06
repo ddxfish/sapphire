@@ -236,6 +236,13 @@ class WakeWordDetector:
             self._reset_detection_state()
             return
 
+        # From here it is somebody's wake: the microphone's owner, named before
+        # any chat, setting or gate is read for them. The listen thread is the
+        # house's own and names nobody (core/acting.py).
+        with acting.as_(acting.mic_owner(), 'voice'):
+            self._activated()
+
+    def _activated(self):
         # The wake word while she is speaking on this machine is the stop
         # button: she goes quiet, nothing is recorded. Say it again to talk.
         # (It also means her own voice tripping the detector can only cut her
