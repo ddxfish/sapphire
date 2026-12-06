@@ -10,6 +10,7 @@
   "default_enabled": false,
   "replaces": ["google-calendar"],
   "capabilities": {
+    "browser_only_settings": ["GCAL_RELAY_URL"],
     "app": {
       "label": "Calendar",
       "icon": "📆",
@@ -33,7 +34,7 @@
     "routes": [
       {"method": "GET", "path": "calendars", "handler": "routes/events.py:list_calendars"},
       {"method": "PUT", "path": "calendars/{name}", "handler": "routes/events.py:put_calendar"},
-      {"method": "DELETE", "path": "calendars/{name}", "handler": "routes/events.py:delete_calendar"},
+      {"method": "DELETE", "path": "calendars/{name}", "handler": "routes/events.py:delete_calendar", "browser": true},
       {"method": "GET", "path": "events", "handler": "routes/events.py:list_events"},
       {"method": "POST", "path": "events", "handler": "routes/events.py:create_event"},
       {"method": "PUT", "path": "events/{event_id}", "handler": "routes/events.py:update_event"},
@@ -43,14 +44,14 @@
       {"method": "PUT", "path": "links/{link_id}", "handler": "routes/links.py:update_link"},
       {"method": "DELETE", "path": "links/{link_id}", "handler": "routes/links.py:delete_link"},
       {"method": "GET", "path": "accounts", "handler": "routes/accounts.py:get_accounts"},
-      {"method": "POST", "path": "accounts", "handler": "routes/accounts.py:add_account"},
-      {"method": "PUT", "path": "accounts/{account_id}", "handler": "routes/accounts.py:update_account"},
+      {"method": "POST", "path": "accounts", "handler": "routes/accounts.py:add_account", "browser": true},
+      {"method": "PUT", "path": "accounts/{account_id}", "handler": "routes/accounts.py:update_account", "browser": true},
       {"method": "DELETE", "path": "accounts/{account_id}", "handler": "routes/accounts.py:delete_account"},
       {"method": "GET", "path": "config", "handler": "routes/accounts.py:get_config"},
       {"method": "POST", "path": "target", "handler": "routes/links.py:set_target"},
       {"method": "POST", "path": "sync", "handler": "routes/links.py:sync_now"},
-      {"method": "GET", "path": "auth", "handler": "routes/oauth.py:start_auth"},
-      {"method": "GET", "path": "callback", "handler": "routes/oauth.py:handle_callback"},
+      {"method": "GET", "path": "auth", "handler": "routes/oauth.py:start_auth", "browser": true},
+      {"method": "GET", "path": "callback", "handler": "routes/oauth.py:handle_callback", "browser": true},
       {"method": "GET", "path": "status", "handler": "routes/oauth.py:get_status"},
       {"method": "POST", "path": "disconnect", "handler": "routes/oauth.py:disconnect"}
     ],

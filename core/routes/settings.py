@@ -102,10 +102,11 @@ async def get_all_settings(request: Request, _=Depends(require_login)):
     try:
         all_settings = settings.get_all_settings()
         # Mask sensitive values — frontend only needs to know if they're set
+        held_back = _TOKEN_NEVER_READS if token_caller(request) else ()
         for key in all_settings:
             if all_settings[key] and (
                 any(key.upper().endswith(s) for s in _SENSITIVE_SUFFIXES)
-                or key in _SENSITIVE_KEYS
+                or key in _SENSITIVE_KEYS or key in held_back
             ):
                 all_settings[key] = '••••••••'
         user_overrides = settings.get_user_overrides()
@@ -200,7 +201,15 @@ async def get_tiers(request: Request, _=Depends(require_login)):
     return {"tiers": tiers, "counts": {k: len(v) for k, v in tiers.items()}}
 
 
+# Settings whose VALUE can hold a secret the suffix rule above cannot see, so an
+# API token reads a mask in their place (a browser reads them, its pages edit
+# them): a provider record's `extra_headers` (a gateway's auth header), and a
+# speech server given as a pairing string, which carries its key after `#key=`.
+# A token cannot write any of them either (browser_only), so the mask is never
+# sent back as a value.
+_TOKEN_NEVER_READS = frozenset({'LLM_PROVIDERS', 'LLM_CUSTOM_PROVIDERS', 'TTS_PRIMARY_SERVER', 'TTS_FALLBACK_SERVER'})
 _BROWSER_ONLY = None
+_KNOWN = frozenset()          # every setting key there is (the homes list), read with the one above
 
 
 def _refuse_token(request, keys):
@@ -209,14 +218,16 @@ def _refuse_token(request, keys):
     guard (the list is `browser_only` in core/settings_homes.json). A token
     could set every backup's keep-count to 1 and rotate the old ones away, or
     switch unsigned plugins on, with one request each (bug hunt 2026-12-02)."""
-    global _BROWSER_ONLY
+    global _BROWSER_ONLY, _KNOWN
     if not token_caller(request):
         return
     if _BROWSER_ONLY is None:
         import json as _json
         from pathlib import Path as _Path
         try:
-            _BROWSER_ONLY = frozenset(_json.loads((_Path(__file__).parent.parent / 'settings_homes.json').read_text(encoding='utf-8'))['browser_only'])
+            _homes = _json.loads((_Path(__file__).parent.parent / 'settings_homes.json').read_text(encoding='utf-8'))
+            _KNOWN = frozenset(_homes['homes'])
+            _BROWSER_ONLY = frozenset(_homes['browser_only'])
         except Exception as e:
             logger.error(f"the browser-only settings list could not be read, so tokens change NO setting: {e}")
             raise HTTPException(status_code=403, detail="Settings can't be changed with an API token right now.")
@@ -224,6 +235,13 @@ def _refuse_token(request, keys):
     if closed:
         raise HTTPException(status_code=403, detail=(
             f"These settings can be changed from a signed-in browser only, not with an API token: {', '.join(closed)}"))
+    # And only real settings. These doors save ANY key name: `BASE_DIR`, which is
+    # no setting, decided at the next boot where backups go and what they hold
+    # (v3 rung 4 hunt). A browser keeps that freedom; a token does not.
+    unknown = sorted(k for k in keys if k not in _KNOWN)
+    if unknown:
+        raise HTTPException(status_code=403, detail=(
+            f"An API token can change settings Sapphire knows, and these are not among them: {', '.join(unknown[:8])}"))
 
 
 def _refuse_shape(settings, items):
@@ -250,6 +268,11 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
     if not isinstance(settings_dict, dict):
         raise HTTPException(status_code=400, detail="'settings' is an object of key: value")
     _refuse_token(request, settings_dict)
+    if data.get('wake_providers') is True and token_caller(request):
+        # the flag makes a provider pick install its packages and switch its plugin on:
+        # the same act as the install and toggle routes, which no token reaches
+        raise HTTPException(status_code=403, detail="`wake_providers` installs packages and turns a plugin on: "
+                                                    "that is done from a signed-in browser only, not with an API token.")
     _refuse_shape(settings, settings_dict)
     persist = data.get('persist', True)
     # Skip masked values sent back by frontend (don't overwrite real secrets with dots)
@@ -423,7 +446,8 @@ async def get_chat_defaults(request: Request, _=Depends(require_login)):
 async def save_chat_defaults(request: Request, _=Depends(require_login)):
     """Save chat defaults."""
     _writable()
-    data = await request.json()
+    from core.chat.request_keys import from_a_request
+    data = from_a_request(await request.json())      # every new chat is born from this file: no key only code writes
     defaults_path = paths.user("settings", "chat_defaults.json")
     defaults_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = defaults_path.with_suffix('.tmp')
@@ -434,7 +458,7 @@ async def save_chat_defaults(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/settings/chat-defaults")
-async def reset_chat_defaults(request: Request, _=Depends(require_login)):
+async def reset_chat_defaults(request: Request, _=Depends(require_browser)):
     """Reset chat defaults."""
     _writable()
     defaults_path = paths.user("settings", "chat_defaults.json")
@@ -470,7 +494,8 @@ async def get_setting(key: str, request: Request, _=Depends(require_login)):
     value = settings.get(key)
     if value is None:
         raise HTTPException(status_code=404, detail=f"Setting '{key}' not found")
-    if value and (any(key.upper().endswith(s) for s in _SENSITIVE_SUFFIXES) or key in _SENSITIVE_KEYS):
+    if value and (any(key.upper().endswith(s) for s in _SENSITIVE_SUFFIXES) or key in _SENSITIVE_KEYS
+                  or (key in _TOKEN_NEVER_READS and token_caller(request))):
         value = '••••••••'
     tier = settings.validate_tier(key)
     is_user_override = key in settings.get_user_overrides()
@@ -637,7 +662,7 @@ async def get_credentials(request: Request, _=Depends(require_login)):
 
 
 @router.put("/api/credentials/llm/{provider}")
-async def set_llm_credential(provider: str, request: Request, _=Depends(require_login)):
+async def set_llm_credential(provider: str, request: Request, _=Depends(require_browser)):
     """Set LLM API key for a provider."""
     from core.credentials_manager import credentials
     data = await request.json()
@@ -649,7 +674,7 @@ async def set_llm_credential(provider: str, request: Request, _=Depends(require_
 
 
 @router.delete("/api/credentials/llm/{provider}")
-async def delete_llm_credential(provider: str, request: Request, _=Depends(require_login)):
+async def delete_llm_credential(provider: str, request: Request, _=Depends(require_browser)):
     """Delete LLM API key for a provider."""
     from core.credentials_manager import credentials
     if credentials.clear_llm_api_key(provider):
@@ -666,7 +691,7 @@ async def get_socks_credential(request: Request, _=Depends(require_login)):
 
 
 @router.put("/api/credentials/socks")
-async def set_socks_credential(request: Request, _=Depends(require_login)):
+async def set_socks_credential(request: Request, _=Depends(require_browser)):
     """Set SOCKS credentials."""
     from core.credentials_manager import credentials
     data = await request.json()
@@ -681,7 +706,7 @@ async def set_socks_credential(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/credentials/socks")
-async def delete_socks_credential(request: Request, _=Depends(require_login)):
+async def delete_socks_credential(request: Request, _=Depends(require_browser)):
     """Delete SOCKS credentials."""
     from core.credentials_manager import credentials
     if credentials.clear_socks_credentials():
@@ -693,7 +718,7 @@ async def delete_socks_credential(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/credentials/socks/test")
-async def test_socks_connection(request: Request, _=Depends(require_login)):
+async def test_socks_connection(request: Request, _=Depends(require_browser)):
     """Test SOCKS proxy connection."""
     if not config.SOCKS_ENABLED:
         return {"status": "error", "error": "SOCKS proxy is disabled"}
@@ -748,7 +773,7 @@ async def get_llm_providers(request: Request, _=Depends(require_login)):
 
 
 @router.put("/api/llm/providers/{provider_key}")
-async def update_llm_provider(provider_key: str, request: Request, _=Depends(require_login)):
+async def update_llm_provider(provider_key: str, request: Request, _=Depends(require_browser)):
     """Update LLM provider settings (core or custom)."""
     _writable()
     from core.settings_manager import settings
@@ -833,7 +858,7 @@ def _probe_budget_note(probe_ok: bool, probe_s: float, configured: float) -> str
 
 
 @router.post("/api/llm/test/{provider_key}")
-async def test_llm_provider(provider_key: str, request: Request, _=Depends(require_login)):
+async def test_llm_provider(provider_key: str, request: Request, _=Depends(require_browser)):
     """Test LLM provider connection via health_check()."""
     from core.chat.llm_providers import get_provider_by_key
     try:
@@ -958,7 +983,7 @@ def _analyze_thinking(resp) -> dict:
 
 
 @router.post("/api/llm/test-thinking/{provider_key}")
-async def test_llm_thinking(provider_key: str, request: Request, _=Depends(require_login)):
+async def test_llm_thinking(provider_key: str, request: Request, _=Depends(require_browser)):
     """Provoke reasoning, then check whether 'disable thinking' actually suppresses it.
 
     Runs a baseline (no suppression) and — if suppression is configured — the
@@ -1045,7 +1070,7 @@ async def test_llm_thinking(provider_key: str, request: Request, _=Depends(requi
 
 
 @router.post("/api/llm/custom-providers")
-async def add_custom_provider(request: Request, _=Depends(require_login)):
+async def add_custom_provider(request: Request, _=Depends(require_browser)):
     """Create a new custom provider instance."""
     _writable()
     from core.settings_manager import settings
@@ -1131,7 +1156,7 @@ async def launcher_llm_check(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/llm/custom-providers/{provider_key}")
-async def delete_custom_provider(provider_key: str, request: Request, _=Depends(require_login)):
+async def delete_custom_provider(provider_key: str, request: Request, _=Depends(require_browser)):
     """Remove a custom provider instance."""
     _writable()
     from core.settings_manager import settings

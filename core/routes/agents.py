@@ -207,7 +207,7 @@ async def agent_list(chat: str = Query(''), _=Depends(require_login)):
 
 
 @router.post("/api/agents/spawn")
-async def agent_spawn(req: SpawnBody, _=Depends(require_login)):
+async def agent_spawn(req: SpawnBody, _=Depends(require_browser)):
     system = get_system()
     mgr = _mgr()
     chat = _chat_or_404(system, req.chat)
@@ -237,7 +237,7 @@ async def agent_transcript(agent_id: str, chat: str = Query(''), last: int = Que
 
 
 @router.post("/api/agents/{agent_id}/answer")
-async def agent_answer(agent_id: str, req: AgentBody, _=Depends(require_login)):
+async def agent_answer(agent_id: str, req: AgentBody, _=Depends(require_browser)):
     system = get_system()
     mgr = _mgr()
     chat = _chat_or_404(system, req.chat)
@@ -248,7 +248,7 @@ async def agent_answer(agent_id: str, req: AgentBody, _=Depends(require_login)):
 
 
 @router.post("/api/agents/{agent_id}/say")
-async def agent_say(agent_id: str, req: AgentBody, _=Depends(require_login)):
+async def agent_say(agent_id: str, req: AgentBody, _=Depends(require_browser)):
     system = get_system()
     mgr = _mgr()
     chat = _chat_or_404(system, req.chat)

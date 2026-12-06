@@ -86,6 +86,56 @@ BROWSER_ONLY = {
     # firmware is code, for a device: where it comes from, and a file of one's own
     ('PUT', '/api/devices/firmware/sources'),
     ('POST', '/api/devices/firmware/own'),
+
+    # ── part three (v3 rung 4, R4-3, 2026-12-05; Krem: "close the rest", for every token) ──
+    # Five Opus scouts read every core route against the rule; tmp/v3/R4-3-SCOUTS.md.
+    # runs code: a coding agent with the caller's mission (and its instructions and
+    # answers), pip, a plugin's code swapped in, loaded or switched on
+    ('POST', '/api/agents/spawn'),
+    ('POST', '/api/agents/{agent_id}/say'),
+    ('POST', '/api/agents/{agent_id}/answer'),
+    ('POST', '/api/system/extras/{name}/install'),
+    ('POST', '/api/plugins/{plugin_name}/install-deps'),
+    ('POST', '/api/plugins/{plugin_name}/build-env'),
+    ('POST', '/api/plugins/{plugin_name}/revert'),
+    ('POST', '/api/plugins/{plugin_name}/reload'),
+    ('POST', '/api/plugins/rescan'),
+    ('PUT', '/api/webui/plugins/toggle/{plugin_name}'),
+    # a stored secret read in the clear
+    ('GET', '/api/bitcoin/wallets/{scope}/export'),             # the wallet's private key
+    ('GET', '/api/webui/plugins/{plugin_name}/settings'),       # unmasked: API keys, an MCP server's auth header and env
+    ('GET', '/api/webui/plugins/ssh/servers'),
+    # a stored secret SENT where the caller says. The two Tests did it in one call:
+    # a server address in the body, the stored key or password attached to it.
+    ('POST', '/api/llm/test/{provider_key}'),
+    ('POST', '/api/llm/test-thinking/{provider_key}'),
+    ('PUT', '/api/llm/providers/{provider_key}'),
+    ('POST', '/api/llm/custom-providers'),
+    ('DELETE', '/api/llm/custom-providers/{provider_key}'),
+    ('PUT', '/api/credentials/llm/{provider}'),                 # her key swapped for the caller's: her turns in their dashboard
+    ('DELETE', '/api/credentials/llm/{provider}'),
+    ('PUT', '/api/credentials/socks'),
+    ('DELETE', '/api/credentials/socks'),
+    ('POST', '/api/credentials/socks/test'),
+    ('POST', '/api/webui/plugins/email/test'),
+    ('POST', '/api/email/accounts/{scope}/test'),
+    ('PUT', '/api/email/accounts/{scope}'),
+    ('PUT', '/api/webui/plugins/email/credentials'),
+    ('PUT', '/api/webui/plugins/ssh/servers'),
+    ('POST', '/api/webui/plugins/ssh/test'),                    # the machine's own ssh keys, aimed at any host
+    ('PUT', '/api/devices/{device_id}'),                        # a part's address moved while its kept secret follows
+    # money
+    ('PUT', '/api/bitcoin/wallets/{scope}'),
+    # access that outlives the token
+    ('POST', '/api/devices/provision'),                         # returns a device's keys
+    ('POST', '/api/devices/found/{driver_id}/do'),              # pairs a phone
+    ('POST', '/api/worker-door/{door}'),                        # returns a pairing string
+    # wipes
+    ('DELETE', '/api/webui/plugins/{plugin_name}/settings'),
+    ('POST', '/api/prompts/reset'),
+    ('POST', '/api/prompts/pieces/trash/purge'),
+    ('POST', '/api/prompts/reset-chat-defaults'),
+    ('DELETE', '/api/settings/chat-defaults'),
 }
 
 # Plugin routes go through one dispatcher, so the same tier is a manifest
@@ -99,6 +149,35 @@ PLUGIN_BROWSER_ONLY = {
     ('mindpalace', 'DELETE', 'scopes/{name}'),
     ('mcp_client', 'POST', 'servers'),             # its body names a command, and the plugin launches it
     ('bitcoin', 'DELETE', 'wallet/{scope}'),
+
+    # ── part three (R4-3, 2026-12-05): all 342 manifest routes read against the rule ──
+    # money
+    ('bitcoin', 'PUT', 'wallet/{scope}'),                       # a new key over a wallet whose old key is in no backup
+    # a stored secret sent where the caller says: a server address changes, the kept password follows
+    ('calendar', 'POST', 'accounts'),                           # a CalDAV preset borrows a stored mail password for any server
+    ('calendar', 'PUT', 'accounts/{account_id}'),
+    ('email', 'POST', 'trust'),                                 # pins whatever certificate a host shows right now
+    ('social', 'PUT', 'profiles/{profile}/connections/{conn}'),
+    ('twilio-voice', 'POST', 'accounts'),
+    ('wordpress', 'PUT', 'accounts/{scope}'),
+    ('wordpress', 'GET', 'accounts'),                           # returns each site's one-use PIN
+    # an account, a bot, a browser or a phone that then acts for her and outlives the token
+    ('browser', 'POST', 'pair'),
+    ('calendar', 'GET', 'auth'), ('calendar', 'GET', 'callback'),
+    ('social', 'GET', 'connect/{provider}/{profile}/{conn}'), ('social', 'GET', 'callback/{provider}'),
+    ('discord', 'POST', 'accounts'),
+    ('telegram', 'POST', 'accounts'), ('telegram', 'POST', 'accounts/bot'),
+    ('telegram', 'POST', 'auth/code'), ('telegram', 'POST', 'auth/2fa'),
+    # runs what the caller supplies, or reads any folder on the machine
+    ('mindpalace', 'POST', 'wake-tools'), ('mindpalace', 'PUT', 'wake-tools/{wid}'),   # any enabled tool, run at every wake
+    ('mindpalace', 'POST', 'library/folders'),                  # the library pointed at any folder, its files readable back
+    # wipes, and a confirmation taken off
+    ('mindpalace', 'POST', 'maintenance'), ('mindpalace', 'POST', 'import/scrub'),
+    ('mindpalace', 'DELETE', 'library/folders/{fid}'),
+    ('calendar', 'DELETE', 'calendars/{name}'),
+    ('comfyui', 'DELETE', 'outputs'),
+    ('social', 'DELETE', 'profiles/{profile}'),
+    ('wordpress', 'PUT', 'config'),                             # `unsupervised` removes the PIN on destructive operations
 }
 
 # Settings of a shipped plugin that an API token may not change: each names a
@@ -106,11 +185,21 @@ PLUGIN_BROWSER_ONLY = {
 # that could write them had a shell in two requests (hunt 2026-12-02).
 PLUGIN_SETTINGS_BROWSER_ONLY = {
     'status': ['custom_status_commands'],
-    'claude-code': ['claude_binary', 'permission_mode'],
+    'claude-code': ['claude_binary', 'permission_mode', 'workspace_dir', 'coder_instructions', 'project_instructions',
+                    'plugin_instructions', 'core_instructions', 'max_budget_usd'],   # + the folder, what the coder is told, its budget
     'toolmaker': ['validation'],
-    'coding-harness': ['sandbox', 'blacklist'],
+    'coding-harness': ['sandbox', 'blacklist', 'working_dir'],          # + the folder its tools open in
     'browser': ['self_login', 'guard_rails'],
     'mcp_client': ['servers'],
+    # part three (R4-3)
+    'bitcoin': ['max_send_btc', 'max_day_btc', 'max_fee_rate', 'machine_sends'],        # the money limits
+    'ssh': ['blacklist'],                                               # the ssh tool's command guard
+    'calendar': ['GCAL_RELAY_URL'],                                     # where Google refresh tokens go
+    'sapphire-store': ['store_url'],                                    # where her store tool installs plugins from
+    'discord': ['safety.tools_stay_in_server', 'safety.allow_direct_messages', 'bot.allow_all'],
+    'email': ['allow_all_recipients', 'auto_reply_anyone'],             # who she may write to unattended
+    'social': ['SOCIAL_DEFAULT_MODE', 'SOCIAL_DROP_SCP'],               # post with no approval; an scp target
+    'mindpalace': ['private_model_filter'],                             # off: private-model memories shown to cloud models
 }
 
 
@@ -252,6 +341,17 @@ CORE_SETTINGS_BROWSER_ONLY = {
     'MCP_SERVER_ENABLED', 'MCP_SERVER_MIC', 'MCP_SERVER_TOOLS',
     'TTS_SHARE_ENABLED', 'TTS_SHARE_PORT', 'VAULT_IDLE_MINUTES',
     'WEB_UI_HOST', 'WEB_UI_PORT', 'WEB_UI_SSL_ADHOC',
+    # part three (R4-3): a server that a stored key or her words are then sent to
+    'LLM_PROVIDERS', 'LLM_CUSTOM_PROVIDERS',                    # base_url keeps the key; is_local opens private chats; api_key_env reads any env var
+    'EMBEDDING_API_URL', 'SAPPHIRE_ROUTER_URL', 'SAPPHIRE_ROUTER_TENANT_ID',
+    'TTS_PRIMARY_SERVER', 'TTS_FALLBACK_SERVER',                # every sentence she speaks, private chats included
+    'SOCKS_HOST', 'SOCKS_PORT',                                 # the stored proxy login goes there
+    # the owner's proxy taken off, a door opened on the LAN
+    'SOCKS_ENABLED', 'SOCKS_REMOTE_DNS', 'SOCKS_ROUTE_LLM', 'SOCKS_NO_PROXY_EXTRA',
+    'TTS_SERVER_HOST', 'TTS_SERVER_PORT',
+    # what her own tools may switch
+    'AI_TOOLSET_SWITCH_ENABLED', 'AI_MODEL_SWITCH_ENABLED', 'AI_MODEL_SWITCH_ROSTER', 'AI_MODEL_SWITCH_RATCHET',
+    'SETUP_PENDING',                                            # makes the next boot install and switch on a plugin
 }
 
 
@@ -340,7 +440,7 @@ def test_the_shipped_plugin_settings_closed_to_tokens_are_exactly_these():
         if caps.get('browser_only_settings'):
             have[manifest.parent.name] = caps['browser_only_settings']
             declared = {f.get('key') for f in caps.get('settings') or []}
-            if manifest.parent.name != 'mcp_client':              # its `servers` is kept beside the declared settings
+            if manifest.parent.name not in ('mcp_client', 'ssh'):  # `servers`, and the ssh tool's `blacklist`, are kept beside the declared settings
                 assert set(caps['browser_only_settings']) <= declared, manifest.parent.name
     assert have == PLUGIN_SETTINGS_BROWSER_ONLY
 
@@ -440,3 +540,52 @@ def test_a_closed_setting_cannot_ride_inside_an_object(monkeypatch):
         for write in ('settings.set(', 'settings.persist(', 'settings.remove_user_override('):
             if write in body:
                 assert body.index('_refuse_shape(settings') < body.index(write), (door.__name__, write)
+
+
+# ── part three, the settings doors (R4-3) ──
+
+def test_a_token_changes_only_settings_that_exist(monkeypatch):
+    """The save doors take ANY key name. `BASE_DIR` is no setting, and written
+    it decided at the next boot where backups go and what they hold. A token
+    writes keys from the homes list; a signed-in browser is not asked."""
+    sr, token = _core_setting_request(monkeypatch, headers=BEARER)
+    with pytest.raises(HTTPException) as e:
+        sr._refuse_token(token, ['BASE_DIR', 'DEFAULT_USERNAME'])
+    assert e.value.status_code == 403 and 'BASE_DIR' in e.value.detail and 'DEFAULT_USERNAME' not in e.value.detail
+    _sr, browser = _core_setting_request(monkeypatch, session=LIVE)
+    sr._refuse_token(browser, ['BASE_DIR'])
+
+
+def test_a_token_cannot_ask_a_provider_pick_to_install_and_switch_on_a_plugin(monkeypatch):
+    """`wake_providers` is a flag in the batch body, not a key: the key list never saw it."""
+    sr, _ = _core_setting_request(monkeypatch)
+    monkeypatch.setattr(sr, '_writable', lambda: None)
+
+    async def _json():
+        return {'settings': {'TTS_PROVIDER': 'piper'}, 'wake_providers': True}
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(sr.update_settings_batch(types.SimpleNamespace(headers=BEARER, session={}, json=_json), True))
+    assert e.value.status_code == 403 and 'wake_providers' in e.value.detail
+
+
+def test_a_token_reads_a_mask_where_a_setting_can_hold_a_secret(monkeypatch):
+    """A provider record can carry an auth header, and a speech server given as
+    a pairing string carries its key. The suffix rule sees neither."""
+    sr, _ = _core_setting_request(monkeypatch)
+    from core.settings_manager import settings
+    held = {'LLM_PROVIDERS': {'claude': {'extra_headers': {'X-Gateway': 'secret'}}},
+            'LLM_CUSTOM_PROVIDERS': {'box': {'base_url': 'http://u:p@box'}},
+            'TTS_PRIMARY_SERVER': 'https://voice:5013/#key=secret&pin=ab', 'TTS_FALLBACK_SERVER': 'https://v2/#key=s',
+            'DEFAULT_USERNAME': 'Tester'}
+    monkeypatch.setattr(settings, 'get_all_settings', lambda: dict(held))
+    monkeypatch.setattr(settings, 'get', lambda key, default=None: held.get(key, default))
+    as_token = types.SimpleNamespace(headers=BEARER, session={})
+    as_browser = types.SimpleNamespace(headers={}, session=LIVE)
+    got = asyncio.run(sr.get_all_settings(as_token, True))['settings']
+    assert all('secret' not in str(got[k]) and got[k] == '••••••••' for k in sr._TOKEN_NEVER_READS)
+    assert got['DEFAULT_USERNAME'] == 'Tester'
+    assert asyncio.run(sr.get_all_settings(as_browser, True))['settings']['TTS_PRIMARY_SERVER'].endswith('pin=ab')
+    for key in sr._TOKEN_NEVER_READS:
+        assert asyncio.run(sr.get_setting(key, as_token, True))['value'] == '••••••••'
+        assert asyncio.run(sr.get_setting(key, as_browser, True))['value'] == held[key]
+    assert sr._TOKEN_NEVER_READS <= CORE_SETTINGS_BROWSER_ONLY, "a mask a token could write back would become the value"

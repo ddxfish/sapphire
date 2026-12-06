@@ -90,7 +90,7 @@
     },
     "routes": [
       {"method": "GET", "path": "accounts", "handler": "routes/accounts.py:list_accounts"},
-      {"method": "POST", "path": "accounts", "handler": "routes/accounts.py:save_account"},
+      {"method": "POST", "path": "accounts", "handler": "routes/accounts.py:save_account", "browser": true},
       {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/accounts.py:delete_account"}
     ],
     "hooks": {

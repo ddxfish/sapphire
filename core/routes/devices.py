@@ -291,13 +291,13 @@ async def devices_found(driver_id: str, request: Request, device: str = '', _=De
 
 
 @router.post("/api/devices/found/{driver_id}/do")
-async def devices_found_do(driver_id: str, request: Request, _=Depends(require_login)):
+async def devices_found_do(driver_id: str, request: Request, _=Depends(require_browser)):
     _open(request, write=True)
     return await _do(setup_found_thing, driver_id, await _body(request))
 
 
 @router.post("/api/devices/provision")
-async def devices_provision(request: Request, _=Depends(require_login)):
+async def devices_provision(request: Request, _=Depends(require_browser)):
     _open(request, write=True)
     return await _do(provision_device, await _body(request))
 
@@ -456,7 +456,7 @@ async def devices_get(device_id: str, request: Request, _=Depends(require_login)
 
 
 @router.put("/api/devices/{device_id}")
-async def devices_update(device_id: str, request: Request, _=Depends(require_login)):
+async def devices_update(device_id: str, request: Request, _=Depends(require_browser)):
     _open(request, write=True)
     return await _do(update_device, device_id, await _body(request))
 

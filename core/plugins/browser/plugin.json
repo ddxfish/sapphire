@@ -17,7 +17,7 @@
                 {"path": "pipe", "handler": "routes/pipe.py:pipe", "door": "device"}],
     "routes": [{"method": "GET", "path": "extension.zip", "handler": "routes/extension.py:download"},
                {"method": "GET", "path": "extension", "handler": "routes/extension.py:where"},
-               {"method": "POST", "path": "pair", "handler": "routes/pair.py:pair"},
+               {"method": "POST", "path": "pair", "handler": "routes/pair.py:pair", "browser": true},
                {"method": "POST", "path": "unpair", "handler": "routes/pair.py:unpair"}],
     "devices": [
       {

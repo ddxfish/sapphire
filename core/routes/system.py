@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, require_browser
+from core.auth import require_login, require_browser, token_caller
 from core.api_fastapi import get_system
 from core import paths
 
@@ -47,7 +47,7 @@ async def extras_state(name: str, request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/system/extras/{name}/install")
-async def extras_install(name: str, request: Request, _=Depends(require_login)):
+async def extras_install(name: str, request: Request, _=Depends(require_browser)):
     from core import extras
     try:
         return await asyncio.to_thread(extras.start, name)
@@ -600,12 +600,81 @@ def _mask_locked_target(system, task: dict) -> dict:
     return task
 
 
+# What an API token may not read of a task, and may not set (v3 rung 4). A
+# webhook's secret and the phone's passphrase were served to any token in the
+# task list. A token could also SET them, and the switches beside them: the
+# toolset the passphrase unlocks, and `chat_from_payload`, which lets an outside
+# caller pick the chat that answers (and with it that chat's tools and memory).
+_TASK_SECRETS = ('secret', 'elevate_key')
+_TASK_GRANTS = _TASK_SECRETS + ('allow_elevation', 'elevate_toolset', 'chat_from_payload')
+
+
+def _task_private(system, task) -> bool:
+    """Does this task answer in a private chat, or wear a private prompt?"""
+    if task.get("privacy_required"):
+        return True
+    tgt = task.get("chat_target")
+    if not tgt:
+        return False
+    try:
+        sm = system.llm_chat.session_manager
+        return bool(sm.is_chat_hidden(tgt) or (sm.get_settings_for(tgt) or {}).get("private_chat"))
+    except Exception:
+        return True                     # cannot tell = private
+
+
+def _task_as_served(system, task: dict, request) -> dict:
+    """The copy a caller gets. A browser: the task (its private target's name
+    masked while the vault is sealed). An API token: also no secret, and no
+    private chat's name even while the vault is open. The secrets are REMOVED,
+    never replaced by a mask: a mask sent back in an edit would be saved as the
+    secret."""
+    task = _mask_locked_target(system, task)
+    if not token_caller(request):
+        return task
+    task = dict(task)
+    tc = task.get("trigger_config")
+    if isinstance(tc, dict) and any(k in tc for k in _TASK_SECRETS):
+        task["trigger_config"] = {k: v for k, v in tc.items() if k not in _TASK_SECRETS}
+    tgt = task.get("chat_target")
+    try:
+        if tgt and (system.llm_chat.session_manager.get_settings_for(tgt) or {}).get("private_chat"):
+            task["chat_target"] = "__locked__"
+    except Exception:
+        task["chat_target"] = "__locked__"
+    return task
+
+
+def _token_task_write(request, data, stored=None):
+    """What a token sent to create or change a task, made safe to save, or 403.
+    Its `trigger_config` keeps the stored secrets and grants (it was never
+    served the secrets, so an edit that sends back what it read must not strip
+    them); a different value for any of them is refused, and so is taking the
+    privacy flag off. A browser's body is returned as it came."""
+    if not token_caller(request) or not isinstance(data, dict):
+        return data
+    kept = (stored or {}).get("trigger_config") or {}
+    if isinstance(data.get("trigger_config"), dict):
+        sent = data["trigger_config"]
+        changed = sorted(k for k in _TASK_GRANTS if k in sent and sent[k] != kept.get(k) and (stored is not None or sent[k]))
+        if changed:
+            raise HTTPException(status_code=403, detail=(
+                "A task's secret, its phone passphrase and what that unlocks, and letting a caller pick the chat are set "
+                f"from a signed-in browser only, not with an API token: {', '.join(changed)}"))
+        data = {**data, "trigger_config": {**{k: v for k, v in sent.items() if k not in _TASK_GRANTS},
+                                           **{k: kept[k] for k in _TASK_GRANTS if k in kept}}}
+    if stored is not None and stored.get("privacy_required") and data.get("privacy_required") is False:
+        raise HTTPException(status_code=403, detail="A task's privacy flag is taken off from a signed-in browser only, "
+                                                    "not with an API token.")
+    return data
+
+
 @router.get("/api/continuity/tasks")
 async def list_continuity_tasks(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """List continuity tasks. Optional ?heartbeat=true/false or ?type=daemon/webhook filter."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         return {"tasks": []}
-    tasks = [_mask_locked_target(system, t)
+    tasks = [_task_as_served(system, t, request)
              for t in system.continuity_scheduler.list_tasks()]
 
     # Type filter (new)
@@ -629,13 +698,16 @@ async def create_continuity_task(request: Request, _=Depends(require_login), sys
     """Create a continuity task."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
-    data = await request.json()
+    data = _token_task_write(request, await request.json())
     try:
         task_id = system.continuity_scheduler.create_task(data)
     except ValueError as e:
         # Task caps and the provider check (2026-09-21) are 400s, not 500s.
         raise HTTPException(status_code=400, detail=str(e))
-    return {"status": "success", "task_id": task_id}
+    # `task_id` has always been the whole new task. A webhook's secret is made
+    # here when none was sent: the person's page reads it from this answer, a
+    # token does not.
+    return {"status": "success", "task_id": _task_as_served(system, task_id, request) if isinstance(task_id, dict) else task_id}
 
 
 @router.get("/api/continuity/tasks/{task_id}")
@@ -645,7 +717,7 @@ async def get_continuity_task(task_id: str, request: Request, _=Depends(require_
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
     task = system.continuity_scheduler.get_task(task_id)
     if task:
-        return _mask_locked_target(system, task)
+        return _task_as_served(system, task, request)
     else:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -656,6 +728,11 @@ async def update_continuity_task(task_id: str, request: Request, _=Depends(requi
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
     data = await request.json()
+    if token_caller(request):
+        stored = system.continuity_scheduler.get_task(task_id)
+        if not stored:
+            raise HTTPException(status_code=404, detail="Task not found")
+        data = _token_task_write(request, data, stored)
     try:
         ok = system.continuity_scheduler.update_task(task_id, data)
     except ValueError as e:
@@ -682,6 +759,13 @@ def run_continuity_task(task_id: str, request: Request, _=Depends(require_login)
     """Manually run a continuity task. Sync so it runs in threadpool, not blocking event loop."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
+    if token_caller(request):
+        # The answer carries her reply. For a task that answers in a private
+        # chat, or wears a private prompt, that was the one door left through
+        # which a token read one (v3 rung 4 hunt).
+        task = system.continuity_scheduler.get_task(task_id)
+        if task and _task_private(system, task):
+            raise HTTPException(status_code=403, detail="This task is private, and API tokens can't run or read private tasks.")
     result = system.continuity_scheduler.run_task_now(task_id)
     return result
 

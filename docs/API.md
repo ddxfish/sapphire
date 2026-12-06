@@ -19,7 +19,16 @@ curl -k https://localhost:8073/api/status \
 
 The full token value is shown **once** at creation — copy it then. Listing shows only the last 4 characters; each token is individually revocable there. Minting and revoking need a signed-in browser: a token cannot make or remove tokens.
 
-**What a token cannot do.** A token is for everyday work: chats, memory, settings, tasks. The routes that run code you supply, change who can get in, or remove the way back answer **403** to a token and need a signed-in browser: installing, uninstalling or purging a plugin; applying an update or a repair; making or revoking tokens; the login password; the backup password, deleting a backup and any restore; creating, rekeying, deleting or moving into the vault; resetting all settings; deleting a whole memory, goal, knowledge or people scope, or deleting or clearing chats in bulk; deleting a Bitcoin wallet; a device's firmware sources and your own firmware file; the workspace runner and its files. Each is marked in its table below. Some SETTINGS are closed to a token too, changed from a signed-in browser only: a value that lets code run (`ALLOW_UNSIGNED_PLUGINS`, `PLUGIN_KEYS_URL`, `STORE_URL`, the firmware sources), opens a door (`WEB_UI_HOST`, `WEB_UI_PORT`, `WEB_UI_SSL_ADHOC`, the `MCP_SERVER_*` and `MCP_ROOM_*` keys, `TTS_SHARE_*`), decides what backups exist (`BACKUPS_ENABLED`, `BACKUPS_DIR`, `BACKUPS_EXCLUDE_PATTERNS`, `BACKUPS_ENCRYPT_LOCAL`, the `BACKUPS_KEEP_*` counts) or lowers a privacy guard (`PRIVATE_ALLOW_UNFLAGGED_TOOLS`, `VAULT_IDLE_MINUTES`). The list is `browser_only` in `core/settings_homes.json`. Plugins list their own (`capabilities.browser_only_settings`): Status's custom commands, Claude Code's binary and permission mode, Toolmaker's validation, the coding harness's sandbox and blacklist, the browser's login and guard rails, the MCP client's servers (adding a server is browser-only as a route as well). With the browser plugin's "Log in to this Sapphire" switch on, a plain token's browser lane at the MCP door still gets no login. A plugin's own routes can ask for the same (`"browser": true` in its manifest); Remembrance's password, restore and delete routes do. Private chats are closed to tokens as well.
+**What a token cannot do.** A token is for everyday work: chatting, reading and writing her memory, everyday settings, tasks, speech. Everything below answers **403** to a token and needs a signed-in browser. The list grew in 2.17 (v3 rung 4): it is what NO token may do. Per-token permissions, set on a page of their own, come next, and will let you open some of these for one token.
+
+- **Runs code, or changes hers.** Installing, uninstalling, purging, reverting, reloading, rescanning or switching a plugin on or off; installing packages (`install-deps`, `build-env`, `extras/.../install`); applying an update or a repair; the workspace runner and its files; spawning a coding agent, and answering or instructing one.
+- **Reads a stored secret.** A wallet's private key (`/api/bitcoin/wallets/{scope}/export`); a plugin's settings file (`GET /api/webui/plugins/{name}/settings` is unmasked); the SSH server list. In `GET /api/settings` a token reads a mask in place of `LLM_PROVIDERS`, `LLM_CUSTOM_PROVIDERS`, `TTS_PRIMARY_SERVER` and `TTS_FALLBACK_SERVER`.
+- **Sends a stored secret somewhere.** Anything that changes a server address while the stored key or password is kept: LLM provider records and custom providers, both provider Test routes, the stored LLM and SOCKS credentials and the SOCKS test, email accounts and their Test routes, the SSH servers and their Test, a device's parts (`PUT /api/devices/{id}`).
+- **Moves money.** Setting or deleting a Bitcoin wallet.
+- **Changes who can get in, or makes access that outlives the token.** Making or revoking tokens; the login password; provisioning a device (it returns the device's keys); a driver's pairing action; adding a worker-door client.
+- **Destroys or locks data.** The backup password, deleting a backup and any restore; creating, rekeying, deleting or moving into the vault; resetting all settings, a plugin's settings file, the prompts, the chat defaults; emptying the prompt-piece trash; deleting a whole memory scope, or deleting or clearing chats in bulk; a device's firmware sources and your own firmware file.
+
+Each is marked in its table below. Some SETTINGS are closed to a token too, changed from a signed-in browser only: a value that lets code run (`ALLOW_UNSIGNED_PLUGINS`, `PLUGIN_KEYS_URL`, `STORE_URL`, the firmware sources, `SETUP_PENDING`), opens a door (`WEB_UI_HOST`, `WEB_UI_PORT`, `WEB_UI_SSL_ADHOC`, the `MCP_SERVER_*` and `MCP_ROOM_*` keys, `TTS_SHARE_*`, `TTS_SERVER_HOST`, `TTS_SERVER_PORT`), decides what backups exist (`BACKUPS_ENABLED`, `BACKUPS_DIR`, `BACKUPS_EXCLUDE_PATTERNS`, `BACKUPS_ENCRYPT_LOCAL`, the `BACKUPS_KEEP_*` counts), lowers a privacy guard (`PRIVATE_ALLOW_UNFLAGGED_TOOLS`, `VAULT_IDLE_MINUTES`, the `SOCKS_*` routing keys), names a server that a stored key or her words are sent to (`LLM_PROVIDERS`, `LLM_CUSTOM_PROVIDERS`, `EMBEDDING_API_URL`, `SAPPHIRE_ROUTER_URL`, `SAPPHIRE_ROUTER_TENANT_ID`, `TTS_PRIMARY_SERVER`, `TTS_FALLBACK_SERVER`, `SOCKS_HOST`, `SOCKS_PORT`), or decides what her own tools may switch (`AI_TOOLSET_SWITCH_ENABLED`, the `AI_MODEL_SWITCH_*` keys). The list is `browser_only` in `core/settings_homes.json`. A token also writes only keys Sapphire knows (an unknown key name is refused), and cannot send `wake_providers` with a settings save (it installs packages and switches a plugin on). Which model a chat uses is the chat's own setting and stays open. Plugins list their own closed settings (`capabilities.browser_only_settings`): Status's custom commands; Claude Code's binary, permission mode, workspace folder, instructions and budget; Toolmaker's validation; the coding harness's sandbox, blacklist and working folder; the SSH blacklist; the browser's login and guard rails; the MCP client's servers; Bitcoin's send limits; the calendar's relay address; the store address; Discord's safety switches; email's "anyone" switches; social's default mode and drop target; Mind Palace's private-model filter. With the browser plugin's "Log in to this Sapphire" switch on, a plain token's browser lane at the MCP door still gets no login. A plugin's own routes can ask for the same (`"browser": true` in its manifest): adding or re-pointing an account, a bot, a phone line or a paired browser (calendar, discord, telegram, twilio, social, wordpress, browser), every OAuth connect, replacing a wallet, Mind Palace's wake tools, watch folders, maintenance and scrub, and the wholesale deletes (a calendar, a social profile, ComfyUI's kept outputs). Private chats are closed to tokens as well.
 
 **Persona keys.** A token made with a `persona` works at `/mcp` only. Anywhere else it counts as no key (401 on an `/api/*` route), so a persona key can never act as a full admin key. See [MCP.md](MCP.md).
 
@@ -153,14 +162,14 @@ A room is a chat with several speakers. Not a room → 404 (except `stop` and `s
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/chats` | List all chats |
-| POST | `/api/chats` | Create new chat |
+| POST | `/api/chats` | Create new chat (`{name, settings?}`). Settings keys only code writes are dropped, for every caller: `twilio_hold`, `extra_tools`, `room`, `seat`, `room_guest`, `room_sync`, `surface`, and `mode` = `room`/`seat`/`librarian` |
 | GET | `/api/chats/search` | Search chat content (private chats excluded while the vault is sealed) |
 | DELETE | `/api/chats/{name}` | Delete chat (also deletes its plugin/playthrough data) |
 | POST | `/api/chats/{name}/activate` | Switch active chat |
 | GET | `/api/chats/active` | `{active_chat, landing}`: the active chat, and where voice lands right now |
 | POST | `/api/chats/{name}/landing` | `{on}`: where voice (wake word, satellites, browser conversation) lands while a room is open; `on: false` clears it. Typed turns stay on the active chat → `{landing, active_chat}`; 404 unknown chat. A landing is a 90 s lease: renew it with `POST /api/rooms/{chat}/voice` about every 20 s, or voice goes back to the active chat without a word |
 | GET | `/api/chats/{name}/settings` | Get chat settings |
-| PUT | `/api/chats/{name}/settings` | Update chat settings |
+| PUT | `/api/chats/{name}/settings` | Update chat settings (the same code-only keys are dropped; the stored ones stay) |
 | POST | `/api/chats/{name}/rename` | Rename a chat (carries tool images, message rows, and RAG scope along) |
 | POST | `/api/chats/{name}/archive` | `{archived: bool}` (default true): set a chat's archived flag; it does not toggle (UI shade — chat stays fully functional) |
 | GET | `/api/chats/{name}/export` | Full raw export of one chat (name, settings, messages) |
@@ -227,8 +236,8 @@ A room is a chat with several speakers. Not a room → 404 (except `stop` and `s
 | GET | `/api/settings/tiers` | Get hot vs restart-required status |
 | GET | `/api/settings/tool-settings` | Get tool-specific settings |
 | GET | `/api/settings/chat-defaults` | Get chat default settings |
-| PUT | `/api/settings/chat-defaults` | Update chat defaults |
-| DELETE | `/api/settings/chat-defaults` | Reset chat defaults to factory |
+| PUT | `/api/settings/chat-defaults` | Update chat defaults (the same code-only keys are dropped) |
+| DELETE | `/api/settings/chat-defaults` | Reset chat defaults to factory. Browser session only: an API token gets 403 |
 | GET | `/api/settings/wakeword-models` | List available wakeword models |
 
 Provider switches are jobs. `STT_PROVIDER`, `TTS_PROVIDER`, `EMBEDDING_PROVIDER`, `WAKE_WORD_ENABLED`, `WAKEWORD_MODEL` (and the legacy `STT_ENABLED` / `TTS_ENABLED` toggles, which map onto their provider key) come back as `"status": "started"` with a notification row id per key (`job`, and `jobs` on the batch). The switch runs in the background under that row; the key lands in config and on disk only when the provider is really ready; `settings_changed` fires on finish with the live value and `ok: true|false`. A request for a key already switching to a different value is refused with `409`. Save an API key or model size in the same batch as its provider and it is written first.
@@ -238,12 +247,12 @@ Provider switches are jobs. `STT_PROVIDER`, `TTS_PROVIDER`, `EMBEDDING_PROVIDER`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/credentials` | List configured credential keys |
-| PUT | `/api/credentials/llm/{provider}` | Set LLM API key |
-| DELETE | `/api/credentials/llm/{provider}` | Remove LLM API key |
+| PUT | `/api/credentials/llm/{provider}` | Set LLM API key. Browser session only: an API token gets 403 |
+| DELETE | `/api/credentials/llm/{provider}` | Remove LLM API key. Browser session only: an API token gets 403 |
 | GET | `/api/credentials/socks` | Get SOCKS proxy config |
-| PUT | `/api/credentials/socks` | Set SOCKS proxy config |
-| DELETE | `/api/credentials/socks` | Remove SOCKS proxy config |
-| POST | `/api/credentials/socks/test` | Test SOCKS proxy connection |
+| PUT | `/api/credentials/socks` | Set SOCKS proxy config. Browser session only: an API token gets 403 |
+| DELETE | `/api/credentials/socks` | Remove SOCKS proxy config. Browser session only: an API token gets 403 |
+| POST | `/api/credentials/socks/test` | Test SOCKS proxy connection. Browser session only: an API token gets 403 |
 | GET | `/api/socks/status` | Trust-strip truth: what the proxy env actually covers right now |
 
 ### LLM Providers
@@ -251,12 +260,12 @@ Provider switches are jobs. `STT_PROVIDER`, `TTS_PROVIDER`, `EMBEDDING_PROVIDER`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/llm/providers` | List LLM providers |
-| PUT | `/api/llm/providers/{key}` | Update provider config |
+| PUT | `/api/llm/providers/{key}` | Update provider config. Browser session only: an API token gets 403 |
 | PUT | `/api/llm/fallback-order` | Set LLM fallback order |
-| POST | `/api/llm/test/{provider}` | Test LLM connection |
-| POST | `/api/llm/test-thinking/{provider}` | Probe whether the provider's 'disable thinking' switch actually works |
-| POST | `/api/llm/custom-providers` | Add a custom LLM provider |
-| DELETE | `/api/llm/custom-providers/{key}` | Remove a custom LLM provider |
+| POST | `/api/llm/test/{provider}` | Test LLM connection. Browser session only: an API token gets 403 |
+| POST | `/api/llm/test-thinking/{provider}` | Probe whether the provider's 'disable thinking' switch actually works. Browser session only: an API token gets 403 |
+| POST | `/api/llm/custom-providers` | Add a custom LLM provider. Browser session only: an API token gets 403 |
+| DELETE | `/api/llm/custom-providers/{key}` | Remove a custom LLM provider. Browser session only: an API token gets 403 |
 | GET | `/api/llm/custom-providers/{key}/models` | Fetch models from a custom provider |
 | GET | `/api/llm/presets` | List LLM provider presets |
 | GET | `/api/llm/generation-params` | `?provider=&model=`: the `temperature`, `top_p`, `max_tokens` a blank provider-card field inherits for that model |
@@ -314,7 +323,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | PUT | `/api/personas/{name}` | Update persona |
 | DELETE | `/api/personas/{name}` | Delete persona |
 | POST | `/api/personas/{name}/duplicate` | Clone persona |
-| POST | `/api/personas/{name}/load` | Activate persona on current chat |
+| POST | `/api/personas/{name}/load` | Activate persona on current chat. An API token gets 403 while the open chat is private (the same for `/api/toolsets/{n}/activate`, `/api/prompts/{n}/load`, `/api/spice-sets/{n}/activate`, `/api/functions/enable`) |
 | POST | `/api/personas/from-chat` | Create persona from current chat settings |
 | POST | `/api/personas/{name}/avatar` | Upload avatar (max 4MB) |
 | DELETE | `/api/personas/{name}/avatar` | Remove avatar |
@@ -336,9 +345,9 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | DELETE | `/api/prompts/{name}` | Delete prompt |
 | POST | `/api/prompts/{name}/load` | Activate prompt on current chat |
 | POST | `/api/prompts/reload` | Reload from disk |
-| POST | `/api/prompts/reset` | Reset to defaults |
+| POST | `/api/prompts/reset` | Reset to defaults. Browser session only: an API token gets 403 |
 | POST | `/api/prompts/merge` | Merge defaults into current |
-| POST | `/api/prompts/reset-chat-defaults` | Reset chat defaults to factory |
+| POST | `/api/prompts/reset-chat-defaults` | Reset chat defaults to factory. Browser session only: an API token gets 403 |
 | GET | `/api/prompts/components` | List prompt components (hidden pack scaffolding omitted; `hidden_keys` carries their names for missing-ref checks) |
 | PUT | `/api/prompts/components/{type}/{key}` | Save prompt component |
 | DELETE | `/api/prompts/components/{type}/{key}` | Delete prompt component |
@@ -348,7 +357,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | GET | `/api/prompts/pieces/trash` | List trashed pieces (plaintext + unlocked-vault stores) |
 | POST | `/api/prompts/pieces/trash` | Soft-delete pieces into the trash |
 | POST | `/api/prompts/pieces/trash/restore` | Restore trashed pieces (never overwrites a live key) |
-| POST | `/api/prompts/pieces/trash/purge` | Empty the piece trash (both stores while unlocked) |
+| POST | `/api/prompts/pieces/trash/purge` | Empty the piece trash (both stores while unlocked) Browser session only: an API token gets 403 |
 | POST | `/api/prompts/import` | `{name, prompt: {type, content or components, privacy_required}, components?, overwrite?, keep_components?}`: same funnel as persona cards; 409 taken name unless overwrite |
 | POST | `/api/prompts/{name}/rename` | `{new_name}`: moves the prompt in its store and repoints chats, personas and continuity tasks; 409 name taken |
 
@@ -414,12 +423,12 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/continuity/tasks` | List scheduled tasks |
-| POST | `/api/continuity/tasks` | Create task |
-| GET | `/api/continuity/tasks/{id}` | Get task |
-| PUT | `/api/continuity/tasks/{id}` | Update task |
+| GET | `/api/continuity/tasks` | List scheduled tasks. To an API token: no `trigger_config.secret` or `elevate_key` (the keys are absent), and a private chat's name in `chat_target` reads `__locked__` |
+| POST | `/api/continuity/tasks` | Create task → `{status, task_id: <the task>}`. An API token gets 403 if `trigger_config` sets `secret`, `elevate_key`, `allow_elevation`, `elevate_toolset` or `chat_from_payload`, 404 if `chat_target` is a private chat, and is not shown a new webhook's secret |
+| GET | `/api/continuity/tasks/{id}` | Get task (an API token: as in the list) |
+| PUT | `/api/continuity/tasks/{id}` | Update task. An API token's `trigger_config` keeps the stored secret, passphrase and the three switches above (send back what you read); changing one, or sending `privacy_required: false` on a private task, is 403. For anyone: the privacy flag stays on while the task's prompt cannot be read (asleep in the locked vault) |
 | DELETE | `/api/continuity/tasks/{id}` | Delete task |
-| POST | `/api/continuity/tasks/{id}/run` | Run task now |
+| POST | `/api/continuity/tasks/{id}/run` | Run task now (the answer carries her reply). An API token gets 403 for a task that answers in a private chat or wears a private prompt |
 | POST | `/api/continuity/tasks/{id}/cancel` | Stop a task's in-flight run (the ⏹ on a running card). Ends at the next cancel point — between LLM rounds — and drops queued fires behind it; the task stays enabled. Toggling a task off cancels implicitly |
 | GET | `/api/continuity/status` | Scheduler status |
 | GET | `/api/continuity/activity` | Recent activity log |
@@ -473,9 +482,9 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 | GET | `/api/agents/kinds` | the agent kinds plugins declared (available, cloud, conversational, spawn_schema) |
 | GET | `/api/agents/chats` | chats with agents (live / kept) — hidden chats left out |
 | GET | `/api/agents/list?chat=` | one chat's agents: live (progress, pending question, transcript tail) + rows; chat-local, hidden = 404 |
-| POST | `/api/agents/spawn` | `{chat, kind, mission, options}` — the privacy gate reads the chat's own settings |
+| POST | `/api/agents/spawn` | `{chat, kind, mission, options}` — the privacy gate reads the chat's own settings. Browser session only: an API token gets 403 |
 | GET | `/api/agents/{id}/transcript?chat=` | an agent's transcript ring (chat-local) |
-| POST | `/api/agents/{id}/answer` · `/say` · `/stop` | `{chat, value}` — resolve its question · a follow-up turn · end it |
+| POST | `/api/agents/{id}/answer` · `/say` · `/stop` | `{chat, value}` — resolve its question · a follow-up turn · end it. `answer` and `say` are browser session only (an API token gets 403); `stop` takes a token |
 | GET | `/api/agents/providers` | List available LLM providers for agents |
 | POST | `/api/agents/{id}/dismiss` | Dismiss an agent |
 
@@ -492,16 +501,16 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/webui/plugins` | List all plugins (loaded, enabled, manifest info) |
-| PUT | `/api/webui/plugins/toggle/{name}` | Enable/disable a plugin (live load/unload) |
-| POST | `/api/plugins/rescan` | Discover newly added plugins without restart |
-| POST | `/api/plugins/{name}/reload` | Hot-reload a plugin (unload + load) |
+| PUT | `/api/webui/plugins/toggle/{name}` | Enable/disable a plugin (live load/unload) Browser session only: an API token gets 403 |
+| POST | `/api/plugins/rescan` | Discover newly added plugins without restart. Browser session only: an API token gets 403 |
+| POST | `/api/plugins/{name}/reload` | Hot-reload a plugin (unload + load) Browser session only: an API token gets 403 |
 | GET | `/api/plugins/{name}/check-deps` | Check a plugin's pip dependencies |
 | GET | `/api/system/extras` | The optional package sets core knows (`flash`, …): label, note, installed, the install job in flight |
 | GET | `/api/system/extras/{name}` | One set's install state (`idle`/`running`/`done`/`failed`, pip's last lines) — `plugin:{plugin}` for a plugin's own set |
-| POST | `/api/system/extras/{name}/install` | Install a set in the background (core/extras.py); one at a time; refused on hosted installs |
-| POST | `/api/plugins/{name}/install-deps` | Install a plugin's declared packages (`pip_dependencies` and the optional `extra`) in the background through core's one pip engine; returns the job state, poll `GET /api/system/extras/plugin:{name}`; the plugin reloads when pip is done. conda/venv only; refused on hosted installs |
+| POST | `/api/system/extras/{name}/install` | Install a set in the background (core/extras.py); one at a time; refused on hosted installs. Browser session only: an API token gets 403 |
+| POST | `/api/plugins/{name}/install-deps` | Install a plugin's declared packages (`pip_dependencies` and the optional `extra`) in the background through core's one pip engine; returns the job state, poll `GET /api/system/extras/plugin:{name}`; the plugin reloads when pip is done. conda/venv only; refused on hosted installs. Browser session only: an API token gets 403 |
 | PUT | `/api/plugins/{name}/surfaces` | Set where the plugin's presence injections show up |
-| POST | `/api/plugins/{name}/build-env` | Build (or rebuild) a plugin's dedicated conda env in the background |
+| POST | `/api/plugins/{name}/build-env` | Build (or rebuild) a plugin's dedicated conda env in the background. Browser session only: an API token gets 403 |
 | GET | `/api/plugins/{name}/env-status` | Env build/readiness status + build log tail (UI polls this) |
 | DELETE | `/api/plugins/{name}/env` | Remove a plugin's conda env (services stop; rebuild any time) |
 
@@ -512,7 +521,7 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 | POST | `/api/plugins/install` | Install plugin from GitHub URL or zip upload. Browser session only: an API token gets 403 |
 | DELETE | `/api/plugins/{name}/uninstall` | Uninstall user plugin (unload + delete). Browser session only: an API token gets 403 |
 | GET | `/api/plugins/{name}/check-update` | Check for updates from install source |
-| POST | `/api/plugins/{name}/revert` | Swap a plugin back to the version retained by its last update |
+| POST | `/api/plugins/{name}/revert` | Swap a plugin back to the version retained by its last update. Browser session only: an API token gets 403 |
 | POST | `/api/plugins/{name}/purge` | Delete everything the plugin stores about you (its state files + its per-chat data rows); it stays installed and configured. Sealed chats' rows are skipped and counted. Browser session only: an API token gets 403 |
 
 ### Plugin Routes & Sockets
@@ -551,9 +560,9 @@ What a plugin declares in its manifest. See [plugin-author/routes.md](plugin-aut
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/webui/plugins/{name}/settings` | Get plugin settings |
+| GET | `/api/webui/plugins/{name}/settings` | Get plugin settings. Browser session only: an API token gets 403 |
 | PUT | `/api/webui/plugins/{name}/settings` | Save plugin settings. A key the plugin lists under `browser_only_settings` answers 403 to an API token |
-| DELETE | `/api/webui/plugins/{name}/settings` | Reset plugin settings |
+| DELETE | `/api/webui/plugins/{name}/settings` | Reset plugin settings. Browser session only: an API token gets 403 |
 | GET | `/api/webui/plugins/config` | Get plugin config metadata |
 
 ### Apps, Games & Themes
@@ -598,13 +607,13 @@ No routes of its own since 2.0.0. A Home Assistant is a device: `/api/devices` a
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/webui/plugins/email/credentials` | Get email credentials |
-| PUT | `/api/webui/plugins/email/credentials` | Save email credentials |
+| PUT | `/api/webui/plugins/email/credentials` | Save email credentials. Browser session only: an API token gets 403 |
 | DELETE | `/api/webui/plugins/email/credentials` | Remove email credentials |
-| POST | `/api/webui/plugins/email/test` | Test email connection |
+| POST | `/api/webui/plugins/email/test` | Test email connection. Browser session only: an API token gets 403 |
 | GET | `/api/email/accounts` | List email accounts (multi-scope) |
-| PUT | `/api/email/accounts/{scope}` | Set email account for scope |
+| PUT | `/api/email/accounts/{scope}` | Set email account for scope. Browser session only: an API token gets 403 |
 | DELETE | `/api/email/accounts/{scope}` | Remove email account for scope |
-| POST | `/api/email/accounts/{scope}/test` | Test email account (older route; the Email page tests through the plugin route below) |
+| POST | `/api/email/accounts/{scope}/test` | Test email account (older route; the Email page tests through the plugin route below) Browser session only: an API token gets 403 |
 
 The four `/api/webui/plugins/email/…` rows above are the older single-account form: they act on the account named `default`. The Email page (Apps > Email) and the account editor use the plugin's own routes, under `/api/plugin/email/`:
 
@@ -619,7 +628,7 @@ The four `/api/webui/plugins/email/…` rows above are the older single-account 
 | POST | `/api/plugin/email/send` | `{scope, mode, id, to, cc, bcc, subject, body, draft}`: send, reply, forward, or save a draft |
 | POST | `/api/plugin/email/test` | Log in for reading and for sending with what is in the form (certificates checked); no mail is sent, each half answers for itself |
 | GET | `/api/plugin/email/certs` | The certificates the person has trusted; with `?scope=`, where that account's two servers stand now |
-| POST | `/api/plugin/email/trust` | `{host, port, which, fingerprint}`: trust that exact certificate for that server |
+| POST | `/api/plugin/email/trust` | `{host, port, which, fingerprint}`: trust that exact certificate for that server. Browser session only: an API token gets 403 |
 | POST | `/api/plugin/email/untrust` | `{host, port}`: check that server the normal way again |
 
 ### GitHub Plugin
@@ -639,13 +648,13 @@ Write a wallet through the plugin's own routes: they ask before a key is replace
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/bitcoin/wallets` | List bitcoin wallets (scope, label, address; never a key) |
-| PUT | `/api/plugin/bitcoin/wallet/{scope}` | `{wif?, label?, generate?, replace?}`: make a wallet, rename one, or put a new key in one. A key already there is replaced only when `replace` names it (the wallet's current address, or `"unreadable"` for a key this machine cannot decrypt); without it the answer is 409 with `needs_replace`, `old_address` and `new_address`. `generate` never replaces a key (409). No answer ever repeats a key |
+| PUT | `/api/plugin/bitcoin/wallet/{scope}` | `{wif?, label?, generate?, replace?}`: make a wallet, rename one, or put a new key in one. A key already there is replaced only when `replace` names it (the wallet's current address, or `"unreadable"` for a key this machine cannot decrypt); without it the answer is 409 with `needs_replace`, `old_address` and `new_address`. `generate` never replaces a key (409). No answer ever repeats a key. Browser session only: an API token gets 403 |
 | DELETE | `/api/plugin/bitcoin/wallet/{scope}` | Delete the wallet and release every chat, persona and task that named it; 404 unknown |
 | POST | `/api/plugin/bitcoin/check/{scope}` | Balance → `{scope, address, balance_sat, balance_btc, coins}`; 409 no readable key, 502 the block explorers did not answer |
 | GET | `/api/plugin/bitcoin/sends/{scope}` | The last 20 rows of the send ledger for that wallet, newest first → `{scope, sends: [{ts, to, btc, fee, txid, status, why, chat}]}` |
 | GET | `/api/plugin/bitcoin/qr/{scope}` | `?amount=` optional: a pay-me QR → `{address, uri, png}` (png is base64); 404 no wallet, 503 the QR package is missing |
-| GET | `/api/bitcoin/wallets/{scope}/export` | Export one wallet **including its private key** (for your own backup file) |
-| PUT | `/api/bitcoin/wallets/{scope}` | Older core route, kept for old clients. `{wif?, label?, generate?}`: makes a wallet or renames one. It never replaces a key: 409 when the wallet exists and the key differs, or on `generate` for a wallet that exists |
+| GET | `/api/bitcoin/wallets/{scope}/export` | Export one wallet **including its private key** (for your own backup file) Browser session only: an API token gets 403 |
+| PUT | `/api/bitcoin/wallets/{scope}` | Older core route, kept for old clients. `{wif?, label?, generate?}`: makes a wallet or renames one. It never replaces a key: 409 when the wallet exists and the key differs, or on `generate` for a wallet that exists. Browser session only: an API token gets 403 |
 | DELETE | `/api/bitcoin/wallets/{scope}` | Older core route: removes the wallet but does NOT release the chats, personas and tasks that named it. Use the plugin route. Browser session only: an API token gets 403 |
 | POST | `/api/bitcoin/wallets/{scope}/check` | Older core route: balance → `{success, address, balance_btc, balance_sat}` |
 
@@ -677,9 +686,9 @@ The Google account of a calendar is kept by core (one per calendar name); everyt
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/webui/plugins/ssh/servers` | Get configured SSH servers |
-| PUT | `/api/webui/plugins/ssh/servers` | Replace SSH servers list |
-| POST | `/api/webui/plugins/ssh/test` | Test SSH connection |
+| GET | `/api/webui/plugins/ssh/servers` | Get configured SSH servers. Browser session only: an API token gets 403 |
+| PUT | `/api/webui/plugins/ssh/servers` | Replace SSH servers list. Browser session only: an API token gets 403 |
+| POST | `/api/webui/plugins/ssh/test` | Test SSH connection. Browser session only: an API token gets 403 |
 
 ### Avatars
 
@@ -699,10 +708,10 @@ Login required, except the 12 doors a device opens with its own key (marked **De
 | GET | `/api/devices` | Every device with its status, and the device types |
 | POST | `/api/devices` | Add a device |
 | GET | `/api/devices/{id}` | One device: settings, status, what it can do |
-| PUT | `/api/devices/{id}` | Change a device. `locked` is a map `{capability: bool}` and changes only the capabilities it names |
+| PUT | `/api/devices/{id}` | Change a device. `locked` is a map `{capability: bool}` and changes only the capabilities it names. Browser session only: an API token gets 403 |
 | GET | `/api/devices/found/{driver}` | What that driver can see right now, for a pick list: `{found: [{id, name, kind}]}`. `?device=<id>` lends a saved device's settings to the look |
-| POST | `/api/devices/found/{driver}/do` | `{id, do, config}`: a button under a pick-list entry (a phone's Pair), before it is a device |
-| POST | `/api/devices/provision` | `{label, driver?, location?, mac?, replace?, sapphire?}`: a board set up from the browser: the device row, two fresh keys, Sapphire's LAN address and cert. The page carries them to the board over USB |
+| POST | `/api/devices/found/{driver}/do` | `{id, do, config}`: a button under a pick-list entry (a phone's Pair), before it is a device. Browser session only: an API token gets 403 |
+| POST | `/api/devices/provision` | `{label, driver?, location?, mac?, replace?, sapphire?}`: a board set up from the browser: the device row, two fresh keys, Sapphire's LAN address and cert. The page carries them to the board over USB. Browser session only: an API token gets 403 |
 | GET | `/api/devices/here` | This machine's likely LAN addresses `{sapphire, addresses}` |
 | DELETE | `/api/devices/{id}` | Remove a device and its stored secrets |
 | POST | `/api/devices/{id}/connections` | `{driver, config}`: add a connection (a part) to a device |
@@ -776,7 +785,7 @@ Who may use this computer's shared workers. A door is `kokoro`, or a loaded plug
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/worker-door/{door}` | `{clients, seen, address}` |
-| POST | `/api/worker-door/{door}` | `{name, address?}` → `{name, pairing}`: the pairing string to paste on the client, shown once |
+| POST | `/api/worker-door/{door}` | `{name, address?}` → `{name, pairing}`: the pairing string to paste on the client, shown once. Browser session only: an API token gets 403 |
 | DELETE | `/api/worker-door/{door}/{name}` | Remove a client |
 
 ### Conversation Mode
@@ -876,6 +885,12 @@ AUTH:
 - Browser: session cookie via /login (30-day sessions). Mutations (POST/PUT/PATCH/DELETE) need header `X-CSRF-Token` = the session token stamped into the page; wrong/missing = 403
 - Programmatic: `Authorization: Bearer <token>` — named API tokens minted at Settings > System > API Keys (full value shown ONCE at creation; list shows last-4; minting and revoking need a browser session)
 - Browser session only (a token gets 403): plugin install/uninstall/purge; system update and integrity repair; api-tokens POST/DELETE; system password; backup password, delete, restore, restore-upload; vault setup/rekey/move/move-batch/delete; settings reset; DELETE of a memory/goals/knowledge/people scope; workspace run and /workspace files; plugin routes declared `"browser": true` (remembrance account/password/restore/backup delete, mindpalace scope delete)
+- Also browser only since 2.17 (v3 rung 4): plugin toggle/reload/rescan/revert/install-deps/build-env, extras install; agents spawn/say/answer; bitcoin wallet PUT and export; GET and DELETE of a plugin's settings file; llm providers PUT, custom-providers POST/DELETE, llm test and test-thinking; credentials llm and socks (PUT/DELETE) and socks test; email account PUT and both email tests; ssh servers GET/PUT and ssh test; devices PUT {id}, provision, found/do; worker-door POST; prompts reset, pieces trash purge, chat-defaults reset (both doors)
+- A token: writes only known setting keys; cannot send `wake_providers`; reads a mask for LLM_PROVIDERS, LLM_CUSTOM_PROVIDERS, TTS_PRIMARY_SERVER, TTS_FALLBACK_SERVER
+- The model a chat uses = that chat's `llm_primary`/`llm_model` (chat settings): open to a token
+- Tasks for a token: secrets (`secret`, `elevate_key`) never served, never set; grants (`allow_elevation`, `elevate_toolset`, `chat_from_payload`) not settable; `chat_target` private = 404; `/run` of a private task = 403; privacy flag not removable
+- Chat settings, any caller: code-only keys dropped (twilio_hold, extra_tools, room, seat, room_guest, room_sync, surface, mode room/seat/librarian)
+- A token cannot re-dress the open chat while it is private (toolset activate, prompt load, spice-set activate, persona load, functions enable = 403)
 - Bearer auth needs no CSRF token
 - Persona key (token made with `persona`): works ONLY at /mcp; on any other route it counts as no key (401 on /api/*)
 - Open (no login): GET /api/health; /api/events/webhook/{path} (the task's own secret, when it has one: a webhook with none is open); /login, /setup (form CSRF, 5/60s per IP); /favicon.ico; static mounts /static /user-assets /user-fonts /core-widgets; the 12 device doors /api/devices/{id}/{wake,voice,room,text (POST+GET),press,ask,chats,chat,face/shown,history,events} (device key as Bearer)

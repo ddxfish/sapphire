@@ -184,7 +184,7 @@ A setting that names a program to run, lifts a sandbox or a permission, or opens
 }
 ```
 
-A PUT that carries one of those keys answers **403** to an API token and writes nothing; a signed-in browser saves it as usual, and a token can still change the plugin's other settings. A key the plugin keeps in its settings file without declaring it (a list it manages through its own routes) can be listed too.
+A PUT that carries one of those keys answers **403** to an API token and writes nothing; a signed-in browser saves it as usual, and a token can still change the plugin's other settings. Reading the whole settings file (`GET`) and resetting it (`DELETE`) take a signed-in browser: the file is served unmasked, and a reset would undo the closed keys with everything else. A key the plugin keeps in its settings file without declaring it (a list it manages through its own routes) can be listed too.
 
 ## Reference for AI
 

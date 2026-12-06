@@ -463,7 +463,7 @@ def memory_engine_import(_=Depends(require_login)):
 
 
 @router.put("/api/webui/plugins/toggle/{plugin_name}")
-def toggle_plugin(plugin_name: str, request: Request, _=Depends(require_login)):
+def toggle_plugin(plugin_name: str, request: Request, _=Depends(require_browser)):
     # Plain def on purpose — FastAPI runs sync handlers in its threadpool.
     # This route was skipped by the 2026-08-06 C3 fix (which covered
     # install/revert) and stalled chat/voice/SSE for up to 5s per toggle
@@ -1107,7 +1107,7 @@ def _extract_css_preview(css_path):
 
 
 @router.post("/api/plugins/rescan")
-def rescan_plugins(_=Depends(require_login)):
+def rescan_plugins(_=Depends(require_browser)):
     # Plain def — blocking work in threadpool, off the event loop (C3/N8 2026-08-31).
     """Scan for new/removed plugin folders without restart."""
     try:
@@ -1119,7 +1119,7 @@ def rescan_plugins(_=Depends(require_login)):
 
 
 @router.post("/api/plugins/{plugin_name}/reload")
-def reload_plugin(plugin_name: str, _=Depends(require_login)):
+def reload_plugin(plugin_name: str, _=Depends(require_browser)):
     # Plain def — blocking work in threadpool, off the event loop (C3/N8 2026-08-31).
     """Hot-reload a plugin (unload + load). For development."""
     from core.plugin_loader import plugin_loader
@@ -1528,7 +1528,7 @@ def purge_plugin_data_endpoint(plugin_name: str, _=Depends(require_browser)):
 
 
 @router.post("/api/plugins/{plugin_name}/revert")
-def revert_plugin_update(plugin_name: str, _=Depends(require_login)):
+def revert_plugin_update(plugin_name: str, _=Depends(require_browser)):
     """Swap a plugin back to the version retained by its last update.
 
     Updates keep one generation in user/plugin_prev/<name> (C2, 2026-08-06
@@ -1709,7 +1709,7 @@ def _refuse_unverified(plugin_name: str, info: dict):
 
 
 @router.post("/api/plugins/{plugin_name}/install-deps")
-def install_plugin_deps(plugin_name: str, _=Depends(require_login)):
+def install_plugin_deps(plugin_name: str, _=Depends(require_browser)):
     """Install a plugin's packages - its hard `pip_dependencies` and its
     optional `extra` alike - through the ONE pip engine (core/extras.py): in
     the background, logged, hosted installs refused, the plugin reloaded when
@@ -1751,7 +1751,7 @@ def install_plugin_deps(plugin_name: str, _=Depends(require_login)):
 # ── Per-plugin conda environments (core/plugin_envs.py) ──
 
 @router.post("/api/plugins/{plugin_name}/build-env")
-async def build_plugin_env(plugin_name: str, _=Depends(require_login)):
+async def build_plugin_env(plugin_name: str, _=Depends(require_browser)):
     """Build (or rebuild) a plugin's dedicated conda env in the background."""
     from core.plugin_loader import plugin_loader
     from core import plugin_envs
@@ -1824,7 +1824,7 @@ def _require_known_plugin(plugin_name: str):
 
 
 @router.get("/api/webui/plugins/{plugin_name}/settings")
-async def get_plugin_settings(plugin_name: str, request: Request, _=Depends(require_login)):
+async def get_plugin_settings(plugin_name: str, request: Request, _=Depends(require_browser)):
     """Get plugin settings, merged with manifest defaults."""
     _require_known_plugin(plugin_name)
     try:
@@ -2020,7 +2020,7 @@ def _propagate_settings_change(plugin_name: str, effective: dict):
 
 
 @router.delete("/api/webui/plugins/{plugin_name}/settings")
-async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(require_login)):
+async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(require_browser)):
     """Reset plugin settings to manifest defaults (delete the stored file)."""
     _require_known_plugin(plugin_name)
     settings_file = USER_PLUGIN_SETTINGS_DIR / f"{plugin_name}.json"
@@ -2062,7 +2062,7 @@ async def get_email_credentials_status(request: Request, _=Depends(require_login
 
 
 @router.put("/api/webui/plugins/email/credentials")
-async def set_email_credentials(request: Request, _=Depends(require_login)):
+async def set_email_credentials(request: Request, _=Depends(require_browser)):
     """Store email credentials (app password is scrambled)."""
     from core.credentials_manager import credentials
     data = await request.json() or {}
@@ -2094,7 +2094,7 @@ async def clear_email_credentials(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/webui/plugins/email/test")
-async def test_email_connection(request: Request, _=Depends(require_login)):
+async def test_email_connection(request: Request, _=Depends(require_browser)):
     """Test IMAP connection with provided or stored credentials."""
     import imaplib
     import socket
@@ -2159,7 +2159,7 @@ async def list_email_accounts(request: Request, _=Depends(require_login)):
 
 
 @router.put("/api/email/accounts/{scope}")
-async def set_email_account(scope: str, request: Request, _=Depends(require_login)):
+async def set_email_account(scope: str, request: Request, _=Depends(require_browser)):
     """Create or update an email account for a scope."""
     from core.credentials_manager import credentials
     data = await request.json() or {}
@@ -2223,7 +2223,7 @@ async def delete_email_account(scope: str, request: Request, _=Depends(require_l
 
 
 @router.post("/api/email/accounts/{scope}/test")
-async def test_email_account(scope: str, request: Request, _=Depends(require_login)):
+async def test_email_account(scope: str, request: Request, _=Depends(require_browser)):
     """Test IMAP connection for a specific email account."""
     import imaplib
     import socket
@@ -2288,7 +2288,7 @@ async def list_bitcoin_wallets(request: Request, _=Depends(require_login)):
 
 
 @router.put("/api/bitcoin/wallets/{scope}")
-async def set_bitcoin_wallet(scope: str, request: Request, _=Depends(require_login)):
+async def set_bitcoin_wallet(scope: str, request: Request, _=Depends(require_browser)):
     """Make a bitcoin wallet for a scope, or rename one. A key already there is
     never replaced here: a replaced key is money gone for good, and this route
     cannot ask which key it is replacing. The Bitcoin plugin's own route can
@@ -2381,7 +2381,7 @@ async def check_bitcoin_wallet(scope: str, request: Request, _=Depends(require_l
 
 
 @router.get("/api/bitcoin/wallets/{scope}/export")
-async def export_bitcoin_wallet(scope: str, request: Request, _=Depends(require_login)):
+async def export_bitcoin_wallet(scope: str, request: Request, _=Depends(require_browser)):
     """Export a bitcoin wallet (includes WIF for backup)."""
     from core.credentials_manager import credentials
 
@@ -2577,14 +2577,14 @@ async def delete_github_account(scope: str, request: Request, _=Depends(require_
 # =============================================================================
 
 @router.get("/api/webui/plugins/ssh/servers")
-async def get_ssh_servers(request: Request, _=Depends(require_login)):
+async def get_ssh_servers(request: Request, _=Depends(require_browser)):
     """Get configured SSH servers."""
     from core.credentials_manager import credentials
     return {"servers": credentials.get_ssh_servers()}
 
 
 @router.put("/api/webui/plugins/ssh/servers")
-async def set_ssh_servers(request: Request, _=Depends(require_login)):
+async def set_ssh_servers(request: Request, _=Depends(require_browser)):
     """Replace the SSH servers list."""
     from core.credentials_manager import credentials
     data = await request.json() or {}
@@ -2604,7 +2604,7 @@ async def set_ssh_servers(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/webui/plugins/ssh/test")
-async def test_ssh_connection(request: Request, _=Depends(require_login)):
+async def test_ssh_connection(request: Request, _=Depends(require_browser)):
     """Test SSH connection to a server."""
     import subprocess
     from pathlib import Path

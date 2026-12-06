@@ -1,4 +1,5 @@
 # auth.py - Authentication utilities for FastAPI
+import re
 import time
 import secrets
 import logging
@@ -134,6 +135,13 @@ async def require_login(request: Request):
 # Routes that act on the chat the person has OPEN when no chat is named.
 _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/api/init',
                    '/api/commands', '/api/tts', '/api/transcribe')
+# The same, for routes that carry a name in the middle: each re-dresses the
+# OPEN chat (its toolset, prompt, spice set, persona) and names no chat. They
+# were not on the list, so a token changed the brain of a private chat that
+# was open (v3 rung 4 hunt). Only these exact routes: reading the lists of
+# prompts, toolsets and personas stays open to a token.
+_POINTER_ACTIONS = re.compile(r'^/api/(toolsets/[^/]+/activate|prompts/[^/]+/load|spice-sets/[^/]+/activate'
+                              r'|personas/[^/]+/load|functions/enable)$')
 TOKEN_PRIVATE_MSG = "A private chat is open, and API tokens can't read or use private chats."
 
 
@@ -257,7 +265,7 @@ async def token_gate(request: HTTPConnection):
         try:
             body = await request.json()
             if isinstance(body, dict):
-                for key in ('chat', 'chat_name'):
+                for key in ('chat', 'chat_name', 'chat_target'):     # chat_target: the chat a scheduled task answers in
                     if isinstance(body.get(key), str) and body[key]:
                         named.add(body[key])
         except Exception:
@@ -268,7 +276,8 @@ async def token_gate(request: HTTPConnection):
             if s is not None and s.get('private_chat'):
                 raise HTTPException(status_code=404, detail="Chat not found")
         path = request.url.path
-        pointer = path == '/api/chats/active' or any(path == p or path.startswith(p + '/') for p in _POINTER_ROUTES)
+        pointer = (path == '/api/chats/active' or any(path == p or path.startswith(p + '/') for p in _POINTER_ROUTES)
+                   or bool(_POINTER_ACTIONS.match(path)))
         if pointer and not named and (sm.get_chat_settings() or {}).get('private_chat'):
             raise HTTPException(status_code=403, detail=TOKEN_PRIVATE_MSG)
     except HTTPException:

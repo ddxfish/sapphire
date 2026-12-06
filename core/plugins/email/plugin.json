@@ -12,6 +12,7 @@
     "imapclient>=3.0"
   ],
   "capabilities": {
+    "browser_only_settings": ["allow_all_recipients", "auto_reply_anyone"],
     "app": {
       "label": "Email",
       "icon": "📧",
@@ -73,7 +74,8 @@
       {
         "method": "POST",
         "path": "trust",
-        "handler": "routes/mail.py:trust_cert"
+        "handler": "routes/mail.py:trust_cert",
+        "browser": true
       },
       {
         "method": "POST",

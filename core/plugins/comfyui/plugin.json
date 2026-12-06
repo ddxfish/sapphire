@@ -29,7 +29,7 @@
       {"method": "DELETE", "path": "run/{job}", "handler": "routes/api.py:run_stop"},
       {"method": "GET", "path": "outputs", "handler": "routes/api.py:outputs"},
       {"method": "GET", "path": "file/{name}", "handler": "routes/api.py:file", "media": true},
-      {"method": "DELETE", "path": "outputs", "handler": "routes/api.py:clear_outputs"}
+      {"method": "DELETE", "path": "outputs", "handler": "routes/api.py:clear_outputs", "browser": true}
     ],
     "settings": [
       {

@@ -1371,6 +1371,8 @@ async def create_chat(request: Request, _=Depends(require_login), system=Depends
         settings = data.get('settings')
         if settings is not None and not isinstance(settings, dict):
             raise HTTPException(status_code=400, detail="settings must be an object")
+        from core.chat.request_keys import from_a_request
+        settings = from_a_request(settings)          # the keys only code writes (a phone call's hold, a room's seats) are not a caller's
         if system.llm_chat.create_chat(chat_name, settings=settings):
             # Echo the SANITIZED name — the store lowercases/strips, and a
             # frontend keying on the raw input targets a nonexistent chat.
@@ -2112,7 +2114,8 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
             raise HTTPException(status_code=400, detail="Settings object required")
 
         session_manager = system.llm_chat.session_manager
-        new_settings = data["settings"]
+        from core.chat.request_keys import from_a_request
+        new_settings = from_a_request(data["settings"])     # the keys only code writes are dropped; the stored ones stay
 
         # User activity for the vault idle clock (ruling 2026-08-15).
         try:

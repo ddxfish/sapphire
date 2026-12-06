@@ -10,6 +10,7 @@ import logging
 from fastapi import APIRouter, Request, Depends, HTTPException
 
 from core.auth import require_login
+from core.chat.request_keys import from_a_request
 from core import rooms
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,10 @@ async def add_seat(chat: str, request: Request, _=Depends(require_login)):
 @router.put("/api/rooms/{chat}/seats/{seat_id}")
 async def update_seat(chat: str, seat_id: str, request: Request, _=Depends(require_login)):
     await _room_or_404(chat)
-    return await _call(rooms.update_seat, chat, seat_id, await _json(request))
+    patch = await _json(request)
+    if isinstance(patch, dict) and isinstance(patch.get('settings'), dict):
+        patch = {**patch, 'settings': from_a_request(patch['settings'])}    # a seat's settings become its chat's
+    return await _call(rooms.update_seat, chat, seat_id, patch)
 
 
 @router.delete("/api/rooms/{chat}/seats/{seat_id}")
@@ -126,7 +130,13 @@ async def clear(chat: str, _=Depends(require_login)):
 async def import_room(chat: str, request: Request, _=Depends(require_login)):
     """{messages?, room?} - a chat export's messages and settings.room."""
     await _room_or_404(chat)
-    return await _call(rooms.import_room, chat, await _json(request))
+    data = await _json(request)
+    room = data.get('room') if isinstance(data, dict) else None
+    if isinstance(room, dict) and isinstance(room.get('seats'), list):
+        seats = [{**s, 'settings': from_a_request(s['settings'])} if isinstance(s, dict) and isinstance(s.get('settings'), dict) else s
+                 for s in room['seats']]
+        data = {**data, 'room': {**room, 'seats': seats}}
+    return await _call(rooms.import_room, chat, data)
 
 
 @router.post("/api/rooms/{chat}/start")

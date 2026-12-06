@@ -4,7 +4,7 @@
     "system = this install (hardware, ports, providers, doors, anything read once at boot). house = how she behaves for everyone, changeable by anyone. person = one human's own taste or identity.",
     "NOTHING reads this to build a path or split a file yet: settings.json stays one file until the move. Homes may be revised until then.",
     "_undecided lists the judgment calls (the home given above is the current lean), each with what the other reading would mean for two people sharing one install.",
-    "browser_only lists the keys an API token may not change (a signed-in browser may): a value that lets code run, opens a door on the network or at the MCP door, decides what backups exist, or lowers a privacy guard. core/routes/settings.py enforces it."
+    "browser_only lists the keys an API token may not change (a signed-in browser may): a value that lets code run, opens a door on the network or at the MCP door, decides what backups exist, lowers a privacy guard, or names a server that a stored key or her words are then sent to (a provider record, a proxy, an embedding or speech server). core/routes/settings.py enforces it, and a token may write no key that is not in homes."
   ],
   "homes": {
     "DEFAULT_USERNAME": "person",
@@ -229,6 +229,26 @@
     "BACKUPS_KEEP_MANUAL",
     "BACKUPS_KEEP_UPDATE",
     "PRIVATE_ALLOW_UNFLAGGED_TOOLS",
-    "VAULT_IDLE_MINUTES"
+    "VAULT_IDLE_MINUTES",
+    "LLM_PROVIDERS",
+    "LLM_CUSTOM_PROVIDERS",
+    "SOCKS_ENABLED",
+    "SOCKS_HOST",
+    "SOCKS_PORT",
+    "SOCKS_REMOTE_DNS",
+    "SOCKS_ROUTE_LLM",
+    "SOCKS_NO_PROXY_EXTRA",
+    "EMBEDDING_API_URL",
+    "SAPPHIRE_ROUTER_URL",
+    "SAPPHIRE_ROUTER_TENANT_ID",
+    "TTS_PRIMARY_SERVER",
+    "TTS_FALLBACK_SERVER",
+    "TTS_SERVER_HOST",
+    "TTS_SERVER_PORT",
+    "AI_TOOLSET_SWITCH_ENABLED",
+    "AI_MODEL_SWITCH_ENABLED",
+    "AI_MODEL_SWITCH_ROSTER",
+    "AI_MODEL_SWITCH_RATCHET",
+    "SETUP_PENDING"
   ]
 }

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 import config
 from core import worker_door
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core.paths import PROJECT_ROOT
 from core import paths
 
@@ -44,7 +44,7 @@ def list_clients(door: str, _=Depends(require_login)):
 
 
 @router.post("/api/worker-door/{door}")
-async def add_client(door: str, request: Request, _=Depends(require_login)):
+async def add_client(door: str, request: Request, _=Depends(require_browser)):
     folder = _folder(door)
     body = await request.json()
     try:

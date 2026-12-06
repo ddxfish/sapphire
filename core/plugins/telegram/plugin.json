@@ -98,22 +98,26 @@
       {
         "method": "POST",
         "path": "accounts",
-        "handler": "routes/auth.py:start_auth"
+        "handler": "routes/auth.py:start_auth",
+        "browser": true
       },
       {
         "method": "POST",
         "path": "accounts/bot",
-        "handler": "routes/auth.py:start_bot_auth"
+        "handler": "routes/auth.py:start_bot_auth",
+        "browser": true
       },
       {
         "method": "POST",
         "path": "auth/code",
-        "handler": "routes/auth.py:submit_code"
+        "handler": "routes/auth.py:submit_code",
+        "browser": true
       },
       {
         "method": "POST",
         "path": "auth/2fa",
-        "handler": "routes/auth.py:submit_2fa"
+        "handler": "routes/auth.py:submit_2fa",
+        "browser": true
       },
       {
         "method": "DELETE",

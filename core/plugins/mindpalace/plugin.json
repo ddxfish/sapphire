@@ -12,6 +12,7 @@
   "privacy_aware": true,
   "settingsUI": null,
   "capabilities": {
+    "browser_only_settings": ["private_model_filter"],
     "hooks": {
       "chat_vaulted": "hooks/chat_vaulted.py",
       "plugins_ready": "hooks/ready.py"
@@ -443,7 +444,8 @@
       {
         "method": "POST",
         "path": "maintenance",
-        "handler": "routes/browse.py:maintenance"
+        "handler": "routes/browse.py:maintenance",
+        "browser": true
       },
       {
         "method": "GET",
@@ -548,12 +550,14 @@
       {
         "method": "POST",
         "path": "wake-tools",
-        "handler": "routes/self_routes.py:create_wake_tool"
+        "handler": "routes/self_routes.py:create_wake_tool",
+        "browser": true
       },
       {
         "method": "PUT",
         "path": "wake-tools/{wid}",
-        "handler": "routes/self_routes.py:update_wake_tool"
+        "handler": "routes/self_routes.py:update_wake_tool",
+        "browser": true
       },
       {
         "method": "DELETE",
@@ -608,7 +612,8 @@
       {
         "method": "POST",
         "path": "import/scrub",
-        "handler": "routes/import_routes.py:scrub"
+        "handler": "routes/import_routes.py:scrub",
+        "browser": true
       },
       {
         "method": "GET",
@@ -733,12 +738,14 @@
       {
         "method": "POST",
         "path": "library/folders",
-        "handler": "routes/library_routes.py:add_folder"
+        "handler": "routes/library_routes.py:add_folder",
+        "browser": true
       },
       {
         "method": "DELETE",
         "path": "library/folders/{fid}",
-        "handler": "routes/library_routes.py:delete_folder"
+        "handler": "routes/library_routes.py:delete_folder",
+        "browser": true
       },
       {
         "method": "POST",

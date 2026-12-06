@@ -432,6 +432,7 @@
   "core/routes/plugins.py::_settings_locks": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/routes/plugins.py::_toggle_locks": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/routes/settings.py::_BROWSER_ONLY": "PURE the browser_only key set read from settings_homes.json (scout-read 2026-12-05)",
+  "core/routes/settings.py::_KNOWN": "PURE every setting key there is, read from shipped settings_homes.json with _BROWSER_ONLY",
   "core/routes/store.py::_cache": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/routes/system.py::_restore_staged": "HOUSE a restore is staged: it swaps the WHOLE data folder, every person's, on restart (scout-read 2026-12-05)",
   "core/routes/videos.py::_cache": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",

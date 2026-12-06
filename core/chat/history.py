@@ -165,7 +165,11 @@ def get_user_defaults() -> Dict[str, Any]:
             # user's chat defaults to factory (plugin-BOM class, S8-9).
             with open(user_defaults_path, 'r', encoding='utf-8-sig') as f:
                 user_defaults = json.load(f)
-            merged.update(user_defaults)
+            # Both layers below are written through requests (the defaults
+            # page, the persona editor): neither seeds a key only code writes
+            # into every new chat (core/chat/request_keys.py).
+            from core.chat.request_keys import from_a_request
+            merged.update(from_a_request(user_defaults))
             logger.debug(f"Applied user chat defaults from {user_defaults_path}")
         except Exception as e:
             logger.error(f"Failed to load user chat defaults: {e}")
@@ -177,7 +181,8 @@ def get_user_defaults() -> Dict[str, Any]:
             from core.personas import persona_manager
             persona = persona_manager.get(default_persona)
             if persona and persona.get('settings'):
-                merged.update(persona['settings'])
+                from core.chat.request_keys import from_a_request
+                merged.update(from_a_request(persona['settings']))
                 merged['persona'] = default_persona
                 logger.debug(f"Using default persona '{default_persona}' for new chat")
         except Exception as e:

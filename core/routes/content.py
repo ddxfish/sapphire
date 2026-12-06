@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, Response
 
 import config
-from core.auth import require_login
+from core.auth import require_login, require_browser
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT, reapply_if_active
 from core.event_bus import publish, Events
 from core import prompts, prompt_vault
@@ -252,7 +252,7 @@ async def restore_prompt_pieces(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/prompts/pieces/trash/purge")
-async def purge_prompt_pieces_trash(request: Request, _=Depends(require_login)):
+async def purge_prompt_pieces_trash(request: Request, _=Depends(require_browser)):
     """Empty the piece trash (final)."""
     from core import prompt_crud
     return {"purged": prompt_crud.purge_trash()}
@@ -503,7 +503,7 @@ async def load_prompt(name: str, request: Request, _=Depends(require_login), sys
 
 
 @router.post("/api/prompts/reset")
-async def reset_prompts(request: Request, _=Depends(require_login)):
+async def reset_prompts(request: Request, _=Depends(require_browser)):
     """Reset prompts to factory defaults."""
     if prompts.prompt_manager.reset_to_defaults():
         return {"status": "success"}
@@ -544,7 +544,7 @@ async def merge_updates(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/prompts/reset-chat-defaults")
-async def reset_prompts_chat_defaults(request: Request, _=Depends(require_login)):
+async def reset_prompts_chat_defaults(request: Request, _=Depends(require_browser)):
     """Reset chat_defaults.json to factory."""
     defaults_path = paths.user("settings", "chat_defaults.json")
     if defaults_path.exists():
@@ -1182,7 +1182,8 @@ async def load_persona(name: str, request: Request, _=Depends(require_login), sy
     if not persona:
         raise HTTPException(status_code=404, detail="Persona not found")
 
-    settings = persona.get("settings", {}).copy()
+    from core.chat.request_keys import from_a_request
+    settings = from_a_request(persona.get("settings", {}).copy())   # a persona is edited through requests: it carries no code-only key onto a chat
     settings["persona"] = name
     # Always stamp the scene explicitly (the persona's, or '' to clear) so activating a
     # persona fully sets the chat's background — no read-time inheritance. 2026-06-15.

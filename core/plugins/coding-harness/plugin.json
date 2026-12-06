@@ -10,7 +10,7 @@
   "default_enabled": true,
   "managed_hide": true,
   "capabilities": {
-    "browser_only_settings": ["sandbox", "blacklist"],
+    "browser_only_settings": ["sandbox", "blacklist", "working_dir"],
     "tools": ["tools/harness.py"],
     "settings": [
       {

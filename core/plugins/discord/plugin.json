@@ -17,6 +17,7 @@
   ],
   "settingsUI": "plugin",
   "capabilities": {
+    "browser_only_settings": ["safety.tools_stay_in_server", "safety.allow_direct_messages", "bot.allow_all"],
     "tools": [
       "tools/discord_tools.py"
     ],
@@ -209,7 +210,8 @@
       {
         "method": "POST",
         "path": "accounts",
-        "handler": "api/accounts.py:add_account"
+        "handler": "api/accounts.py:add_account",
+        "browser": true
       },
       {
         "method": "POST",

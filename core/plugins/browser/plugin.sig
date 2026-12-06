@@ -17,7 +17,7 @@
     "extension/popup.html": "sha256:4900321c51b49701fea04392ce1f4044e5a50cfddd0ce88023ebef460efcbac3",
     "extension/popup.js": "sha256:73f249317daae7689384427ca5cef992d8a4f048ec78aeca8e61dbda94277afb",
     "extension/worker.js": "sha256:826eacd91438919a5754cd5d09e22b42704141478002c4e64a0b10db695c6481",
-    "plugin.json": "sha256:72bd805b3c0b5c57de06f5d05dc71ff97349bcbc122a24b539027614be2804f0",
+    "plugin.json": "sha256:e7cc892987ff2a7d06af2f50fde9ac7a79fba0ed2fe78e1bd404443cd17f11c6",
     "reader.py": "sha256:c4ca796d885381ba30a7e8db4235caa2d5f69fa27f01a8d2f29310e2cdcddb3c",
     "routes/extension.py": "sha256:73f73f246a843d45637e6d3ff464191c6a34a655f4399fd39507bf657e2a699d",
     "routes/pair.py": "sha256:e1fb5846f13e65e0ed3e8710355afafcdcabf9dae3b830aba3adc07131322f53",
@@ -29,5 +29,5 @@
     "tools/browser.py": "sha256:90bac24cf7879a581c5f50f00f2f05af7a66efda8b38a021a0e07251ae5846fa",
     "web/main.js": "sha256:c69ff67480e83c26396147bfd2710a095d78fedf3384f88f53889ff492d4e352"
   },
-  "signature": "CMTxIBDZQLScZOKjlUnIYENkLNboUDF9MrsJqsyDzAbC5Wj0znicKHIDvbXVEqjhVPsc2qndN4GaC395oECjDA=="
+  "signature": "bU5oT9WwGVXjxung/KF/H/3jGNmLs9KuPV6yYUyj8flGu22D2yqrDk9h3Nda37QEok2JP9yJIMXlLVXkbHW9Aw=="
 }

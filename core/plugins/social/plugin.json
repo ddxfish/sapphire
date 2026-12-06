@@ -11,6 +11,7 @@
   "default_enabled": false,
   "settingsUI": "plugin",
   "capabilities": {
+    "browser_only_settings": ["SOCIAL_DEFAULT_MODE", "SOCIAL_DROP_SCP"],
     "app": {
       "label": "Social",
       "icon": "📣",
@@ -34,8 +35,8 @@
     "routes": [
       {"method": "GET", "path": "profiles", "handler": "routes/manage.py:list_profiles"},
       {"method": "PUT", "path": "profiles/{profile}", "handler": "routes/manage.py:put_profile"},
-      {"method": "DELETE", "path": "profiles/{profile}", "handler": "routes/manage.py:delete_profile"},
-      {"method": "PUT", "path": "profiles/{profile}/connections/{conn}", "handler": "routes/manage.py:put_connection"},
+      {"method": "DELETE", "path": "profiles/{profile}", "handler": "routes/manage.py:delete_profile", "browser": true},
+      {"method": "PUT", "path": "profiles/{profile}/connections/{conn}", "handler": "routes/manage.py:put_connection", "browser": true},
       {"method": "DELETE", "path": "profiles/{profile}/connections/{conn}", "handler": "routes/manage.py:delete_connection"},
       {"method": "POST", "path": "profiles/{profile}/connections/{conn}/test", "handler": "routes/manage.py:test_connection"},
       {"method": "GET", "path": "providers", "handler": "routes/manage.py:list_providers"},
@@ -46,8 +47,8 @@
       {"method": "DELETE", "path": "outbox", "handler": "routes/manage.py:clear_outbox"},
       {"method": "GET", "path": "outbox/{rid}/image/{n}", "handler": "routes/manage.py:outbox_image", "media": true},
       {"method": "POST", "path": "round", "handler": "routes/manage.py:make_round"},
-      {"method": "GET", "path": "connect/{provider}/{profile}/{conn}", "handler": "routes/oauth.py:connect"},
-      {"method": "GET", "path": "callback/{provider}", "handler": "routes/oauth.py:callback"}
+      {"method": "GET", "path": "connect/{provider}/{profile}/{conn}", "handler": "routes/oauth.py:connect", "browser": true},
+      {"method": "GET", "path": "callback/{provider}", "handler": "routes/oauth.py:callback", "browser": true}
     ],
     "settings": [
       {

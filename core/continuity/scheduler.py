@@ -452,6 +452,16 @@ class ContinuityScheduler:
             return False
 
     @staticmethod
+    def _prompt_known_public(name: str) -> bool:
+        """The prompt resolves right now and does not require privacy."""
+        try:
+            from core import prompts
+            p = prompts.get_prompt(name)
+            return isinstance(p, dict) and not p.get('privacy_required')
+        except Exception:
+            return False
+
+    @staticmethod
     def _check_device_action(data: Dict) -> Dict:
         """A Device task (2026-10-06: the editor's "Chat / Device" radio) runs
         one device action with no LLM. The action is checked against what the
@@ -642,6 +652,7 @@ class ContinuityScheduler:
             
             task = self._tasks[task_id]
             old_prompt = task.get("prompt") if "prompt" in data else None
+            was_private = bool(task.get("privacy_required"))
 
             # P3-T14: '__locked__' is the route's sealed-vault display mask,
             # never a real target — a round-trip edit keeps the stored name.
@@ -697,7 +708,12 @@ class ContinuityScheduler:
             if "prompt" in data or "privacy_required" in data:
                 task["privacy_required"] = (
                     bool(task.get("privacy_required"))
-                    or self._prompt_requires_privacy(task.get("prompt", "default")))
+                    or self._prompt_requires_privacy(task.get("prompt", "default"))
+                    # The flag comes off only when the prompt can be READ and is
+                    # public. A prompt asleep in the locked vault resolves to
+                    # nothing, which is the case the flag is kept for: an edit
+                    # saying "not private" then took it off (v3 rung 4 hunt).
+                    or (was_private and not self._prompt_known_public(task.get("prompt", "default"))))
             
             # Reset run count when re-enabling a completed task
             if data.get("enabled") and task.get("max_runs", 0) > 0:
