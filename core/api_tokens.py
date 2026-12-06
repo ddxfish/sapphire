@@ -52,6 +52,19 @@ def _last4(token: str) -> str:
     return token[-4:] if len(token) >= 4 else token
 
 
+def secret_of(record) -> str:
+    """A record's secret. A token made since the permissions page (v3 rung 4T)
+    keeps it under `key`, an earlier one under `token`. The new name is on
+    purpose: an OLDER Sapphire sharing this config folder matches `token` only,
+    so it refuses such a key (401) where it would otherwise treat a key the
+    person limited as one with no limits. A record never holds an empty or
+    null `token` for the same reason (an older reader compares against it)."""
+    if not isinstance(record, dict):
+        return ''
+    value = record.get('key') or record.get('token') or ''
+    return value if isinstance(value, str) else ''
+
+
 class ApiTokensManager:
     """Singleton; matches the shape of credentials_manager."""
 
@@ -158,10 +171,13 @@ class ApiTokensManager:
 
     # ─── Public API ─────────────────────────────────────────────────────────
 
-    def create(self, name: str, persona: str = None) -> dict:
+    def create(self, name: str, persona: str = None, permissions=None) -> dict:
         """Create a new token. Returns the full record INCLUDING the plaintext
-        token — this is the ONLY moment the full token is exposed by the
-        manager. Subsequent reads use list_safe() which masks it.
+        secret (read it with secret_of) — this is the ONLY moment it is exposed
+        by the manager. Subsequent reads use list_safe() which masks it.
+
+        permissions: the ticks it carries (core/token_perms.py). None or empty
+        = it reads, and nothing more.
 
         persona: the persona this token speaks as at the MCP door (its voice,
         its memory scope — core/mcp_persona.py). None for a plain token. The
@@ -177,11 +193,13 @@ class ApiTokensManager:
             if any(t.get('name') == name for t in self._tokens):
                 raise ValueError(f"Token name '{name}' already in use")
 
+            from core import token_perms
             entry = {
                 "id": str(uuid.uuid4()),
                 "name": name,
-                "token": _generate_token(),
+                "key": _generate_token(),               # not `token`: see secret_of
                 "persona": persona,
+                "permissions": token_perms.clean(permissions),
                 "created_at": _now_iso(),
                 "last_used_at": None,
             }
@@ -207,6 +225,33 @@ class ApiTokensManager:
                     logger.info(f"API token '{name}' revoked (id={token_id[:8]})")
                     return True
         return False
+
+    def set_permissions(self, token_id: str, permissions) -> Optional[dict]:
+        """Set the ticks a token carries. Returns its masked row, or None when
+        there is no such token. A token from before the page keeps its secret
+        under `token`; the first time its permissions are SET it moves under
+        `key`, so an older Sapphire sharing this folder stops honouring a key
+        the person has just limited."""
+        from core import token_perms
+        with self._lock:
+            for t in self._tokens:
+                if t.get('id') == token_id:
+                    before = dict(t)
+                    t['permissions'] = token_perms.clean(permissions)
+                    if t.get('token') and not t.get('key'):
+                        t['key'] = t.pop('token')
+                    if not self._save():
+                        t.clear()
+                        t.update(before)
+                        raise RuntimeError("Failed to persist the token's permissions")
+                    logger.info(f"API token '{t.get('name', '?')}' permissions set: {t['permissions'] or 'read only'}")
+                    return self._row(t)
+        return None
+
+    def get(self, token_id: str) -> Optional[dict]:
+        """The live record with this id, or None (revoked)."""
+        with self._lock:
+            return next((t for t in self._tokens if t.get('id') == token_id), None)
 
     def repoint_persona(self, old: str, new: Optional[str]) -> List[str]:
         """Persona rename (new) or delete (None) upkeep — the persona is
@@ -239,7 +284,7 @@ class ApiTokensManager:
         with self._lock:
             matched = None
             for t in self._tokens:
-                if secrets.compare_digest(candidate_token, t.get('token', '')):
+                if secrets.compare_digest(candidate_token, secret_of(t)):
                     matched = t
                     break
             if matched is None:
@@ -260,7 +305,7 @@ class ApiTokensManager:
             return None
         with self._lock:
             for t in self._tokens:
-                if secrets.compare_digest(candidate_token, t.get('token', '')):
+                if secrets.compare_digest(candidate_token, secret_of(t)):
                     return t
         return None
 
@@ -272,28 +317,38 @@ class ApiTokensManager:
             return None
         with self._lock:
             for t in self._tokens:
-                if secrets.compare_digest(candidate_token, t.get('token', '')):
+                if secrets.compare_digest(candidate_token, secret_of(t)):
                     return t.get('persona') or None
         return None
 
+    @staticmethod
+    def _row(t) -> dict:
+        from core import token_perms
+        return {
+            "id": t["id"],
+            "name": t["name"],
+            "persona": t.get("persona"),
+            "last4": _last4(secret_of(t)),
+            "created_at": t.get("created_at"),
+            "last_used_at": t.get("last_used_at"),
+            # the ticks in force, and whether they were ever set for this key
+            "permissions": [p for p in token_perms.TICK_IDS if p in token_perms.held(t)],
+            "permissions_set": t.get("permissions") is not None,
+        }
+
     def list_safe(self) -> List[dict]:
-        """List tokens with full token value MASKED. For UI display."""
+        """List tokens with the secret MASKED. For UI display."""
         with self._lock:
-            return [
-                {
-                    "id": t["id"],
-                    "name": t["name"],
-                    "persona": t.get("persona"),
-                    "last4": _last4(t.get("token", "")),
-                    "created_at": t.get("created_at"),
-                    "last_used_at": t.get("last_used_at"),
-                }
-                for t in self._tokens
-            ]
+            return [self._row(t) for t in self._tokens]
 
     def count(self) -> int:
         with self._lock:
             return len(self._tokens)
+
+    def unset_count(self) -> int:
+        """Plain keys whose permissions were never set: made before the page."""
+        with self._lock:
+            return sum(1 for t in self._tokens if not t.get('persona') and t.get('permissions') is None)
 
 
 # Module-level singleton — same pattern as credentials_manager.credentials

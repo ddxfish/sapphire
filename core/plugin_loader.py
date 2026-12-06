@@ -3003,8 +3003,9 @@ class PluginLoader:
             # or the plugin's own bearer key. For a route that runs supplied code,
             # changes who can get in, or removes the way back (a restore, a
             # backup's deletion, a whole memory scope).
+            # `class` (v3 rung 4T): what an API token needs to call it (core/token_perms.py)
             opts = {'media': bool(route_def.get('media')), 'live': bool(route_def.get('live')),
-                    'browser': bool(route_def.get('browser'))}
+                    'browser': bool(route_def.get('browser')), 'class': route_def.get('class')}
             registered.append((method, compiled, param_names, handler_func, opts))
             logger.debug(f"[PLUGINS] Registered route: {method} /api/plugin/{name}/{path}"
                          f"{' (media)' if opts['media'] else ''}{' (live)' if opts['live'] else ''}")

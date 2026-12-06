@@ -772,7 +772,7 @@ A name she gets wrong answers with the names it knows.
 
 A second Sapphire on your network, as a device. She is reached through her
 MCP door ([MCP.md](MCP.md)), so first, over there: **Settings > MCP Server**, switch it on, and
-make a token under **Settings > System > API Keys**. Then here: Add Device > **Another
+make a token under **Settings > System > API Keys** (give it a persona, or tick **Talk to her** on a plain one: `ask` and `tell` are her turns). Then here: Add Device > **Another
 Sapphire**: her address (`https://192.168.1.102:8073`), that token, and the
 name of the chat on her side where this Sapphire's words should land. The
 chat is made over there the first time it is used. **Call me** is how she

@@ -23,6 +23,8 @@ from unittest.mock import patch
 
 import pytest
 
+from core.api_tokens import secret_of
+
 
 @pytest.fixture
 def temp_tokens_file(tmp_path, monkeypatch):
@@ -44,11 +46,11 @@ def test_create_and_verify_roundtrip(temp_tokens_file):
 
     entry = api_tokens.create("valheim-mod")
     assert entry["name"] == "valheim-mod"
-    assert entry["token"].startswith("sk_")
-    assert len(entry["token"]) > 30
+    assert secret_of(entry).startswith("sk_")
+    assert len(secret_of(entry)) > 30
 
     # Verify the same token comes back as the same entry
-    found = api_tokens.verify(entry["token"])
+    found = api_tokens.verify(secret_of(entry))
     assert found is not None
     assert found["id"] == entry["id"]
 
@@ -66,10 +68,10 @@ def test_revoke_removes_token(temp_tokens_file):
     from core.api_tokens import api_tokens
 
     entry = api_tokens.create("temp")
-    assert api_tokens.verify(entry["token"]) is not None
+    assert api_tokens.verify(secret_of(entry)) is not None
     assert api_tokens.revoke(entry["id"]) is True
     # Now verify should fail
-    assert api_tokens.verify(entry["token"]) is None
+    assert api_tokens.verify(secret_of(entry)) is None
     # Re-revoke returns False
     assert api_tokens.revoke(entry["id"]) is False
 
@@ -88,7 +90,7 @@ def test_list_safe_never_exposes_full_token(temp_tokens_file):
     # Full token field must be absent
     assert "token" not in safe
     # last4 only shows the tail
-    assert safe["last4"] == entry["token"][-4:]
+    assert safe["last4"] == secret_of(entry)[-4:]
 
 
 def test_duplicate_name_rejected(temp_tokens_file):
@@ -123,7 +125,7 @@ def test_last_used_at_updates_on_verify(temp_tokens_file):
     assert entry["last_used_at"] is None
 
     # Verify → updates
-    api_tokens.verify(entry["token"])
+    api_tokens.verify(secret_of(entry))
 
     safe = api_tokens.list_safe()[0]
     assert safe["last_used_at"] is not None
@@ -135,7 +137,7 @@ def test_token_persistence_across_manager_recreate(temp_tokens_file):
     import core.api_tokens as mod
 
     entry = api_tokens.create("persistent")
-    full_token = entry["token"]
+    full_token = secret_of(entry)
 
     # Recreate the manager (simulates a fresh process)
     mod.api_tokens = ApiTokensManager()
@@ -230,7 +232,7 @@ def test_require_login_accepts_valid_bearer(temp_tokens_file, mock_request_facto
     from core.auth import require_login
 
     entry = api_tokens.create("auth-test")
-    req = mock_request_factory(headers={"Authorization": f"Bearer {entry['token']}"})
+    req = mock_request_factory(headers={"Authorization": f"Bearer {secret_of(entry)}"})
 
     # Need is_setup_complete to return True
     with patch("core.setup.is_setup_complete", return_value=True):
@@ -245,7 +247,7 @@ def test_persona_bearer_only_opens_mcp(temp_tokens_file, mock_request_factory):
     from fastapi import HTTPException
 
     entry = api_tokens.create("persona-test", persona="claude")
-    auth = {"Authorization": f"Bearer {entry['token']}"}
+    auth = {"Authorization": f"Bearer {secret_of(entry)}"}
     with patch("core.setup.is_setup_complete", return_value=True), \
          patch("core.setup.get_password_hash", return_value=None):
         assert asyncio.run(require_login(mock_request_factory(headers=auth, path="/mcp"))) is True
@@ -288,7 +290,7 @@ def test_require_login_revoked_token_no_longer_works(temp_tokens_file, mock_requ
 
     entry = api_tokens.create("revoke-test")
     # Works initially
-    req = mock_request_factory(headers={"Authorization": f"Bearer {entry['token']}"})
+    req = mock_request_factory(headers={"Authorization": f"Bearer {secret_of(entry)}"})
     with patch("core.setup.is_setup_complete", return_value=True):
         result = asyncio.run(require_login(req))
     assert result is True
@@ -370,8 +372,8 @@ def test_a_token_keeps_the_persona_it_was_made_with(temp_tokens_file):
     bound = api_tokens.create("claude-code", persona="claude")
     plain = api_tokens.create("valheim-mod")
     assert bound["persona"] == "claude" and plain["persona"] is None
-    assert api_tokens.persona_of(bound["token"]) == "claude"
-    assert api_tokens.persona_of(plain["token"]) is None
+    assert api_tokens.persona_of(secret_of(bound)) == "claude"
+    assert api_tokens.persona_of(secret_of(plain)) is None
     assert api_tokens.persona_of("sk_not_a_token") is None
     assert api_tokens.persona_of("") is None
 
@@ -390,7 +392,7 @@ def test_persona_survives_a_reload_and_old_records_read_as_plain(temp_tokens_fil
     temp_tokens_file.write_text(json.dumps(data))
 
     fresh = mod.ApiTokensManager()
-    assert fresh.persona_of(bound["token"]) == "claude"          # trimmed at create
+    assert fresh.persona_of(secret_of(bound)) == "claude"          # trimmed at create
     assert fresh.persona_of("sk_old_shape") is None
     assert {t["name"]: t["persona"] for t in fresh.list_safe()} == {"claude-code": "claude", "from-before": None}
 
@@ -400,7 +402,7 @@ def test_asking_for_the_persona_does_not_count_as_a_use(temp_tokens_file):
 
     bound = api_tokens.create("claude-code", persona="claude")
     before = temp_tokens_file.read_text()
-    api_tokens.persona_of(bound["token"])
+    api_tokens.persona_of(secret_of(bound))
     assert temp_tokens_file.read_text() == before
     assert api_tokens.list_safe()[0]["last_used_at"] is None
 

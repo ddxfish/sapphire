@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from core.api_tokens import secret_of
 from core.fs_utils import FreshLock, file_sig
 
 
@@ -27,7 +28,7 @@ def _on_disk(f):
 def test_a_token_made_in_one_install_survives_a_use_in_the_other(token_file):
     mod, f = token_file
     a = mod.ApiTokensManager()
-    mine = a.create('valheim')['token']
+    mine = secret_of(a.create('valheim'))
     b = mod.ApiTokensManager()                 # the other install, started now
     a.create('made-later')                     # ...and A goes on
     assert b.verify(mine)                      # a use over there saves last_used_at
@@ -40,9 +41,9 @@ def test_a_token_revoked_in_one_install_stops_working_in_the_other(token_file):
     a = mod.ApiTokensManager()
     rec = a.create('script')
     b = mod.ApiTokensManager()
-    assert b.verify(rec['token'])
+    assert b.verify(secret_of(rec))
     assert a.revoke(rec['id'])
-    assert b.verify(rec['token']) is None and b.known(rec['token']) is None
+    assert b.verify(secret_of(rec)) is None and b.known(secret_of(rec)) is None
 
 
 def test_two_installs_each_making_tokens_keep_all_of_them(token_file):
@@ -59,7 +60,7 @@ def test_two_installs_each_making_tokens_keep_all_of_them(token_file):
 def test_a_tokens_file_that_turns_unreadable_or_goes_away_keeps_what_is_loaded(token_file):
     mod, f = token_file
     a = mod.ApiTokensManager()
-    tok = a.create('keep')['token']
+    tok = secret_of(a.create('keep'))
     f.write_text('{ not json', encoding='utf-8')
     assert a.verify(tok)                       # still known
     f.unlink()
@@ -256,7 +257,7 @@ def test_each_save_writes_through_a_temp_file_of_its_own_and_knows_what_it_wrote
 def test_a_tokens_file_broken_by_hand_is_kept_aside_and_read_once(token_file, caplog):
     mod, f = token_file
     a = mod.ApiTokensManager()
-    tok = a.create('keep')['token']
+    tok = secret_of(a.create('keep'))
     f.write_text('{ my hand edit', encoding='utf-8')
     with caplog.at_level('ERROR'):
         assert a.known(tok) and a.known(tok) and a.known(tok)

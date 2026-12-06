@@ -44,7 +44,7 @@
     "models/settings.py": "sha256:402185c450751a029340841c4148e96721e68dd7ba0dc5f14063fff4062807b3",
     "models/voice.py": "sha256:5c5cdec4397a892bbc00bcce3950ee2149b25d2dd5fd8d6be8a7c5d06af3210b",
     "observability/decisions.py": "sha256:1828cae0ad44e783e890ec2287dac9620d143efccb04c7abaa63ae9528c5ecea",
-    "plugin.json": "sha256:26c783ebb04944b857421dd304424fedf58b5cd50d47339b95e083a90f26abc6",
+    "plugin.json": "sha256:e671b2bdaa3a88048fff5af9a6394d77fc8443b75d4d81f42f4a19118876f7d2",
     "presence.py": "sha256:5d8a67f70951a10d61bcf4637a97d3b48954a0875b63837f39cb8af460be8cd2",
     "reminders.py": "sha256:85951a6cc5400bba259148093d5f2f4acec63ec93690ddbd31ccf16bca873a22",
     "runtime/__init__.py": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "zp/i45bni46RN13g4DHF+/b9j1WMjS8Vz4kAEC0bGEapJeSfHvUbpFI2s6FB+fbdL7AQdyf07Jk5Im6lN6Z9CQ=="
+  "signature": "iroePOGEVtzc2Rc2kSQoYanCyCyOs09+RW+Koin16dgUOdesQ2tlB1RSpI2Lm78/Smrs+tJMFR4YEuV24kUTDw=="
 }

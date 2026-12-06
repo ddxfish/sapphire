@@ -25,7 +25,7 @@
     "hooks/mirror.py": "sha256:c80da5599924a905c1754a9fb1b807333ce1cdd8157a5642eb94f9cb1ee9d4b8",
     "hooks/toolfence.py": "sha256:7699471d95fd54aa7a886bd64b497dbeb6dae0402c970dde2c18f2d26d2282d8",
     "hooks/vault.py": "sha256:da71da7bda8cbdec21ca61096d3957a5bbe024514f7a29e2d6afc5bc7618026e",
-    "plugin.json": "sha256:df15d875676154ae849ba8e987c6c8cf7350c8942967074b861c5c76a73da8c9",
+    "plugin.json": "sha256:a63fbaec3123f89ad041fa84b09e5bfb75a72c9ed129bf66c476f06ce940b787",
     "prompts/monoliths.json": "sha256:22f0d857f0ac119f992cc3de6fe55d4a1bc2b98d6ff248df58205940272b0ef3",
     "prompts/pieces.json": "sha256:56bf07d6ec59c09a8816f061520bb48fc96d68ab7d9a82a7fa6f6fb58e2769f9",
     "routes/play.py": "sha256:d5bb8c48e2ccd6202f4277b915097fc99ef65316472059bac137dcd048257855",
@@ -67,5 +67,5 @@
     "tools/story_info.py": "sha256:a8a036ae2c3b309c1d646e545b49b4f2bd55451d342f261aec2de41db1cf3850",
     "tools/story_tools.py": "sha256:364e3e3cdb5f190485f7512424111031cceb4a2cf356477af150871609cbd0ed"
   },
-  "signature": "NsBAO7gJCWCXt+A1B9B1wq3xgZ3L2Iq/lWkT/hiF5vbgueTBwy5p4fc2cbcmR6YjEe0MhipUwI/FkQ8jRceKCQ=="
+  "signature": "UHIa8qs0IQqi++iNWzmEPZ5w4j0C4W8rGwRQufnuqeVSv/sg9XC7ygUIfX8EDkcjPVy3tNZc+3EfujaD169UDA=="
 }

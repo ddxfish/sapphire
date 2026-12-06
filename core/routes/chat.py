@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse, Response
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, require_browser, check_endpoint_rate, token_caller, token_may_see, kept_from_token
+from core.auth import require_login, require_browser, check_endpoint_rate, token_caller, token_may_see, kept_from_token, token_lacks
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT
 from core.event_bus import publish, Events
 from core.request_context import session_origin
@@ -1373,6 +1373,10 @@ async def create_chat(request: Request, _=Depends(require_login), system=Depends
             raise HTTPException(status_code=400, detail="settings must be an object")
         from core.chat.request_keys import from_a_request
         settings = from_a_request(settings)          # the keys only code writes (a phone call's hold, a room's seats) are not a caller's
+        if settings and token_lacks(request, 'shape'):
+            # the route's class is `chats`; a chat BORN with settings (its toolset, persona, scopes) is shaping her
+            raise HTTPException(status_code=403, detail="Creating a chat with settings needs the permission \"Shape her\", "
+                                                        "which this API key does not have. Create it without, or tick it for the key.")
         if system.llm_chat.create_chat(chat_name, settings=settings):
             # Echo the SANITIZED name — the store lowercases/strips, and a
             # frontend keying on the raw input targets a nonexistent chat.

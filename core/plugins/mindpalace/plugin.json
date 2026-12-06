@@ -358,12 +358,14 @@
       {
         "method": "GET",
         "path": "scopes",
-        "handler": "routes/scopes.py:list_scopes"
+        "handler": "routes/scopes.py:list_scopes",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "scopes",
-        "handler": "routes/scopes.py:create_scope"
+        "handler": "routes/scopes.py:create_scope",
+        "class": "shape"
       },
       {
         "method": "DELETE",
@@ -374,72 +376,86 @@
       {
         "method": "GET",
         "path": "status",
-        "handler": "routes/browse.py:status"
+        "handler": "routes/browse.py:status",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "layers",
-        "handler": "routes/browse.py:list_layers"
+        "handler": "routes/browse.py:list_layers",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "days",
-        "handler": "routes/daily_routes.py:list_days"
+        "handler": "routes/daily_routes.py:list_days",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "days",
-        "handler": "routes/daily_routes.py:delete_day"
+        "handler": "routes/daily_routes.py:delete_day",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "days/private",
-        "handler": "routes/daily_routes.py:set_day_private"
+        "handler": "routes/daily_routes.py:set_day_private",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "days/tags",
-        "handler": "routes/daily_routes.py:tag_day"
+        "handler": "routes/daily_routes.py:tag_day",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "chunks",
-        "handler": "routes/browse.py:list_chunks"
+        "handler": "routes/browse.py:list_chunks",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "chunks",
-        "handler": "routes/browse.py:create_chunk"
+        "handler": "routes/browse.py:create_chunk",
+        "class": "memory"
       },
       {
         "method": "DELETE",
         "path": "chunks/{cid}",
-        "handler": "routes/browse.py:delete_chunk"
+        "handler": "routes/browse.py:delete_chunk",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "chunks/{cid}/favorite",
-        "handler": "routes/browse.py:toggle_favorite"
+        "handler": "routes/browse.py:toggle_favorite",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "chunks/{cid}/private",
-        "handler": "routes/browse.py:set_private"
+        "handler": "routes/browse.py:set_private",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "entities/{eid}/private",
-        "handler": "routes/browse.py:set_entity_private"
+        "handler": "routes/browse.py:set_entity_private",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "chunks/{cid}/unprune",
-        "handler": "routes/browse.py:unprune_chunk"
+        "handler": "routes/browse.py:unprune_chunk",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "librarian/run",
-        "handler": "routes/browse.py:librarian_run"
+        "handler": "routes/browse.py:librarian_run",
+        "class": "chat"
       },
       {
         "method": "POST",
@@ -450,102 +466,122 @@
       {
         "method": "GET",
         "path": "librarian/status",
-        "handler": "routes/browse.py:librarian_status"
+        "handler": "routes/browse.py:librarian_status",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "librarian/charters",
-        "handler": "routes/browse.py:get_charters"
+        "handler": "routes/browse.py:get_charters",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "librarian/charter",
-        "handler": "routes/browse.py:put_charter"
+        "handler": "routes/browse.py:put_charter",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "librarian/preview",
-        "handler": "routes/browse.py:charter_preview"
+        "handler": "routes/browse.py:charter_preview",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "librarian/report",
-        "handler": "routes/browse.py:librarian_report"
+        "handler": "routes/browse.py:librarian_report",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "librarian/dedup-preview",
-        "handler": "routes/browse.py:librarian_dedup_preview"
+        "handler": "routes/browse.py:librarian_dedup_preview",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "librarian/queue-depth",
-        "handler": "routes/browse.py:librarian_queue_depth"
+        "handler": "routes/browse.py:librarian_queue_depth",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "librarian/drain",
-        "handler": "routes/browse.py:librarian_drain"
+        "handler": "routes/browse.py:librarian_drain",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "librarian/drain-stop",
-        "handler": "routes/browse.py:librarian_drain_stop"
+        "handler": "routes/browse.py:librarian_drain_stop",
+        "class": "chat"
       },
       {
         "method": "GET",
         "path": "resident",
-        "handler": "routes/browse.py:get_resident"
+        "handler": "routes/browse.py:get_resident",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "resident",
-        "handler": "routes/browse.py:put_resident"
+        "handler": "routes/browse.py:put_resident",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "library/export",
-        "handler": "routes/library_routes.py:export_zip"
+        "handler": "routes/library_routes.py:export_zip",
+        "class": "data"
       },
       {
         "method": "POST",
         "path": "library/import-zip",
-        "handler": "routes/library_routes.py:import_zip"
+        "handler": "routes/library_routes.py:import_zip",
+        "class": "data"
       },
       {
         "method": "GET",
         "path": "self",
-        "handler": "routes/self_routes.py:get_sheet"
+        "handler": "routes/self_routes.py:get_sheet",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "ledger",
-        "handler": "routes/self_routes.py:get_ledger"
+        "handler": "routes/self_routes.py:get_ledger",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "ledger/{lid}/reason",
-        "handler": "routes/self_routes.py:patch_ledger_reason"
+        "handler": "routes/self_routes.py:patch_ledger_reason",
+        "class": "memory"
       },
       {
         "method": "PUT",
         "path": "self/{section}",
-        "handler": "routes/self_routes.py:put_section"
+        "handler": "routes/self_routes.py:put_section",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "self/{section}/history",
-        "handler": "routes/self_routes.py:section_history"
+        "handler": "routes/self_routes.py:section_history",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "wake-tools",
-        "handler": "routes/self_routes.py:list_wake_tools"
+        "handler": "routes/self_routes.py:list_wake_tools",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "wake-tools/options",
-        "handler": "routes/self_routes.py:wake_tool_options"
+        "handler": "routes/self_routes.py:wake_tool_options",
+        "class": "read"
       },
       {
         "method": "POST",
@@ -562,52 +598,62 @@
       {
         "method": "DELETE",
         "path": "wake-tools/{wid}",
-        "handler": "routes/self_routes.py:delete_wake_tool"
+        "handler": "routes/self_routes.py:delete_wake_tool",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "templates",
-        "handler": "routes/browse.py:list_templates"
+        "handler": "routes/browse.py:list_templates",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "goals",
-        "handler": "routes/goals_routes.py:list_goals"
+        "handler": "routes/goals_routes.py:list_goals",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "goals",
-        "handler": "routes/goals_routes.py:create_goal"
+        "handler": "routes/goals_routes.py:create_goal",
+        "class": "memory"
       },
       {
         "method": "PUT",
         "path": "goals/{gid}",
-        "handler": "routes/goals_routes.py:update_goal"
+        "handler": "routes/goals_routes.py:update_goal",
+        "class": "memory"
       },
       {
         "method": "DELETE",
         "path": "goals/{gid}",
-        "handler": "routes/goals_routes.py:delete_goal"
+        "handler": "routes/goals_routes.py:delete_goal",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "import/preview",
-        "handler": "routes/import_routes.py:preview"
+        "handler": "routes/import_routes.py:preview",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "import/run",
-        "handler": "routes/import_routes.py:run"
+        "handler": "routes/import_routes.py:run",
+        "class": "data"
       },
       {
         "method": "GET",
         "path": "import/status",
-        "handler": "routes/import_routes.py:status"
+        "handler": "routes/import_routes.py:status",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "import/removed",
-        "handler": "routes/import_routes.py:removed"
+        "handler": "routes/import_routes.py:removed",
+        "class": "read"
       },
       {
         "method": "POST",
@@ -618,122 +664,146 @@
       {
         "method": "GET",
         "path": "transfer/export",
-        "handler": "routes/transfer.py:export_data"
+        "handler": "routes/transfer.py:export_data",
+        "class": "data"
       },
       {
         "method": "POST",
         "path": "transfer/import",
-        "handler": "routes/transfer.py:import_data"
+        "handler": "routes/transfer.py:import_data",
+        "class": "data"
       },
       {
         "method": "GET",
         "path": "entities",
-        "handler": "routes/browse.py:list_entities"
+        "handler": "routes/browse.py:list_entities",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "entities",
-        "handler": "routes/browse.py:create_entity"
+        "handler": "routes/browse.py:create_entity",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "entities/merge",
-        "handler": "routes/browse.py:merge_entities"
+        "handler": "routes/browse.py:merge_entities",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "dedup/candidates",
-        "handler": "routes/browse.py:dedup_candidates"
+        "handler": "routes/browse.py:dedup_candidates",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "entities/{eid}",
-        "handler": "routes/browse.py:entity_detail"
+        "handler": "routes/browse.py:entity_detail",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "entities/{eid}",
-        "handler": "routes/browse.py:update_entity"
+        "handler": "routes/browse.py:update_entity",
+        "class": "shape"
       },
       {
         "method": "DELETE",
         "path": "entities/{eid}",
-        "handler": "routes/browse.py:delete_entity"
+        "handler": "routes/browse.py:delete_entity",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "library/catalog",
-        "handler": "routes/library_routes.py:catalog"
+        "handler": "routes/library_routes.py:catalog",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "library/collections",
-        "handler": "routes/library_routes.py:create_collection"
+        "handler": "routes/library_routes.py:create_collection",
+        "class": "memory"
       },
       {
         "method": "PUT",
         "path": "library/collections/{cid}",
-        "handler": "routes/library_routes.py:update_collection"
+        "handler": "routes/library_routes.py:update_collection",
+        "class": "memory"
       },
       {
         "method": "DELETE",
         "path": "library/collections/{cid}",
-        "handler": "routes/library_routes.py:delete_collection"
+        "handler": "routes/library_routes.py:delete_collection",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "library/notes",
-        "handler": "routes/library_routes.py:create_note"
+        "handler": "routes/library_routes.py:create_note",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "library/upload",
-        "handler": "routes/library_routes.py:upload"
+        "handler": "routes/library_routes.py:upload",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "library/documents/{did}",
-        "handler": "routes/library_routes.py:get_document"
+        "handler": "routes/library_routes.py:get_document",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "library/documents/{did}",
-        "handler": "routes/library_routes.py:update_document"
+        "handler": "routes/library_routes.py:update_document",
+        "class": "memory"
       },
       {
         "method": "DELETE",
         "path": "library/documents/{did}",
-        "handler": "routes/library_routes.py:delete_document"
+        "handler": "routes/library_routes.py:delete_document",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "library/documents/{did}/download",
-        "handler": "routes/library_routes.py:download"
+        "handler": "routes/library_routes.py:download",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "library/documents/{did}/thumb",
-        "handler": "routes/library_routes.py:image_thumb"
+        "handler": "routes/library_routes.py:image_thumb",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "library/documents/{did}/file",
-        "handler": "routes/library_routes.py:image_file"
+        "handler": "routes/library_routes.py:image_file",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "library/documents/{did}/image-meta",
-        "handler": "routes/library_routes.py:image_meta"
+        "handler": "routes/library_routes.py:image_meta",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "library/documents/{did}/private",
-        "handler": "routes/library_routes.py:set_document_private"
+        "handler": "routes/library_routes.py:set_document_private",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "library/folders",
-        "handler": "routes/library_routes.py:list_folders"
+        "handler": "routes/library_routes.py:list_folders",
+        "class": "read"
       },
       {
         "method": "POST",
@@ -750,22 +820,26 @@
       {
         "method": "POST",
         "path": "library/folders/{fid}/rescan",
-        "handler": "routes/library_routes.py:rescan_folder"
+        "handler": "routes/library_routes.py:rescan_folder",
+        "class": "data"
       },
       {
         "method": "POST",
         "path": "library/migrate",
-        "handler": "routes/library_routes.py:migrate"
+        "handler": "routes/library_routes.py:migrate",
+        "class": "data"
       },
       {
         "method": "GET",
         "path": "library/migration",
-        "handler": "routes/library_routes.py:migration_status"
+        "handler": "routes/library_routes.py:migration_status",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "console/peek",
-        "handler": "routes/library_routes.py:peek"
+        "handler": "routes/library_routes.py:peek",
+        "class": "read"
       }
     ]
   },

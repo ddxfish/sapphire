@@ -13,12 +13,14 @@
       {
         "method": "GET",
         "path": "pending",
-        "handler": "routes/capture.py:get_pending"
+        "handler": "routes/capture.py:get_pending",
+        "class": "devices"
       },
       {
         "method": "POST",
         "path": "capture",
-        "handler": "routes/capture.py:handle_capture"
+        "handler": "routes/capture.py:handle_capture",
+        "class": "devices"
       }
     ]
   }

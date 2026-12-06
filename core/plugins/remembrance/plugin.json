@@ -30,15 +30,15 @@
       }
     ],
     "routes": [
-      {"method": "GET", "path": "config", "handler": "routes/manage.py:get_config"},
+      {"method": "GET", "path": "config", "handler": "routes/manage.py:get_config", "class": "read"},
       {"method": "PUT", "path": "account", "handler": "routes/manage.py:put_account", "browser": true},
       {"method": "PUT", "path": "password", "handler": "routes/manage.py:put_password", "browser": true},
-      {"method": "GET", "path": "status", "handler": "routes/manage.py:status"},
-      {"method": "GET", "path": "download/{backup_id}", "handler": "routes/manage.py:download_blob"},
-      {"method": "POST", "path": "backup", "handler": "routes/manage.py:do_backup"},
+      {"method": "GET", "path": "status", "handler": "routes/manage.py:status", "class": "read"},
+      {"method": "GET", "path": "download/{backup_id}", "handler": "routes/manage.py:download_blob", "class": "data"},
+      {"method": "POST", "path": "backup", "handler": "routes/manage.py:do_backup", "class": "data"},
       {"method": "POST", "path": "restore", "handler": "routes/manage.py:restore", "browser": true},
       {"method": "DELETE", "path": "backup/{backup_id}", "handler": "routes/manage.py:del_backup", "browser": true},
-      {"method": "POST", "path": "test", "handler": "routes/manage.py:test"}
+      {"method": "POST", "path": "test", "handler": "routes/manage.py:test", "class": "accounts"}
     ]
   }
 }

@@ -11,7 +11,7 @@
     "index.py": "sha256:51065e94379db0c8685e9a684a5bd42eb4cc0115d586d5b7be3776f7df8e8ea6",
     "mailbox.py": "sha256:66695eb33734deae95dfb37da023913fe3324b28391158410dcf452e81824735",
     "message.py": "sha256:7044c09af7ccd1ea49ddf33682ea7979e657cd6a62d98c3293fce445dc106478",
-    "plugin.json": "sha256:f57ca24cc429d5eee3e8833a09c5b486be26c79cf1cb1b2bc1312f279567531c",
+    "plugin.json": "sha256:4cdb10a5dddf08048f3b64ba4b39a9aeca68443807258a0d30a75d1dbfb91079",
     "routes/mail.py": "sha256:66489420996ec75d76f6f42485805ad5413bca8204671f6bd2aa15b97d142c2c",
     "search.py": "sha256:24d8ed732c54d95fb63a415db9b0c8cbdae2fd06d7797fcaca4d9b16fe47908d",
     "tests/conftest.py": "sha256:9aea97a7eeae99cc71ccd32fc879608e292719ba530a7ce93809c251ab2fe062",
@@ -31,5 +31,5 @@
     "unattended.py": "sha256:98a38acf7c55fba2c38749b451369c022765b2d1e2b165e21c54d0b9089a147f",
     "web/index.js": "sha256:a1746977db3e6d1fc8017c5168b36c95d7f9a47fcbfbad0e49d46f901d8a27e3"
   },
-  "signature": "v//rLMSPtUs6h50ybXdQpFrA1OgIpxxpsx2a4I4FZMibPNhtwkgm937Hrib0jukvJy0di2bus5CA/U5D/W79Dg=="
+  "signature": "8lK+Q8FlU+NcY9pNWMxX/NXzcilFKn4J7WCB8IaTVb7SUSQb7xVXOxNYFTW0UDoYYVcpG9miKZDPJBKz0hEKBw=="
 }

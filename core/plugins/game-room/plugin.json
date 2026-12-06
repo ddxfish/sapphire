@@ -39,297 +39,356 @@
       {
         "method": "GET",
         "path": "play/games",
-        "handler": "routes/play.py:list_games"
+        "handler": "routes/play.py:list_games",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "play/{game}/state",
-        "handler": "routes/play.py:get_state"
+        "handler": "routes/play.py:get_state",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "play/{game}/new-session",
-        "handler": "routes/play.py:new_session"
+        "handler": "routes/play.py:new_session",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "play/{game}/start",
-        "handler": "routes/play.py:start"
+        "handler": "routes/play.py:start",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "play/{game}/act",
-        "handler": "routes/play.py:act"
+        "handler": "routes/play.py:act",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "play/{game}/banter",
-        "handler": "routes/play.py:banter"
+        "handler": "routes/play.py:banter",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "play/{game}/forget",
-        "handler": "routes/play.py:forget"
+        "handler": "routes/play.py:forget",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "play/{game}/settings",
-        "handler": "routes/play.py:get_game_settings"
+        "handler": "routes/play.py:get_game_settings",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "play/{game}/settings",
-        "handler": "routes/play.py:set_game_settings"
+        "handler": "routes/play.py:set_game_settings",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "room/config",
-        "handler": "routes/play.py:get_room_config"
+        "handler": "routes/play.py:get_room_config",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "room/apply-model",
-        "handler": "routes/play.py:apply_room_model"
+        "handler": "routes/play.py:apply_room_model",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "room/config",
-        "handler": "routes/play.py:set_room_config"
+        "handler": "routes/play.py:set_room_config",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "room/settings",
-        "handler": "routes/play.py:get_room_settings"
+        "handler": "routes/play.py:get_room_settings",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "room/settings",
-        "handler": "routes/play.py:set_room_settings"
+        "handler": "routes/play.py:set_room_settings",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "room/effective",
-        "handler": "routes/play.py:get_effective"
+        "handler": "routes/play.py:get_effective",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "room/session-settings",
-        "handler": "routes/play.py:get_session_settings"
+        "handler": "routes/play.py:get_session_settings",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "room/session-settings",
-        "handler": "routes/play.py:set_session_settings"
+        "handler": "routes/play.py:set_session_settings",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "room/cadence/arm",
-        "handler": "routes/play.py:cadence_arm"
+        "handler": "routes/play.py:cadence_arm",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "room/cadence/disarm",
-        "handler": "routes/play.py:cadence_disarm"
+        "handler": "routes/play.py:cadence_disarm",
+        "class": "chat"
       },
       {
         "method": "GET",
         "path": "room/cadence/status",
-        "handler": "routes/play.py:cadence_status"
+        "handler": "routes/play.py:cadence_status",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "room/cadence/pause",
-        "handler": "routes/play.py:cadence_pause"
+        "handler": "routes/play.py:cadence_pause",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "room/cadence/poke",
-        "handler": "routes/play.py:cadence_poke"
+        "handler": "routes/play.py:cadence_poke",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "room/session-end",
-        "handler": "routes/play.py:session_end"
+        "handler": "routes/play.py:session_end",
+        "class": "chat"
       },
       {
         "method": "GET",
         "path": "story/status",
-        "handler": "routes/story_routes.py:status"
+        "handler": "routes/story_routes.py:status",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "story/start",
-        "handler": "routes/story_routes.py:start"
+        "handler": "routes/story_routes.py:start",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/mode",
-        "handler": "routes/story_routes.py:set_mode"
+        "handler": "routes/story_routes.py:set_mode",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/pause",
-        "handler": "routes/story_routes.py:pause"
+        "handler": "routes/story_routes.py:pause",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/fill",
-        "handler": "routes/story_routes.py:fill_seal"
+        "handler": "routes/story_routes.py:fill_seal",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/wait",
-        "handler": "routes/story_routes.py:extend_wait"
+        "handler": "routes/story_routes.py:extend_wait",
+        "class": "chat"
       },
       {
         "method": "POST",
         "path": "story/reassert",
-        "handler": "routes/story_routes.py:reassert"
+        "handler": "routes/story_routes.py:reassert",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/end",
-        "handler": "routes/story_routes.py:end"
+        "handler": "routes/story_routes.py:end",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "story/inspect",
-        "handler": "routes/story_routes.py:inspect"
+        "handler": "routes/story_routes.py:inspect",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "story/{slug}/settings",
-        "handler": "routes/story_routes.py:get_story_settings"
+        "handler": "routes/story_routes.py:get_story_settings",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "story/{slug}/settings",
-        "handler": "routes/story_routes.py:set_story_settings"
+        "handler": "routes/story_routes.py:set_story_settings",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "story/{slug}/setup",
-        "handler": "routes/story_routes.py:get_setup"
+        "handler": "routes/story_routes.py:get_setup",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "story/objects",
-        "handler": "routes/story_routes.py:get_objects"
+        "handler": "routes/story_routes.py:get_objects",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "story/objects",
-        "handler": "routes/story_routes.py:set_object"
+        "handler": "routes/story_routes.py:set_object",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/objects/delete",
-        "handler": "routes/story_routes.py:delete_object"
+        "handler": "routes/story_routes.py:delete_object",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/items",
-        "handler": "routes/story_routes.py:set_item"
+        "handler": "routes/story_routes.py:set_item",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/items/delete",
-        "handler": "routes/story_routes.py:delete_item"
+        "handler": "routes/story_routes.py:delete_item",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/room-text",
-        "handler": "routes/story_routes.py:set_room_text"
+        "handler": "routes/story_routes.py:set_room_text",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/room-enter",
-        "handler": "routes/story_routes.py:set_room_enter"
+        "handler": "routes/story_routes.py:set_room_enter",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/exits",
-        "handler": "routes/story_routes.py:set_exit"
+        "handler": "routes/story_routes.py:set_exit",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/exits/delete",
-        "handler": "routes/story_routes.py:delete_exit"
+        "handler": "routes/story_routes.py:delete_exit",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/{slug}/scenarios",
-        "handler": "routes/story_routes.py:set_scenario"
+        "handler": "routes/story_routes.py:set_scenario",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/scenarios/load",
-        "handler": "routes/story_routes.py:load_scenario"
+        "handler": "routes/story_routes.py:load_scenario",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/slots",
-        "handler": "routes/story_routes.py:set_slots"
+        "handler": "routes/story_routes.py:set_slots",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/fence",
-        "handler": "routes/story_routes.py:set_fence"
+        "handler": "routes/story_routes.py:set_fence",
+        "class": "shape"
       },
       {
         "method": "POST",
         "path": "story/wear",
-        "handler": "routes/story_routes.py:dress"
+        "handler": "routes/story_routes.py:dress",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "story/art/{name}",
-        "handler": "routes/story_routes.py:get_art"
+        "handler": "routes/story_routes.py:get_art",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "story/art",
-        "handler": "routes/story_routes.py:upload_art"
+        "handler": "routes/story_routes.py:upload_art",
+        "class": "files"
       },
       {
         "method": "POST",
         "path": "story/backdrop",
-        "handler": "routes/story_routes.py:set_backdrop"
+        "handler": "routes/story_routes.py:set_backdrop",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/rooms",
-        "handler": "routes/story_routes.py:create_room"
+        "handler": "routes/story_routes.py:create_room",
+        "class": "memory"
       },
       {
         "method": "POST",
         "path": "story/rooms/delete",
-        "handler": "routes/story_routes.py:delete_room"
+        "handler": "routes/story_routes.py:delete_room",
+        "class": "memory"
       },
       {
         "method": "GET",
         "path": "story/{slug}/pieces",
-        "handler": "routes/story_routes.py:get_pieces"
+        "handler": "routes/story_routes.py:get_pieces",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "story/{slug}/pieces",
-        "handler": "routes/story_routes.py:set_piece"
+        "handler": "routes/story_routes.py:set_piece",
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "room/glass",
-        "handler": "routes/play.py:glass_get"
+        "handler": "routes/play.py:glass_get",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "room/glass",
-        "handler": "routes/play.py:glass_begin"
+        "handler": "routes/play.py:glass_begin",
+        "class": "devices"
       },
       {
         "method": "DELETE",
         "path": "room/glass",
-        "handler": "routes/play.py:glass_end"
+        "handler": "routes/play.py:glass_end",
+        "class": "devices"
       }
     ]
   }

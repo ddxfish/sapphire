@@ -26,17 +26,20 @@
       {
         "method": "GET",
         "path": "song/{name}",
-        "handler": "routes/songs.py:serve"
+        "handler": "routes/songs.py:serve",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "tap",
-        "handler": "routes/tap.py:stream"
+        "handler": "routes/tap.py:stream",
+        "class": "devices"
       },
       {
         "method": "GET",
         "path": "tap/clock",
-        "handler": "routes/tap.py:clock"
+        "handler": "routes/tap.py:clock",
+        "class": "read"
       }
     ],
     "settings": [

@@ -24,8 +24,8 @@
     "routes": [
       {"method": "GET", "path": "accounts", "handler": "routes/manage.py:list_accounts", "browser": true},
       {"method": "PUT", "path": "accounts/{scope}", "handler": "routes/manage.py:put_account", "browser": true},
-      {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/manage.py:delete_account"},
-      {"method": "GET", "path": "config", "handler": "routes/manage.py:get_config"},
+      {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/manage.py:delete_account", "class": "accounts"},
+      {"method": "GET", "path": "config", "handler": "routes/manage.py:get_config", "class": "read"},
       {"method": "PUT", "path": "config", "handler": "routes/manage.py:put_config", "browser": true}
     ]
   }

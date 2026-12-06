@@ -1,0 +1,130 @@
+# core/token_perms.py - what an API token may do (v3 rung 4T).
+#
+# A token used to be all or nothing, minus a fixed list no token may ever do
+# (core/auth.require_browser). Now each token carries PERMISSIONS, ticked by
+# the person on Settings > System > API Keys:
+#
+#   (always)  read       what she has and says: chats, memory, lists, status
+#   talk      Talk to her                  a turn of hers, her voice and hearing, saving a memory
+#   chats     Manage chats                 create, rename, delete, clear, edit a chat's history
+#   shape     Shape her                    chat settings, personas, prompts, toolsets, tasks, settings
+#   outside   Accounts and the outside world   accounts, mail and posts sent as her, the person's own mail and calendar
+#   machine   Devices and this machine     devices, jobs, files, restart, shutdown, logs
+#   bulk      Backups and bulk data        backup create and download, exports, imports
+#   browser   Logged-in browser lane       (a persona key's browser signed in to this Sapphire: arrives with the MCP step)
+#
+# Every route a token can reach has a CLASS, finer than the ticks, so a tick can
+# be split later without reading a single route again. Core routes: the table
+# core/token_classes.json, keyed by method and path template. A plugin's routes:
+# `"class"` on the route in its plugin.json. A route with no class is refused to
+# every token (a shipped one also fails tests/test_token_perms.py); a plugin
+# that is not shipped and names none gets `read` for a GET and `plugin` for
+# anything else.
+#
+# The check sits where both the token's record and the matched route are in
+# hand: core/auth.require_login, and for plugin routes the dispatcher in
+# core/routes/plugins.py. A signed-in browser is never asked.
+#
+# NOT here yet (the turn engine's, after the brain work): what a key may do at
+# the MCP door, and a cap on her tools inside a token's own chat turn. A token
+# that may `talk` can still ask her to do what that chat's tools allow.
+import json
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# (id, the words on the page, one line under them). Order is the page's.
+TICKS = (
+    ('talk', 'Talk to her', "Send her a message, run or stop a turn, her voice and hearing, save or change a memory."),
+    ('chats', 'Manage chats', "Create, rename, delete or clear a chat, and edit or import its history."),
+    ('shape', 'Shape her', "A chat's settings, personas, prompts, toolsets, scheduled tasks, people's contact rights, "
+                           "and Sapphire's own settings and her plugins'."),
+    ('outside', 'Accounts and the outside world', "Accounts at outside services, mail and posts sent as her, "
+                                                   "and reading your own mailbox and calendar."),
+    ('machine', 'Devices and this machine', "Devices and what they do, long jobs, files, restart and shutdown, logs."),
+    ('bulk', 'Backups and bulk data', "Make and download backups, export and import in bulk."),
+    ('browser', 'Logged-in browser lane', "A persona key's own browser signed in to this Sapphire as you. Not in use yet."),
+)
+TICK_IDS = tuple(t[0] for t in TICKS)
+
+# class -> the tick that carries it. `read` needs none.
+CLASS_TICK = {
+    'read': None,
+    'chat': 'talk', 'memory': 'talk',
+    'chats': 'chats',
+    'shape': 'shape', 'config': 'shape',
+    'accounts': 'outside', 'outbound': 'outside', 'personal': 'outside',
+    'devices': 'machine', 'jobs': 'machine', 'files': 'machine', 'system': 'machine',
+    'plugin': 'machine',                # a write route of a plugin that names no class
+    'backup': 'bulk', 'data': 'bulk',
+}
+CLASSES = frozenset(CLASS_TICK)
+
+# What a token with NO `permissions` field may do: it reads. Every token made
+# before the page existed is one (they were all-or-nothing keys); the person
+# ticks what each still needs, and is told so once (core/notify.py). Krem's
+# ruling, 2026-12-06: closed for every existing token, opened per key.
+ABSENT = ()
+
+_routes = None
+
+
+def _table():
+    global _routes
+    if _routes is None:
+        try:
+            data = json.loads((Path(__file__).parent / 'token_classes.json').read_text(encoding='utf-8'))
+            _routes = {k: v for k, v in data['routes'].items() if v in CLASSES}
+        except Exception as e:
+            logger.error(f"the token class table could not be read, so a token reaches no core route: {e}")
+            _routes = {}
+    return _routes
+
+
+def class_of(method, template):
+    """The class of a core route, or None when it has none."""
+    return _table().get(f"{str(method).upper()} {template}")
+
+
+def plugin_class(method, declared):
+    """The class of a plugin's route: what its manifest says, else `read` for a GET and `plugin` for a write."""
+    if declared in CLASSES:
+        return declared
+    return 'read' if str(method).upper() == 'GET' else 'plugin'
+
+
+def held(record):
+    """The ticks a token record carries, as a set."""
+    perms = record.get('permissions') if isinstance(record, dict) else None
+    if perms is None:
+        return set(ABSENT)
+    return {p for p in perms if p in TICK_IDS} if isinstance(perms, (list, tuple, set)) else set()
+
+
+def clean(perms):
+    """A list of ticks as it is stored: known ids, in the page's order, each once."""
+    want = set(perms or ()) if isinstance(perms, (list, tuple, set)) else set()
+    return [t for t in TICK_IDS if t in want]
+
+
+def lacks(record, cls):
+    """The tick this token needs for a route of class `cls` and does not hold: its
+    (id, words), or None when the token may. An unknown class is always lacking."""
+    if cls == 'read':
+        return None
+    tick = CLASS_TICK.get(cls)
+    if tick is None:
+        return ('', 'a permission Sapphire does not know')
+    if tick in held(record):
+        return None
+    return (tick, next(t[1] for t in TICKS if t[0] == tick))
+
+
+def refusal(missing, what='This'):
+    """The 403's words."""
+    tick, words = missing
+    if not tick:
+        return f"{what} has no permission class, so no API key may use it."
+    return (f"{what} needs the permission \"{words}\", which this API key does not have. "
+            f"Tick it for the key in Settings > System > API Keys.")

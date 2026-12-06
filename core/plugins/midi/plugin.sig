@@ -7,7 +7,7 @@
     "midi_core.py": "sha256:71bf1b21e00a4266d3613596945617cbdefd9a64580ffbb33e82aa027cd68294",
     "midi_midifile.py": "sha256:83cf1ac6ed5aeb39428fbdeecc5d73f09239c443a9ca945924741b82dc4122f0",
     "midi_songs.py": "sha256:e2329a39aeb8ae3fd4ec525a5a6a3274a1f703c3450925a331872b7eca39dfda",
-    "plugin.json": "sha256:df2c0e78711a358da59696d42972a0aa3b99394f751d8d95b625b15aca0132a6",
+    "plugin.json": "sha256:72d948649e130aed43f14b8ce03f94a426355c7583392d33b07c0ff117eb9493",
     "routes/songs.py": "sha256:3fc43b3b47436b798c681534fd67be85221e7758067a7b26e7bd9a0e20d47328",
     "routes/tap.py": "sha256:7b81bbff1ef90fd23b18ad1de3e2d239d19b27f78c8c3b70601094b511e6547c",
     "softsynth.py": "sha256:d738f765e8ccc765ae0ea4dc76d4360907fee2fd7121fd375bc659b563ae6e58",
@@ -21,5 +21,5 @@
     "tests/test_tap.py": "sha256:a3ef6ac2a7b193b8d33777f7122bdf1a51cec119c832beac648ab9f7e41d442b",
     "tools/midi_tools.py": "sha256:1863c96d4c0cb491f5c6e7e22a9986a1a870cc1e4f0035c658ce6407baf98de3"
   },
-  "signature": "zxL6tb/IkcF8ueGcCnzmwolKt4MH4ZeuIbhomTY1bY9A6BrfeZhmdQrcnuUQRMOKubJEnCUisviNMqB8qj9NBg=="
+  "signature": "WJwZxJZYiZgr4ZBczrYHKenLxgZ1DL1DhgVr3WnDRwxsz9MBtYLRDmMZ+ufjZPnPViRA+eIszitdIRLwJ5a1CQ=="
 }

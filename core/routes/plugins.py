@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 import config
 from core.http_words import server_error
 from core import acting
-from core.auth import require_login, require_browser, token_caller, check_endpoint_rate, arrived
+from core.auth import require_login, require_browser, token_caller, token_may_plugin, check_endpoint_rate, arrived
 from core.api_fastapi import get_system
 from core.fs_utils import replace_with_retry
 from core.settings_manager import _fsync_file, _fsync_dir
@@ -1795,8 +1795,8 @@ async def plugin_env_status(plugin_name: str, _=Depends(require_login)):
     return status
 
 
-@router.delete("/api/plugins/{plugin_name}/env")
-async def remove_plugin_env(plugin_name: str, _=Depends(require_login)):
+@router.delete("/api/plugins/{plugin_name}/env")     # browser only, like build-env beside it
+async def remove_plugin_env(plugin_name: str, _=Depends(require_browser)):
     """Remove a plugin's conda env (its services stop; rebuild any time)."""
     from core.plugin_loader import plugin_loader
     from core import plugin_envs
@@ -2808,6 +2808,7 @@ async def plugin_route_dispatch(plugin_name: str, path: str, request: Request):
     handler, path_params, opts = result
     if opts.get('browser') and token_caller(request):      # an API token, or the plugin's own bearer key
         raise HTTPException(status_code=403, detail="This needs a signed-in browser, not an API token.")
+    token_may_plugin(request, plugin_name, opts.get('class'))       # 403 when this route's class is not ticked for the key
 
     # Verb-split rate limits — read-only GETs get more headroom for live
     # polling UIs (Trinity pane viewer, Status dashboard, etc.) while

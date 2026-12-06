@@ -775,6 +775,24 @@ def _on_stt_error(event):
         notify(msg, 'error', key='stt', go={'view': 'settings', 'tab': 'stt'})
 
 
+def _api_keys_notice():
+    """Keys made before a key had permissions (v3 rung 4T) were all-or-nothing.
+    They read now, and nothing else until the person ticks it: said once, with
+    how many."""
+    try:
+        from core.api_tokens import api_tokens
+        old = api_tokens.unset_count()
+        if old:
+            notify("Your API keys only read now",
+                   'warning',
+                   f"API keys have permissions as of this version. {old} key{'s' if old != 1 else ''} made before it "
+                   f"can still read, and nothing more until you tick what {'each needs' if old != 1 else 'it needs'}: "
+                   "Settings > System > API Keys. Persona keys at the MCP door are not affected.",
+                   key='api-keys-permissions', once=True, go={'view': 'settings', 'tab': 'system'})
+    except Exception as e:
+        logger.debug(f"[NOTIFY] API key notice not posted: {e}")
+
+
 def _boot_results():
     """What the runner did between the last run and this one, as rows, once
     each: a deferred update, a GPU torch install, a restore. An error or a
@@ -819,6 +837,7 @@ def _boot_results():
                 notify('Restore failed', 'error', str(r.get('error') or ''), key=key, once=True, go=go)
     except Exception as e:
         logger.debug(f"[NOTIFY] restore result not read: {e}")
+    _api_keys_notice()
 
 
 def init():

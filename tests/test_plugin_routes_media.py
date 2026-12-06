@@ -34,10 +34,10 @@ def loader(tmp_path):
 
 def test_media_option_registers_and_defaults_off(loader):
     handler, params, opts = loader.get_route_handler(NAME, 'GET', 'video/abc')
-    assert params == {'vid': 'abc'} and opts == {'media': True, 'live': False, 'browser': False}
+    assert params == {'vid': 'abc'} and opts == {'media': True, 'live': False, 'browser': False, 'class': None}
     assert handler(vid='abc') == {'vid': 'abc'}
     _h, _p, opts = loader.get_route_handler(NAME, 'GET', 'list')
-    assert opts == {'media': False, 'live': False, 'browser': False}
+    assert opts == {'media': False, 'live': False, 'browser': False, 'class': None}
     assert loader.get_route_handler(NAME, 'GET', 'nope') is None
 
 
@@ -46,7 +46,7 @@ def test_the_browser_only_mark_travels_from_the_manifest_row_to_the_route(loader
     manifests and hands the dispatcher its own options. If the loader dropped
     the key, every plugin's browser-only route would open to tokens, green."""
     _h, _p, opts = loader.get_route_handler(NAME, 'POST', 'wipe')
-    assert opts == {'media': False, 'live': False, 'browser': True}
+    assert opts == {'media': False, 'live': False, 'browser': True, 'class': None}
 
 
 def test_media_get_skips_the_meter_everything_else_is_metered(client, loader, monkeypatch):
@@ -82,5 +82,5 @@ def test_a_live_feed_or_its_poll_skips_the_meter(client, loader, monkeypatch):
     monkeypatch.setattr(pr, '_check_plugin_bearer', lambda *a, **k: True)
     monkeypatch.setattr(auth, 'check_endpoint_rate', lambda req, ep, **kw: metered.append(ep))
     _h, _p, opts = loader.get_route_handler(NAME, 'GET', 'status')
-    assert opts == {'media': False, 'live': True, 'browser': False}
+    assert opts == {'media': False, 'live': True, 'browser': False, 'class': None}
     assert c.get(f'/api/plugin/{NAME}/status').status_code == 200 and metered == []

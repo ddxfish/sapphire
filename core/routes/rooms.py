@@ -9,7 +9,7 @@ import logging
 
 from fastapi import APIRouter, Request, Depends, HTTPException
 
-from core.auth import require_login, kept_from_token, token_caller
+from core.auth import require_login, kept_from_token, token_caller, token_lacks
 from core.chat.request_keys import from_a_request
 from core import rooms
 
@@ -72,6 +72,10 @@ async def add_seat(chat: str, request: Request, _=Depends(require_login)):
     await _room_or_404(chat)
     body = await _json(request)
     if body.get('device'):
+        if token_lacks(request, 'outside'):
+            # the route's class is `shape`; inviting another Sapphire sends the room out to her box
+            raise HTTPException(status_code=403, detail="Inviting another Sapphire needs the permission \"Accounts and the outside "
+                                                        "world\", which this API key does not have.")
         return await _call(rooms.invite_sapphire, chat, body.get('device'), body.get('name'), body.get('instructions') or '')
     return await _call(rooms.add_seat, chat, body.get('persona'), body.get('name'), door=bool(body.get('door')))
 

@@ -96,342 +96,410 @@
       {
         "method": "GET",
         "path": "status",
-        "handler": "routes/api.py:status"
+        "handler": "routes/api.py:status",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "settings/check-dir",
-        "handler": "routes/api.py:check_dir"
+        "handler": "routes/api.py:check_dir",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "datasets",
-        "handler": "routes/api.py:datasets"
+        "handler": "routes/api.py:datasets",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "datasets/{did}/download",
-        "handler": "routes/api.py:download_dataset"
+        "handler": "routes/api.py:download_dataset",
+        "class": "jobs"
       },
       {
         "method": "DELETE",
         "path": "datasets/{did}",
-        "handler": "routes/api.py:delete_dataset"
+        "handler": "routes/api.py:delete_dataset",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "projects",
-        "handler": "routes/api.py:list_projects"
+        "handler": "routes/api.py:list_projects",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "projects",
-        "handler": "routes/api.py:create_project"
+        "handler": "routes/api.py:create_project",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}",
-        "handler": "routes/api.py:get_project"
+        "handler": "routes/api.py:get_project",
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "projects/{slug}",
-        "handler": "routes/api.py:update_project"
+        "handler": "routes/api.py:update_project",
+        "class": "files"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}",
-        "handler": "routes/api.py:delete_project"
+        "handler": "routes/api.py:delete_project",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/clips",
-        "handler": "routes/api.py:list_clips"
+        "handler": "routes/api.py:list_clips",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/clips/{kind}/{src}/{cid}/audio",
-        "handler": "routes/api.py:clip_audio"
+        "handler": "routes/api.py:clip_audio",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}/clips/{kind}/{src}/{cid}",
-        "handler": "routes/api.py:delete_clip"
+        "handler": "routes/api.py:delete_clip",
+        "class": "files"
       },
       {
         "method": "PUT",
         "path": "projects/{slug}/clips/{kind}/{src}/{cid}",
-        "handler": "routes/api.py:tag_clip"
+        "handler": "routes/api.py:tag_clip",
+        "class": "files"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/record",
-        "handler": "routes/api.py:record"
+        "handler": "routes/api.py:record",
+        "class": "files"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/record-satellite",
-        "handler": "routes/api.py:record_satellite"
+        "handler": "routes/api.py:record_satellite",
+        "class": "devices"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/upload",
-        "handler": "routes/api.py:upload"
+        "handler": "routes/api.py:upload",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/qa",
-        "handler": "routes/api.py:qa_report"
+        "handler": "routes/api.py:qa_report",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "voices",
-        "handler": "routes/api.py:voice_catalog"
+        "handler": "routes/api.py:voice_catalog",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "mics",
-        "handler": "routes/api.py:mics"
+        "handler": "routes/api.py:mics",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "jobs",
-        "handler": "routes/api.py:list_jobs"
+        "handler": "routes/api.py:list_jobs",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "jobs",
-        "handler": "routes/api.py:start_job"
+        "handler": "routes/api.py:start_job",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "jobs/{jid}",
-        "handler": "routes/api.py:get_job"
+        "handler": "routes/api.py:get_job",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "jobs/{jid}",
-        "handler": "routes/api.py:cancel_job"
+        "handler": "routes/api.py:cancel_job",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "jobs/{jid}/log",
-        "handler": "routes/api.py:job_log"
+        "handler": "routes/api.py:job_log",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "voices/sample",
-        "handler": "routes/api.py:voice_sample"
+        "handler": "routes/api.py:voice_sample",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "variations/presets",
-        "handler": "routes/api.py:variation_presets"
+        "handler": "routes/api.py:variation_presets",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/variation",
-        "handler": "routes/api.py:variation_sample"
+        "handler": "routes/api.py:variation_sample",
+        "class": "jobs"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/record-test",
-        "handler": "routes/api.py:record_test"
+        "handler": "routes/api.py:record_test",
+        "class": "devices"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/guide",
-        "handler": "routes/api.py:guide"
+        "handler": "routes/api.py:guide",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "storage",
-        "handler": "routes/api.py:storage"
+        "handler": "routes/api.py:storage",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/near-misses",
-        "handler": "routes/api.py:near_misses"
+        "handler": "routes/api.py:near_misses",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/browse",
-        "handler": "routes/api.py:browse"
+        "handler": "routes/api.py:browse",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "mics/{device}/settings",
-        "handler": "routes/api.py:mic_settings"
+        "handler": "routes/api.py:mic_settings",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "mics/{device}/settings",
-        "handler": "routes/api.py:mic_settings"
+        "handler": "routes/api.py:mic_settings",
+        "class": "devices"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/check",
-        "handler": "routes/api.py:check_report"
+        "handler": "routes/api.py:check_report",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/delete-dropped",
-        "handler": "routes/api.py:delete_dropped"
+        "handler": "routes/api.py:delete_dropped",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/dropped",
-        "handler": "routes/api.py:dropped_report"
+        "handler": "routes/api.py:dropped_report",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/holdout",
-        "handler": "routes/api.py:get_holdout"
+        "handler": "routes/api.py:get_holdout",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/holdout",
-        "handler": "routes/api.py:reshuffle_holdout"
+        "handler": "routes/api.py:reshuffle_holdout",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/dryrun",
-        "handler": "routes/api.py:dry_run"
+        "handler": "routes/api.py:dry_run",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/runs",
-        "handler": "routes/api.py:list_runs"
+        "handler": "routes/api.py:list_runs",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/runs/{rid}",
-        "handler": "routes/api.py:get_run"
+        "handler": "routes/api.py:get_run",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}/runs/{rid}",
-        "handler": "routes/api.py:delete_run"
+        "handler": "routes/api.py:delete_run",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "train/options",
-        "handler": "routes/api.py:train_options"
+        "handler": "routes/api.py:train_options",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/runs/{rid}/judge",
-        "handler": "routes/api.py:judge_run"
+        "handler": "routes/api.py:judge_run",
+        "class": "jobs"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/try",
-        "handler": "routes/api.py:try_runs"
+        "handler": "routes/api.py:try_runs",
+        "class": "devices"
       },
       {
         "method": "PUT",
         "path": "projects/{slug}/runs/{rid}",
-        "handler": "routes/api.py:set_run"
+        "handler": "routes/api.py:set_run",
+        "class": "files"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/watch",
-        "handler": "routes/api.py:watch_start"
+        "handler": "routes/api.py:watch_start",
+        "class": "devices"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/watch",
-        "handler": "routes/api.py:watch_get"
+        "handler": "routes/api.py:watch_get",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}/watch",
-        "handler": "routes/api.py:watch_stop"
+        "handler": "routes/api.py:watch_stop",
+        "class": "devices"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/watch/chunk",
-        "handler": "routes/api.py:watch_chunk"
+        "handler": "routes/api.py:watch_chunk",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/watch/{wid}/{fid}/audio",
-        "handler": "routes/api.py:watch_audio"
+        "handler": "routes/api.py:watch_audio",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/watch/{wid}/{fid}",
-        "handler": "routes/api.py:watch_fate"
+        "handler": "routes/api.py:watch_fate",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/install",
-        "handler": "routes/api.py:install_status"
+        "handler": "routes/api.py:install_status",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/install/desktop",
-        "handler": "routes/api.py:install_desktop"
+        "handler": "routes/api.py:install_desktop",
+        "class": "devices"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}/install/desktop",
-        "handler": "routes/api.py:install_desktop_restore"
+        "handler": "routes/api.py:install_desktop_restore",
+        "class": "devices"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/install/satellite",
-        "handler": "routes/api.py:install_satellite"
+        "handler": "routes/api.py:install_satellite",
+        "class": "devices"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/runs/{rid}/file/{name}",
-        "handler": "routes/api.py:run_file"
+        "handler": "routes/api.py:run_file",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/sources",
-        "handler": "routes/api.py:sources_options"
+        "handler": "routes/api.py:sources_options",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/grid",
-        "handler": "routes/api.py:grid_start"
+        "handler": "routes/api.py:grid_start",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/grids",
-        "handler": "routes/api.py:grids_list"
+        "handler": "routes/api.py:grids_list",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "projects/{slug}/grids/{gid}",
-        "handler": "routes/api.py:grid_get"
+        "handler": "routes/api.py:grid_get",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}/grids/{gid}",
-        "handler": "routes/api.py:grid_delete"
+        "handler": "routes/api.py:grid_delete",
+        "class": "jobs"
       },
       {
         "method": "GET",
         "path": "room",
-        "handler": "routes/api.py:room_library"
+        "handler": "routes/api.py:room_library",
+        "class": "read"
       },
       {
         "method": "DELETE",
         "path": "room",
-        "handler": "routes/api.py:room_delete"
+        "handler": "routes/api.py:room_delete",
+        "class": "files"
       },
       {
         "method": "POST",
         "path": "projects/{slug}/room-day",
-        "handler": "routes/api.py:room_day"
+        "handler": "routes/api.py:room_day",
+        "class": "devices"
       },
       {
         "method": "DELETE",
         "path": "projects/{slug}/room-day",
-        "handler": "routes/api.py:room_day_stop"
+        "handler": "routes/api.py:room_day_stop",
+        "class": "devices"
       }
     ]
   }

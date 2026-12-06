@@ -17,11 +17,11 @@
     "browser_only_settings": ["max_send_btc", "max_day_btc", "max_fee_rate", "machine_sends"],
     "tools": ["tools/bitcoin_tool.py"],
     "routes": [
-      {"method": "GET", "path": "qr/{scope}", "handler": "routes/qr.py:wallet_qr"},
+      {"method": "GET", "path": "qr/{scope}", "handler": "routes/qr.py:wallet_qr", "class": "read"},
       {"method": "PUT", "path": "wallet/{scope}", "handler": "routes/wallets.py:save", "browser": true},
       {"method": "DELETE", "path": "wallet/{scope}", "handler": "routes/wallets.py:delete", "browser": true},
-      {"method": "POST", "path": "check/{scope}", "handler": "routes/wallets.py:check"},
-      {"method": "GET", "path": "sends/{scope}", "handler": "routes/wallets.py:sends"}
+      {"method": "POST", "path": "check/{scope}", "handler": "routes/wallets.py:check", "class": "read"},
+      {"method": "GET", "path": "sends/{scope}", "handler": "routes/wallets.py:sends", "class": "read"}
     ],
     "settings": [
       {"key": "max_send_btc", "type": "string", "label": "Most she may send at once (BTC)", "default": "0.005", "hidden": true},

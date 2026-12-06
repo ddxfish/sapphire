@@ -90,9 +90,9 @@
       ]
     },
     "routes": [
-      {"method": "GET", "path": "accounts", "handler": "routes/accounts.py:list_accounts"},
+      {"method": "GET", "path": "accounts", "handler": "routes/accounts.py:list_accounts", "class": "read"},
       {"method": "POST", "path": "accounts", "handler": "routes/accounts.py:save_account", "browser": true},
-      {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/accounts.py:delete_account"}
+      {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/accounts.py:delete_account", "class": "accounts"}
     ],
     "hooks": {
       "ghost_inject": "hooks/phone_context.py",

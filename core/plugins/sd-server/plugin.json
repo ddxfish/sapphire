@@ -28,22 +28,26 @@
       {
         "method": "POST",
         "path": "test",
-        "handler": "routes/api.py:test_connection"
+        "handler": "routes/api.py:test_connection",
+        "class": "accounts"
       },
       {
         "method": "POST",
         "path": "generate",
-        "handler": "routes/api.py:generate"
+        "handler": "routes/api.py:generate",
+        "class": "jobs"
       },
       {
         "method": "POST",
         "path": "slideshow/preview",
-        "handler": "routes/api.py:slideshow_preview"
+        "handler": "routes/api.py:slideshow_preview",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "slideshow/next",
-        "handler": "routes/api.py:slideshow_next"
+        "handler": "routes/api.py:slideshow_next",
+        "class": "jobs"
       }
     ],
     "settings": [

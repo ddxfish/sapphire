@@ -27,49 +27,58 @@
         "method": "GET",
         "path": "folder",
         "handler": "routes/mail.py:folder_view",
-        "live": true
+        "live": true,
+        "class": "personal"
       },
       {
         "method": "GET",
         "path": "counts",
         "handler": "routes/mail.py:folder_counts",
-        "live": true
+        "live": true,
+        "class": "personal"
       },
       {
         "method": "GET",
         "path": "message",
         "handler": "routes/mail.py:get_message",
-        "live": true
+        "live": true,
+        "class": "personal"
       },
       {
         "method": "GET",
         "path": "attachment",
-        "handler": "routes/mail.py:get_attachment"
+        "handler": "routes/mail.py:get_attachment",
+        "class": "personal"
       },
       {
         "method": "POST",
         "path": "move",
-        "handler": "routes/mail.py:move"
+        "handler": "routes/mail.py:move",
+        "class": "outbound"
       },
       {
         "method": "POST",
         "path": "mark",
-        "handler": "routes/mail.py:mark"
+        "handler": "routes/mail.py:mark",
+        "class": "outbound"
       },
       {
         "method": "POST",
         "path": "send",
-        "handler": "routes/mail.py:send"
+        "handler": "routes/mail.py:send",
+        "class": "outbound"
       },
       {
         "method": "POST",
         "path": "test",
-        "handler": "routes/mail.py:check_account"
+        "handler": "routes/mail.py:check_account",
+        "class": "accounts"
       },
       {
         "method": "GET",
         "path": "certs",
-        "handler": "routes/mail.py:certs"
+        "handler": "routes/mail.py:certs",
+        "class": "read"
       },
       {
         "method": "POST",
@@ -80,7 +89,8 @@
       {
         "method": "POST",
         "path": "untrust",
-        "handler": "routes/mail.py:untrust_cert"
+        "handler": "routes/mail.py:untrust_cert",
+        "class": "accounts"
       }
     ],
     "scopes": [

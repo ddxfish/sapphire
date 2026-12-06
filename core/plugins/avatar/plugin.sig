@@ -13,7 +13,7 @@
     "hooks/mouth.py": "sha256:02a01e55c18bab3b27edbc6896fb32717230657075e6477ec9370b112e1c99f4",
     "hooks/prompt_inject.py": "sha256:37fde15bfe00aacfe807ff229d3c0bd38c20b7a34c8af289037884dd0b2b49cc",
     "mouth.py": "sha256:f17e9023c08092e970caf32c4ae51ef113aae3f1b9e5acd94fad08deb93e15b5",
-    "plugin.json": "sha256:9118820357be7102aed4050ab28314b1844bf1d0e953e3dae6c2dac36da7f417",
+    "plugin.json": "sha256:e2c6aab71b3b5ded069dc9492e05665e80b8043584ced4baa9e5b6560a4fb35d",
     "render_server.py": "sha256:6484e97c283bc1a2ae1dd6c92daafd509418576d39a6449d0e8053b09dcedda9",
     "routes/api.py": "sha256:2aeff6c202e2b86dd13194363228eac90d0299e58156bb9ee77263d17f9dbc66",
     "screen.py": "sha256:3d627b3e793bda7202690cc5d9db871fc593bac7e4fef5e9e17f17d541c7d7d9",
@@ -34,5 +34,5 @@
     "web/stage.js": "sha256:de93699cf7830219bfbad287670ce468e78484cf1632de54f061a6b7fdc246ba",
     "web/visemes.json": "sha256:d59fd0d349b1b2fec3d70597da36d56931956e89dc8c1675af83a1a704e086ac"
   },
-  "signature": "YOH9NYNYrvLQMmONlpfvd/amG7JhZMUz9txCpeKsP8Gw4vHJEPFToWtJqzkydWdVIjp8Mra3WRCzwMNRIQTWCg=="
+  "signature": "adBIhrCEuGJZFbj0VVXNkA5QptHn+wny0wj13w1ZWF4kPrfpmYANWC701jSOvcP5gwqfbeCySiJULc3GLdJBDQ=="
 }

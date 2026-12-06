@@ -25,7 +25,8 @@
       {
         "method": "POST",
         "path": "validate",
-        "handler": "routes/accounts.py:validate_token"
+        "handler": "routes/accounts.py:validate_token",
+        "class": "accounts"
       }
     ]
   }

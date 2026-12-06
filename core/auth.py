@@ -108,18 +108,24 @@ async def require_login(request: Request):
     if auth_header and auth_header.startswith('Bearer '):
         candidate = auth_header.split(' ', 1)[1].strip()
         if candidate:
+            record = None
             try:
                 from core.api_tokens import api_tokens
                 record = api_tokens.verify(candidate)
-                # A persona key is walled to its persona at the MCP door only;
-                # anywhere else it would be a full admin key (auth scout, HDF).
-                if record is not None and (not record.get('persona')
-                                           or request.url.path == '/mcp'):
-                    arrived(request, acting.token_owner(record), 'mcp' if record.get('persona') else 'token')
-                    return True
             except Exception as e:
                 # Don't let an api_tokens fault block auth-by-other-means
                 logger.warning(f"api_tokens.verify raised: {e!r}")
+            # A persona key is walled to its persona at the MCP door only;
+            # anywhere else it would be a full admin key (auth scout, HDF).
+            if record is not None and (not record.get('persona') or request.url.path == '/mcp'):
+                arrived(request, acting.token_owner(record), 'mcp' if record.get('persona') else 'token')
+                try:
+                    request.state.token = record        # whose key this is: its permissions, and its own row in the key list
+                except Exception:
+                    pass
+                if not record.get('persona'):
+                    token_may(request, record)          # 403 when the route's class is not ticked for this key
+                return True
 
     # Not authenticated
     if request.url.path.startswith('/api/'):
@@ -204,6 +210,70 @@ async def require_browser(request: Request, _=Depends(require_login)):
         raise HTTPException(status_code=403,
                             detail="This needs a signed-in browser, not an API token.")
     return True
+
+
+# ── what a token may do (core/token_perms.py) ──
+
+PLUGIN_DOOR = '/api/plugin/{plugin_name}/{path:path}'      # one route for every plugin's routes: its dispatcher checks
+_browser_only = {}          # id(route) -> does it sit behind require_browser (asked once per route)
+
+
+def _never(route) -> bool:
+    """Is this route behind require_browser? Such a route has no class: every
+    token is refused there, in require_browser's own words."""
+    key = id(route)                 # a route object does not hash; they live as long as the app
+    if key in _browser_only:
+        return _browser_only[key]
+
+    def walk(d):
+        return any(sub.call is require_browser or walk(sub) for sub in d.dependencies)
+    try:
+        out = walk(route.dependant)
+    except Exception:
+        out = False
+    _browser_only[key] = out
+    return out
+
+
+def token_may(request, record):
+    """Refuse (403) a token on a core route whose class it has not been given.
+    This is the one place with both the token's record and the route that was
+    matched. A plugin's routes all arrive through one door and are checked by
+    the dispatcher, which knows which of them it is (token_may_plugin).
+    A call with no matched route (a test's stand-in request) is not checked."""
+    scope = getattr(request, 'scope', None)
+    route = scope.get('route') if isinstance(scope, dict) else None
+    template = getattr(route, 'path', None)
+    if not isinstance(template, str) or template == PLUGIN_DOOR or _never(route):
+        return
+    from core import token_perms
+    missing = token_perms.lacks(record, token_perms.class_of(request.method, template) or '')
+    if missing:
+        raise HTTPException(status_code=403, detail=token_perms.refusal(missing, f"{request.method} {template}"))
+
+
+def token_may_plugin(request, plugin_name, declared):
+    """The same for one plugin route, by the class its manifest gives it. The
+    plugin's own bearer key has no record and is not asked: it is that plugin's
+    key to that plugin's routes."""
+    record = getattr(getattr(request, 'state', None), 'token', None)
+    if not isinstance(record, dict):
+        return
+    from core import token_perms
+    missing = token_perms.lacks(record, token_perms.plugin_class(request.method, declared))
+    if missing:
+        raise HTTPException(status_code=403, detail=token_perms.refusal(missing, f"This route of the plugin '{plugin_name}'"))
+
+
+def token_lacks(request, tick) -> bool:
+    """Inside a handler: is this an API token WITHOUT that tick? For the few
+    routes whose body can carry more than their class (a new chat born with
+    settings). False for a browser."""
+    record = getattr(getattr(request, 'state', None), 'token', None)
+    if not isinstance(record, dict):
+        return False
+    from core import token_perms
+    return tick not in token_perms.held(record)
 
 
 def kept_from_token(request, chat_name) -> bool:

@@ -19,7 +19,20 @@ curl -k https://localhost:8073/api/status \
 
 The full token value is shown **once** at creation — copy it then. Listing shows only the last 4 characters; each token is individually revocable there. Minting and revoking need a signed-in browser: a token cannot make or remove tokens.
 
-**What a token cannot do.** A token is for everyday work: chatting, reading and writing her memory, everyday settings, tasks, speech. Everything below answers **403** to a token and needs a signed-in browser. The list grew in 2.17 (v3 rung 4): it is what NO token may do. Per-token permissions, set on a page of their own, come next, and will let you open some of these for one token.
+**What a token may do: its permissions.** A new token can **read** (chats that are not private, her memory, lists, status) and nothing more. Open its row under Settings > System > API Keys and tick what else it may do:
+
+| Tick | Opens |
+|------|-------|
+| Talk to her | A turn of hers (`/api/chat`, `/api/chat/stream`, cancel), running or stopping an existing task, her voice and hearing (TTS, transcribe, voice mode), saving or changing one memory, `ask` and `tell` at the MCP door |
+| Manage chats | Create, rename, delete, clear or trim a chat; edit, delete or import its messages; slash commands |
+| Shape her | A chat's settings, chat defaults, personas, prompts and pieces, toolsets, spices, scheduled tasks, rooms and seats, a person's contact rights in Mind Palace; Sapphire's own settings and plugin settings |
+| Accounts and the outside world | Account records (Google Calendar, GitHub, deletes), mail and posts sent as her, calendar events, forged daemon events (`/api/events/emit`), and reading your own mailbox and calendar |
+| Devices and this machine | Device actions, discovery and flashing, the microphone and camera plugins, long jobs (renders, training), files, restart, shutdown, GPU install, logs and the Status plugin |
+| Backups and bulk data | Backup create, list and download, offsite backup, bulk chat export, Mind Palace export and import |
+
+A route the token's ticks do not cover answers **403** and names the tick. A token made before 2.17 had no permissions and could do everything not on the never-list below: it reads now, until you tick it (a notification says so once). Creating a chat WITH `settings` needs "Shape her" as well as "Manage chats"; inviting another Sapphire into a room needs "Accounts and the outside world". A token that may talk can still ask her to do what that chat's tools allow: a cap on her tools inside a token's own turn, and what a key may do at the MCP door beyond `ask`/`tell`, come in a later step. A token sees only its own row in `GET /api/system/api-tokens`.
+
+**What no token may do.** Everything below answers **403** to every token, whatever is ticked, and needs a signed-in browser.
 
 - **Runs code, or changes hers.** Installing, uninstalling, purging, reverting, reloading, rescanning or switching a plugin on or off; installing packages (`install-deps`, `build-env`, `extras/.../install`); applying an update or a repair; the workspace runner and its files; spawning a coding agent, and answering or instructing one.
 - **Reads a stored secret.** A wallet's private key (`/api/bitcoin/wallets/{scope}/export`); a plugin's settings file (`GET /api/webui/plugins/{name}/settings` is unmasked); the SSH server list. In `GET /api/settings` a token reads a mask in place of `LLM_PROVIDERS`, `LLM_CUSTOM_PROVIDERS`, `TTS_PRIMARY_SERVER` and `TTS_FALLBACK_SERVER`.
@@ -842,7 +855,8 @@ The wizard itself is the `#setup` view: it hosts the real Settings tabs, so prov
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/system/api-tokens` | List programmatic API tokens |
+| GET | `/api/system/api-tokens` | List API tokens → `{tokens: [{id, name, persona, last4, created_at, last_used_at, permissions, permissions_set}], ticks: [{id, label, words}]}`. An API token is shown its own row only |
+| PUT | `/api/system/api-tokens/{token_id}` | `{permissions: [tick, ...]}`: set what the key may do (ticks: `talk`, `chats`, `shape`, `outside`, `machine`, `bulk`, `browser`); 400 unknown tick, 404 unknown key. Browser session only: an API token gets 403 |
 | POST | `/api/system/api-tokens` | Create a named API token. Optional `persona`: the persona it speaks as at the MCP door (400 when there is no such persona). Browser session only: an API token gets 403 |
 | DELETE | `/api/system/api-tokens/{token_id}` | Revoke an API token. Browser session only: an API token gets 403 |
 | POST | `/api/system/password` | Change the login password (`{current, new}`; verifies the current one, 5/min, 10+ chars and ≤72 bytes). The calling tab stays logged in; **every other session is logged out**. Named bearer tokens are unaffected. Browser session only: an API token gets 403 |
@@ -891,6 +905,7 @@ AUTH:
 - Tasks for a token: secrets (`secret`, `elevate_key`) never served, never set; grants (`allow_elevation`, `elevate_toolset`, `chat_from_payload`) not settable; `chat_target` private = 404; `/run` of a private task = 403; privacy flag not removable
 - Chat settings, any caller: code-only keys dropped (twilio_hold, extra_tools, room, seat, room_guest, room_sync, surface, mode room/seat/librarian)
 - A token cannot re-dress the open chat while it is private (toolset activate, prompt load, spice-set activate, persona load, functions enable = 403)
+- TOKEN PERMISSIONS (2.17, core/token_perms.py): every token reads; ticks per key: talk, chats, shape, outside, machine, bulk (browser = later). Core routes classed in core/token_classes.json by `METHOD /template`; plugin routes by `"class"` in plugin.json (read, chat, memory, shape, config, accounts, outbound, personal, devices, jobs, files, data); no class = refused to every token (a plugin not shipped: GET = read, other = needs `machine`). 403 names the tick. Checked in require_login and the plugin dispatcher. A key with no `permissions` field (made before) = read only. New keys store the secret under `key` (an older install refuses them)
 - Also browser only (4T-0): POST /api/devices, devices connections POST, vault unlock, memory-engine import; settings STT_FIREWORKS_API_KEY, TTS_ELEVENLABS_API_KEY, EMBEDDING_API_KEY
 - For a token: a private task does not exist (not listed, 404 by id); `POST /api/devices/{id}/run` runs WITHOUT owner rights (the device's locks and owner-only/danger rules apply); backup create = `manual` only; a plugin settings PUT answers with the keys sent, not the file; a room import drops guest and door seats; the game room's `session` names a chat like `chat` does (private = 404); `/api/system/status`, `/api/system/prompt`, `/api/toolsets/current`, `/api/functions`, `/api/personas/from-chat` and the game room with no session = 403 while the open chat is private; the agents, rooms and compress-status lists leave private chats out; the palace ledger gives the locked-vault view
 - Bearer auth needs no CSRF token

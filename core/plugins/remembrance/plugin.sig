@@ -6,12 +6,12 @@
     "client.py": "sha256:226d86cf1c9631bcc2a1bf169d7a2265ddc0c477a4089764c06c02c3e10b8299",
     "hooks/ready.py": "sha256:a92ff99a882cf5adb2e53bf9851ce0c0d5e72098d2f21290075d2114580e4333",
     "ops.py": "sha256:8e3247a9fae68663c797429d88f2f74db74fab26c1eb7c4b61f99a5db9efa85f",
-    "plugin.json": "sha256:7d551544d959d4cd31f7cfaff981f31fcf47a7d7702a8b72c0d6948b0ec7ceb8",
+    "plugin.json": "sha256:ed872a5dc8804d406537f19c90265541bc0f2b22c87a2726d020e239b59f1716",
     "routes/manage.py": "sha256:176be0ba0bcb076a1aa1a6cdada110028d9ab81464d5f4130777e9089d29d4bf",
     "schedule.py": "sha256:50be03b25ea2aeff9dafa2ec05390a947cdbfd9d2c10786b652ec8ef577fdc5a",
     "tests/test_ops.py": "sha256:c7e3779d66c539134e456d62202eca96505813da327c2411382b6d247a6587af",
     "tools/remembrance.py": "sha256:413c7276933b904153449441f8d33ae7484f74768435f30da4b28ba5e4e69762",
     "web/index.js": "sha256:96e30cf99df7cf78178b8a6419a2453b45705b1a262a79df1ce01b47aaf32806"
   },
-  "signature": "80GtZ+cUya14Mq01y5SIlOk/la7u9XGP+sMJfiepwYfSpbQj3W1ZHAnu7cSmTvECgyyFKA/PJXY0+j1rZrc2Cg=="
+  "signature": "vM8bbrGd+hzT7os09orDDblfsp2V97UOXzmPktTff9qd1k4sRmyYJ0QUjJaxhYTUJHt3Uoy5LZIScChfMJrEBQ=="
 }

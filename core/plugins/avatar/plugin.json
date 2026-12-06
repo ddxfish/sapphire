@@ -57,38 +57,45 @@
       {
         "method": "GET",
         "path": "models",
-        "handler": "routes/api.py:list_models"
+        "handler": "routes/api.py:list_models",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "upload",
-        "handler": "routes/api.py:upload_model"
+        "handler": "routes/api.py:upload_model",
+        "class": "files"
       },
       {
         "method": "DELETE",
         "path": "models/{filename}",
-        "handler": "routes/api.py:delete_model"
+        "handler": "routes/api.py:delete_model",
+        "class": "files"
       },
       {
         "method": "GET",
         "path": "tracks/{filename}",
-        "handler": "routes/api.py:get_tracks"
+        "handler": "routes/api.py:get_tracks",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "config",
-        "handler": "routes/api.py:get_config"
+        "handler": "routes/api.py:get_config",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "state",
         "handler": "routes/api.py:get_state",
-        "live": true
+        "live": true,
+        "class": "read"
       },
       {
         "method": "PUT",
         "path": "config",
-        "handler": "routes/api.py:save_config"
+        "handler": "routes/api.py:save_config",
+        "class": "config"
       }
     ],
     "services": [

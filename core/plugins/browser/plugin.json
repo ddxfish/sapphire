@@ -15,10 +15,10 @@
     "daemon": {"entry": "daemon.py"},
     "sockets": [{"path": "view", "handler": "routes/view.py:view"},
                 {"path": "pipe", "handler": "routes/pipe.py:pipe", "door": "device"}],
-    "routes": [{"method": "GET", "path": "extension.zip", "handler": "routes/extension.py:download"},
-               {"method": "GET", "path": "extension", "handler": "routes/extension.py:where"},
+    "routes": [{"method": "GET", "path": "extension.zip", "handler": "routes/extension.py:download", "class": "read"},
+               {"method": "GET", "path": "extension", "handler": "routes/extension.py:where", "class": "read"},
                {"method": "POST", "path": "pair", "handler": "routes/pair.py:pair", "browser": true},
-               {"method": "POST", "path": "unpair", "handler": "routes/pair.py:unpair"}],
+               {"method": "POST", "path": "unpair", "handler": "routes/pair.py:unpair", "class": "devices"}],
     "devices": [
       {
         "driver": "browser",

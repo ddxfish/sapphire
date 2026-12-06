@@ -154,6 +154,7 @@ Your API keys stay in `sapphire-config/`; delete the whole folder to drop them t
 
 - **Your backups.** `user_backups/` in the `sapphire/` folder (Docker: `sapphire-backups/`), or the folder you chose in Settings > Backup. Each one is a full copy of your chats and memory, readable by anyone unless you turned on backup encryption.
 - **Your saved keys.** The config folder that held `secret_key` (the table above) also holds `credentials.json` (API keys, account passwords, the backup password) and `api_tokens.json`. Delete the whole folder to drop them (Docker: `sapphire-config/`).
+- **A script with an API key suddenly gets 403.** Since 2.17 each key has permissions, and a key made before that only reads until you tick more. The 403 names the tick it needs (for example "Talk to her" for `/api/chat` or text-to-speech): open the key under Settings > System > API Keys and tick it. Some things no key may do at all; those need your signed-in browser.
 
 You'll need to re-run setup and reconfigure settings.
 

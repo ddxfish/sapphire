@@ -205,7 +205,8 @@
       {
         "method": "GET",
         "path": "accounts",
-        "handler": "api/accounts.py:list_accounts"
+        "handler": "api/accounts.py:list_accounts",
+        "class": "read"
       },
       {
         "method": "POST",
@@ -216,57 +217,68 @@
       {
         "method": "POST",
         "path": "accounts/test",
-        "handler": "api/accounts.py:test_token"
+        "handler": "api/accounts.py:test_token",
+        "class": "accounts"
       },
       {
         "method": "DELETE",
         "path": "accounts/{name}",
-        "handler": "api/accounts.py:delete_account"
+        "handler": "api/accounts.py:delete_account",
+        "class": "accounts"
       },
       {
         "method": "POST",
         "path": "accounts/{name}/test",
-        "handler": "api/accounts.py:test_account"
+        "handler": "api/accounts.py:test_account",
+        "class": "accounts"
       },
       {
         "method": "GET",
         "path": "settings",
-        "handler": "api/settings.py:get_settings"
+        "handler": "api/settings.py:get_settings",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "health",
-        "handler": "api/health.py:get_health"
+        "handler": "api/health.py:get_health",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "channels/text",
-        "handler": "api/channels.py:list_text_channels"
+        "handler": "api/channels.py:list_text_channels",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "voice/targets",
-        "handler": "api/channels.py:list_voice_targets"
+        "handler": "api/channels.py:list_voice_targets",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "voice/status",
-        "handler": "api/voice.py:voice_status"
+        "handler": "api/voice.py:voice_status",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "bots/allowlist",
-        "handler": "api/channels.py:list_bot_allowlist_candidates"
+        "handler": "api/channels.py:list_bot_allowlist_candidates",
+        "class": "read"
       },
       {
         "method": "GET",
         "path": "debug/decisions",
-        "handler": "api/debug.py:list_decisions"
+        "handler": "api/debug.py:list_decisions",
+        "class": "read"
       },
       {
         "method": "POST",
         "path": "debug/clear",
-        "handler": "api/debug.py:clear_decisions"
+        "handler": "api/debug.py:clear_decisions",
+        "class": "config"
       }
     ],
     "schedule": [],

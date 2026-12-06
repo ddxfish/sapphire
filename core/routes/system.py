@@ -1303,10 +1303,19 @@ async def dashboard_component_status(_=Depends(require_login)):
 
 
 @router.get("/api/system/api-tokens")
-async def list_api_tokens(_=Depends(require_login)):
-    """List API tokens (safe — full token values are MASKED, only last4 shown)."""
+async def list_api_tokens(request: Request, _=Depends(require_login)):
+    """List API tokens (safe — full token values are MASKED, only last4 shown),
+    each with the permissions it carries, and the ticks there are to give.
+    An API token is shown its own row only: the list names every key, what
+    each may do and which persona it speaks as."""
     from core.api_tokens import api_tokens
-    return {"tokens": api_tokens.list_safe()}
+    from core import token_perms
+    rows = api_tokens.list_safe()
+    mine = getattr(request.state, 'token', None)
+    if isinstance(mine, dict):
+        rows = [r for r in rows if r['id'] == mine.get('id')]
+    return {"tokens": rows,
+            "ticks": [{"id": t, "label": label, "words": words} for t, label, words in token_perms.TICKS]}
 
 
 @router.post("/api/system/api-tokens")
@@ -1314,7 +1323,7 @@ async def create_api_token(request: Request, _=Depends(require_browser)):
     """Mint a new API token. Returns the FULL token in the response body —
     this is the ONLY moment it's exposed. The frontend must show-and-copy
     it to the user; subsequent list_safe() calls only return last4."""
-    from core.api_tokens import api_tokens
+    from core.api_tokens import api_tokens, secret_of
     data = await request.json()
     name = (data.get('name') or "").strip()
     if not name:
@@ -1327,8 +1336,13 @@ async def create_api_token(request: Request, _=Depends(require_browser)):
         from core.personas import persona_manager
         if not persona_manager.exists(persona):
             raise HTTPException(status_code=400, detail=f"There is no persona named '{persona}'")
+    # What the key may do (core/token_perms.py). A persona key works at the MCP
+    # door only, where these do not apply yet, so it carries none.
+    permissions = data.get('permissions')
+    if permissions is not None and not isinstance(permissions, list):
+        raise HTTPException(status_code=400, detail="permissions is a list of ticks")
     try:
-        entry = api_tokens.create(name, persona=persona)
+        entry = api_tokens.create(name, persona=persona, permissions=None if persona else permissions)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -1337,11 +1351,34 @@ async def create_api_token(request: Request, _=Depends(require_browser)):
     return {
         "id": entry["id"],
         "name": entry["name"],
-        "token": entry["token"],            # <-- one-time reveal
+        "token": secret_of(entry),          # <-- one-time reveal
         "persona": entry.get("persona"),
+        "permissions": entry.get("permissions") or [],
         "created_at": entry["created_at"],
         "last_used_at": entry["last_used_at"],
     }
+
+
+@router.put("/api/system/api-tokens/{token_id}")
+async def set_api_token_permissions(token_id: str, request: Request, _=Depends(require_browser)):
+    """Set what a key may do: `{permissions: [tick, ...]}`. From a signed-in
+    browser only: a key that could tick its own boxes would have none."""
+    from core.api_tokens import api_tokens
+    data = await request.json()
+    permissions = data.get('permissions') if isinstance(data, dict) else None
+    if not isinstance(permissions, list):
+        raise HTTPException(status_code=400, detail="permissions is a list of ticks")
+    from core import token_perms
+    unknown = sorted(str(p) for p in permissions if p not in token_perms.TICK_IDS)
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"There is no such permission: {', '.join(unknown)}")
+    try:
+        row = api_tokens.set_permissions(token_id, permissions)
+    except RuntimeError as e:
+        raise server_error("save the key's permissions", e)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Token not found")
+    return {"token": row}
 
 
 @router.delete("/api/system/api-tokens/{token_id}")

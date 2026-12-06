@@ -6,10 +6,23 @@ import { wordsOf, responseError } from '../../shared/fetch.js';
 
 // \u2500\u2500\u2500 API Tokens helpers (kept local; small surface, no need to break out) \u2500\u2500\u2500
 
+// {tokens, ticks}: each token carries the ticks it holds; `ticks` is what there is to give.
 async function listApiTokens() {
     const res = await fetch('/api/system/api-tokens', { credentials: 'same-origin' });
     if (!res.ok) throw await responseError(res);
-    return (await res.json()).tokens || [];
+    const d = await res.json();
+    return { tokens: d.tokens || [], ticks: d.ticks || [] };
+}
+
+async function setApiTokenPermissions(id, permissions) {
+    const res = await fetch(`/api/system/api-tokens/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ permissions })
+    });
+    if (!res.ok) throw await responseError(res);
+    return (await res.json()).token;
 }
 
 async function createApiToken(name, persona) {
@@ -44,25 +57,64 @@ function _fmtDate(iso) {
     try { return new Date(iso).toLocaleString(); } catch { return iso; }
 }
 
+// The ticks a key holds, in words: "Reads only", or "Reads, and: Talk to her, Manage chats".
+function _mayWords(t, ticks) {
+    const held = ticks.filter(k => (t.permissions || []).includes(k.id)).map(k => k.label);
+    return held.length ? `Reads, and: ${held.join(', ')}` : 'Reads only';
+}
+
+// What one key may do: a row that opens onto its ticks. A persona key has none:
+// it works at the MCP door only, where these do not apply yet.
+function _permissionsHtml(t, ticks) {
+    if (t.persona) return '';
+    const before = t.permissions_set === false
+        ? '<div class="text-muted" style="font-size:var(--font-xs);margin:0 0 6px">Made before keys had permissions: it reads, and nothing more until you tick it.</div>'
+        : '';
+    const rows = ticks.map(k => {
+        const later = k.id === 'browser';       // the browser lane's login arrives with the MCP step
+        return `
+            <label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-size:var(--font-sm);${later ? 'opacity:.55' : 'cursor:pointer'}">
+                <input type="checkbox" data-tick="${_escapeHtml(k.id)}" ${(t.permissions || []).includes(k.id) ? 'checked' : ''} ${later ? 'disabled' : ''} style="margin-top:3px">
+                <span><b>${_escapeHtml(k.label)}</b><br><span class="text-muted" style="font-size:var(--font-xs)">${_escapeHtml(k.words)}</span></span>
+            </label>`;
+    }).join('');
+    return `
+        <details class="apitok-may" style="margin-top:6px">
+            <summary style="cursor:pointer;font-size:var(--font-xs)"><span data-may-words>${_escapeHtml(_mayWords(t, ticks))}</span></summary>
+            <div style="padding:8px 0 2px 4px">
+                ${before}
+                <div class="text-muted" style="font-size:var(--font-xs);margin:0 0 4px">Every key can read: chats that are not private, her memory, lists and status.</div>
+                ${rows}
+            </div>
+        </details>`;
+}
+
+let _ticks = [];        // the ticks there are, from the last list
+
 async function _renderTokenList(listEl) {
     try {
-        const tokens = await listApiTokens();
+        const { tokens, ticks } = await listApiTokens();
+        _ticks = ticks;
         if (tokens.length === 0) {
             listEl.innerHTML = '<p class="text-muted" style="font-size:var(--font-xs);margin:0">No tokens yet. Add one above to authorize an external integration.</p>';
             return;
         }
+        const open = new Set([...listEl.querySelectorAll('.api-token-row')].filter(r => r.querySelector('details[open]')).map(r => r.dataset.id));
         listEl.innerHTML = tokens.map(t => `
-            <div class="api-token-row" data-id="${_escapeHtml(t.id)}"
-                 style="display:flex;align-items:center;gap:10px;padding:8px;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:6px;background:var(--surface)">
+            <div class="api-token-row" data-id="${_escapeHtml(t.id)}" data-permissions="${_escapeHtml((t.permissions || []).join(','))}"
+                 style="display:flex;align-items:flex-start;gap:10px;padding:8px;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:6px;background:var(--surface)">
                 <div style="flex:1;min-width:0">
                     <div style="font-weight:600;font-size:var(--font-sm)">${_escapeHtml(t.name)}</div>
                     <div class="text-muted" style="font-size:var(--font-xs);font-family:var(--mono,monospace)">
-                        sk_\u2026${_escapeHtml(t.last4)} \u00B7 created ${_fmtDate(t.created_at)} \u00B7 last used ${_fmtDate(t.last_used_at)}${t.persona ? ` \u00B7 MCP only, speaks as ${_escapeHtml(t.persona)}` : ' \u00B7 master key'}
+                        sk_\u2026${_escapeHtml(t.last4)} \u00B7 created ${_fmtDate(t.created_at)} \u00B7 last used ${_fmtDate(t.last_used_at)}${t.persona ? ` \u00B7 MCP only, speaks as ${_escapeHtml(t.persona)}` : ''}
                     </div>
+                    ${_permissionsHtml(t, ticks)}
                 </div>
                 <button class="btn-sm danger" data-revoke-id="${_escapeHtml(t.id)}">Revoke</button>
             </div>
         `).join('');
+        for (const row of listEl.querySelectorAll('.api-token-row'))        // a row that was open stays open across a re-render
+            if (open.has(row.dataset.id)) row.querySelector('details')?.setAttribute('open', '');
     } catch (e) {
         listEl.innerHTML = `<p class="text-muted" style="color:var(--err)">Failed to load tokens: ${_escapeHtml(e.message)}</p>`;
     }
@@ -124,8 +176,9 @@ export default {
                     Named bearer tokens for external integrations (mods, scripts, automation).
                     Tokens are shown ONCE at creation \u2014 save it then.
                     Independent of your login password. Revocable per-token.
-                    A key with no persona is a <b>master key</b>: it opens everything your login does,
-                    settings and plugin installs included. Keep those for your own scripts.
+                    A new key can <b>read</b>, and nothing more: open it below and tick what else it may do.
+                    Some things no key may do, whatever is ticked (installing plugins, reading stored passwords,
+                    making keys): those take your signed-in browser.
                     Give a key a persona and it opens the MCP door only: an MCP client that uses it
                     speaks in that persona's voice and keeps that persona's memory.
                 </p>
@@ -317,7 +370,10 @@ export default {
                 nameInput.value = '';
                 if (personaSelect) personaSelect.value = '';
                 await _renderTokenList(listEl);
-                ui.showToast('Token created — copy and save it now', 'success');
+                ui.showToast(created.persona ? 'Token created — copy and save it now'
+                                             : 'Token created — copy and save it now. It can read; tick what else it may do.', 'success');
+                if (!created.persona)       // open the new key's row on its ticks
+                    listEl.querySelector(`.api-token-row[data-id="${CSS.escape(created.id)}"] details`)?.setAttribute('open', '');
             } catch (e) {
                 ui.showToast(`Create failed: ${e.message}`, 'error');
             }
@@ -340,6 +396,26 @@ export default {
         el.querySelector('#apitok-dismiss')?.addEventListener('click', () => {
             revealValue.textContent = '';
             revealBox.style.display = 'none';
+        });
+
+        // A tick changed: save the key's whole set. On a failure the box goes back.
+        listEl?.addEventListener('change', async (ev) => {
+            const box = ev.target.closest('input[data-tick]');
+            if (!box) return;
+            const row = box.closest('.api-token-row');
+            const permissions = [...row.querySelectorAll('input[data-tick]:checked')].map(b => b.dataset.tick);
+            box.disabled = true;
+            try {
+                const saved = await setApiTokenPermissions(row.dataset.id, permissions);
+                row.dataset.permissions = (saved.permissions || []).join(',');
+                const words = row.querySelector('[data-may-words]');
+                if (words) words.textContent = _mayWords(saved, _ticks);
+            } catch (e) {
+                box.checked = !box.checked;
+                ui.showToast(`Couldn't save the key's permissions. ${e.message}`, 'error');
+            } finally {
+                box.disabled = false;
+            }
         });
 
         // Revoke (event-delegated since rows are re-rendered on changes)

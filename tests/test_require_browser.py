@@ -142,6 +142,9 @@ BROWSER_ONLY = {
     ('POST', '/api/devices/{device_id}/connections'),           # backup anywhere; a satellite row with a chosen key = a way in
     ('POST', '/api/vault/unlock'),                              # the passphrase, guessed with no limit
     ('POST', '/api/memory-engine/import'),                      # switches a plugin on (the toggle route is closed)
+    # 4T-1: the permissions themselves, and the other half of build-env
+    ('PUT', '/api/system/api-tokens/{token_id}'),               # a key that could tick its own boxes would have none
+    ('DELETE', '/api/plugins/{plugin_name}/env'),
 }
 
 # Plugin routes go through one dispatcher, so the same tier is a manifest

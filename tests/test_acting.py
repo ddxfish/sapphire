@@ -403,6 +403,10 @@ def test_the_door_reaches_the_work_through_a_real_app(login, monkeypatch):
         return {'door': door()}
     client = TestClient(app)
     key = {'Authorization': 'Bearer plain-token'}
+    # a token reaches a route only when the route has a permission class (core/token_perms.py):
+    # these three are this test's own, so they are given one here
+    from core import token_perms
+    monkeypatch.setattr(token_perms, '_routes', {**token_perms._table(), 'GET /api/a': 'read', 'GET /s': 'read', 'GET /stream': 'read'})
     assert client.get('/api/a', headers=key).json() == {'door': 'token'}
     assert client.get('/s', headers=key).json() == {'door': 'token'}
     assert client.get('/stream', headers=key).text == 'token'
