@@ -164,6 +164,11 @@ You'll need to re-run setup and reconfigure settings.
 - The file is damaged (a hand edit with a missing comma, a full disk). Sapphire runs on default settings, refuses to save over the file, and holds internet requests until it is fixed, so a proxy setting it could not read is never skipped.
 - Fix the JSON by hand (a copy of the broken file is beside it as `settings.json.corrupt`), or use Settings > System > Danger Zone > Reset All Settings. Then restart.
 
+**"This SQLite version can freeze Sapphire" (or: everything stops answering now and then until a restart)**
+- Linux and macOS only. SQLite 3.51.0 and 3.51.1 have a known deadlock that fits how Sapphire uses her databases; 3.51.2 fixed it. A conda environment made between November 2025 and early 2026 can carry one of them. Nothing is lost when it freezes.
+- Check: `python -c "import sqlite3; print(sqlite3.sqlite_version)"` in Sapphire's environment.
+- Fix, with Sapphire stopped: `conda install "sqlite>=3.51.3"`, then start her again. The notification goes away by itself. (It is not a pip package, so `requirements.txt` cannot hold it. The Docker image is not affected.)
+
 **"Your saved keys and passwords … can't be read" (all API keys seem gone)**
 - `credentials.json` in the config folder is damaged. Sapphire refuses to save over it, so nothing more is lost.
 - Repair the file by hand, or choose to start fresh from that notification: the old file is kept beside it as `credentials.json.corrupt.<date>` and you enter your keys again.

@@ -793,6 +793,47 @@ def _api_keys_notice():
         logger.debug(f"[NOTIFY] API key notice not posted: {e}")
 
 
+SQLITE_DEADLOCKS = ((3, 51, 0), (3, 51, 1))
+
+
+def sqlite_deadlock(version=None, posix=None):
+    """Is this Python's SQLite one of the two that can freeze the whole app?
+    3.51.0 added a check to its Linux and macOS file layer that can deadlock
+    when one thread closes a database while another opens or closes one;
+    3.51.2 fixed it (sqlite.org release notes). Sapphire opens and closes her
+    memory and her chats from many threads, and when it happens nothing
+    answers until a restart: found 2026-12-06, after it had been met in use
+    and in the test suite without a name. Windows has its own file layer and
+    is not affected."""
+    import os
+    import sqlite3
+    version = tuple(version or sqlite3.sqlite_version_info)[:3]
+    posix = (os.name == 'posix') if posix is None else posix
+    return posix and version in SQLITE_DEADLOCKS
+
+
+def _sqlite_notice():
+    """Said at every start while it is true, and taken away once it is not."""
+    try:
+        import sqlite3
+        import sys
+        if not sqlite_deadlock():
+            forget('sqlite-deadlock')
+            return
+        conda = bool(os.environ.get('CONDA_PREFIX')) or os.path.exists(os.path.join(sys.prefix, 'conda-meta'))
+        fix = ('In a terminal, with Sapphire stopped: conda install "sqlite>=3.51.3"   (in the environment Sapphire runs in), '
+               'then start her again.' if conda else
+               "Update the SQLite this Python uses to 3.51.3 or newer (your system's package, or a newer Python build), "
+               "then start her again.")
+        logger.warning(f"[BOOT] SQLite {sqlite3.sqlite_version} can freeze Sapphire (a deadlock fixed in 3.51.2). {fix}")
+        notify("This SQLite version can freeze Sapphire", 'warning',
+               f"This Python comes with SQLite {sqlite3.sqlite_version}, which has a known deadlock: now and then "
+               f"everything stops answering until a restart. Nothing is lost when it happens. {fix}",
+               key='sqlite-deadlock', source='core')
+    except Exception as e:
+        logger.debug(f"[NOTIFY] SQLite notice not posted: {e}")
+
+
 def _boot_results():
     """What the runner did between the last run and this one, as rows, once
     each: a deferred update, a GPU torch install, a restore. An error or a
@@ -838,6 +879,7 @@ def _boot_results():
     except Exception as e:
         logger.debug(f"[NOTIFY] restore result not read: {e}")
     _api_keys_notice()
+    _sqlite_notice()
 
 
 def init():
