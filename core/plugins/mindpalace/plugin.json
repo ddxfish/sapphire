@@ -485,19 +485,19 @@
         "method": "GET",
         "path": "librarian/preview",
         "handler": "routes/browse.py:charter_preview",
-        "class": "read"
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "librarian/report",
         "handler": "routes/browse.py:librarian_report",
-        "class": "read"
+        "class": "shape"
       },
       {
         "method": "GET",
         "path": "librarian/dedup-preview",
         "handler": "routes/browse.py:librarian_dedup_preview",
-        "class": "read"
+        "class": "shape"
       },
       {
         "method": "GET",
@@ -653,7 +653,7 @@
         "method": "GET",
         "path": "import/removed",
         "handler": "routes/import_routes.py:removed",
-        "class": "read"
+        "class": "shape"
       },
       {
         "method": "POST",
@@ -695,7 +695,7 @@
         "method": "GET",
         "path": "dedup/candidates",
         "handler": "routes/browse.py:dedup_candidates",
-        "class": "read"
+        "class": "shape"
       },
       {
         "method": "GET",
@@ -839,7 +839,7 @@
         "method": "POST",
         "path": "console/peek",
         "handler": "routes/library_routes.py:peek",
-        "class": "read"
+        "class": "shape"
       }
     ]
   },

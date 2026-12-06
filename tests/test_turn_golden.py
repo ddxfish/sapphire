@@ -219,16 +219,15 @@ def _spice_sent(step):
     return rows[0].split('- Spice: ')[1].splitlines()[0] if rows else None
 
 
-def test_a_turn_in_another_chat_does_not_move_the_open_chats_spice_on(pictures):
-    """Was wrong until R4-1 (2026-12-05): the other chat's rhythm (every turn)
-    moved the open chat's spice on a turn early. What that turn WEARS is still
-    the open chat's line as it stands, from the open chat's set, though 'aside'
-    keeps a set with nothing in common with it. Krem's ruling (fork C): it gets
-    a spice of its own, from its own set at its own rhythm, when every turn
-    builds its own brain (R4-4). The first assert below changes then."""
+def test_a_turn_in_another_chat_wears_its_own_spice_and_leaves_the_open_chats_alone(pictures):
+    """Was wrong until R4-1 and R4-4 (2026-12): the other chat's turn ran the
+    open chat's rail. It moved the open chat's spice on a turn early, and was
+    itself sent a line from the OPEN chat's set. Krem's ruling (fork C): a
+    chat that is not the open one wears a spice of its own, from its own set
+    ('aside' keeps `dry`, which holds only tone lines) at its own rhythm."""
     first, tick, second = pictures['typed_then_another_chats_turn_then_typed']
-    assert _spice_sent(tick) == _spice_sent(first), "until R4-4: the open chat's line, not one from its own set ('tone')"
-    assert tick['live_after']['spice'] == first['live_after']['spice']
+    assert _spice_sent(tick) in turn_rig.SPICES['tone'], "its own set, which shares no line with the open chat's"
+    assert tick['live_after']['spice'] == first['live_after']['spice'], "the open chat's spice is not touched"
     assert _spice_sent(second) == _spice_sent(first), "the open chat changes its spice every 2 turns of its OWN"
 
 

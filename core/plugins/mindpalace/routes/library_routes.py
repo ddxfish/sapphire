@@ -15,10 +15,28 @@ def _lib():
     return library
 
 
+def _pt():
+    from plugins.mindpalace.tools import palace_tools
+    return palace_tools
+
+
+def _kept(did) -> bool:
+    """Is this document one an API token is not shown (marked for private
+    models)? Always False for the person. Cannot tell = kept."""
+    if not _pt().token_at_the_page():
+        return False
+    try:
+        with _lib().get_connection() as conn:
+            row = conn.execute('SELECT wr_private FROM documents WHERE id = ?', (int(did),)).fetchone()
+        return bool(row and row[0])
+    except Exception:
+        return True
+
+
 def catalog(query=None, **_):
     q = query or {}
     scope = q.get('scope') or 'default'
-    return _lib().catalog_data(scope)
+    return _lib().catalog_data(scope, public_only=_pt().token_at_the_page())
 
 
 def create_collection(body=None, **_):
@@ -239,6 +257,8 @@ def migration_status(query=None, **_):
 def get_document(did=None, query=None, **_):
     q = query or {}
     scope = q.get('scope') or 'default'
+    if _kept(did):
+        return {'error': 'Not found'}, 404
     title, text = _lib().document_text(scope, did)
     if title is None:
         return {'error': 'Not found'}, 404
@@ -315,6 +335,8 @@ def image_thumb(did=None, query=None, **_):
     (rare) — the browser can usually cope."""
     from fastapi.responses import FileResponse
     q = query or {}
+    if _kept(did):
+        return {'error': 'Not found'}, 404
     src, thumb, _r, _e = _lib().image_paths(q.get('scope') or 'default', did)
     if thumb:
         return FileResponse(thumb, media_type='image/jpeg')
@@ -328,6 +350,8 @@ def image_file(did=None, query=None, **_):
     HEIC serves a cached JPEG render (pixels for browsers, source untouched)."""
     from fastapi.responses import FileResponse
     q = query or {}
+    if _kept(did):
+        return {'error': 'Not found'}, 404
     src, _t, render, ext = _lib().image_paths(q.get('scope') or 'default', did)
     if not src:
         return {'error': 'Not found'}, 404
@@ -358,6 +382,8 @@ def download(did=None, query=None, **_):
     scope = q.get('scope') or 'default'
     which = q.get('which') or 'original'
     lib = _lib()
+    if _kept(did):
+        return {'error': 'Not found'}, 404
     if which == 'annotated':
         data, fname, mime = lib.export_annotated(scope, did)
         if data is None:

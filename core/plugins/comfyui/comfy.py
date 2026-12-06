@@ -1651,6 +1651,12 @@ def put_away(name) -> bool:
     if not Path(str(name or '')).stem.endswith(PRIVATE_MARK):
         return False
     try:
+        from core import acting
+        if acting.by_token():           # an API token is never shown a private chat's clip, vault open or not (4T)
+            return True
+    except Exception:
+        return True
+    try:
         from core import prompt_vault
         status = prompt_vault.vault_status()
         return bool(status.get('exists')) and not status.get('unlocked')

@@ -145,6 +145,7 @@ BROWSER_ONLY = {
     # 4T-1: the permissions themselves, and the other half of build-env
     ('PUT', '/api/system/api-tokens/{token_id}'),               # a key that could tick its own boxes would have none
     ('DELETE', '/api/plugins/{plugin_name}/env'),
+    ('GET', '/api/avatar_feed/stream'),                         # her face and voice live, for whatever chat is speaking
 }
 
 # Plugin routes go through one dispatcher, so the same tier is a manifest

@@ -670,8 +670,8 @@ class LLMChat:
         # the prompt mutating on rotation turns is this mode's documented cost.
         if (getattr(config, 'SPICE_DELIVERY', 'ghost') == 'system'
                 and chat_settings.get('spice_enabled', True)):
-            from core import prompts
-            sp = (prompts.get_current_spice() or '').strip()
+            from core.chat import turn_spice
+            sp = turn_spice.worn().strip()          # this turn's chat's own, when it is not the open one
             if sp:
                 context_parts.append(sp)
 

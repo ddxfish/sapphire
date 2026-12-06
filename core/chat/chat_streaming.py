@@ -493,31 +493,16 @@ class StreamingChat:
                 _installed = False
                 try:
                     from core.chat import stream_brain
-                    from core import prompts as _prompts
                     # A caller-built brain wins over the chat's stored settings
                     # (core/rooms.py: a seat's settings, prompt, tools and a
                     # projected history on an ephemeral carrier, 2026-10-11).
                     _given = getattr(self, "brain", None)
                     sess = _given or self.main_chat.session_manager.make_stream_session(_tgt)
                     if sess and not _given:
-                        _pn = sess["settings"].get("prompt", "default")
-                        # Rendered FOR this chat (the vault's reader rule,
-                        # core/prompt_vault.py): a public chat's task, call or
-                        # satellite turn gets no vault text while it is open.
-                        from core import prompt_vault as _pv_rd
-                        with _pv_rd.reading(bool(sess["settings"].get("private_chat"))):
-                            _pd = _prompts.get_prompt(_pn)
-                            if not isinstance(_pd, dict):
-                                # Missing name — run on assembled default this turn
-                                # (heals when the prompt re-registers), never the
-                                # literal "System prompt not loaded."
-                                _pd = _prompts.get_prompt("default")
-                        sess["system_prompt"] = (_pd.get("content", "") if isinstance(_pd, dict) else "") or ""
-                        sess["tools"] = self.main_chat._resolve_toolset_tools(
-                            sess["settings"].get("toolset", "all"),
-                            sess["settings"].get("extra_toolsets"),
-                            sess["settings"].get("extra_tools"),
-                            mode=_pd.get("type") if isinstance(_pd, dict) else None)
+                        # this chat's own prompt and tools, built for this turn (core/brain.py)
+                        from core.brain import build_brain
+                        _b = build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True)
+                        sess["system_prompt"], sess["tools"] = _b.system_prompt, _b.tools
                     if sess:
                         _brain_token = stream_brain.set_override(sess)
                         _installed = True
@@ -629,12 +614,27 @@ class StreamingChat:
             # the OPEN chat's spice with them. A satellite's turn in a chat
             # with spice off cleared it; a cadence tick moved it on early. A
             # pinned turn in the open chat itself (voice) still rotates it.
-            # Until each turn has a spice of its own (the brain), such a turn
-            # wears the open chat's line as it stands, when its own chat has
-            # spice on.
+            # Such a turn wears a spice of its OWN chat's: from its set, at
+            # its rhythm, kept between its turns (core/chat/turn_spice.py).
             _pinned_to, _open = self._whose_turn()
-            if getattr(self, "brain", None) is None and not (_pinned_to and _pinned_to != _open):
-                self.main_chat.refresh_spice_if_needed()
+            if getattr(self, "brain", None) is None:
+                if not (_pinned_to and _pinned_to != _open):
+                    self.main_chat.refresh_spice_if_needed()
+                    if not _pinned_to:
+                        # the open chat's own turn still wears the live brain: build one in the
+                        # shadow and note where the two differ (core/brain.py; nothing is changed)
+                        from core.brain import shadow as _shadow
+                        _shadow(self.main_chat)
+                else:
+                    try:
+                        from core.chat import stream_brain as _sb, turn_spice
+                        _carrier = _sb.get_override()
+                        if _carrier is not None:
+                            _sm = self.main_chat.session_manager
+                            _carrier['spice'] = turn_spice.line_for(_pinned_to, _sm.get_chat_settings() or {},
+                                                                    _sm.get_turn_count())
+                    except Exception as _e:
+                        logger.warning(f"[SPICE] no spice for this turn in '{_pinned_to}': {_e}")
 
             # In-place Continue (2026-09-10): the reply's row stays in history.
             # Resolve the prose she resumes from; refuse — nothing touched —

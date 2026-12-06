@@ -121,6 +121,17 @@ def list_layers(query=None, **_):
     ]}
 
 
+def _page_read(fn):
+    """A read route of the pages: an API token reads it as a stranger (palace_tools.page_read)."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        return _pt().page_read(fn)(*args, **kwargs)
+    return run
+
+
+@_page_read
 def list_chunks(query=None, **_):
     """Browse/search chunks. query: scope, layer (single or CSV — the
     Memories tab asks for 'events,self' so its count matches its list),
@@ -175,6 +186,9 @@ def list_chunks(query=None, **_):
     # the memories; 🗑 retired=1 lists the archive; 🔒 keyed=1 narrows to
     # keyed. `counts` carries all three so the header, the Self dashboard
     # and the scope pill can say the same numbers.
+    kept = pt.page_cond('c')        # an API token: no private-model row, no keyed row (in the list and in every count)
+    if kept:
+        where.append(kept)
     base_where, base_params = list(where), list(params)
     retired = str(q.get('retired') or '') in ('1', 'true')
     where.append("json_extract(c.meta, '$.pruned_at') IS " + ("NOT NULL" if retired else "NULL"))
@@ -451,24 +465,26 @@ def set_entity_private(eid=None, body=None, **_):
     return {'success': True, 'private': private}
 
 
+@_page_read
 def list_entities(query=None, **_):
     """L2 spine for the Entities view: per-entity chunk + edge counts."""
     pt = _pt()
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500
     scope = (query or {}).get('scope') or 'default'
+    kept = pt.page_cond('c')            # an API token: no private person, and no private or keyed fact as a headline
     with pt._get_connection() as conn:
         cur = conn.cursor()
         rows = cur.execute(
             'SELECT e.id, e.name, e.kind, e.mentions, e.meta, e.created, e.updated, '
-            '  (SELECT COUNT(*) FROM chunks c WHERE c.entity_id = e.id) AS chunk_count, '
+            f"  (SELECT COUNT(*) FROM chunks c WHERE c.entity_id = e.id{' AND ' + kept if kept else ''}) AS chunk_count, "
             "  (SELECT COUNT(*) FROM edges d WHERE d.dst_type = 'entity' AND d.dst_id = e.id "
             "   AND d.kind != 'retells') AS edge_count, "
-            '  (SELECT content FROM chunks c WHERE c.entity_id = e.id AND c.tier = 1 '
+            f"  (SELECT content FROM chunks c WHERE c.entity_id = e.id AND c.tier = 1{' AND ' + kept if kept else ''} "
             "   ORDER BY COALESCE(json_extract(c.meta, '$.headline'), 0) DESC, "
             '   c.created DESC LIMIT 1) AS headline, '
             '  e.wr_model, e.wr_provider, e.wr_private, e.origin_name '
-            'FROM entities e WHERE e.scope = ? '
+            f"FROM entities e WHERE e.scope = ?{' AND e.wr_private = 0' if kept else ''} "
             'ORDER BY edge_count DESC, e.name COLLATE NOCASE', (scope,)).fetchall()
     return {'entities': [
         {'id': r[0], 'name': r[1], 'kind': r[2], 'mentions': r[3],
@@ -477,6 +493,7 @@ def list_entities(query=None, **_):
          'writer': pt.writer_dict(r[10], r[11], r[12], r[13])} for r in rows]}
 
 
+@_page_read
 def entity_detail(eid=None, **_):
     """One entity: tiered chunks + 'mentioned in' (edges → source chunks)."""
     pt = _pt()
@@ -491,12 +508,13 @@ def entity_detail(eid=None, **_):
         e = cur.execute('SELECT id, name, scope, kind, mentions, meta, created, updated, '
                         'wr_model, wr_provider, wr_private, origin_name '
                         'FROM entities WHERE id = ?', (eid,)).fetchone()
-        if not e:
+        if not e or (pt.page_stranger() and e[10]):     # a private person does not exist for an API token
             return {'error': 'Not found'}, 404
+        kept, kept_c = pt.page_cond(''), pt.page_cond('c')
         chunks = cur.execute(
             'SELECT id, content, tier, label, favorite, private_key, meta, created, '
             'wr_model, wr_provider, wr_private, origin_name '
-            'FROM chunks WHERE entity_id = ? '
+            f"FROM chunks WHERE entity_id = ?{' AND ' + kept if kept else ''} "
             'ORDER BY COALESCE(tier, 9), created DESC', (eid,)).fetchall()
         # Dark plugin layers stay out of 'mentioned in' too.
         dark_sql, dark_params = pt._dark_clause('c')
@@ -506,13 +524,14 @@ def entity_detail(eid=None, **_):
             f"FROM edges d JOIN chunks c ON c.id = d.src_id "
             f"WHERE d.dst_type = 'entity' AND d.dst_id = ? AND d.src_type = 'chunk' "
             f"AND d.kind != 'retells' AND c.layer != 'daily' "   # a day that names them is not a memory of them (tools/daily.py)
-            f"{dark_and}"
+            f"{dark_and}{'AND ' + kept_c + ' ' if kept_c else ''}"
             f"ORDER BY c.created DESC LIMIT 100", [eid, *dark_params]).fetchall()
         # ...it is listed on its own: the days that retell this entity, newest first.
         days = cur.execute(
             "SELECT c.label, c.source, c.scope FROM edges d JOIN chunks c ON c.id = d.src_id "
             "WHERE d.dst_type = 'entity' AND d.dst_id = ? AND d.src_type = 'chunk' "
             "AND c.layer = 'daily' AND c.source IS NOT NULL "
+            f"{'AND ' + kept_c + ' ' if kept_c else ''}"
             "GROUP BY c.scope, c.source ORDER BY c.label DESC, c.source DESC LIMIT 400", (eid,)).fetchall()
     return {
         'entity': {'id': e[0], 'name': e[1], 'scope': e[2], 'kind': e[3],

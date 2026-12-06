@@ -46,7 +46,8 @@ def test_other_chat_rides_stream_brain_override(preview_client, monkeypatch):
     sm.make_stream_session.return_value = {
         'chat': 'side-chat', 'settings': {'prompt': 'persona_b', 'toolset': 'all'},
         'system_prompt': None, 'tools': None, 'history': MagicMock()}
-    system.llm_chat._resolve_toolset_tools.return_value = [
+    # the preview builds that chat's brain the way a turn there does (core/brain.py)
+    system.llm_chat.function_manager.resolve_tools.return_value = [
         {'function': {'name': 'zeta'}}, {'function': {'name': 'alpha'}}]
     from core import prompts
     monkeypatch.setattr(prompts, 'get_prompt', lambda n: {'content': f'prompt:{n}'})

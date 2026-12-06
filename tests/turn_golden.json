@@ -1762,7 +1762,7 @@
       },
       {
        "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Be dry.\n[End of system context]",
        "role": "user"
       },
       {

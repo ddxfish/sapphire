@@ -1239,6 +1239,53 @@ def as_user():
     return as_reader(True)
 
 
+# ── An API token at the app's own pages (v3 rung 4T) ──
+# The pages show the person every row: that is what "the app is the person"
+# means, and why their routes carry no read gate. An API token comes through
+# the same routes and is NOT the person: every key can read, and a key is an
+# integration, as an MCP client is. So a page's read route is wrapped in
+# page_read(): for a token it runs as a reader who is not private, which every
+# gated helper already honours (goals, the library), and the routes' own SQL
+# adds page_cond(). For the person nothing changes: no reader is set.
+
+def token_at_the_page() -> bool:
+    """Is an API token (not the person, not her own turn) the one reading?"""
+    try:
+        return acting.by_token()
+    except Exception:
+        return False
+
+
+def page_read(fn):
+    """A page's READ route: run as the stranger it is when an API token calls it."""
+    import functools
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        if token_at_the_page():
+            with as_reader(False):
+                return fn(*args, **kwargs)
+        return fn(*args, **kwargs)
+    return run
+
+
+def page_stranger() -> bool:
+    """Inside a page_read route: is the reader an API token?"""
+    return _reader.get() is False
+
+
+def page_cond(alias='c') -> str:
+    """For a page route's own SQL over memory rows: '' for the person; for an
+    API token, the condition that leaves out private-model rows (and rows
+    filed under a private person) and keyed rows, whose page view shows the
+    text AND the key word. Holds whatever private_model_filter is set to: that
+    switch is about models."""
+    if not page_stranger():
+        return ''
+    p = f'{alias}.' if alias else ''
+    return f'(NOT {_private_chunk(alias)} AND {p}private_key IS NULL)'
+
+
 def _turn_writer():
     """(provider_key, model) driving this turn, from core's tool_context;
     (None, None) outside a turn (the app's routes, importers, the MCP door)."""

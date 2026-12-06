@@ -263,6 +263,8 @@ class Rig:
         mp.setattr(spice_set_manager, '_sets', copy.deepcopy(SPICE_SETS))
         mp.setattr(spice_set_manager, '_active_name', 'default', raising=False)
         self._hold(prompt_state._assembled_state)
+        from core.chat import turn_spice
+        self._hold(turn_spice._held)             # the spice of each chat that is not the open one
         prompt_state._assembled_state.update(
             {**{k: (list(v) if isinstance(v, list) else v) for k, v in prompt_state._STATE_DEFAULTS.items()},
              'spice': '', 'active_preset': 'default'})

@@ -6147,6 +6147,17 @@ class ChatSessionManager:
             logger.error(f"Failed to get tool image '{image_id}': {e}")
             return None
 
+    def tool_image_chat(self, image_id: str) -> Optional[str]:
+        """The chat a tool image belongs to, or None (no such image, or it cannot be read)."""
+        self._ensure_db()
+        try:
+            with self._get_connection() as conn:
+                row = conn.execute("SELECT chat_name FROM tool_images WHERE id = ?", (image_id,)).fetchone()
+            return row[0] if row else None
+        except Exception as e:
+            logger.debug(f"tool_image_chat '{image_id}': {e}")
+            return None
+
     def visible_tool_image(self, image_id: str) -> Optional[tuple]:
         """(bytes, media_type) for the vision window — only an image the model
         saw live (visible=1); None for a stashed handle, a sealed/hidden owner,

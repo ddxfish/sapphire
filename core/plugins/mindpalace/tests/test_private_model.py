@@ -727,3 +727,108 @@ def test_a_document_carries_her_id(palace, monkeypatch):
 def _docs_origin():
     with library.get_connection() as conn:
         return conn.execute('SELECT origin, origin_name FROM documents ORDER BY id').fetchall()
+
+
+# ─── An API token at the app's own pages (v3 rung 4T, 2026-12-06) ─────────────
+# The pages show the person every row. An API token comes through the same
+# routes, every key can read, and a key is an integration, not the person.
+
+def _as_token(fn, *args, **kw):
+    from core import acting
+    with acting.as_(acting.ONE, 'token'):
+        return fn(*args, **kw)
+
+
+def test_an_api_token_reads_the_memories_page_as_a_stranger(palace):
+    turn(LOCAL)
+    _save('the private thought about the clinic')
+    turn(CLOUD)
+    _save('the public thought about the bakery')
+    _save('the keyed thought about the safe', private_key='swordfish')
+    turn(None)
+    page = browse.list_chunks(query={'scope': 's'})
+    assert len(page['chunks']) == 3 and page['counts']['private_model'] == 1 and page['counts']['keyed'] == 1
+    for query in ({'scope': 's'}, {'scope': 's', 'q': 'thought'}):
+        got = _as_token(browse.list_chunks, query=query)
+        assert [c['content'] for c in got['chunks']] == ['the public thought about the bakery'], query
+        assert got['total'] == 1
+        assert 'clinic' not in json.dumps(got) and 'swordfish' not in json.dumps(got) and 'safe' not in json.dumps(got)
+    counts = _as_token(browse.list_chunks, query={'scope': 's'})['counts']
+    assert counts == {'memories': 1, 'keyed': 0, 'retired': 0, 'private_model': 0}, "the counts do not say what was left out"
+    assert _as_token(browse.list_chunks, query={'scope': 's', 'private_model': '1'})['chunks'] == []
+    assert len(browse.list_chunks(query={'scope': 's'})['chunks']) == 3, "and the person's page is as it was"
+
+
+def test_an_api_token_is_shown_no_private_person_and_no_private_fact(palace):
+    turn(LOCAL)
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+    turn(CLOUD)
+    _save('Pat runs the bakery', layer='entities', entity='Pat')
+    turn(LOCAL)
+    _save('Pat owes the clinic money', layer='entities', entity='Pat')        # a private fact about a public person
+    turn(None)
+    assert {e['name'] for e in browse.list_entities(query={'scope': 's'})['entities']} == {'Dr Lee', 'Pat'}
+    seen = _as_token(browse.list_entities, query={'scope': 's'})['entities']
+    assert [e['name'] for e in seen] == ['Pat'] and seen[0]['chunk_count'] == 1
+    assert 'owes' not in json.dumps(seen) and 'cardiologist' not in json.dumps(seen)
+    with pt._get_connection() as conn:
+        ids = dict(conn.execute('SELECT name, id FROM entities WHERE scope = ?', ('s',)).fetchall())
+    assert _as_token(browse.entity_detail, eid=ids['Dr Lee']) == ({'error': 'Not found'}, 404)
+    pat = _as_token(browse.entity_detail, eid=ids['Pat'])
+    assert [c['content'] for c in pat['chunks']] == ['Pat runs the bakery']
+    assert len(browse.entity_detail(eid=ids['Pat'])['chunks']) == 2 and browse.entity_detail(eid=ids['Dr Lee'])['entity']['name'] == 'Dr Lee'
+
+
+def test_an_api_token_is_shown_no_private_goal_document_or_day(palace):
+    from plugins.mindpalace.routes import goals_routes, library_routes, daily_routes
+    turn(LOCAL, 'qwen3')
+    assert goal_tools._create('s', 'find a new cardiologist')[1]
+    msg, ok = pt._save_memory('the lab results came back fine', 's', layer='knowledge', label='lab results')
+    assert ok, msg
+    private_doc = int(msg.split('[doc ')[1].split(']')[0])
+    turn(CLOUD)
+    assert goal_tools._create('s', 'bake more bread')[1]
+    msg, ok = pt._save_memory('flour, water, salt', 's', layer='knowledge', label='bread recipe')
+    assert ok, msg
+    public_doc = int(msg.split('[doc ')[1].split(']')[0])
+    turn(None)
+    # goals
+    assert {g['title'] for g in goals_routes.list_goals(query={'scope': 's'})['goals']} == {'find a new cardiologist', 'bake more bread'}
+    assert [g['title'] for g in _as_token(goals_routes.list_goals, query={'scope': 's'})['goals']] == ['bake more bread']
+    # the library
+    titles = lambda cat: {d['title'] for d in cat['unfiled']} | {d['title'] for c in cat['categories'] for d in c['documents']} \
+        | {d['title'] for c in cat['categories'] for t in c['topics'] for d in t['documents']}
+    assert titles(library_routes.catalog(query={'scope': 's'})) == {'lab results', 'bread recipe'}
+    seen = _as_token(library_routes.catalog, query={'scope': 's'})
+    assert titles(seen) == {'bread recipe'} and seen['total'] == 1
+    assert _as_token(library_routes.get_document, did=private_doc, query={'scope': 's'}) == ({'error': 'Not found'}, 404)
+    assert _as_token(library_routes.download, did=private_doc, query={'scope': 's'}) == ({'error': 'Not found'}, 404)
+    assert _as_token(library_routes.image_thumb, did=private_doc, query={'scope': 's'}) == ({'error': 'Not found'}, 404)
+    assert _as_token(library_routes.image_file, did=private_doc, query={'scope': 's'}) == ({'error': 'Not found'}, 404)
+    assert 'flour' in _as_token(library_routes.get_document, did=public_doc, query={'scope': 's'})['text']
+    assert 'lab results came back' in library_routes.get_document(did=private_doc, query={'scope': 's'})['text'], "the person reads it"
+    # a day marked for private models
+    with pt._get_connection() as conn:
+        for day, private in (('2026-11-01', 1), ('2026-11-02', 0)):
+            conn.execute("INSERT INTO chunks (layer, scope, content, label, source, chunk_index, meta, created, updated, wr_private) "
+                         "VALUES ('daily', 's', ?, ?, ?, 0, ?, ?, ?, ?)",
+                         (f'what happened on {day}', day, f'day:{day}:c', json.dumps({'day': day, 'chat': 'c'}),
+                          f'{day}T10:00:00+00:00', f'{day}T10:00:00+00:00', private))
+        conn.commit()
+    assert [d['day'] for d in daily_routes.list_days(query={'scope': 's'})['days']] == ['2026-11-02', '2026-11-01']
+    got = _as_token(daily_routes.list_days, query={'scope': 's'})
+    assert [d['day'] for d in got['days']] == ['2026-11-02'] and got['total'] == 1 and '2026-11-01' not in json.dumps(got['days'])
+
+
+def test_the_persons_workbench_reads_are_not_what_every_key_reads():
+    """The duplicate finder, the librarian's previews and last report, the
+    removed rows of an import and the console's peek show memory text with no
+    gate of their own: they are the person's tools. Their class asks for a tick."""
+    routes = {(r['method'], r['path']): r for r in
+              json.loads((PLUGIN / 'plugin.json').read_text(encoding='utf-8'))['capabilities']['routes']}
+    for key in (('GET', 'dedup/candidates'), ('GET', 'librarian/dedup-preview'), ('GET', 'librarian/preview'),
+                ('GET', 'librarian/report'), ('GET', 'import/removed'), ('POST', 'console/peek')):
+        assert routes[key].get('class') == 'shape', key
+    for key in (('GET', 'chunks'), ('GET', 'entities'), ('GET', 'entities/{eid}'), ('GET', 'days'), ('GET', 'goals'),
+                ('GET', 'library/catalog'), ('GET', 'library/documents/{did}')):
+        assert routes[key].get('class') == 'read', key

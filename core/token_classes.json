@@ -27,7 +27,6 @@
   "GET /api/avatar/{filename}": "read",
   "GET /api/avatar_feed/door": "read",
   "POST /api/avatar_feed/stop": "chat",
-  "GET /api/avatar_feed/stream": "devices",
   "GET /api/avatars": "read",
   "GET /api/backgrounds": "read",
   "POST /api/backgrounds": "shape",

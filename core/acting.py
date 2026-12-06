@@ -68,6 +68,14 @@ def person():
     return w.person if w is not None else None
 
 
+def by_token() -> bool:
+    """Is an API token the one acting: an integration, not the person at their
+    own screen and not a turn of hers? For code the app's pages share with a
+    token's requests (a plugin's read route, a list of files)."""
+    w = _acting.get()
+    return w is not None and w.door == 'token'
+
+
 def _who(person, door):
     """A door that found no owner (None) names NOBODY, never a Who with no
     person in it: every check here asks "is anyone acting", and an empty Who

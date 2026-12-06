@@ -700,6 +700,7 @@ async def event_stream(request: Request, replay: str = 'false', _=Depends(requir
     # private-chat wall instead (core/auth.token_may_see).
     token = token_caller(request)
     stamp = None if token else request.session.get('pw')
+    key_id = (getattr(getattr(request, 'state', None), 'token', None) or {}).get('id') if token else None
 
     async def generate():
         from core.setup import get_password_hash
@@ -709,6 +710,12 @@ async def event_stream(request: Request, replay: str = 'false', _=Depends(requir
             if stamp and time.monotonic() - checked >= 5:
                 checked = time.monotonic()
                 if (get_password_hash() or '')[:29] != stamp:
+                    return
+            if key_id and time.monotonic() - checked >= 5:
+                # the same for a key: revoked, its stream ends (it kept flowing until the client hung up)
+                checked = time.monotonic()
+                from core.api_tokens import api_tokens
+                if api_tokens.get(key_id) is None:
                     return
             if token and not token_may_see(event):
                 continue
@@ -2061,17 +2068,9 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
             sess = sm.make_stream_session(chat_name)
             if not sess:
                 raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
-            pn = sess["settings"].get("prompt", "default")
-            # rendered FOR this chat (the vault's reader rule, core/prompt_vault.py)
-            from core import prompt_vault as _pv
-            with _pv.reading(bool(sess["settings"].get("private_chat"))):
-                pd = prompts.get_prompt(pn)
-                if not isinstance(pd, dict):
-                    pd = prompts.get_prompt("default")
-            sess["system_prompt"] = (pd.get("content", "") if isinstance(pd, dict) else "") or ""
-            sess["tools"] = llm._resolve_toolset_tools(
-                sess["settings"].get("toolset", "all"), sess["settings"].get("extra_toolsets"),
-                sess["settings"].get("extra_tools"), mode=pd.get("type") if isinstance(pd, dict) else None)
+            from core.brain import build_brain        # the same build a turn in that chat gets
+            b = build_brain(llm.function_manager, sess["settings"], single_tools=True)
+            sess["system_prompt"], sess["tools"] = b.system_prompt, b.tools
             token = stream_brain.set_override(sess)
         settings = sm.get_chat_settings()
         prompt, _user, _ = llm._get_system_prompt()

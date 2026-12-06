@@ -105,8 +105,12 @@ def test_the_key_tool_is_the_tool_the_daemon_names():
 
 
 def test_the_stream_lane_reads_extra_tools():
+    """A turn by name builds its brain in core/brain.py since v3 rung 4; the lane asks for the chat's
+    single tools (`single_tools=True`) and the builder reads `extra_tools`."""
     src = (_ROOT / "core" / "chat" / "chat_streaming.py").read_text(encoding="utf-8")
-    assert 'sess["settings"].get("extra_tools")' in src
+    assert 'build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True)' in src
+    builder = (_ROOT / "core" / "brain.py").read_text(encoding="utf-8")
+    assert "settings.get('extra_tools')" in builder and "single_tools" in builder
 
 
 def test_a_toolset_named_after_the_bare_tool_offers_nothing(saved):

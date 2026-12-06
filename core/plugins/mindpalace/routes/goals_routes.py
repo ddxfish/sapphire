@@ -45,6 +45,11 @@ def _goal_dict(cursor, gt, g, scope):
 
 
 def list_goals(query=None, **_):
+    # an API token reads as a stranger: goal_tools' own gate then leaves out what a private model wrote
+    return _pt().page_read(_list_goals)(query=query)
+
+
+def _list_goals(query=None, **_):
     gt, pt = _gt(), _pt()
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500

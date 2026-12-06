@@ -193,17 +193,10 @@ def _lobby_chat(system, name):
 def _dress(system, sess):
     """A stream-brain carrier with its prompt and tools filled: the chat's (or
     the defaults') toolset, and chatroom_join whatever the toolset says."""
-    from core import prompts
     st = sess['settings']
-    from core import prompt_vault
-    with prompt_vault.reading(bool(st.get('private_chat'))):   # rendered FOR this chat (the reader rule)
-        pd = prompts.get_prompt(st.get('prompt') or 'default')
-        if not isinstance(pd, dict):
-            pd = prompts.get_prompt('default')
-    sess['system_prompt'] = (pd.get('content', '') if isinstance(pd, dict) else '') or ''
-    fm = system.llm_chat.function_manager
-    sess['tools'] = fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets'), add_tools=[TOOL],
-                                     mode=pd.get('type') if isinstance(pd, dict) else None)
+    from core.brain import build_brain
+    b = build_brain(system.llm_chat.function_manager, st, missing_toolset='none', add_tools=[TOOL])
+    sess['system_prompt'], sess['tools'] = b.system_prompt, b.tools
     return sess
 
 

@@ -121,8 +121,8 @@ def _idle_contribution(chat_name) -> Optional[str]:
 def _spice_contribution() -> Optional[str]:
     """Build the active-spice line. None when no spice is set."""
     try:
-        from core import prompts
-        spice = prompts.get_current_spice()
+        from core.chat import turn_spice
+        spice = turn_spice.worn()               # this turn's chat's own, when it is not the open one
         if not spice:
             return None
         return f"Spice: {spice.strip()}"

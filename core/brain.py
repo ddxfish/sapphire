@@ -1,0 +1,141 @@
+# core/brain.py - what a turn wears, built for that turn (v3 rung 4, R4-4).
+#
+# A turn's brain is its prompt and its tools. For the chat on screen they are
+# the process-wide ones the chat switch left behind (core/api_fastapi.py
+# apply_on_switch). Every OTHER turn builds its own from the chat's stored
+# settings: a satellite or a phone call, her cadence tick, an MCP ask, a room's
+# seat, a guest Sapphire, the prompt preview. That build existed as four
+# copies, each a few lines, each a little different, and two of the bugs the
+# turn golden caught lived in the gaps between them (tests/test_turn_golden.py).
+# This is the one copy.
+#
+# build_brain is PURE: it reads the prompt store and the tool registry and
+# writes nothing. It never raises on content: a prompt that is gone falls back
+# to the default outfit and a toolset that cannot be resolved gives no tools,
+# because a raise here would drop a heartbeat or a wake-word turn.
+#
+# Rung 4 goes on from here: the open chat's own turns build one too, first in
+# shadow (compared with the live brain, nothing changed: see shadow()), then
+# for real, and the switch stops writing.
+import logging
+from typing import NamedTuple, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class Brain(NamedTuple):
+    prompt_name: str            # the name asked for (the chat's `prompt` setting, or 'default')
+    prompt: Optional[dict]      # what the prompt store answered: name, type, content, privacy_required...
+    system_prompt: str          # its text, before the per-turn additions and the name template
+    mode: Optional[str]         # 'monolith' | 'assembled': the mode of THAT prompt, which filters the tools
+    tools: Optional[list]       # tool schemas in the one order, or None
+
+
+def build_brain(function_manager, settings, *, missing_toolset='all', single_tools=False,
+                add_tools=None, drop_tools=None) -> Brain:
+    """The brain of a turn in a chat with these settings.
+
+    missing_toolset: what a chat with no `toolset` runs with. 'all' for a
+        chat's own turn by name (a chat that never chose runs with everything,
+        as it does on screen); 'none' for a room's seat and a guest.
+    single_tools: honour the chat's `extra_tools` (single tools a plugin put
+        on for a while, hidden ones included: a phone call's passphrase tool).
+    add_tools / drop_tools: the lane's own rule about single tools (a guest's
+        join tool; what a room's seat may not use).
+    """
+    from core import prompts, prompt_vault
+    settings = settings if isinstance(settings, dict) else {}
+    name = settings.get('prompt') or 'default'
+    prompt = None
+    try:
+        # Rendered FOR this chat (the vault's reader rule, core/prompt_vault.py):
+        # an ordinary chat's turn gets no vault text while the vault is open.
+        with prompt_vault.reading(bool(settings.get('private_chat'))):
+            prompt = prompts.get_prompt(name)
+            if not isinstance(prompt, dict):
+                # A name that is gone: the default outfit this turn (it heals when
+                # the prompt comes back), never the literal "System prompt not loaded."
+                prompt = prompts.get_prompt('default')
+    except Exception as e:
+        logger.warning(f"[BRAIN] prompt '{name}' could not be read, running with none this turn: {e}")
+    if not isinstance(prompt, dict):
+        prompt = None
+    mode = prompt.get('type') if prompt else None
+
+    if missing_toolset == 'all':
+        toolset = settings.get('toolset', 'all')
+    else:
+        toolset = settings.get('toolset') or 'none'
+    add = list(add_tools or ())
+    if single_tools and isinstance(settings.get('extra_tools'), (list, tuple)):
+        add += [n for n in settings['extra_tools'] if isinstance(n, str)]
+    tools = None
+    try:
+        tools = function_manager.resolve_tools(toolset, settings.get('extra_toolsets'), add_tools=add or None,
+                                               drop_tools=drop_tools, mode=mode)
+    except Exception as e:
+        logger.warning(f"[BRAIN] tools for toolset '{toolset}' could not be resolved, none this turn: {e}")
+    return Brain(name, prompt, (prompt.get('content') if prompt else '') or '', mode, tools)
+
+
+# ── Shadow mode: the open chat's own turns ──────────────────────────────────
+# A typed turn in the chat on screen still wears the process-wide brain the
+# switch left behind. Before those turns build their own (and the switch stops
+# writing), every one of them builds a brain in the SHADOW and compares it
+# with the live one. Nothing is changed and nothing is sent differently: a
+# difference is logged, once per kind per chat, as a `[BRAIN] drift` line.
+# Those lines are the list of what the switch does that a build from the
+# chat's stored settings does not (a chat with no toolset key keeping the last
+# chat's tools; a tool put on for one chat by a plugin; a prompt edited and
+# not yet saved to the chat). The flip waits for a quiet week of them.
+# The log never holds prompt text, and never a private chat's name.
+
+_drifts = {}                # (person, chat, kind, what) -> times seen; a diagnostic, cleared at restart
+
+
+def shadow(llm_chat):
+    """Build the open chat's brain and compare it with the live one. Returns
+    the differences found this turn (a list of words; [] = none). Never raises."""
+    try:
+        from core import acting
+        sm = llm_chat.session_manager
+        settings = sm.get_chat_settings() or {}
+        built = build_brain(llm_chat.function_manager, settings, single_tools=True)
+        found = []
+        # Compared as they are SENT: the live cache may already have the names filled in
+        # (an assembled prompt is filled when it is assembled), the stored text never has.
+        import config
+        user = str(getattr(config, 'DEFAULT_USERNAME', 'Human Scum')).replace('{', '').replace('}', '')
+        named = lambda text: (text or '').replace('{user_name}', user).replace('{ai_name}', 'Sapphire')
+        live_prompt, built_prompt = named(llm_chat._live_prompt_for_turn()), named(built.system_prompt)
+        if built_prompt != live_prompt:
+            found.append(('prompt', f"live {len(live_prompt)} chars, built {len(built_prompt)} "
+                                    f"(the chat's prompt setting: {built.prompt_name!r})"))
+        names = lambda tools: [t['function']['name'] for t in (tools or []) if isinstance(t, dict) and 'function' in t]
+        live, mine = names(llm_chat.function_manager.enabled_tools), names(built.tools)
+        if live != mine:
+            if sorted(live) == sorted(mine):
+                found.append(('tool order', f"the same {len(live)} tools in another order"))
+            else:
+                only_live, only_built = sorted(set(live) - set(mine)), sorted(set(mine) - set(live))
+                found.append(('tools', f"live only: {only_live[:12]}; built only: {only_built[:12]} "
+                                       f"(the chat's toolset setting: {settings.get('toolset')!r})"))
+        if found:
+            private = bool(settings.get('private_chat'))
+            chat = sm.get_active_chat_name()
+            said = 'a private chat' if private else f"'{chat}'"
+            for kind, what in found:
+                key = (acting.person(), chat, kind, what)
+                first = key not in _drifts
+                _drifts[key] = _drifts.get(key, 0) + 1
+                if first:
+                    logger.warning(f"[BRAIN] drift ({kind}) in {said}: {what} (noted once; nothing was changed)")
+        return [f"{kind}: {what}" for kind, what in found]
+    except Exception as e:
+        logger.debug(f"[BRAIN] shadow build skipped: {e}")
+        return []
+
+
+def drifts() -> dict:
+    """{(person, chat, kind, what): times} since the process started."""
+    return dict(_drifts)

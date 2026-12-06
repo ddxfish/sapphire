@@ -2050,13 +2050,17 @@ def migration_report():
 
 # ─── Management (P4 — the UI's windows) ──────────────────────────────────────
 
-def catalog_data(scope):
+def catalog_data(scope, public_only=False):
     """Structured catalog for the Library tab: categories → topics → docs,
-    plus unfiled docs and live job states (import progress chips)."""
+    plus unfiled docs and live job states (import progress chips).
+    public_only: leave out documents marked for private models (the page read
+    by an API token, which is not the person)."""
     with get_connection() as conn:
         cur = conn.cursor()
 
         def _docs(where, params):
+            if public_only:
+                where = f'({where}) AND d.wr_private = 0'
             out = []
             for r in cur.execute(
                     f'SELECT d.id, d.title, d.author, d.kind, d.description, '
@@ -2101,7 +2105,8 @@ def catalog_data(scope):
                     'SELECT j.doc_id, j.stage, j.cursor, j.total, j.state, '
                     'j.error FROM jobs j JOIN documents d ON d.id = j.doc_id '
                     "WHERE d.scope = ? AND j.state != 'done'", (scope,)).fetchall()]
-        total = cur.execute('SELECT COUNT(*) FROM documents WHERE scope = ?',
+        total = cur.execute('SELECT COUNT(*) FROM documents WHERE scope = ?'
+                            + (' AND wr_private = 0' if public_only else ''),
                             (scope,)).fetchone()[0]
     return {'categories': cats, 'unfiled': unfiled, 'jobs': jobs,
             'total': total}

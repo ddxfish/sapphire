@@ -1,0 +1,181 @@
+"""core/brain.py: one builder for what a turn wears (v3 rung 4, R4-4).
+
+Four lanes each had their own few lines that rendered a chat's prompt and
+resolved its tools (a turn by name, the prompt preview, a room's seat, a guest
+Sapphire). tests/test_turn_golden.py holds what the lanes SEND, and did not
+move when they were folded into this. These are the builder's own rules.
+"""
+import types
+
+import pytest
+
+import core.api_fastapi  # noqa: F401  (import order)
+from core import brain, prompts, prompt_vault
+
+
+class FM:
+    def __init__(self, raises=False):
+        self.asked, self.raises = [], raises
+
+    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None, mode=None):
+        self.asked.append({'toolset': toolset, 'extras': extra_toolsets, 'add': add_tools, 'drop': drop_tools, 'mode': mode})
+        if self.raises:
+            raise RuntimeError('the registry is mid-reload')
+        return [{'function': {'name': 't'}}]
+
+
+@pytest.fixture
+def store(monkeypatch):
+    held = {'mono': {'name': 'mono', 'type': 'monolith', 'content': 'You are Mono.'},
+            'default': {'name': 'default', 'type': 'assembled', 'content': 'The default outfit.'}}
+    readers = []
+    monkeypatch.setattr(prompts, 'get_prompt', lambda name: (readers.append(prompt_vault.reader_ok()), held.get(name))[1])
+    return types.SimpleNamespace(held=held, readers=readers)
+
+
+def test_the_tools_are_filtered_by_the_mode_of_the_prompt_that_was_rendered(store):
+    fm = FM()
+    b = brain.build_brain(fm, {'prompt': 'mono', 'toolset': 'work', 'extra_toolsets': ['story']})
+    assert (b.prompt_name, b.system_prompt, b.mode) == ('mono', 'You are Mono.', 'monolith')
+    assert fm.asked == [{'toolset': 'work', 'extras': ['story'], 'add': None, 'drop': None, 'mode': 'monolith'}]
+    assert b.tools == [{'function': {'name': 't'}}]
+
+
+def test_a_prompt_that_is_gone_wears_the_default_outfit_and_its_mode(store):
+    fm = FM()
+    b = brain.build_brain(fm, {'prompt': 'deleted-last-week'})
+    assert b.prompt_name == 'deleted-last-week' and b.system_prompt == 'The default outfit.' and b.mode == 'assembled'
+    assert fm.asked[0]['mode'] == 'assembled', "the mode of what was RENDERED, not of the name in the settings"
+    assert brain.build_brain(FM(), {}).system_prompt == 'The default outfit.', "no prompt key at all"
+
+
+def test_it_never_raises_on_content(store, monkeypatch):
+    """A raise here would drop a heartbeat or a wake-word turn."""
+    b = brain.build_brain(FM(raises=True), {'prompt': 'mono'})
+    assert b.system_prompt == 'You are Mono.' and b.tools is None
+    monkeypatch.setattr(prompts, 'get_prompt', lambda name: (_ for _ in ()).throw(RuntimeError('the store is unreadable')))
+    fm = FM()
+    b = brain.build_brain(fm, {'prompt': 'mono'})
+    assert (b.prompt, b.system_prompt, b.mode) == (None, '', None) and fm.asked[0]['mode'] is None
+    assert brain.build_brain(FM(), None).system_prompt == '' and brain.build_brain(FM(), 'not settings').tools
+
+
+def test_the_prompt_is_rendered_for_the_chat_it_is_for(store):
+    """The vault's reader rule: an ordinary chat's turn gets no vault text
+    while the vault is open; a private chat's does."""
+    brain.build_brain(FM(), {'prompt': 'mono'})
+    brain.build_brain(FM(), {'prompt': 'mono', 'private_chat': True})
+    assert store.readers == [False, True]
+
+
+def test_a_chat_that_never_chose_a_toolset(store):
+    """By name it runs with everything, as it does on screen; a room's seat and
+    a guest run with nothing. An EMPTY toolset on a chat is not a missing one."""
+    def toolset(settings, **kw):
+        fm = FM()
+        brain.build_brain(fm, settings, **kw)
+        return fm.asked[0]['toolset']
+    assert toolset({}) == 'all' and toolset({'toolset': ''}) == '' and toolset({'toolset': 'work'}) == 'work'
+    assert toolset({}, missing_toolset='none') == 'none' and toolset({'toolset': ''}, missing_toolset='none') == 'none'
+    assert toolset({'toolset': 'work'}, missing_toolset='none') == 'work'
+
+
+def test_single_tools_are_the_lanes_rule_and_the_chats_own_only_where_asked(store):
+    held = {'toolset': 'none', 'extra_tools': ['elevate_toolset', 7, None]}
+    fm = FM()
+    brain.build_brain(fm, held)
+    assert fm.asked[-1]['add'] is None, "a room's seat does not get what a phone call put on a chat"
+    brain.build_brain(fm, held, single_tools=True)
+    assert fm.asked[-1]['add'] == ['elevate_toolset'], "names only"
+    brain.build_brain(fm, held, single_tools=True, add_tools=['chatroom_join'], drop_tools={'save_memory'})
+    assert fm.asked[-1]['add'] == ['chatroom_join', 'elevate_toolset'] and fm.asked[-1]['drop'] == {'save_memory'}
+
+
+def test_the_four_lanes_build_through_here():
+    """The copies are gone: each lane's source calls build_brain and none of
+    them renders a prompt or resolves tools for a turn by itself."""
+    import inspect
+    from core.chat import chat_streaming
+    from core.routes import chat as rc
+    from core import rooms, room_guest
+    for where, fn in (('a turn by name', chat_streaming.StreamingChat.chat_stream), ('the prompt preview', rc.chat_prompt_preview),
+                      ("a room's seat", rooms.seat_brain), ('a guest', room_guest._dress)):
+        src = inspect.getsource(fn)
+        assert 'build_brain(' in src, where
+        assert 'resolve_tools(' not in src and '_resolve_toolset_tools(' not in src, where
+
+
+# ── shadow mode: the open chat's own turns ──
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    import turn_rig
+    monkeypatch.setattr(brain, '_drifts', {})
+    r = turn_rig.Rig(tmp_path, monkeypatch)
+    yield r
+    r.close()
+
+
+def test_a_chat_dressed_by_the_switch_shows_no_drift_before_or_after_its_turns(rig):
+    """The chat on screen wears what its stored settings say. A build from those
+    settings is the same prompt and the same tools in the same order: on an
+    assembled prompt, on a monolith with extras, and after turns (the live
+    cache then has the names filled in, which is not a difference in what is sent)."""
+    for chat in ('open', 'side', 'aside'):
+        rig.open(chat)
+        assert brain.shadow(rig.chat) == [], chat
+        rig.web('hello')
+        rig.web('again')
+        assert brain.shadow(rig.chat) == [], chat
+    assert brain.drifts() == {}
+
+
+def test_a_typed_turn_builds_the_shadow_and_changes_nothing(rig, monkeypatch):
+    seen = []
+    real = brain.shadow
+    monkeypatch.setattr(brain, 'shadow', lambda llm: seen.append(real(llm)) or seen[-1])
+    rig.web('typed in the open chat')
+    assert seen == [[]], "one shadow build per typed turn"
+    rig.pinned('side', 'a turn by name builds its own brain already')
+    assert len(seen) == 1
+    rig.pinned('open', "a voice turn named for the open chat: it has a carrier of its own")
+    assert len(seen) == 1
+
+
+def test_drift_is_said_once_per_kind_and_never_holds_prompt_text_or_a_private_chats_name(rig, caplog, monkeypatch):
+    fm = rig.fm
+    # the live tools drift from the chat's stored toolset: what a partial apply or a plugin's stamp leaves behind
+    fm.update_enabled_functions([turn_rig_mod().MOD + 'rig_core'])
+    with caplog.at_level('WARNING', logger='core.brain'):
+        first = brain.shadow(rig.chat)
+        brain.shadow(rig.chat)
+    assert len(first) == 1 and first[0].startswith('tools: ') and 'built only' in first[0]
+    lines = [r.getMessage() for r in caplog.records if '[BRAIN] drift' in r.getMessage()]
+    assert len(lines) == 1 and "in 'open'" in lines[0] and 'nothing was changed' in lines[0]
+    assert sum(brain.drifts().values()) == 2, "counted every time, said once"
+    # a prompt that differs: lengths only, never the words
+    monkeypatch.setattr(type(rig.chat), '_live_prompt_for_turn', lambda self: 'A SECRET LIVE PROMPT')
+    caplog.clear()
+    rig.sm.update_chat_settings({'private_chat': False})
+    with caplog.at_level('WARNING', logger='core.brain'):
+        found = brain.shadow(rig.chat)
+    said = ' '.join(r.getMessage() for r in caplog.records)
+    assert any(f.startswith('prompt: ') for f in found) and 'SECRET' not in said and 'chars' in said
+    # a private chat: its name stays out of the log
+    monkeypatch.setattr(rig.sm, 'get_chat_settings', lambda: {'prompt': 'rig_asm', 'toolset': 'all', 'private_chat': True})
+    monkeypatch.setattr(brain, '_drifts', {})            # a fresh process: the same difference is said again
+    caplog.clear()
+    with caplog.at_level('WARNING', logger='core.brain'):
+        brain.shadow(rig.chat)
+    said = ' '.join(r.getMessage() for r in caplog.records)
+    assert 'a private chat' in said and "'open'" not in said
+
+
+def test_the_shadow_never_raises(rig, monkeypatch):
+    monkeypatch.setattr(rig.sm, 'get_chat_settings', lambda: (_ for _ in ()).throw(RuntimeError('the store is locked')))
+    assert brain.shadow(rig.chat) == []
+
+
+def turn_rig_mod():
+    import turn_rig
+    return turn_rig

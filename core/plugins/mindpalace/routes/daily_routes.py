@@ -30,6 +30,16 @@ def _publish(scope, action):
         pass
 
 
+def _page_read(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        return _pt().page_read(fn)(*args, **kwargs)
+    return run
+
+
+@_page_read
 def list_days(query=None, **_):
     """GET days?scope&q&limit&offset: kept days, newest first. q matches the
     text or the date (2026-11, 2026-11-02)."""
@@ -46,6 +56,9 @@ def list_days(query=None, **_):
         return {'error': 'limit/offset must be integers'}, 400
     search = (q.get('q') or '').strip()
     where, params = "c.layer = 'daily' AND c.scope = ? AND c.source IS NOT NULL", [scope]
+    kept, kept_bare = pt.page_cond('c'), pt.page_cond('')      # an API token: no day marked for private models
+    if kept:
+        where += f' AND {kept}'
     if search:
         like = '%' + search.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
         where += (" AND c.source IN (SELECT source FROM chunks WHERE layer = 'daily' AND scope = ? "
@@ -63,7 +76,7 @@ def list_days(query=None, **_):
             for cid, content, meta, src, created, model, provider, private, origin, idx in cur.execute(
                     'SELECT id, content, meta, source, created, wr_model, wr_provider, wr_private, '
                     f"origin_name, chunk_index FROM chunks WHERE layer = 'daily' AND scope = ? "
-                    f'AND source IN ({marks}) ORDER BY chunk_index, id', [scope] + sources):
+                    f"AND source IN ({marks}){' AND ' + kept_bare if kept_bare else ''} ORDER BY chunk_index, id", [scope] + sources):
                 m = daily._meta(meta)
                 d = days.setdefault(src, {
                     'source': src, 'day': m.get('day') or src[4:14], 'chat': m.get('chat'),

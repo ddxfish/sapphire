@@ -178,3 +178,66 @@ def test_a_tokens_room_import_seats_no_guest_and_nobody_at_the_door(monkeypatch)
     assert [s['name'] for s in send(token=True)] == ['Cobalt']
     assert [s['name'] for s in send(token=False)] == ['Guest', 'At the door', 'Cobalt']
     assert all('twilio_hold' not in (s.get('settings') or {}) for s in send(token=False)), "code-only keys go for everyone"
+
+
+# ── what every key can read (4T, the private view) ──
+
+def test_a_tools_picture_from_a_private_chat_is_not_served_to_a_token(monkeypatch):
+    from core.routes import media
+    served = []
+    sm_ = types.SimpleNamespace(tool_image_chat=lambda image_id: 'bedroom' if image_id.startswith('p') else 'desk',
+                                get_tool_image=lambda image_id: (served.append(image_id), (b'img', 'image/png'))[1])
+    monkeypatch.setattr(media, 'get_system', lambda: types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm_)))
+    monkeypatch.setattr(media, 'kept_from_token', lambda request, chat: getattr(request, 'token', False) and chat == 'bedroom')
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(media.serve_tool_image('p1.png', types.SimpleNamespace(token=True), True))
+    assert e.value.status_code == 404 and served == []
+    assert asyncio.run(media.serve_tool_image('d1.png', types.SimpleNamespace(token=True), True)).body == b'img'
+    assert asyncio.run(media.serve_tool_image('p1.png', types.SimpleNamespace(token=False), True)).body == b'img', "the person sees their own"
+
+
+def test_a_private_chats_clip_is_put_away_for_a_token_even_with_the_vault_open(monkeypatch):
+    from core import acting, prompt_vault
+    from plugins.comfyui import comfy
+    monkeypatch.setattr(prompt_vault, 'vault_status', lambda: {'exists': True, 'unlocked': True})
+    private, plain = f'clip{comfy.PRIVATE_MARK}.mp4', 'clip.mp4'
+    with acting.as_(acting.ONE, 'browser'):
+        assert comfy.put_away(private) is False and comfy.put_away(plain) is False
+    with acting.as_(acting.ONE, 'token'):
+        assert comfy.put_away(private) is True and comfy.put_away(plain) is False
+    assert acting.by_token() is False, "a test acts through the door 'test'"
+
+
+def test_a_keys_event_stream_ends_when_the_key_is_revoked(monkeypatch):
+    """A stream is checked once, when it opens. A revoked key's stream kept
+    carrying every event until the client hung up."""
+    from core.routes import chat as rc
+    import core.event_bus as eb
+    import core.api_tokens as tokens_mod
+
+    class _Bus:
+        async def async_subscribe(self, replay=True):
+            for e in ({'type': 'a'}, {'type': 'b'}, {'type': 'c'}):
+                yield e
+    monkeypatch.setattr(eb, 'get_event_bus', lambda: _Bus())
+    monkeypatch.setattr(rc, 'token_may_see', lambda event: True)
+    clock, live = {'t': 100.0}, {'k1': {'id': 'k1'}}
+    monkeypatch.setattr(rc.time, 'monotonic', lambda: clock['t'])
+    monkeypatch.setattr(tokens_mod, 'api_tokens', types.SimpleNamespace(get=lambda key_id: live.get(key_id)))
+
+    def stream(revoke_after_first):
+        req = types.SimpleNamespace(session={}, headers=BEARER, state=types.SimpleNamespace(token={'id': 'k1'}))
+        resp = asyncio.run(rc.event_stream(req, replay='false', _=True))
+
+        async def drain():
+            out = []
+            async for chunk in resp.body_iterator:
+                out.append(chunk)
+                clock['t'] += 6                          # each event arrives six seconds after the last
+                if len(out) == 1 and revoke_after_first:
+                    live.clear()
+            return out
+        return asyncio.run(drain())
+    assert len(stream(revoke_after_first=False)) == 3
+    clock['t'] = 100.0
+    assert len(stream(revoke_after_first=True)) == 1, "the revoked key's stream ends at the next event"

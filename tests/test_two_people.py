@@ -163,3 +163,25 @@ def test_bobs_timer_does_not_cancel_alices_of_the_same_name(two_people, monkeypa
     finally:
         for cancel in running.values():
             cancel.set()                # both waiting threads end here
+
+
+# ── keyed by person from its first day ──
+
+def test_two_peoples_chats_of_one_name_each_wear_their_own_spice(two_people, monkeypatch):
+    """core/chat/turn_spice.py was written in rung 4 and never knew a bare chat
+    name as a key. Not an expected failure: this is the shape the others get."""
+    from core import prompts
+    from core.chat import turn_spice
+    from core.spice_sets import spice_set_manager
+    monkeypatch.setattr(turn_spice, '_held', {})
+    monkeypatch.setattr(prompts.prompt_manager, '_spices', {'tone': ['Be dry.', 'Be warm.', 'Be brisk.']})
+    monkeypatch.setattr(spice_set_manager, '_sets', {'default': {'categories': ['tone'], 'emoji': ''}})
+    settings = {'spice_enabled': True, 'spice_turns': 1000}            # once picked, a line stays for this test
+    with two_people.alice():
+        hers = turn_spice.line_for('default', settings, turn_count=1)
+        assert turn_spice.line_for('default', settings, turn_count=2) == hers
+    with two_people.bob():
+        turn_spice.line_for('default', {'spice_enabled': False}, turn_count=1)      # Bob switches spice off in HIS `default`
+    with two_people.alice():
+        assert turn_spice.line_for('default', settings, turn_count=3) == hers, "hers is still worn"
+    assert set(turn_spice._held) == {('alice', 'default')}

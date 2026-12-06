@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import Response
 
-from core.auth import require_login
+from core.auth import require_login, kept_from_token
 from core.api_fastapi import get_system
 from core import paths
 
@@ -29,6 +29,8 @@ async def serve_tool_image(image_id: str, request: Request, _=Depends(require_lo
         raise HTTPException(status_code=400, detail="Invalid image ID")
 
     system = get_system()
+    if kept_from_token(request, system.llm_chat.session_manager.tool_image_chat(image_id)):
+        raise HTTPException(status_code=404, detail="Image not found")       # a private chat's picture, asked for by an API token
     result = system.llm_chat.session_manager.get_tool_image(image_id)
     if not result:
         # Disk fallback: history-less tool lanes without a stream-brain

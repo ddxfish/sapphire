@@ -330,7 +330,7 @@ async def avatar_door_status(_=Depends(require_login)):
 
 
 @router.get("/api/avatar_feed/stream")
-async def avatar_door_stream(request: Request, sound: int = 1, _=Depends(require_login)):
+async def avatar_door_stream(request: Request, sound: int = 1, _=Depends(require_browser)):     # her voice for whatever chat is speaking, a private one too: no key
     """Her face and voice as slices, for shared/face-player.js. Held open while a viewer watches."""
     import queue as _queue
     from core import avatar_door

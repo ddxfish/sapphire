@@ -914,12 +914,6 @@ def seat_brain(chat, s_room, room, seat):
     st['persona'] = seat.get('persona') or ''
     st['custom_context'] = '\n\n'.join(t for t in (str(st.get('custom_context') or '').strip(),
                                                    str(seat.get('context') or '').strip()) if t)
-    from core import prompt_vault
-    with prompt_vault.reading(st['private_chat']):   # rendered FOR this seat's room (the reader rule)
-        pd = prompts.get_prompt(st.get('prompt') or 'default')
-        if not isinstance(pd, dict):
-            pd = prompts.get_prompt('default')
-    base = (pd.get('content', '') if isinstance(pd, dict) else '') or ''
     names = _names(room)
     drop = set(OFF_NAMES)
     for cat in OFF:
@@ -927,8 +921,10 @@ def seat_brain(chat, s_room, room, seat):
     if not seat.get('memory_write'):
         for cat in MIND:
             drop |= set(fm.tools_in_category(cat, writes=True))
-    tools = fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets'), drop_tools=drop,
-                             mode=pd.get('type') if isinstance(pd, dict) else None)
+    # her prompt (rendered for this seat's room: the vault's reader rule) and her tools, built for this turn
+    from core.brain import build_brain
+    brain = build_brain(fm, st, missing_toolset='none', drop_tools=drop)
+    base, tools = brain.system_prompt, brain.tools
     hist = sess.get('history')
     rows = getattr(hist, 'messages', hist) or []
     first = not any(isinstance(m, dict) and m.get('role') == 'assistant' for m in rows)
