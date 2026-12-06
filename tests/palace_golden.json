@@ -1,11 +1,11 @@
 {
  "search: kettle": {
   "ok": true,
-  "text": "Found 2 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 1]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 2 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: kettle, again (the matrix is built now)": {
   "ok": true,
-  "text": "Found 2 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 1]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 2 memories:\n[12] (Nov 23) The house kettle rule: descale it monthly.\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: two words": {
   "ok": true,
@@ -25,7 +25,7 @@
  },
  "search: label": {
   "ok": true,
-  "text": "Found 1 memories:\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 1]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 1 memories:\n[1] (Nov 20) [preferences] Krem prefers the blue kettle for morning tea.\n\n🏛 From the library:\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: layer events": {
   "ok": true,
@@ -49,7 +49,7 @@
  },
  "search: limit 2": {
   "ok": true,
-  "text": "Found 2 memories:\n[17] (1d ago) [goals] learn the rig\n[18] (1d ago) [goals] fix the bilge pump\n\n🏛 From the library:\n📝 Boat manual (note, high) [doc 2]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season.\n\n📝 Tea notes (note, high) [doc 1]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Found 2 memories:\n[17] (1d ago) [goals] learn the rig\n[18] (1d ago) [goals] fix the bilge pump\n\n🏛 From the library:\n📝 Boat manual (note, high) [doc 20]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season.\n\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "search: other scope": {
   "ok": true,
@@ -61,7 +61,7 @@
  },
  "search: knowledge layer": {
   "ok": true,
-  "text": "Library matches for 'bilge pump' (1 document):\n\n📝 Boat manual (note, high) [doc 2]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season."
+  "text": "Library matches for 'bilge pump' (1 document):\n\n📝 Boat manual (note, high) [doc 20]\nThe bilge pump sits under the aft hatch.\n\nReplace its impeller every second season."
  },
  "recent: five": {
   "ok": true,
@@ -77,15 +77,15 @@
  },
  "library: tea": {
   "ok": true,
-  "text": "Library matches for 'tea kettle' (1 document):\n\n📝 Tea notes (note, high) [doc 1]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
+  "text": "Library matches for 'tea kettle' (1 document):\n\n📝 Tea notes (note, high) [doc 19]\nGreen tea steeps at eighty degrees.\n\nBlack tea wants a rolling boil and the blue kettle."
  },
  "library: other scope": {
   "ok": true,
-  "text": "Library matches for 'belts' (1 document):\n\n📝 Lathe manual (note, high) [doc 3]\nBelts are changed with the motor mount loosened."
+  "text": "Library matches for 'belts' (1 document):\n\n📝 Lathe manual (note, high) [doc 21]\nBelts are changed with the motor mount loosened."
  },
  "library: catalog": {
   "ok": true,
-  "text": "🏛 Library — scope 'default' (2 documents)\n\n▸ (unfiled)\n  [doc 1] Tea notes (note, high)\n  [doc 2] Boat manual (note, high)"
+  "text": "🏛 Library — scope 'default' (2 documents)\n\n▸ (unfiled)\n  [doc 19] Tea notes (note, high)\n  [doc 20] Boat manual (note, high)"
  },
  "goals: list": {
   "ok": true,

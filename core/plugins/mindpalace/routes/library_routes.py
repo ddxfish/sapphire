@@ -27,6 +27,9 @@ def _kept(did) -> bool:
         return False
     try:
         with _lib().get_connection() as conn:
+            # by the number it has now: the routes below open a document by the number it had
+            # before the renumbering too (library.doc_number), and the check must name the same one
+            did = _lib().doc_number(conn, did)
             row = conn.execute('SELECT wr_private FROM documents WHERE id = ?', (int(did),)).fetchone()
         return bool(row and row[0])
     except Exception:

@@ -3062,11 +3062,20 @@ def _get_recent_memories(scope: str, count: int = 10, label: str = None,
         return f"Failed to retrieve memories: {e}", False
 
 
+# A goal, its subtasks and its notes are rows of the same table as memories and
+# share their numbers. The memory verbs took one without a word: delete_memory
+# removed the goal alone and left its subtasks and notes orphaned, shown by no
+# list; update_memory rewrote a title past the permanent-goal check (found
+# 2026-12-06 with the id work). A number names one thing, and each verb says
+# what the thing is when it is not its own.
+GOAL_ROW = "[{0}] is a goal, not a memory: {1}. Nothing was changed."
+
+
 def _parse_memory_id(raw):
-    """(memory_id, error). The two id namespaces the model sees — memories
-    as [N], library documents as [doc N] — are both small integers, so a
-    doc id passed here would silently hit an UNRELATED memory row. Catch
-    the copyable form ('doc 5') at the gate; _doc_id_hint covers the rest."""
+    """(memory_id, error). The copyable document form ('doc 5') is refused at
+    the gate. The bare number of a document is no memory's any more (one
+    counter, tools/ids.py): it is not found here and _doc_id_hint says what
+    it is."""
     from plugins.mindpalace.tools import handles      # the one reading of an id she types (handles.py)
     return handles.parse(raw, 'memory')
 
@@ -3136,6 +3145,9 @@ def _delete_memory(memory_id: int, scope: str, private_key: str = None) -> tuple
             if row[3] in READ_ONLY_LAYERS:
                 return DAILY_READ_ONLY.format(f"Memory [{memory_id}] is part of a day and cannot be deleted "
                                               f"by tool; the person can delete a day in the app."), False
+            if row[3] == 'goals':
+                return GOAL_ROW.format(memory_id, f"delete_goal(goal_id={memory_id}) removes it "
+                                                  f"together with its subtasks and notes"), False
             row_pk = row[2]
             if row_pk is not None and row_pk != private_key:
                 return f"Memory [{memory_id}] is private — pass the matching private_key to delete.", False
@@ -3361,6 +3373,8 @@ def _update_memory(memory_id: int, scope: str, content: str = None,
             layer = row[3]
             if layer in READ_ONLY_LAYERS:
                 return DAILY_READ_ONLY.format(f"Memory [{memory_id}] is part of a day and cannot be edited."), False
+            if layer == 'goals':
+                return GOAL_ROW.format(memory_id, f"update_goal(goal_id={memory_id}) edits it"), False
             plugin_spec = _plugin_layers().get(layer)
             if plugin_spec and not plugin_spec.get('writable'):
                 return (f"Memory [{memory_id}] lives in read-only plugin layer "

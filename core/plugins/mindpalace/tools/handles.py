@@ -5,6 +5,9 @@ row by its number. Every tool that takes one back parses it HERE: one reading
 of what a model sends (12, "12", "[12]", "#12", 12.0, "doc 5"), one wording
 when it cannot be read, and no tool left to raise on int("abc").
 
+Where the numbers come FROM is tools/ids.py: one counter for the whole palace,
+so a number names one thing (a document's and a memory's used to overlap).
+
 Why one place (v3 rule 10): shared memory will live in its own file and number
 its rows from FLOOR, in every table whose ids she sees, so that a shared row
 and a personal row never share a number. Which file an id belongs to is then
@@ -63,13 +66,12 @@ def parse(raw, what='memory', param=None, required=True):
     if not required and not isinstance(raw, bool) and (raw == 0 or (isinstance(raw, str) and raw.strip() == '0')):
         return None, None
     if what == 'memory' and isinstance(raw, str) and _DOC.search(raw):
-        # The two id namespaces she sees, memories as [N] and library
-        # documents as [doc N], are both small integers: a doc id used here
-        # would silently hit an UNRELATED memory row.
+        # She wrote the document form. Since 2026-12-06 a document's number is
+        # no memory's (tools/ids.py), so the bare number is refused too, by
+        # the verb itself; this catches the form before any lookup.
         return None, ("That's a library DOCUMENT id ([doc N]) — this tool "
                       "only edits memories shown as [N]. Documents aren't "
-                      "editable here: read_document views them, "
-                      "update_image_meta annotates images.")
+                      "editable here: read_document views them.")
     n = _number(raw, what)
     if n is None:
         if what == 'memory':

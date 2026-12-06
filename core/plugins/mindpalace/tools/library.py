@@ -223,6 +223,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     state TEXT NOT NULL DEFAULT 'pending', error TEXT,
     created TEXT, updated TEXT);
 CREATE TABLE IF NOT EXISTS lib_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS doc_renumber (
+    new_id INTEGER PRIMARY KEY, old_id INTEGER NOT NULL,
+    edges INTEGER NOT NULL DEFAULT 0, folder INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS watch_folders (
     id INTEGER PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'default',
     path TEXT NOT NULL, collection_id INTEGER,
@@ -268,13 +271,26 @@ def get_connection():
                     # writer like a memory row does (palace_tools, same columns).
                     # Documents already here are public.
                     have = {r[1] for r in conn.execute('PRAGMA table_info(documents)').fetchall()}
+                    # numbered / was (2026-12-06): a document's number comes off the
+                    # palace's one counter (tools/ids.py). numbered = 1 says this id
+                    # did; was = the number it had before _renumber moved it.
                     for col, kind in (('wr_model', 'TEXT'), ('wr_provider', 'TEXT'),
                                       ('wr_private', 'INTEGER NOT NULL DEFAULT 0'),
-                                      ('origin_name', 'TEXT'), ('origin', 'TEXT')):
+                                      ('origin_name', 'TEXT'), ('origin', 'TEXT'),
+                                      ('numbered', 'INTEGER'), ('was', 'INTEGER')):
                         if col not in have:
                             conn.execute(f'ALTER TABLE documents ADD COLUMN {col} {kind}')
+                    conn.execute('CREATE INDEX IF NOT EXISTS idx_documents_was ON documents(was)')
                     _claim_documents(conn, first='origin' not in have)
                     conn.commit()
+                    try:
+                        _renumber(conn)
+                    except Exception as e:
+                        # The library still opens: what the renumber wrote is whole at
+                        # every step, and the next start takes it up where it stopped.
+                        conn.rollback()
+                        logger.error(f"[LIBRARY] documents were not renumbered onto the palace's counter "
+                                     f"this start ({type(e).__name__}: {e}); it is tried again at the next")
                     st.ready = True
         yield conn
     finally:
@@ -513,7 +529,7 @@ def update_image_meta(scope, doc_id, people=None, notes=None):
         row = cur.execute('SELECT scope, title, description, kind, meta FROM '
                           'documents WHERE id = ?', (int(doc_id),)).fetchone()
         if not row or row[0] != scope:
-            return False, f"No document [{doc_id}] in this scope."
+            return False, f"No document [doc {doc_id}] in this scope."
         if row[3] != 'image':
             return False, "Not an image document."
         meta = json.loads(row[4] or '{}')
@@ -635,6 +651,7 @@ def image_paths(scope, doc_id):
     lazily, cached beside the source, rebuildable."""
     from PIL import Image, ImageOps
     with get_connection() as conn:
+        doc_id = doc_number(conn, doc_id)       # a tile in an old chat carries the number the picture had then
         row = conn.execute('SELECT scope, source_path, kind FROM documents '
                            'WHERE id = ?', (int(doc_id),)).fetchone()
     if not row or row[0] != scope or row[2] != 'image':
@@ -1303,6 +1320,171 @@ def create_collection(scope, name, description=None, parent_id=None):
 
 # ─── Import: notes (synchronous) and files (queued) ──────────────────────────
 
+# ─── One number, one thing (2026-12-06; tools/ids.py) ────────────────────────
+# A document's number comes off the palace's counter, the one memories are
+# numbered by, so `[doc 5012]` and a memory `[5012]` cannot both exist. Until
+# this a library numbered its own documents from 1 and reused the newest
+# deleted number, and a document's number given to delete_memory deleted the
+# memory that happened to carry it.
+
+def _palace():
+    """The palace beside this library, or None when there is none to ask: a
+    test that made a library alone. (An install always has one: the library's
+    path is taken from the palace's.)"""
+    pt = _pt()
+    try:
+        pt._get_db_path()
+    except RuntimeError:
+        return None
+    return pt
+
+
+def _mint(cur):
+    """A new document's number, or None with no palace (the table then numbers
+    it, unmarked, and _renumber moves it the day a palace is beside it). It
+    lands above every document here even when the counter started over (a
+    palace made new beside an old library). A palace that cannot be written
+    right now RAISES and the save fails where it can be seen: a fallback
+    number could be the next memory's."""
+    pt = _palace()
+    if pt is None:
+        return None
+    from plugins.mindpalace.tools import ids
+    top = cur.execute('SELECT COALESCE(MAX(id), 0) FROM documents').fetchall()[0][0]
+    with pt._get_connection() as conn:
+        n = ids.reserve(conn.cursor(), above=top)
+        conn.commit()
+    return n
+
+
+def doc_number(cur, n):
+    """The id of the document that a number from OUTSIDE names (her tools, a
+    `doc:N` handle, a picture URL kept in an old chat): a document's own id,
+    else the one it carried before the renumbering, so `[doc 12]` in an old
+    note still opens what it opened. A number that is neither comes back as it
+    was and the caller's own "no such document" speaks. Only for a number
+    meant as a DOCUMENT: never to guess what a memory id might have been."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return n
+    if cur.execute('SELECT 1 FROM documents WHERE id = ?', (n,)).fetchone():
+        return n
+    row = cur.execute('SELECT id FROM documents WHERE was = ? ORDER BY id LIMIT 1', (n,)).fetchone()
+    return row[0] if row else n
+
+
+def _highest_folder():
+    """The highest number a folder under the sources carries: a document
+    deleted long ago can have left one behind, and no new number may meet it."""
+    top = 0
+    try:
+        for d in sources_dir().iterdir():
+            if d.name.isdigit():
+                top = max(top, int(d.name))
+    except OSError:
+        pass
+    return top
+
+
+def _moved_path(stored, old_dir, new_dir):
+    """A stored file path with its `library/<old>/` folder renamed; unchanged
+    when it lies elsewhere (a watched folder's own file, another install's
+    path: _local_path finds those by the document's number)."""
+    if not stored:
+        return stored
+    try:
+        return str(new_dir / Path(stored).relative_to(old_dir))
+    except ValueError:
+        return stored
+
+
+def _renumber(conn):
+    """Every document whose number did not come off the palace's counter gets
+    one that did. Run once per file as it opens, before anything reads it: on
+    the first start with this code that is every document; after that only
+    what an OLDER version made while it ran here (a rollback), and usually
+    nothing. Memories are never renumbered.
+
+    The new numbers are one block above the counter, above every number a
+    document has now, and above every folder name, so an old number and a new
+    one never meet: `was` answers for the old one forever (doc_number), and no
+    row or folder is in the way while they move. Oldest first, so order by
+    number still reads oldest first.
+
+    Two files and a folder tree cannot change in one step. The library's own
+    rows (the document, its sections, picture vector, jobs, stored paths) move
+    in ONE transaction that also writes a to-do row per document; the links in
+    the palace and the folders follow from those rows (_finish_renumber), and
+    a start after a crash finishes them before anything else."""
+    _finish_renumber(conn)
+    rows = [r[0] for r in conn.execute('SELECT id FROM documents WHERE numbered IS NULL ORDER BY id')]
+    if not rows:
+        return
+    pt = _palace()
+    if pt is None:
+        return
+    from plugins.mindpalace.tools import ids
+    above = max(conn.execute('SELECT COALESCE(MAX(id), 0) FROM documents').fetchall()[0][0], _highest_folder())
+    with pt._get_connection() as mind:
+        first = ids.reserve(mind.cursor(), n=len(rows), above=above)
+        mind.commit()
+    root = sources_dir()
+    for i, old in enumerate(rows):
+        new = first + i
+        old_dir, new_dir = root / str(old), root / str(new)
+        src, work = conn.execute('SELECT source_path, working_path FROM documents WHERE id = ?', (old,)).fetchone()
+        conn.execute('UPDATE documents SET id = ?, was = COALESCE(was, ?), numbered = 1, '
+                     'source_path = ?, working_path = ? WHERE id = ?',
+                     (new, old, _moved_path(src, old_dir, new_dir), _moved_path(work, old_dir, new_dir), old))
+        conn.execute('UPDATE doc_chunks SET doc_id = ? WHERE doc_id = ?', (new, old))
+        conn.execute('UPDATE img_vectors SET doc_id = ? WHERE doc_id = ?', (new, old))
+        conn.execute('UPDATE jobs SET doc_id = ? WHERE doc_id = ?', (new, old))
+        conn.execute('INSERT INTO doc_renumber (new_id, old_id) VALUES (?, ?)', (new, old))
+    conn.commit()
+    logger.info(f"[LIBRARY] {len(rows)} document(s) renumbered onto the palace's counter: "
+                f"[doc {rows[0]}]..[doc {rows[-1]}] are now [doc {first}]..[doc {first + len(rows) - 1}]; "
+                f"an old number still opens its document")
+    _finish_renumber(conn)
+
+
+def _finish_renumber(conn):
+    """What a renumbered document has outside the library's own rows: its links
+    to people in the palace (edges), and its folder. Each to-do row is ticked
+    as its part is done and removed when both are; every part is safe to do
+    again."""
+    todo = conn.execute('SELECT new_id, old_id, edges, folder FROM doc_renumber ORDER BY new_id').fetchall()
+    if not todo:
+        return
+    pt = _palace()
+    links = [(new, old) for new, old, edges, _f in todo if not edges]
+    if links and pt is not None:
+        with pt._get_connection() as mind:
+            mind.executemany("UPDATE edges SET src_id = ? WHERE src_type = 'document' AND src_id = ?", links)
+            mind.executemany("UPDATE edges SET dst_id = ? WHERE dst_type = 'document' AND dst_id = ?", links)
+            mind.commit()
+        conn.execute('UPDATE doc_renumber SET edges = 1 WHERE edges = 0')
+        conn.commit()
+    root = sources_dir()
+    for new, old, _e, folder in todo:
+        if folder:
+            continue
+        old_dir, new_dir = root / str(old), root / str(new)
+        try:
+            if old_dir.is_dir():
+                if new_dir.exists():
+                    raise OSError(f"{new_dir.name} is already there")
+                old_dir.rename(new_dir)
+        except OSError as e:
+            # left on the list: the document's files are found again once the
+            # folder can be moved (a file held open on Windows, a full disk)
+            logger.error(f"[LIBRARY] the folder of [doc {new}] (was {old}) could not be renamed: {e}")
+            continue
+        conn.execute('UPDATE doc_renumber SET folder = 1 WHERE new_id = ?', (new,))
+    conn.execute('DELETE FROM doc_renumber WHERE edges = 1 AND folder = 1')
+    conn.commit()
+
+
 def _insert_document(cur, scope, title, kind, importance_key, collection_id,
                      description, author, source_path, working_path, status,
                      added_by, meta=None):
@@ -1310,14 +1492,15 @@ def _insert_document(cur, scope, title, kind, importance_key, collection_id,
     imp = IMPORTANCE.get(importance_key or '', None)
     if imp is None:
         imp = IMPORTANCE['high'] if kind == 'note' else IMPORTANCE['med']
+    number = _mint(cur)             # off the palace's counter; None = a library with no palace beside it
     cur.execute(
-        'INSERT INTO documents (collection_id, scope, title, author, description, '
+        'INSERT INTO documents (id, numbered, collection_id, scope, title, author, description, '
         'kind, importance, source_path, working_path, status, added_by, meta, '
-        'created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        (collection_id, scope, title, author, description, kind, imp,
+        'created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        (number, 1 if number else None, collection_id, scope, title, author, description, kind, imp,
          source_path, working_path, status, added_by,
          json.dumps(meta, ensure_ascii=False) if meta else None, now, now))
-    doc_id = cur.lastrowid
+    doc_id = number or cur.lastrowid
     # Who wrote it: a note a private model saved is a private-model document.
     # Files, watch folders and the migration run outside a turn: public.
     try:
@@ -2172,7 +2355,7 @@ def update_document(scope, doc_id, **fields):
         owner = cur.execute('SELECT scope, kind FROM documents WHERE id = ?',
                             (int(doc_id),)).fetchone()
         if not owner or owner[0] != scope:
-            return False, f"No document [{doc_id}] in this scope."
+            return False, f"No document [doc {doc_id}] in this scope."
         # An image is an image — kind is intrinsic, not a dropdown choice.
         if owner[1] == 'image':
             allowed.pop('kind', None)
@@ -2204,7 +2387,7 @@ def delete_document(scope, doc_id):
         row = cur.execute('SELECT scope, title FROM documents WHERE id = ?',
                           (int(doc_id),)).fetchone()
         if not row or row[0] != scope:
-            return False, f"No document [{doc_id}] in this scope."
+            return False, f"No document [doc {doc_id}] in this scope."
         cur.execute('DELETE FROM doc_vectors WHERE chunk_id IN '
                     '(SELECT id FROM doc_chunks WHERE doc_id = ?)', (int(doc_id),))
         cur.execute('DELETE FROM doc_chunks WHERE doc_id = ?', (int(doc_id),))
@@ -2945,6 +3128,8 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
     pk = (private_key or '').strip()
     with get_connection() as conn:
         cur = conn.cursor()
+        if doc is not None:
+            doc = doc_number(cur, doc)          # "search inside [doc 12]", by the number it had before the renumbering
         docs, order = {}, []
         photos = {}   # doc_id → pool score (metadata-text hits + vision hits)
         how = {}      # doc_id → {'caption', 'pixels'}: what actually matched
@@ -3093,17 +3278,19 @@ def read_document_text(scope, doc_id, page=None, around=None, start=None,
     Returns (text, ok)."""
     with get_connection() as conn:
         cur = conn.cursor()
+        asked = doc_id
+        doc_id = doc_number(cur, doc_id)        # the number it had before the renumbering opens it too
         d = _doc_row(cur, int(doc_id))
         if not d:
-            return f"No document [{doc_id}] in the library.", False
+            return f"No document [doc {doc_id}] in the library.", False
         owner = cur.execute('SELECT scope FROM documents WHERE id = ?',
                             (int(doc_id),)).fetchone()[0]
         if owner != scope:
-            return f"No document [{doc_id}] in this scope.", False
+            return f"No document [doc {doc_id}] in this scope.", False
         if d['private_key'] and d['private_key'] != (private_key or '').strip():
-            return f"No document [{doc_id}] in the library.", False
+            return f"No document [doc {doc_id}] in the library.", False
         if _withheld(d['wr_private']):
-            return (f"Document [{doc_id}] is kept for private models: this model "
+            return (f"Document [doc {doc_id}] is kept for private models: this model "
                     f"is not marked private."), False
         if d['status'] == 'missing':
             return (f"[doc {doc_id}] {d['title']} is currently missing from "
@@ -3111,7 +3298,7 @@ def read_document_text(scope, doc_id, page=None, around=None, start=None,
         total = cur.execute('SELECT COUNT(*) FROM doc_chunks WHERE doc_id = ?',
                             (int(doc_id),)).fetchone()[0]
         if not total:
-            return f"[{doc_id}] {d['title']} has no readable text yet.", False
+            return f"[doc {doc_id}] {d['title']} has no readable text yet.", False
         if around is not None:
             lo, hi = max(0, int(around) - 1 - 2), min(total, int(around) + 2)
         elif start is not None or end is not None:
@@ -3123,7 +3310,7 @@ def read_document_text(scope, doc_id, page=None, around=None, start=None,
             lo, hi = (p - 1) * PAGE_CHUNKS, min(total, p * PAGE_CHUNKS)
             if lo >= total:
                 pages = (total + PAGE_CHUNKS - 1) // PAGE_CHUNKS
-                return (f"[{doc_id}] {d['title']} has {pages} pages "
+                return (f"[doc {doc_id}] {d['title']} has {pages} pages "
                         f"(§1-{total}).", False)
         rows = cur.execute('SELECT seq, chapter, content FROM doc_chunks '
                            'WHERE doc_id = ? AND seq >= ? AND seq < ? '
@@ -3141,6 +3328,9 @@ def read_document_text(scope, doc_id, page=None, around=None, start=None,
             nxt = (hi // PAGE_CHUNKS) + 1
             lines.append(f"\n[continues — read_document({doc_id}, "
                          f"page={nxt}) for more]")
+        if str(asked).strip() != str(doc_id):
+            # she read it by the number it used to have: say the one it has now, once, where she is looking
+            lines.insert(0, f"(This document is [doc {doc_id}] now; [doc {asked}] was its number before.)")
     return '\n'.join(lines), True
 
 
@@ -3151,6 +3341,7 @@ def image_source(scope, doc_id, private_key=None):
     LookupError carries the honest refusal (not hers / not an image / keyed
     without the word / file gone); the caller shows it verbatim."""
     with get_connection() as conn:
+        doc_id = doc_number(conn, doc_id)       # `doc:12` from before the renumbering is still that picture
         row = conn.execute('SELECT scope, title, kind, source_path, private_key, '
                            'meta, description, wr_private FROM documents WHERE id = ?',
                            (int(doc_id),)).fetchone()
