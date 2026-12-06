@@ -927,7 +927,8 @@ def seat_brain(chat, s_room, room, seat):
     if not seat.get('memory_write'):
         for cat in MIND:
             drop |= set(fm.tools_in_category(cat, writes=True))
-    tools = fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets'), drop_tools=drop)
+    tools = fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets'), drop_tools=drop,
+                             mode=pd.get('type') if isinstance(pd, dict) else None)
     hist = sess.get('history')
     rows = getattr(hist, 'messages', hist) or []
     first = not any(isinstance(m, dict) and m.get('role') == 'assistant' for m in rows)

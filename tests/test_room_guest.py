@@ -52,7 +52,7 @@ class FakeSM:
 
 
 class FakeFM:
-    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None):
+    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None, mode=None):
         names = (['web_search'] if toolset == 'all' else []) + list(add_tools or [])
         return [{'type': 'function', 'function': {'name': n}} for n in names] or None
 

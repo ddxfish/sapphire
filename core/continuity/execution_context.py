@@ -247,6 +247,9 @@ class ExecutionContext:
         if opens:
             with prompt_vault.reading(True):
                 prompt_data = prompts.get_prompt(prompt_name)
+        # The mode of the prompt this task wears, for the tool filter: a
+        # prompt that did not resolve runs as one block of text.
+        self._prompt_mode = (prompt_data.get("type") if isinstance(prompt_data, dict) else None) or "monolith"
         if prompt_data:
             system_prompt = prompt_data.get("content") if isinstance(prompt_data, dict) else str(prompt_data)
         else:
@@ -296,7 +299,8 @@ class ExecutionContext:
         tools = self.fm.resolve_tools(toolset_name, extra_toolsets,
                                       add_tools=self.task_settings.get("add_tools"),
                                       drop_tools=self.task_settings.get("drop_tools"),
-                                      closed_scopes=closed_scopes(self.task_settings))
+                                      closed_scopes=closed_scopes(self.task_settings),
+                                      mode=self._prompt_mode)
         logger.info(f"[ExecCtx] Toolset '{toolset_name}': {len(tools or [])} tools")
         return tools
 

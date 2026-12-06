@@ -16,7 +16,6 @@
 
 import json
 import logging
-from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -189,10 +188,7 @@ def import_data(body=None, **_):
                            detail={'src_scope': data.get('scope')})
             conn.commit()
         if out['imported']:
-            pt.reset_backfill_latch()
-            import threading
-            acting.house(target=pt._backfill_embeddings, name='mindpalace-import-backfill',
-                             daemon=True).start()
+            pt.kick_backfill()
         try:
             pt._publish_mind(layer, scope, 'save')
         except Exception:
@@ -379,14 +375,10 @@ def import_data(body=None, **_):
         conn.commit()
 
     if imported:
-        pt.reset_backfill_latch()
         # Kick the embedding sweep NOW instead of waiting for the next
         # search — exports exclude embeddings, and a dedup pass fired right
         # after an import would otherwise see an empty batch.
-        import threading
-        acting.house(target=pt._backfill_embeddings,
-                         name='mindpalace-import-backfill',
-                         daemon=True).start()
+        pt.kick_backfill()
     try:
         pt._publish_mind(layer, scope, 'save')
     except Exception:

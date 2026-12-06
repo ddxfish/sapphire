@@ -16,10 +16,11 @@ Each step also writes down HOW MANY calls reached the provider. A turn that
 was refused or dropped sends nothing, and "nothing changed in what was sent"
 would pass. The count is part of the picture.
 
-Four things in that picture are known to be wrong today, each visible to one
-person. They are in the golden as they are, and each has a test below marked
-as an expected failure that MUST fail (strict): the step that fixes one turns
-its test green and changes exactly those lines of the golden.
+Four things in that picture were wrong on the day it was first taken, each
+visible to one person, and each had a test below marked as an expected failure
+that MUST fail (strict). R4-1 fixed them one at a time; each fix turned its
+test green and changed exactly those lines of the golden (the diffs are in
+tmp/v3/PART2.md).
 
 To take a new picture on purpose:
     TURN_GOLDEN_WRITE=1 pytest tests/test_turn_golden.py
@@ -84,6 +85,14 @@ def typed_then_another_chats_turn_then_typed(rig):
             _step(rig, 'typed in the open chat again', rig.web('two'))]
 
 
+def a_voice_turn_in_the_open_chat(rig):
+    """A satellite or the cadence names the chat even when it IS the open one:
+    that turn is the open chat's own, and its spice turns over as if typed."""
+    return [_step(rig, 'typed in the open chat', rig.web('one')),
+            _step(rig, "a satellite's turn named for 'open', the chat on screen", rig.pinned('open', 'two, by voice')),
+            _step(rig, 'typed in the open chat again', rig.web('three'))]
+
+
 def one_chat_through_two_lanes(rig):
     rig.open('side')
     typed = _step(rig, "'side' is on screen and typed into", rig.web('typed here'))
@@ -107,7 +116,7 @@ def a_turn_for_a_chat_that_is_not_there(rig):
 
 
 SCENARIOS = [a_typed_turn, a_typed_turn_with_a_tool, three_typed_turns, a_blocking_turn, a_turn_named_for_another_chat,
-             typed_then_another_chats_turn_then_typed, one_chat_through_two_lanes, a_task_in_the_background,
+             typed_then_another_chats_turn_then_typed, a_voice_turn_in_the_open_chat, one_chat_through_two_lanes, a_task_in_the_background,
              a_task_with_a_chats_history, a_turn_for_a_chat_that_is_not_there]
 
 
@@ -190,15 +199,15 @@ def test_every_event_in_the_picture_is_on_the_event_table(pictures):
     assert seen and seen <= set(table), sorted(seen - set(table))
 
 
-# ── the four things in the picture that are wrong today ──
+# ── the four things in the first picture that were wrong (fixed in R4-1) ──
 
 def _tools(step, call=0):
     return step['calls'][call]['tools']
 
 
-@pytest.mark.xfail(strict=True, reason="chat_streaming.py:621: any turn with no brain of its own runs the spice rail, "
-                   "which writes the OPEN chat's spice from the other chat's settings (R4-1, the spice gate)")
 def test_a_turn_in_another_chat_leaves_the_open_chats_spice_alone(pictures):
+    """Was wrong until R4-1 (2026-12-05): a satellite's turn in a chat with
+    spice off cleared the open chat's spice."""
     typed, satellite = pictures['a_turn_named_for_another_chat']
     assert typed['live_after']['spice'], "the open chat wears a spice after its own turn"
     assert satellite['live_after']['spice'] == typed['live_after']['spice']
@@ -210,32 +219,82 @@ def _spice_sent(step):
     return rows[0].split('- Spice: ')[1].splitlines()[0] if rows else None
 
 
-@pytest.mark.xfail(strict=True, reason="the same rail, seen from the other chat: its rhythm (every turn) moves the OPEN "
-                   "chat's spice on a turn early (R4-1, the spice gate)")
 def test_a_turn_in_another_chat_does_not_move_the_open_chats_spice_on(pictures):
-    """What the other chat's turn should WEAR is Krem's to decide (nothing, the
-    open chat's line as it stands, or a spice of its own from its own set). The
-    picture holds what it wears today: a line from the OPEN chat's set, though
-    'aside' keeps a set with nothing in common with it. This test is only the
-    half that is wrong under every answer."""
+    """Was wrong until R4-1 (2026-12-05): the other chat's rhythm (every turn)
+    moved the open chat's spice on a turn early. What that turn WEARS is still
+    the open chat's line as it stands, from the open chat's set, though 'aside'
+    keeps a set with nothing in common with it. Krem's ruling (fork C): it gets
+    a spice of its own, from its own set at its own rhythm, when every turn
+    builds its own brain (R4-4). The first assert below changes then."""
     first, tick, second = pictures['typed_then_another_chats_turn_then_typed']
-    assert _spice_sent(tick) in turn_rig.SPICES['length'], "today: the open chat's set, not its own ('tone')"
+    assert _spice_sent(tick) == _spice_sent(first), "until R4-4: the open chat's line, not one from its own set ('tone')"
     assert tick['live_after']['spice'] == first['live_after']['spice']
     assert _spice_sent(second) == _spice_sent(first), "the open chat changes its spice every 2 turns of its OWN"
 
 
-@pytest.mark.xfail(strict=True, reason="function_manager._apply_mode_filter reads the process-wide prompt mode: a turn or "
-                   "task on a monolith is offered the assembled-only tool while an assembled prompt is on screen (R4-1)")
 def test_the_tools_offered_follow_the_prompt_the_turn_wears(pictures):
+    """Was wrong until R4-1 (2026-12-05): the filter read the mode of whatever
+    chat was open, so these two were offered the assembled-only tool."""
     satellite = pictures['a_turn_named_for_another_chat'][1]
     task = pictures['a_task_in_the_background'][0]
     for step in (satellite, task):                    # both wear the monolith; 'open' (assembled) is on screen
         assert 'edit_whole' in _tools(step) and 'edit_pieces' not in _tools(step)
 
 
-@pytest.mark.xfail(strict=True, reason="the live setter appends extras, resolve_tools returns registry order: one chat, two "
-                   "tool orders, a full prompt-cache miss each time the lanes alternate (R4-1, one order)")
+def test_the_one_order_is_the_toolset_then_its_extras_then_single_tools(rig):
+    """Registry order here is core, story, mind, mode. A toolset later in the
+    registry than its extras is where the two builders used to disagree."""
+    fm = rig.fm
+    names = lambda tools: [t['function']['name'] for t in tools or []]
+    got = fm.resolve_tools(MOD + 'rig_story', [MOD + 'rig_core'], add_tools=['mind_find'], drop_tools=['core_note'],
+                           mode='assembled')
+    assert names(got) == ['story_act', 'story_look', 'core_time', 'mind_find']
+    fm.update_enabled_functions([MOD + 'rig_story'], [MOD + 'rig_core'])           # the live setter, same toolset and extras
+    assert names(fm.enabled_tools) == names(fm.resolve_tools(MOD + 'rig_story', [MOD + 'rig_core'], mode='assembled')) \
+        == ['story_act', 'story_look', 'core_time', 'core_note']
+    # the mode is the caller's, whatever prompt is live (an assembled one, in the rig)
+    assert 'edit_whole' in names(fm.resolve_tools(MOD + 'rig_mode', mode='monolith'))
+    assert 'edit_pieces' in names(fm.resolve_tools(MOD + 'rig_mode', mode='assembled'))
+    assert 'edit_pieces' in names(fm.resolve_tools(MOD + 'rig_mode')), "no mode given: the live prompt's, as before"
+
+
+def test_a_turn_named_for_the_open_chat_itself_still_turns_its_spice_over(pictures):
+    """The gate is "a chat that is not the open one", not "a pinned lane": the
+    cadence and every satellite pin their turn by name even on the open chat,
+    and a voice conversation's spice must not freeze."""
+    typed = [_spice_sent(step) for step in pictures['three_typed_turns']]
+    mixed = [_spice_sent(step) for step in pictures['a_voice_turn_in_the_open_chat']]
+    assert mixed == typed and len(set(mixed)) == 2, (typed, mixed)
+    assert pictures['a_voice_turn_in_the_open_chat'][1]['calls'][0]['conversation'] == 'open'
+
+
+def test_every_lane_that_resolves_tools_for_a_turn_says_which_prompt_mode():
+    """The class, closed: a call to `resolve_tools` with no `mode=` filters by
+    the open chat's prompt. Two callers only ask whether one tool, which no
+    mode filters, is in a toolset; they are named here. A new caller gives the
+    mode of the prompt it renders, or it fails this."""
+    import ast
+    root = Path(__file__).resolve().parent.parent
+    only_ask_if_a_tool_is_there = {('core/room_guest.py', 'join'), ('core/plugins/discord/reminders.py', '_resolve_via_core')}
+    bare = []
+    for py in sorted((root / 'core').rglob('*.py')):
+        rel = py.relative_to(root).as_posix()
+        if '/tests/' in rel:
+            continue
+        tree = ast.parse(py.read_text(encoding='utf-8'))
+        for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            for call in [n for n in ast.walk(fn) if isinstance(n, ast.Call)]:
+                name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, 'id', '')
+                if name in ('resolve_tools', '_resolve_toolset_tools') and not any(k.arg == 'mode' for k in call.keywords) \
+                        and (rel, fn.name) not in only_ask_if_a_tool_is_there:
+                    bare.append(f'{rel}:{call.lineno} in {fn.name}')
+    assert not bare, bare
+
+
 def test_one_chat_is_sent_one_tool_order_on_every_lane(pictures):
+    """Was wrong until R4-1 (2026-12-05): typed into, a chat with extras sent
+    its toolset then the extras; on every other lane, the union in registry
+    order. One order now, the typed lane's, so most turns did not move."""
     typed, by_name = pictures['one_chat_through_two_lanes']
     plain = lambda step: [t for t in _tools(step) if not t.startswith('edit_')]    # those two are the test above
     assert sorted(plain(typed)) == sorted(plain(by_name)), "the same tools either way"

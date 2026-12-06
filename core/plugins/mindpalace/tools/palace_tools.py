@@ -486,6 +486,10 @@ def _get_db_path():
     st = _bound.get()
     if st is not None:
         return st.path
+    # No store bound: this process's own file, the right one only while there
+    # is one. With nobody acting either (a house thread not started for a
+    # file) the place is noted; it refuses nothing yet (v3 rung 4).
+    acting.expect('the palace file (no store bound)')
     if _db_path is not None:
         return _db_path                 # a test's own file. READ here, never written: whoever resolved first used to pin everyone
     if 'pytest' in sys.modules:
@@ -1125,6 +1129,16 @@ def _sweep():
                 return
         logger.info(f"[MINDPALACE] Backfill pass {n_pass + 1}: {filled}/{len(rows)} chunks embedded")
     logger.warning("[MINDPALACE] Backfill: rows kept arriving for 8 passes; the latch stays open")
+
+
+def kick_backfill():
+    """Rows just landed without vectors (an import): open the latch and start
+    the sweep now, for THIS file. The file is taken here, on the caller's
+    thread; the sweep's own thread is bound to it. (The import kicks used to
+    start a thread on `_backfill_embeddings` itself, which then asked "which
+    file?" with no context of its own.)"""
+    reset_backfill_latch()
+    _backfill_embeddings(background=True)
 
 
 def reset_backfill_latch():

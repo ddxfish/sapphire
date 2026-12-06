@@ -43,7 +43,7 @@ def _build_ctx(task_settings, llm_responses, *, allowed_tools=None):
 
     fm = MagicMock()
     fm.all_possible_tools = []
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
 
     te = MagicMock()
     te.call_llm_with_metrics.side_effect = list(llm_responses)
@@ -225,7 +225,7 @@ def test_context_limit_zero_follows_the_global_setting():
     def _run(global_limit):
         fm = MagicMock()
         fm.all_possible_tools = []
-        fm._apply_mode_filter = lambda x: x
+        fm._apply_mode_filter = lambda x, mode=None: x
         te = MagicMock()
         te.call_llm_with_metrics.return_value = _text_response("ok")
         te.extract_function_call_from_text.return_value = None
@@ -368,7 +368,7 @@ def test_patch_dangling_tool_calls_writes_name_field():
 
     fm = MagicMock()
     fm.all_possible_tools = []
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
 
     te = MagicMock()
     te.call_llm_with_metrics.return_value = r

@@ -153,3 +153,41 @@ def test_nothing_at_boot_keeps_its_own_copy_of_the_manager():
     src = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
     assert '_sm = self.llm_chat.session_manager' not in src
     assert 'def _resolve_privacy' in src
+
+
+# ── v3 rung 4 (R4-2): the door asks whose ──
+
+def test_the_door_asks_for_the_manager_of_whoever_is_acting(monkeypatch):
+    """`manager_for(person)` is where a person's own chat store will be found.
+    Today it answers the one manager for anyone, and for nobody. The property
+    everything already goes through asks it with whoever is acting, so the day
+    there are two stores no caller changes."""
+    from core import acting
+    from core.chat.chat import LLMChat
+    one = types.SimpleNamespace(name='one')
+    llm = _llm(one)
+    assert llm.manager_for(acting.ONE) is one and llm.manager_for('alice') is one and llm.manager_for(None) is one
+    asked = []
+    monkeypatch.setattr(LLMChat, 'manager_for', lambda self, person: asked.append(person) or one)
+    with acting.as_('alice', 'test'):
+        assert llm.session_manager is one and llm.history is one
+    assert asked == ['alice', 'alice']
+
+
+@pytest.mark.nobody_acting
+def test_reaching_the_chat_store_with_nobody_acting_is_noted_and_still_answered(monkeypatch):
+    """The work list for rung 4: every house loop that reads a chat store names
+    its person first. Nothing is refused yet; the place is written down once."""
+    from core import acting
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', True)
+    one = types.SimpleNamespace(name='one')
+    llm = _llm(one)
+    monkeypatch.setattr(acting, '_missing', {})          # building it above set the store, which asks nobody
+    assert llm.session_manager is one
+    assert [k.split(' <- ')[0] for k in acting.missing()] == ['the chat store (llm_chat.session_manager)']
+    with acting.as_(acting.ONE, 'task'):
+        assert llm.session_manager is one
+    assert sum(acting.missing().values()) == 1
+    llm.session_manager = types.SimpleNamespace(name='other')
+    assert sum(acting.missing().values()) == 1, "setting the store (the boot, a test) is not a read"

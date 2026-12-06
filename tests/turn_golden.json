@@ -118,7 +118,7 @@
       }
      ],
      "model": "stub-1",
-     "tool_schemas": "7b01a2c068c1",
+     "tool_schemas": "412a07629676",
      "tools": [
       "core_time",
       "core_note",
@@ -126,7 +126,7 @@
       "story_look",
       "mind_save",
       "mind_find",
-      "edit_pieces"
+      "edit_whole"
      ]
     }
    ],
@@ -183,12 +183,12 @@
       }
      ],
      "model": "stub-1",
-     "tool_schemas": "56ccddcc4f69",
+     "tool_schemas": "15e0c94f8663",
      "tools": [
-      "story_act",
-      "story_look",
       "mind_save",
-      "mind_find"
+      "mind_find",
+      "story_act",
+      "story_look"
      ]
     }
    ],
@@ -391,13 +391,13 @@
       }
      ],
      "model": "stub-1",
-     "tool_schemas": "1c06f7a94cf6",
+     "tool_schemas": "42cf7aa585b1",
      "tools": [
-      "story_act",
-      "story_look",
       "mind_save",
       "mind_find",
-      "edit_pieces"
+      "story_act",
+      "story_look",
+      "edit_whole"
      ]
     }
    ],
@@ -442,10 +442,10 @@
     }
    ],
    "live_after": {
-    "next_spice": "",
+    "next_spice": "Shorter than last time.",
     "preset": "rig_asm",
     "prompt": "33e4781f3951",
-    "spice": "",
+    "spice": "Longer than last time.",
     "tools": [
      "core_time",
      "core_note",
@@ -748,6 +748,338 @@
    }
   }
  ],
+ "a_voice_turn_in_the_open_chat": [
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "one",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed in the open chat",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "content": "one",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "two, by voice",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "a satellite's turn named for 'open', the chat on screen",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Shorter than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Longer than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  },
+  {
+   "calls": [
+    {
+     "conversation": "open",
+     "generation_params": {
+      "max_tokens": 8192
+     },
+     "how": "stream",
+     "messages": [
+      {
+       "content": "You are Rig, a test persona. You are talking with Tester.\nYou are currently You are at the workbench..\nYou two are peers.\nYour goal is to be checked.\nAnswer plainly.\nKeep it short.\nYou feel calm.\n\nContext written for the open chat.",
+       "role": "system"
+      },
+      {
+       "content": "one",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "content": "two, by voice",
+       "role": "user"
+      },
+      {
+       "content": "ok.",
+       "role": "assistant"
+      },
+      {
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context]",
+       "role": "user"
+      },
+      {
+       "content": "three",
+       "role": "user"
+      }
+     ],
+     "model": "stub-1",
+     "tool_schemas": "7b01a2c068c1",
+     "tools": [
+      "core_time",
+      "core_note",
+      "story_act",
+      "story_look",
+      "mind_save",
+      "mind_find",
+      "edit_pieces"
+     ]
+    }
+   ],
+   "calls_made": 1,
+   "did": "typed in the open chat again",
+   "events": [
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_start"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "user"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat_name": "open",
+      "role": "assistant"
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "message_added"
+    },
+    {
+     "data": {
+      "chat": "open",
+      "foreign": false
+     },
+     "ephemeral": false,
+     "hidden": false,
+     "type": "ai_typing_end"
+    }
+   ],
+   "live_after": {
+    "next_spice": "Longer than last time.",
+    "preset": "rig_asm",
+    "prompt": "33e4781f3951",
+    "spice": "Shorter than last time.",
+    "tools": [
+     "core_time",
+     "core_note",
+     "story_act",
+     "story_look",
+     "mind_save",
+     "mind_find",
+     "edit_pieces"
+    ],
+    "toolset": "all",
+    "voice": "af_heart"
+   },
+   "result": {
+    "final": {
+     "cancelled": false,
+     "error": false,
+     "text": "ok."
+    },
+    "notices": []
+   }
+  }
+ ],
  "one_chat_through_two_lanes": [
   {
    "calls": [
@@ -886,13 +1218,13 @@
       }
      ],
      "model": "stub-1",
-     "tool_schemas": "1c06f7a94cf6",
+     "tool_schemas": "42cf7aa585b1",
      "tools": [
-      "story_act",
-      "story_look",
       "mind_save",
       "mind_find",
-      "edit_pieces"
+      "story_act",
+      "story_look",
+      "edit_whole"
      ]
     }
    ],
@@ -1430,7 +1762,7 @@
       },
       {
        "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Shorter than last time.\n[End of system context]",
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Longer than last time.\n[End of system context]",
        "role": "user"
       },
       {
@@ -1487,10 +1819,10 @@
     }
    ],
    "live_after": {
-    "next_spice": "Longer than last time.",
+    "next_spice": "Shorter than last time.",
     "preset": "rig_asm",
     "prompt": "33e4781f3951",
-    "spice": "Shorter than last time.",
+    "spice": "Longer than last time.",
     "tools": [
      "core_time",
      "core_note",
@@ -1535,7 +1867,7 @@
       },
       {
        "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context]",
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
        "role": "user"
       },
       {
@@ -1597,10 +1929,10 @@
     }
    ],
    "live_after": {
-    "next_spice": "Longer than last time.",
+    "next_spice": "Shorter than last time.",
     "preset": "rig_asm",
     "prompt": "33e4781f3951",
-    "spice": "Shorter than last time.",
+    "spice": "Longer than last time.",
     "tools": [
      "core_time",
      "core_note",

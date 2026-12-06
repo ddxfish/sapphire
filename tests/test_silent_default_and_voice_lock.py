@@ -391,7 +391,7 @@ def test_execution_context_marks_tool_loop_exhaustion_as_degraded():
 
     fm = MagicMock()
     fm.all_possible_tools = []
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
     te = MagicMock()
 
     # LLM always responds with tool calls that "do nothing" — forces the
@@ -449,7 +449,7 @@ def test_execution_context_clean_run_has_no_degraded_reason():
 
     fm = MagicMock()
     fm.all_possible_tools = []
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
     te = MagicMock()
 
     response_msg = MagicMock()
@@ -659,7 +659,7 @@ def test_build_scopes_non_agent_persona_forces_none_for_unlisted_key():
     from core.chat.function_manager import scope_memory
 
     fm = MagicMock()
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
     fm.set_rag_scope = MagicMock()
     fm.set_private_chat = MagicMock()
     te = MagicMock()
@@ -692,7 +692,7 @@ def test_build_scopes_honors_explicit_scope_even_for_sapphire_persona():
     from core.chat.function_manager import scope_memory
 
     fm = MagicMock()
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
     fm.set_rag_scope = MagicMock()
     fm.set_private_chat = MagicMock()
     te = MagicMock()
@@ -723,7 +723,7 @@ def test_build_scopes_agent_persona_also_force_nones_unlisted():
     from core.chat.function_manager import scope_memory, scope_knowledge
 
     fm = MagicMock()
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
     fm.set_rag_scope = MagicMock()
     fm.set_private_chat = MagicMock()
     te = MagicMock()

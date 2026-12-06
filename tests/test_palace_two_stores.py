@@ -281,3 +281,96 @@ def test_a_drain_that_could_not_start_is_not_left_marked_as_running(two, monkeyp
     with pytest.raises(RuntimeError):
         library.ensure_worker()
     assert st.worker_running is False, "no drain would ever start again for this file"
+
+
+# ── v3 rung 4 (R4-2): a thread started after an import works on the file imported into ──
+
+def test_no_thread_is_aimed_at_a_palace_job_that_finds_its_file_by_itself():
+    """`acting.house(target=pt._backfill_embeddings)` starts a thread with no
+    context: the job asks "which file?" when it wakes, and with two files the
+    answer is whichever the process names then. Three import kicks and the
+    document-edge kick were started this way (rung 3 hunt, the unbound list).
+    A job is started through a function that takes the file on the caller's
+    thread: `kick_backfill()`, `kick_doc_edges()`."""
+    import re
+    from pathlib import Path
+    root = Path(pt.__file__).resolve().parent.parent
+    aimed = re.compile(r"target\s*=\s*[\w.]*\b(_backfill_embeddings|backfill_doc_edges)\b")
+    found = [f"{p.relative_to(root)}:{n}" for p in sorted(root.rglob('*.py')) if 'tests' not in p.parts
+             for n, line in enumerate(p.read_text(encoding='utf-8').splitlines(), 1) if aimed.search(line)]
+    assert not found, found
+
+
+def test_the_sweep_an_import_kicks_is_for_the_file_it_imported_into(two, monkeypatch):
+    import threading
+    a, b, use, emb = two
+    use(b, fresh=True)
+    emb.available = False
+    _say("the hull needs paint")            # in B, saved with no vector: what an import leaves behind
+    emb.available = True
+    gate, swept = threading.Event(), []
+    real_sweep = pt._sweep
+
+    def held_sweep(*args, **kw):
+        gate.wait(30)                       # the thread is up; the process moves on before it works
+        swept.append(str(pt._get_db_path()))
+        return real_sweep(*args, **kw)
+    monkeypatch.setattr(pt, '_sweep', held_sweep)
+    pt.kick_backfill()                      # the import into B has just ended
+    use(a, fresh=True)                      # ...and the process names A now
+    gate.set()
+    deadline = threading.Event()
+    for _ in range(300):
+        if swept and not pt.store_for(b).backfill_running:
+            break
+        deadline.wait(0.05)
+    assert swept == [str(b)]
+    monkeypatch.setattr(pt, '_sweep', real_sweep)
+    use(b)
+    assert 'the hull needs paint' in _find('ship'), "B's imported row never got its vector"
+
+
+def test_the_document_edges_an_import_kicks_are_for_the_library_it_imported_into(two, monkeypatch):
+    import threading
+    a, b, use, _emb = two
+    use(b, fresh=True)
+    _say("seed b")
+    seen, done = [], threading.Event()
+    monkeypatch.setattr(library, 'backfill_doc_edges',
+                        lambda: (seen.append((str(library.get_db_path()), str(pt._get_db_path()))), done.set()))
+    gate = threading.Event()
+    from core import acting
+    real_house = acting.house
+
+    def late_house(target, **kw):           # the thread starts only once the process has moved on
+        def waits():
+            gate.wait(30)
+            target()
+        return real_house(target=waits, **kw)
+    monkeypatch.setattr(acting, 'house', late_house)
+    library.kick_doc_edges()                # the import into B has just ended
+    use(a, fresh=True)
+    _say("seed a")
+    gate.set()
+    assert done.wait(30)
+    assert seen == [(str(b.parent / 'library.db'), str(b))]
+
+
+@pytest.mark.nobody_acting
+def test_reaching_the_palace_with_no_file_bound_and_nobody_acting_is_noted(two, monkeypatch):
+    """A house thread that was not started for a file, with nobody acting,
+    works on the process's own palace: the right one only while there is one.
+    Noted, not refused. A thread bound to its store is not noted."""
+    from core import acting
+    a, _b, use, _emb = two
+    use(a, fresh=True)
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', True)
+    assert str(pt._get_db_path()) == str(a)
+    assert [k.split(' <- ')[0] for k in acting.missing()] == ["the palace file (no store bound)"]
+    monkeypatch.setattr(acting, '_missing', {})
+    with pt.store_for(a).bound():
+        assert str(pt._get_db_path()) == str(a)
+    with acting.as_(acting.ONE, 'task'):
+        assert str(pt._get_db_path()) == str(a)
+    assert acting.missing() == {}

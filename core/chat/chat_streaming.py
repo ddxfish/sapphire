@@ -282,12 +282,17 @@ class StreamingChat:
         this any target-chat stream was foreign even when the operator was
         watching that very chat. `chat` = the turn's chat, so a rail bound
         by name can filter on it."""
+        tgt, active = self._whose_turn()
+        return {"foreign": bool(tgt) and tgt != active, "chat": tgt or active}
+
+    def _whose_turn(self):
+        """(the chat this turn is pinned to or None, the open chat's name)."""
         tgt = getattr(self, "target_chat", None)
         try:
             active = self.main_chat.session_manager.get_active_chat_name()
         except Exception:
             active = None
-        return {"foreign": bool(tgt) and tgt != active, "chat": tgt or active}
+        return tgt, active
 
     def _private_gate(self):
         """Streaming-lane wrapper — see private_gate (module level)."""
@@ -511,7 +516,8 @@ class StreamingChat:
                         sess["tools"] = self.main_chat._resolve_toolset_tools(
                             sess["settings"].get("toolset", "all"),
                             sess["settings"].get("extra_toolsets"),
-                            sess["settings"].get("extra_tools"))
+                            sess["settings"].get("extra_tools"),
+                            mode=_pd.get("type") if isinstance(_pd, dict) else None)
                     if sess:
                         _brain_token = stream_brain.set_override(sess)
                         _installed = True
@@ -618,7 +624,16 @@ class StreamingChat:
             # global prompt from a foreign stream. Never under a caller-built
             # brain: the rail rewrites the GLOBAL prompt and spice state, which
             # a room's seat must not touch (core/rooms.py, 2026-10-11).
-            if getattr(self, "brain", None) is None:
+            # And never for a turn in a chat that is not the open one (v3 rung
+            # 4): the rail read THAT chat's settings and turn count and wrote
+            # the OPEN chat's spice with them. A satellite's turn in a chat
+            # with spice off cleared it; a cadence tick moved it on early. A
+            # pinned turn in the open chat itself (voice) still rotates it.
+            # Until each turn has a spice of its own (the brain), such a turn
+            # wears the open chat's line as it stands, when its own chat has
+            # spice on.
+            _pinned_to, _open = self._whose_turn()
+            if getattr(self, "brain", None) is None and not (_pinned_to and _pinned_to != _open):
                 self.main_chat.refresh_spice_if_needed()
 
             # In-place Continue (2026-09-10): the reply's row stays in history.

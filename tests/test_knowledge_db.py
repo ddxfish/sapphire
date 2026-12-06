@@ -292,3 +292,18 @@ def test_contacts_ask_nobody_when_no_engine_has_registered(no_classic, monkeypat
     monkeypatch.setattr('core.plugin_loader.plugin_loader.get_plugin_info',
                         lambda name: {'enabled': True, 'loaded': True})         # even with a classic plugin on: it registers, or nobody
     assert contacts.get_people('default') == []
+
+
+@pytest.mark.nobody_acting
+def test_reaching_the_knowledge_file_with_nobody_acting_is_noted_and_still_answered(db, monkeypatch):
+    """v3 rung 4: one knowledge file for the process is right only while there
+    is one person. A house thread that reaches it names nobody; the place is
+    written down (the work list), and nothing is refused."""
+    from core import acting
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', True)
+    assert kdb.path() == db
+    assert [k.split(' <- ')[0] for k in acting.missing()] == ['the knowledge file (chat documents)']
+    with acting.as_(acting.ONE, 'task'):
+        assert kdb.path() == db
+    assert sum(acting.missing().values()) == 1

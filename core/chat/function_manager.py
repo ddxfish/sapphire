@@ -1101,12 +1101,15 @@ class FunctionManager:
             logger.warning("Could not import get_prompt_mode, defaulting to 'monolith'")
             return "monolith"
 
-    def _apply_mode_filter(self, tools: list) -> list:
-        """Filter tools based on current prompt mode."""
+    def _apply_mode_filter(self, tools: list, mode: str = None) -> list:
+        """Filter tools by prompt mode ('monolith' or 'assembled'). `mode` is
+        the mode of the prompt the turn WEARS, given by every lane that builds
+        its own brain (a turn named for another chat, a task, a room seat).
+        None is for the live list only: the open chat's own mode."""
         if not self._mode_filters:
             return tools
-        
-        current_mode = self._get_current_prompt_mode()
+
+        current_mode = mode or self._get_current_prompt_mode()
         
         # Build set of allowed function names for current mode
         allowed_functions = set()
@@ -1364,7 +1367,7 @@ class FunctionManager:
         return out
 
     def resolve_tools(self, toolset_name, extra_toolsets=None, add_tools=None, drop_tools=None,
-                      closed_scopes=None):
+                      closed_scopes=None, mode=None):
         """READ-ONLY tool schemas for a toolset setting + extras: the same
         names as the live setter would enable, then the mode filter and the
         settings gate. None when nothing resolves. Used by every lane that
@@ -1376,14 +1379,20 @@ class FunctionManager:
         add-then-drop erased the adds and the agent ran memory-less, 2026-10-08).
         closed_scopes: scope keys ('memory', 'email', ...) the lane has shut;
         a tool whose scope (tool_scope) is among them is shed - the lean agent
-        carried nine tools that could only answer "scope disabled"."""
+        carried nine tools that could only answer "scope disabled".
+        mode: the mode of the prompt this lane's turn wears (a resolved
+        prompt's `type`). Every caller gives it: left out, the filter read the
+        mode of whatever chat was OPEN, so a task or a satellite turn on a
+        monolith was offered the piece tool while an assembled prompt was on
+        screen (v3 rung 4; tests/test_turn_golden.py)."""
         if (not toolset_name or toolset_name == "none") and not extra_toolsets and not add_tools:
             return None
         names, _label, dangling = self.resolve_tool_names([toolset_name] if toolset_name else ["none"])
         if dangling:
             logger.warning(f"resolve_tools: toolset '{dangling}' does not exist — no tools")
-        want = set(names)
-        want |= self._extra_names(extra_toolsets, want)
+        base = set(names)
+        extra = self._extra_names(extra_toolsets, base)
+        want = base | extra
         want -= set(drop_tools or ())
         want |= set(add_tools or ())
         if closed_scopes:
@@ -1391,8 +1400,15 @@ class FunctionManager:
             if shed:
                 logger.info(f"resolve_tools: {len(shed)} tool(s) shed, their scope is closed here: {sorted(shed)}")
                 want -= shed
+        # ONE order, the live setter's: the toolset's own tools, then what the
+        # extras add, then single tools put on, each group in registry order.
+        # This returned the whole union in registry order: a chat with extras
+        # was sent one tool order when typed into and another on every other
+        # lane, and each change of lane re-read the whole prompt (the tool
+        # schemas are the front of the cache).
         tools = [t for t in self.all_possible_tools if t['function']['name'] in want]
-        tools = self._apply_settings_gate(self._apply_mode_filter(tools))
+        tools.sort(key=lambda t: 0 if t['function']['name'] in base else 1 if t['function']['name'] in extra else 2)
+        tools = self._apply_settings_gate(self._apply_mode_filter(tools, mode))
         return tools or None
 
     def _update_enabled_base(self, enabled_names: list):

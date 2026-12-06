@@ -1510,19 +1510,13 @@ def _run_import_locked(what: str, config, progress=None, scope=None,
     # an import needs embeddings to see any batch at all (the wipe/import/
     # test cycle does exactly this).
     if any_copied:
-        palace_tools.reset_backfill_latch()
-        import threading
-        acting.house(target=palace_tools._backfill_embeddings,
-                         name='mindpalace-import-backfill',
-                         daemon=True).start()
+        palace_tools.kick_backfill()
         # Doc→entity edges: boot seeded them BEFORE this import existed —
         # against an empty entities table on a fresh cycle — and never
         # re-runs. Kick it now so library docs join the graph this round.
         try:
             from plugins.mindpalace.tools import library
-            acting.house(target=library.backfill_doc_edges,
-                             name='mindpalace-import-doc-edges',
-                             daemon=True).start()
+            library.kick_doc_edges()
         except Exception as e:
             logger.warning(f"[IMPORT] doc-edge backfill kick skipped: {e}")
 

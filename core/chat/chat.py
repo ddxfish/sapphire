@@ -161,9 +161,19 @@ class LLMChat:
     # Today there is one store. With a store per person this property is where
     # "whose" is answered, and none of those places changes (v3 rung 3). It can
     # be set: the boot does, and tests hand in their own.
+    def manager_for(self, person):
+        """The chat store of one person. There is one store today, and it is
+        the answer for anyone and for nobody. The day each person has their
+        own, this is where it is found (v3 rung 4)."""
+        return self._session_manager
+
     @property
     def session_manager(self):
-        return self._session_manager
+        # Asked with nobody acting, it still answers (the one store), and the
+        # place is noted: a house loop that reads a chat store must name its
+        # person first, and that list of places is the work (core/acting.py).
+        acting.expect('the chat store (llm_chat.session_manager)')
+        return self.manager_for(acting.person())
 
     @session_manager.setter
     def session_manager(self, manager):
@@ -176,7 +186,7 @@ class LLMChat:
     @property
     def history(self):
         """The manager's old second name. The same object, always."""
-        return self._session_manager
+        return self.session_manager
 
     @history.setter
     def history(self, manager):
@@ -687,7 +697,7 @@ class LLMChat:
 
         return prompt, username, None
 
-    def _resolve_toolset_tools(self, toolset_name, extra_toolsets=None, extra_tools=None):
+    def _resolve_toolset_tools(self, toolset_name, extra_toolsets=None, extra_tools=None, mode=None):
         """Toolset name -> tool-schema list, READ-ONLY (mirrors
         ExecutionContext._resolve_tools; no function_manager mutation).
         extra_toolsets unions module/toolset function sets on top — same
@@ -696,13 +706,14 @@ class LLMChat:
         extra_tools: single function NAMES on top (chat setting `extra_tools`),
         whatever the toolset says and hidden ones included: how a plugin hands
         a stream-brain chat one tool for a while (a phone call's passphrase
-        tool, 2026-12-03). The mode filter and the settings gate still apply."""
+        tool, 2026-12-03). The mode filter and the settings gate still apply.
+        mode: the `type` of the prompt rendered for this chat (resolve_tools)."""
         # ONE rule, in the manager (broadsword H12): this mirror skipped the
         # hidden-tool filter, so every stream-brain lane with toolset "all"
         # offered the librarian ritual verbs + elevate_toolset to the model.
         try:
             add = [n for n in extra_tools if isinstance(n, str)] if isinstance(extra_tools, (list, tuple)) else None
-            return self.function_manager.resolve_tools(toolset_name, extra_toolsets, add_tools=add or None)
+            return self.function_manager.resolve_tools(toolset_name, extra_toolsets, add_tools=add or None, mode=mode)
         except Exception as e:
             logger.warning(f"_resolve_toolset_tools('{toolset_name}') failed: {e}")
             return None

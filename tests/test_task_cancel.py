@@ -23,7 +23,7 @@ def _build_ctx(cancel_check, llm_responses):
     from core.continuity.execution_context import ExecutionContext
     fm = MagicMock()
     fm.all_possible_tools = []
-    fm._apply_mode_filter = lambda x: x
+    fm._apply_mode_filter = lambda x, mode=None: x
     te = MagicMock()
     te.call_llm_with_metrics.side_effect = list(llm_responses)
     te.execute_tool_calls.return_value = (1, [])

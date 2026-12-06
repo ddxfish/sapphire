@@ -202,7 +202,8 @@ def _dress(system, sess):
             pd = prompts.get_prompt('default')
     sess['system_prompt'] = (pd.get('content', '') if isinstance(pd, dict) else '') or ''
     fm = system.llm_chat.function_manager
-    sess['tools'] = fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets'), add_tools=[TOOL])
+    sess['tools'] = fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets'), add_tools=[TOOL],
+                                     mode=pd.get('type') if isinstance(pd, dict) else None)
     return sess
 
 

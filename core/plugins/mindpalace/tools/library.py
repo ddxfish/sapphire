@@ -1670,6 +1670,17 @@ def _seed_doc_edges(scope, doc_id, text):
         return 0
 
 
+def kick_doc_edges():
+    """backfill_doc_edges() on a thread, for the library and palace of whoever
+    calls this: taken here, because the thread has no context of its own."""
+    here = _tending()
+
+    def _go():
+        with here():
+            backfill_doc_edges()
+    acting.house(target=_go, name='mindpalace-import-doc-edges', daemon=True).start()
+
+
 def backfill_doc_edges():
     """Boot hook: docs with zero edges get a title+description pass — covers
     everything imported before the graph leg existed. Cheap and idempotent

@@ -24,7 +24,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from core import paths
+from core import acting, paths
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,10 @@ _lock = threading.Lock()
 
 
 def path() -> Path:
+    # One file for the process, the right one only while there is one person.
+    # Reached with nobody acting (a house thread), the place is noted; it
+    # refuses nothing yet (v3 rung 4, core/acting.py).
+    acting.expect("the knowledge file (chat documents)")
     return Path(_db_path) if _db_path is not None else paths.user('knowledge.db')
 
 
