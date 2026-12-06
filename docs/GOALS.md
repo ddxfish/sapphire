@@ -45,6 +45,6 @@ TOOLS:
 - create_goal(title, description?, instructions?, priority?, due?, parent_id?, permanent?) — parent_id = subtask; permanent = standing goal.
 - list_goals(goal_id?, status?) — overview; goal_id = deep view (detail, subtasks, journal). status active|in_progress|completed|abandoned|all (default active, includes in_progress).
 - update_goal(goal_id, title?, description?, instructions?, priority?, status?, due?, progress_note?) — '' clears instructions/due; progress_note appends a timestamped journal line.
-- delete_goal(goal_id) — always removes subtasks + journal; prefer status='abandoned' to keep history.
+- delete_goal(goal_id) — always takes subtasks + journal with it, to the trash (the user can restore the whole goal for 30 days in Mind > Memories > Trash); prefer status='abandoned' to keep history.
 - Permanent goals: you may only add progress notes; never complete, retitle or delete.
 - Global goals (listed as "global, read-only"): the user's. You see them from every scope; update_goal and delete_goal refuse. Don't retry: tell the user, who changes them in the Mind tab.

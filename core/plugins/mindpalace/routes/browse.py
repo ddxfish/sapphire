@@ -228,6 +228,9 @@ def list_chunks(query=None, **_):
                 f"SELECT COUNT(*) FROM chunks c WHERE {bw} AND c.wr_private = 1 "
                 f"AND json_extract(c.meta, '$.pruned_at') IS NULL", base_params).fetchone()[0],
         }
+        # what waits in this scope's trash, of every layer (the page's Trash pill; tools/trash.py)
+        from plugins.mindpalace.tools import trash
+        counts['trash'] = trash.count(cur, scope, stranger=pt.page_stranger())
     return {'chunks': [_chunk_row(r) for r in rows], 'total': total,
             'counts': counts, 'limit': limit, 'offset': offset}
 
@@ -332,16 +335,17 @@ def delete_chunk(cid=None, query=None, **_):
             return {'error': 'Not found'}, 404
         if row[0] == 'daily':
             return {'error': 'A day is one whole memory: delete or mark it in Mind > Daily.'}, 400
-        cur.execute("DELETE FROM edges WHERE (src_type = 'chunk' AND src_id = ?) "
-                    "OR (dst_type = 'chunk' AND dst_id = ?)", (cid, cid))
-        cur.execute('DELETE FROM chunks WHERE id = ?', (cid,))
+        # To the trash (tools/trash.py), not gone: the person restores it or deletes it
+        # for good on Mind > Memories > Trash, and after its 30 days it goes by itself.
+        from plugins.mindpalace.tools import trash
+        trash.put(cur, [cid], by='user')
         pt._tombstone_row(cur, row[3], row[1])
         pt._ledger(row[1], 'user', 'deleted', layer=row[0], target=cid, cursor=cur,
                    private=row[5],
-                   summary=f"deleted [{cid}] from {row[0]}: {pt._ledger_preview(row[2], row[4])}")
+                   summary=f"deleted [{cid}] from {row[0]} (in the trash): {pt._ledger_preview(row[2], row[4])}")
         conn.commit()
     _publish(row[0], row[1], 'delete')
-    return {'success': True}
+    return {'success': True, 'trash': True, 'keep_days': trash.KEEP_DAYS}
 
 
 def toggle_favorite(cid=None, body=None, **_):
@@ -1484,6 +1488,7 @@ def maintenance(body=None, **_):
             cur.execute("DELETE FROM chunks WHERE scope = ? AND layer = ?",
                         (scope, layer))
             chunks = cur.rowcount
+            cur.execute("DELETE FROM chunks_trash WHERE scope = ? AND layer = ?", (scope, layer))   # a cleared layer's trash goes with it
             ents = 0
             if layer == 'entities':
                 cur.execute(
@@ -1550,6 +1555,7 @@ def maintenance(body=None, **_):
             edges = cur.rowcount
             cur.execute("DELETE FROM chunks WHERE scope = ?", (scope,))
             chunks = cur.rowcount
+            cur.execute("DELETE FROM chunks_trash WHERE scope = ?", (scope,))        # a wiped scope keeps no trash
             cur.execute("DELETE FROM entities WHERE scope = ?", (scope,))
             ents = cur.rowcount
             try:

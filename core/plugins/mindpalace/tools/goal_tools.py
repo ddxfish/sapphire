@@ -299,9 +299,11 @@ def _top_level(cursor, scope, status=None):
     return _prio_sort(out)
 
 
-def delete_goal_cascade(cursor, gid):
-    """Hard delete: goal + its subtasks + all progress notes + their edges.
-    (Soft path is update_goal(status='abandoned') — history kept.)
+def delete_goal_cascade(cursor, gid, by='user'):
+    """Delete: goal + its subtasks + all progress notes + their edges, moved
+    to the trash as ONE group (tools/trash.py): restored together, or gone
+    together after its 30 days. (Soft path is update_goal(status='abandoned')
+    — history kept.)
 
     What hangs on a goal lives in the goal's own scope; only a GLOBAL goal can
     carry subtasks other scopes hung on it through the overlay. So the sweep
@@ -329,9 +331,8 @@ def delete_goal_cascade(cursor, gid):
             _pt_mod._tombstone_row(cursor, meta_raw, scope)
     except Exception as e:
         logger.debug(f"[MINDPALACE] goal tombstones skipped: {e}")
-    cursor.execute(f"DELETE FROM edges WHERE (src_type = 'chunk' AND src_id IN ({ph})) "
-                   f"OR (dst_type = 'chunk' AND dst_id IN ({ph}))", ids + ids)
-    cursor.execute(f"DELETE FROM chunks WHERE id IN ({ph})", ids)
+    from plugins.mindpalace.tools import trash
+    trash.put(cursor, ids, by=by, group=gid)
     return len(ids)
 
 
@@ -637,13 +638,14 @@ def _delete(scope, goal_id):
             return (f"Goal [{goal_id}] holds subtasks or notes only available on private "
                     f"models, so it cannot be deleted from here. "
                     f"update_goal(status='abandoned') closes it and keeps them."), False
-        n = delete_goal_cascade(cursor, g['id'])
+        n = delete_goal_cascade(cursor, g['id'], by=pt._added_by())
         conn.commit()
     pt._publish_mind('goals', scope, 'delete')
     pt._ledger(scope, pt._added_by(), 'deleted', layer='goals', target=g['id'],
-               summary=f"goal: {g['title'][:120]}" + (f" (+{n - 1} rows)" if n > 1 else ""))
+               summary=f"goal (in the trash): {g['title'][:120]}" + (f" (+{n - 1} rows)" if n > 1 else ""))
     extra = f" (+{n - 1} subtasks/notes)" if n > 1 else ""
-    return f"Deleted goal [{goal_id}] '{g['title']}'{extra}", True
+    return (f"Deleted goal [{goal_id}] '{g['title']}'{extra}\n(It is in the trash for 30 days: the user can "
+            f"restore it in Mind > Memories > Trash.)"), True
 
 
 # ─── Executor ────────────────────────────────────────────────────────────────

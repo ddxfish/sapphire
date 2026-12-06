@@ -5,7 +5,7 @@ import { renderSectionHeader, bindSectionHeader } from '../../shared/section-hea
 import { helpPills } from '../../features/video-link.js';
 import { renderScopeSidebar, bindScopeSidebar } from '../../shared/scope-sidebar.js';
 import { listScopes } from '../../shared/scope-api.js';
-import { escHtml, escAttr, scopeForChatTab, subscribeMindDomain } from '../../shared/mind-common.js';
+import { escHtml, escAttr, scopeForChatTab, subscribeMindDomain, timeAgo } from '../../shared/mind-common.js';
 import { setupModalClose } from '../../shared/modal.js';
 import * as ui from '../../ui.js';
 import { PALACE_TABS, refreshPalaceTabs, importFinished, SCOPE_ENDPOINT, palaceGet, palaceSend, chunkCard, bindChunkCards, describeScopeForDelete, transferButtons, bindTransfer, rememberMindScope, recallMindScope } from './common.js';
@@ -24,10 +24,11 @@ let _search = '';
 let _offset = 0;
 let _searchTimer = null;
 let _keyed = false;        // 🔒 only memories carrying a private key
-let _retired = false;      // 🗑 the librarian's archive — restorable, not hers to read
+let _retired = false;      // 🧹 the librarian's archive — restorable, not hers to read
 let _privOnly = false;     // only memories kept for private models
+let _trash = false;        // 🗑 what was deleted and can still come back (30 days), of every layer in this scope
 
-function resetFilters() { _search = ''; _offset = 0; _keyed = false; _retired = false; _privOnly = false; }
+function resetFilters() { _search = ''; _offset = 0; _keyed = false; _retired = false; _privOnly = false; _trash = false; }
 
 export default {
     init(el) { container = el; },
@@ -96,9 +97,82 @@ async function _paintWaiting(el) {
     });
 }
 
+// The trash: memories, goals and anything else deleted in this scope, waiting
+// out their 30 days (core/plugins/mindpalace/tools/trash.py). She sees none of
+// it; the person restores, deletes for good, or empties it here.
+const TRASH_LAYER = { events: 'memory', goals: 'goal', self: 'self note', entities: 'about a person' };
+function trashCard(r) {
+    const who = r.trashed_by === 'ai' ? 'Sapphire' : 'you';
+    const left = r.days_left == null ? '' : (r.days_left < 1 ? 'gone today' : `gone in ${r.days_left} day${r.days_left === 1 ? '' : 's'}`);
+    return `
+        <div class="ui-card palace-chunk palace-chunk-pruned" data-id="${r.id}">
+            <div class="ui-card-meta" style="margin-top:0">
+                <span class="palace-pruned-pill">\u{1F5D1} ${escHtml(TRASH_LAYER[r.layer] || r.layer)}</span>
+                ${r.group != null ? `<span class="palace-pruned-pill" title="Deleted together: restoring or deleting one takes the others with it">goes with [${r.group}]</span>` : ''}
+                ${r.entity_name ? `<span class="palace-ent-chip">${escHtml(r.entity_name)}</span>` : ''}
+                ${r.private_key ? '<span class="palace-pruned-pill" title="Saved with a private key">\u{1F512} keyed</span>' : ''}
+                ${r.private_model ? '<span class="palace-pruned-pill" title="Kept for private models">\u{1F3E0}</span>' : ''}
+                <span class="ui-meta-text" style="margin-left:auto">deleted ${escHtml(timeAgo(r.trashed_at))} by ${who} · ${escHtml(left)} · [${r.id}]</span>
+            </div>
+            <div class="ui-card-body">${escHtml(r.content)}</div>
+            <div class="ui-card-actions">
+                <button class="mind-btn-sm pal-trash-restore" data-id="${r.id}" title="Put it back, under the same number">↩ restore</button>
+                <button class="mind-btn-sm pal-trash-kill" data-id="${r.id}" title="Delete for good. This cannot be undone.">✕ delete for good</button>
+            </div>
+        </div>`;
+}
+
+async function renderTrash(el) {
+    let data;
+    try {
+        data = await palaceGet(`trash?scope=${encodeURIComponent(scope)}`);
+    } catch (e) {
+        el.innerHTML = `<div class="ui-empty">Failed to load: ${escHtml(e.message)}</div>`;
+        return;
+    }
+    const rows = data.trash || [];
+    const restoreScroll = snapScroll(el);
+    el.innerHTML = `
+        <div class="ui-rows">
+            <div class="ui-row">
+                <button class="ui-pill ui-pill-on" id="pal-mem-trash" title="Back to her memories">\u{1F5D1} Trash · ${rows.length}</button>
+                <span class="palace-count">Deleted in this scope. She cannot see or recall any of it. Each is removed for good ${data.keep_days || 30} days after it was deleted.</span>
+            </div>
+            ${rows.length ? '<div class="ui-row"><button class="mind-btn" id="pal-trash-empty">Empty the trash</button></div>' : ''}
+        </div>
+        ${rows.length ? `<div class="palace-chunk-list">${rows.map(trashCard).join('')}</div>` : '<div class="ui-empty">The trash is empty</div>'}`;
+    el.querySelector('#pal-mem-trash')?.addEventListener('click', () => { _trash = false; renderList(); });
+    el.querySelector('#pal-trash-empty')?.addEventListener('click', async () => {
+        if (!confirm(`Delete all ${rows.length} for good?\n\nThis cannot be undone.`)) return;
+        try {
+            const out = await palaceSend('trash/empty', 'POST', { scope });
+            ui.showToast(`${out.removed} deleted for good`, 'success');
+        } catch (e) { ui.showToast(`Could not empty the trash: ${e.message}`, 'error'); }
+        renderList();
+    });
+    el.querySelectorAll('.pal-trash-restore').forEach(btn => btn.addEventListener('click', async () => {
+        try {
+            const out = await palaceSend(`trash/${btn.dataset.id}/restore`, 'POST', {});
+            const n = (out.restored || []).length;
+            ui.showToast(n > 1 ? `Restored, with ${n - 1} that went with it` : 'Restored', 'success');
+        } catch (e) { ui.showToast(`Restore failed: ${e.message}`, 'error'); }
+        renderList();
+    }));
+    el.querySelectorAll('.pal-trash-kill').forEach(btn => btn.addEventListener('click', async () => {
+        if (!confirm('Delete this for good?\n\nThis cannot be undone.')) return;
+        try {
+            await palaceSend(`trash/${btn.dataset.id}`, 'DELETE');
+            ui.showToast('Deleted for good', 'success');
+        } catch (e) { ui.showToast(`Delete failed: ${e.message}`, 'error'); }
+        renderList();
+    }));
+    restoreScroll();
+}
+
 async function renderList() {
     const el = content();
     if (!el) return;
+    if (_trash) return renderTrash(el);
     // ONE stream, for real now (self layer retired 2026-07-26 — free self
     // notes migrated into events; the sheet's home is the Self page).
     const params = new URLSearchParams({ scope, limit: PAGE, offset: _offset,
@@ -130,7 +204,8 @@ async function renderList() {
             <div class="ui-row">
                 <button class="ui-pill ${_keyed ? 'ui-pill-on' : ''}" id="pal-mem-keyed" title="Only memories saved with a private key">🔒 Keyed</button>
                 <button class="ui-pill ${_privOnly ? 'ui-pill-on' : ''}" id="pal-mem-priv" title="Only memories kept for private models: written by a model marked private, or marked by you. A cloud model is not shown these.">\u{1F3E0} Private-model</button>
-                <button class="ui-pill ${_retired ? 'ui-pill-on' : ''}" id="pal-mem-retired" title="The librarian's archive: retired memories, hidden from her recall, restorable here">🗑 Retired</button>
+                <button class="ui-pill ${_retired ? 'ui-pill-on' : ''}" id="pal-mem-retired" title="The librarian's archive: retired memories, hidden from her recall, restorable here">\u{1F9F9} Retired</button>
+                <button class="ui-pill" id="pal-mem-trash" title="Deleted memories and goals of this scope: restorable for 30 days, then gone for good">\u{1F5D1} Trash${counts.trash ? ' · ' + counts.trash : ''}</button>
             </div>
             <div class="ui-row">
                 <button class="mind-btn" id="pal-mem-add">+ Add Memory</button>
@@ -160,6 +235,7 @@ async function renderList() {
         _offset = 0;
         renderList();
     });
+    el.querySelector('#pal-mem-trash')?.addEventListener('click', () => { _trash = true; renderList(); });
     const searchBox = el.querySelector('#pal-mem-search');
     searchBox?.addEventListener('input', () => {
         clearTimeout(_searchTimer);

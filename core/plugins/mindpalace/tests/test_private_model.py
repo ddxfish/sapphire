@@ -93,7 +93,11 @@ def test_every_chunk_insert_is_stamped():
         src = f.read_text(encoding='utf-8')
         at = src.find('INSERT INTO chunks (')
         while at != -1:
-            if '_stamp_writer(' not in src[at:at + 1500]:
+            # A row coming BACK from the trash (tools/trash.py) is copied column for column, its
+            # writer and origin with it: stamping it again would name whoever restored it.
+            # tests/test_trash.py holds that a restored row equals the row that left.
+            back_from_trash = 'FROM chunks_trash' in src[at:at + 120]
+            if '_stamp_writer(' not in src[at:at + 1500] and not back_from_trash:
                 bare.append(f"{f.name}@{src.count(chr(10), 0, at) + 1}")
             at = src.find('INSERT INTO chunks (', at + 1)
     assert not bare, f"INSERT INTO chunks without _stamp_writer: {bare}"
@@ -754,7 +758,7 @@ def test_an_api_token_reads_the_memories_page_as_a_stranger(palace):
         assert got['total'] == 1
         assert 'clinic' not in json.dumps(got) and 'swordfish' not in json.dumps(got) and 'safe' not in json.dumps(got)
     counts = _as_token(browse.list_chunks, query={'scope': 's'})['counts']
-    assert counts == {'memories': 1, 'keyed': 0, 'retired': 0, 'private_model': 0}, "the counts do not say what was left out"
+    assert counts == {'memories': 1, 'keyed': 0, 'retired': 0, 'private_model': 0, 'trash': 0}, "the counts do not say what was left out"
     assert _as_token(browse.list_chunks, query={'scope': 's', 'private_model': '1'})['chunks'] == []
     assert len(browse.list_chunks(query={'scope': 's'})['chunks']) == 3, "and the person's page is as it was"
 

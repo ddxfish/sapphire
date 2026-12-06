@@ -597,7 +597,7 @@ def test_deletes_tombstone_and_the_importer_skips_them(palace_env):
     b = conn.execute("SELECT id FROM chunks WHERE content = 'global memory'").fetchone()[0]
     eid = conn.execute("SELECT id FROM entities WHERE name = 'Krem'").fetchone()[0]
     conn.close()
-    assert browse.delete_chunk(cid=a) == {'success': True}
+    assert browse.delete_chunk(cid=a)['success'] is True          # to the trash (tools/trash.py); the tombstone is written all the same
     assert env.palace_tools._delete_memory(b, 'global')[1]
     assert browse.delete_entity(eid=eid)['success']
     cls = _classes(env)

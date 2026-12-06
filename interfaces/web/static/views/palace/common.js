@@ -313,7 +313,7 @@ export function chunkCard(c, { showLayer = true } = {}) {
         : '';
     return `
         <div class="ui-card palace-chunk${pruned ? ' palace-chunk-pruned' : ''}${superseded ? ' palace-chunk-superseded' : ''}" data-id="${c.id}">
-            <button class="ui-card-x palace-del-chunk" data-id="${c.id}" title="Delete">✕</button>
+            <button class="ui-card-x palace-del-chunk" data-id="${c.id}" title="Delete (to the trash)">✕</button>
             <div class="ui-card-meta" style="margin-top:0;padding-right:26px">
                 ${showLayer ? layerChip(c.layer) : ''}
                 ${tierChip}${entChip}${authorPill}
@@ -343,10 +343,10 @@ export function bindChunkCards(el, onChange, ui) {
     });
     el.querySelectorAll('.palace-del-chunk').forEach(btn => {
         btn.addEventListener('click', async () => {
-            if (!confirm('Delete this memory?')) return;
+            if (!confirm('Move this memory to the trash?\n\nIt can be restored from Mind › Memories › Trash for 30 days.')) return;
             try {
                 await palaceSend(`chunks/${btn.dataset.id}`, 'DELETE');
-                ui.showToast('Deleted', 'success');
+                ui.showToast('Moved to the trash', 'success');
                 await onChange();
             } catch (e) { ui.showToast(`Delete failed: ${e.message}`, 'error'); }
         });

@@ -32,7 +32,7 @@ During conversation she decides what's worth keeping and saves it with `save_mem
 - **Plans have a date.** `when=` on a save or update marks a memory as a plan for that day (an appointment, a deadline). Plans show on the Self page's **Upcoming** strip. `when='none'` clears it.
 - **Labels** are optional and freeform, one per memory. A label filter matches the whole label exactly: a memory saved with the label `family, routines` is found by neither `family` nor `routines`, so give each memory a single label.
 
-The Memories tab searches as you type and filters with the **🔒 Keyed**, **🏠 Private-model** and **🗑 Retired** pills. A private-model memory was written by a model you marked private (or marked by you on its card): a cloud model is not shown it, only told how many matched, and cannot change or delete it. *Keep private-model memories from cloud models* in Mind → Settings → ⚙ General turns that off. While it is on, a private-model memory that has no vector yet is also not sent to an embedding provider off this machine or your network by the background backfill: it is found by keywords until you use a local or network embedder. **+ Add** writes one yourself, **Export / Import** moves a scope's memories as a file, and "meta" on any card shows how that memory was made. Merged and retired memories go to a recoverable archive, never deleted outright.
+The Memories tab searches as you type and filters with the **🔒 Keyed**, **🏠 Private-model** and **🧹 Retired** pills; **🗑 Trash** is beside them (below). A private-model memory was written by a model you marked private (or marked by you on its card): a cloud model is not shown it, only told how many matched, and cannot change or delete it. *Keep private-model memories from cloud models* in Mind → Settings → ⚙ General turns that off. While it is on, a private-model memory that has no vector yet is also not sent to an embedding provider off this machine or your network by the background backfill: it is found by keywords until you use a local or network embedder. **+ Add** writes one yourself, **Export / Import** moves a scope's memories as a file, and "meta" on any card shows how that memory was made. Merged and retired memories go to a recoverable archive, never deleted outright.
 
 ### Keyed (private) memories
 
@@ -66,6 +66,18 @@ When a chat is compacted by day (`/compact-daily`, by hand or from a nightly sch
 - **How a day is written** is its own short text: Settings → Tools → Daily Compact → *Day summary instructions*. **Mind → Daily → Dry run** writes one day of a chat with the wording in its box and changes nothing, so the wording can be tuned without waiting for a night. It can only try a day that is not summarized yet (usually today so far): once a day has its summary, its turns are no longer in the chat.
 
 Each time Sapphire starts, it also records any day summaries still sitting in your chats that it doesn't hold yet. That is the repair for a night when recording failed or the Mind Palace was off.
+
+## The trash
+
+Deleting a memory does not destroy it at once. Her `delete_memory` and `delete_goal`, and the ✕ on any memory card, move it to the trash. From that moment she cannot see, search or recall it: it is out of her memory, not merely hidden.
+
+**Memories → 🗑 Trash** shows what was deleted in the scope you are looking at, of every layer, with who deleted it and how many days it has left:
+
+- **↩ restore** puts it back whole, under the same number, with its links. A goal comes back with its subtasks and notes.
+- **✕ delete for good** removes it now. **Empty the trash** does that for everything in the scope.
+- After **30 days** in the trash a memory is removed for good by itself.
+
+She can skip the trash with `delete_memory(memory_id, permanent=true)`; the default is the trash. Deleting a whole scope, wiping it or clearing a layer (Mind → Settings) takes its trash with it. A day summary and a person are deleted as before, for good.
 
 ## One number, one thing
 
@@ -187,7 +199,8 @@ Older installs ran the classic engine, "Memory (legacy)", and some kept running 
 | Mind pages say her memory is run by another plugin | A memory plugin you installed is on | Turn it off in Settings → Plugins, then turn Mind Palace on: one engine at a time |
 | Imported memories feel raw | Ledger empty? | Run the shakedown above |
 | Self pass wrote nothing | Does the sheet already have sections? | Existing sections skip first tending |
-| A merge ate something precious | Memories → 🗑 Retired | Merges are soft; restore it, then ⭐ it |
+| A merge ate something precious | Memories → 🧹 Retired | Merges are soft; restore it, then ⭐ it |
+| A memory or a goal was deleted by mistake | Memories → 🗑 Trash | Restore it within 30 days; it comes back under the same number |
 
 ## See also
 
@@ -204,7 +217,7 @@ SCOPES: one per chat, memory_scope (sidebar Mind section); 'global' overlay read
 TOOLS:
 - save_memory(content, layer?, entity?, label?, private_key?, when?) — 512 cap (aim 450); over-cap = trimmed + receipt shows the cut ("Skip update_memory unless it's critical"); never write today's date in the text; when= marks a plan (Upcoming): YYYY-MM-DD, YYYY-MM-DDTHH:MM or words like 'tomorrow at 3pm' (clear it with update_memory(when='none'), not on a save); layer='knowledge' saves a library note with no 512 cap; layer default events; layer='entities' needs entity=, and entity= needs layer='entities' (alone it links nothing to the person: a known shortcoming); entity= resolves nicknames, a near-name saves + asks "did you mean".
 - search_memory(query, layer?, label?, day?, depth?, document_id?, limit?, private_key?) — all layers; layer='knowledge' = the library (document_id=N searches one [doc N]); depth 1-2 follows connections; limit max 50. day = only memories from then (not the library): a date (2026-11-02, Nov 2), a range of two YYYY-MM-DD dates (A..B, A to B), a month or year (2026-11, November = the last one), a weekday (the most recent, never today), today, yesterday, N days ago, a week ago, this|last|past week, this|last month, this|last year, last N days. Anything else ("tomorrow", "since Monday", "3 weeks ago") is an error that lists the accepted forms: for a vague time, leave day out.
-- get_recent_memories(count?, layer?, label?, day?, private_key?), update_memory (keeps id/age/history), delete_memory.
+- get_recent_memories(count?, layer?, label?, day?, private_key?), update_memory (keeps id/age/history), delete_memory(memory_id, private_key?, permanent?): to the TRASH by default (the user can restore it for 30 days in Mind > Memories > Trash; you cannot see it meanwhile); permanent=true = gone at once, no way back. delete_goal trashes the goal with its subtasks and notes the same way.
 - NUMBERS: one counter for the whole palace. A memory, goal, self note and day summary show as [N]; a library document as [doc N]; a ledger entry as [N] in read_ledger; no two things share a number. update_memory / delete_memory take memories only: a goal's number is refused (update_goal / delete_goal); a document's or a ledger entry's is not found and you are told what it is. A document renumbered in 2.17 still opens by the number it had before; reading it by that number says its number now.
 - DAILY layer (read-only for you): one retelling per finished day, written by /compact-daily or /extract-daily and kept in the chat's scope (never from private chats, rooms, games or scope none; setting daily_enabled, default on). The memory itself stays the source; a day is a retelling, written from what was said, tool results left out.
   · An all-layer search_memory keeps days out of the main results and adds "From your days" (at most 3, tagged [daily] + date + [whole day] or [excerpt]) only when a day holds every word of the query or matches by meaning. layer='daily' = days only, matched loosely.

@@ -43,7 +43,7 @@ The Mind Palace plugin (**on**) is the memory engine — see [MEMORY.md](MEMORY.
 | `search_memory` | Semantic + full-text search across all layers. `layer='knowledge'` searches the library, `document_id` one document, `depth` follows connections |
 | `get_recent_memories` | Most recent memories, by `layer` / `label` |
 | `update_memory` | Edit a memory in place by id — keeps its id, age and history |
-| `delete_memory` | Delete a memory by id (`[N]`, not library documents) |
+| `delete_memory` | Delete a memory by id (`[N]`, not library documents). It goes to the trash for 30 days; `permanent=true` skips it |
 | `list_entities` | Roster of people, places, things and events in this scope, one line each |
 | `read_self` | Read the self-sheet. `depth=1` at chat start = sheet + recent ledger + goals + key memories |
 | `update_self` | Rewrite one section of the self-sheet (prior versions archived) |

@@ -17,7 +17,12 @@ def chat_vaulted(event):
         from plugins.mindpalace.tools.palace_tools import _get_connection
         with _get_connection() as conn:
             total = 0
-            for table in ("chunks", "entities"):
+            have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            # chunks_trash mirrors chunks (tools/trash.py): a deleted row waiting there carries the
+            # same provenance. A palace that has no trash table yet is scrubbed all the same.
+            for table in ("chunks", "entities", "chunks_trash"):
+                if table not in have:
+                    continue
                 cur = conn.execute(
                     f"UPDATE {table} SET meta = json_set(meta, '$.chat', '__private__') "
                     f"WHERE json_extract(meta, '$.chat') = ?", (name,))

@@ -393,7 +393,8 @@ TOOLS = [
         "is_local": True,
         "function": {
             "name": "delete_memory",
-            "description": ("Delete a memory by id. Memories only ([N]), not library documents ([doc N])."),
+            "description": ("Delete a memory by id. Memories only ([N]), not library documents ([doc N]). It goes to "
+                            "the trash, where the user can restore it for 30 days."),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -403,6 +404,10 @@ TOOLS = [
                     "private_key": {
                         "type": "string",
                         "description": "Required for a private row"
+                    },
+                    "permanent": {
+                        "type": "boolean",
+                        "description": "true = skip the trash: gone at once, cannot be restored. Default false."
                     }
                 },
                 "required": ["memory_id"]
@@ -935,6 +940,10 @@ def _ensure_db():
                     cursor.execute(
                         f"UPDATE chunks SET wr_{col} = CASE WHEN json_valid(meta) "
                         f"THEN json_extract(meta, '$.{col}') END WHERE wr_{col} IS NULL")
+            # The trash (tools/trash.py): its table mirrors chunks, so it is made
+            # and brought in step here, after every chunks column is in place.
+            from plugins.mindpalace.tools import trash as _trash
+            _trash.ensure(cursor)
             _follow_instance_name(cursor)
 
             conn.commit()
@@ -1486,7 +1495,7 @@ def _follow_instance_name(cursor):
     if foreign:
         logger.warning(f"[MINDPALACE] this memory was last tended by another Sapphire "
                        f"('{old}', id {old_id[:8]}): its rows keep their origin")
-    for table in ('chunks', 'entities'):
+    for table in ('chunks', 'entities', 'chunks_trash'):       # a row in the trash comes back hers too
         if not foreign:
             # First run: every unnamed row is hers. Then: rows of hers written
             # before she had an id (or while it could not be read) take it.
@@ -1840,6 +1849,7 @@ def delete_scope(name: str) -> dict:
                     (dst_type = 'entity' AND dst_id IN (SELECT id FROM entities WHERE scope = ?))
             ''', (name, name, name, name))
             cursor.execute('DELETE FROM chunks WHERE scope = ?', (name,))
+            cursor.execute('DELETE FROM chunks_trash WHERE scope = ?', (name,))      # "ALL of it goes": its trash too
             cursor.execute('DELETE FROM entities WHERE scope = ?', (name,))
             cursor.execute('DELETE FROM mind_scopes WHERE name = ?', (name,))
             registered = cursor.rowcount
@@ -3203,7 +3213,7 @@ def _tombstone_row(cursor, meta_raw, scope):
         logger.debug(f"[MINDPALACE] tombstone skipped: {e}")
 
 
-def _delete_memory(memory_id: int, scope: str, private_key: str = None) -> tuple:
+def _delete_memory(memory_id: int, scope: str, private_key: str = None, permanent: bool = False) -> tuple:
     try:
         if not isinstance(memory_id, int) or memory_id < 1:
             return "Invalid memory ID. Use the number shown in brackets [N].", False
@@ -3231,24 +3241,34 @@ def _delete_memory(memory_id: int, scope: str, private_key: str = None) -> tuple
             row_pk = row[2]
             if row_pk is not None and row_pk != private_key:
                 return f"Memory [{memory_id}] is private — pass the matching private_key to delete.", False
-            pk_sql, pk_params = _private_key_clause(private_key)
-            cursor.execute(
-                f'DELETE FROM chunks WHERE id = ? AND scope = ? AND {pk_sql}',
-                [memory_id, scope] + pk_params,
-            )
-            # Keep the graph consistent from day one.
-            cursor.execute(
-                "DELETE FROM edges WHERE (src_type='chunk' AND src_id=?) OR (dst_type='chunk' AND dst_id=?)",
-                (memory_id, memory_id))
+            if permanent:
+                pk_sql, pk_params = _private_key_clause(private_key)
+                cursor.execute(
+                    f'DELETE FROM chunks WHERE id = ? AND scope = ? AND {pk_sql}',
+                    [memory_id, scope] + pk_params,
+                )
+                # Keep the graph consistent from day one.
+                cursor.execute(
+                    "DELETE FROM edges WHERE (src_type='chunk' AND src_id=?) OR (dst_type='chunk' AND dst_id=?)",
+                    (memory_id, memory_id))
+            else:
+                # To the trash (tools/trash.py): out of chunks, so nothing of hers
+                # reads it any more, and back under its own number if restored.
+                from plugins.mindpalace.tools import trash
+                trash.put(cursor, [memory_id], by=_added_by())
             _tombstone_row(cursor, row[4], scope)
             _ledger(scope, _added_by(), 'deleted', layer=row[3],
                     target=memory_id, cursor=cursor, private=row[5],
-                    summary=f"deleted [{memory_id}] from {row[3]}: {_ledger_preview(row[1], row[2])}")
+                    summary=f"deleted [{memory_id}] from {row[3]}{'' if permanent else ' (in the trash)'}: "
+                            f"{_ledger_preview(row[1], row[2])}")
             conn.commit()
         _publish_mind(row[3], scope, 'delete')
         preview = row[1][:50] + ('...' if len(row[1]) > 50 else '')
-        logger.info(f"[MINDPALACE] Deleted chunk {memory_id} from scope '{scope}'")
-        return f"Deleted memory [{memory_id}]: {preview}", True
+        logger.info(f"[MINDPALACE] Deleted chunk {memory_id} from scope '{scope}'{'' if permanent else ' (to the trash)'}")
+        if permanent:
+            return f"Deleted memory [{memory_id}] for good: {preview}", True
+        return (f"Deleted memory [{memory_id}]: {preview}\n(It is in the trash for {trash.KEEP_DAYS} days: "
+                f"the user can restore it in Mind > Memories > Trash.)"), True
     except Exception as e:
         logger.error(f"[MINDPALACE] Error deleting memory: {e}")
         return f"Failed to delete memory: {e}", False
@@ -3602,8 +3622,10 @@ def execute(function_name: str, arguments: dict, config) -> tuple:
             memory_id, err = _parse_memory_id(arguments.get("memory_id"))
             if err:
                 return err, False
+            permanent = arguments.get("permanent")
             return _delete_memory(memory_id, scope,
-                                  private_key=arguments.get("private_key"))
+                                  private_key=arguments.get("private_key"),
+                                  permanent=permanent is True or str(permanent).strip().lower() == 'true')
         elif function_name == "list_entities":
             return _list_entities(scope, kind=arguments.get("kind"),
                                   limit=arguments.get("limit", 50))

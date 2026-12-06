@@ -452,6 +452,30 @@
         "class": "memory"
       },
       {
+        "method": "GET",
+        "path": "trash",
+        "handler": "routes/trash_routes.py:list_trash",
+        "class": "read"
+      },
+      {
+        "method": "POST",
+        "path": "trash/empty",
+        "handler": "routes/trash_routes.py:empty",
+        "class": "memory"
+      },
+      {
+        "method": "POST",
+        "path": "trash/{tid}/restore",
+        "handler": "routes/trash_routes.py:restore",
+        "class": "memory"
+      },
+      {
+        "method": "DELETE",
+        "path": "trash/{tid}",
+        "handler": "routes/trash_routes.py:delete_for_good",
+        "class": "memory"
+      },
+      {
         "method": "POST",
         "path": "librarian/run",
         "handler": "routes/browse.py:librarian_run",
