@@ -15,7 +15,7 @@ A room is a chat with several speakers. Every line in it is one finished message
 | 🎨 **Appearance** | This room's accent color, scene and motion: the same modal a chat has ([APPEARANCE.md](APPEARANCE.md)). A new room starts with your new-chat defaults |
 | ⚙ **Room settings** | Purpose, round cap, pause between bots, @mentions on/off and the mention cap |
 | ✕ | Clear the transcript; seats, rules and purpose stay |
-| ⋮ | Import / Export (`<room>.room.json`) |
+| ⋮ | Import / Export (`<room>.room.json`). A guest or a seat at the door in an imported file comes in as a seat only: the file's own settings for her are dropped |
 | 🗑 | Delete the room and its chat |
 
 ## Seats

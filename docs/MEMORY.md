@@ -156,10 +156,10 @@ Importance (Alpha, hidden, off) is not in the UI yet.
 
 ## Coming from the old memory engine
 
-Older installs ran the classic engine, "Memory (legacy)", and some kept running it until now. It left Sapphire in 3.0: the Mind Palace is her memory, and the import below brings the old data across.
+Older installs ran the classic engine, "Memory (legacy)", and some kept running it until now. It left Sapphire in 2.17: the Mind Palace is her memory, and the import below brings the old data across.
 
 - **An upgrade changes nothing until you ask.** If the classic engine was holding your data, Sapphire starts with no memory engine and a row in [Notifications](NOTIFICATIONS.md), "Her memories are waiting to be imported", with one button: **Import into Mind Palace**. Every Mind page shows the same button. Until you click it she has no memory at all: she cannot save anything new, cannot recall the old memories, and cannot look up people for email or calls. She is told this each turn, so she can say so. The old databases are on disk, untouched. An install whose classic engine held nothing moves to the Mind Palace by itself.
-- **The button** turns Mind Palace on and starts the import. It is safe to click again. Turning Mind Palace on by hand in Settings → Plugins does not start the import: the reminder in Notifications and the Import tab then offer it.
+- **The button** turns Mind Palace on and starts the import. It is safe to click again. Turning Mind Palace on by hand in Settings → Plugins starts the import too when the palace is still empty. A palace that already holds something is left as it is: the reminder in Notifications and the Import tab offer the import.
 - **What comes across:** memories, people, knowledge and goals, with their scopes and dates. Vectors made by the embedder you use now are kept; the rest are rebuilt in the background. People keep their "Allow email" and "Allow phone calls" marks. If Mind Palace already knows someone by that name, it keeps its own details for them. Knowledge entries also become Library documents a few seconds after the next start.
 - **What stays where it is:** documents attached to chats (they were never the old engine's), and anything in a scope you deleted from the palace.
 - **Toolsets:** a row in Notifications offers **Repair** when your toolsets still list the old engine's tools (`save_knowledge`, `search_knowledge`, `delete_knowledge`, `save_person`). Repair swaps them for the palace's tools in every toolset, your own included. The import does this by itself.
@@ -191,7 +191,7 @@ Older installs ran the classic engine, "Memory (legacy)", and some kept running 
 
 ## Reference for AI
 
-Memory = Mind Palace (plugin `mindpalace`, default). One DB user/memory/mind.db; layers self/events/entities/knowledge/goals/daily + connection graph. The legacy plugin `memory` left core in 3.0: no legacy tools, pages or routes; old data comes in through Mind → Import (import_v2). An install whose old data still waits has NO memory engine until the user clicks Import, and you are told so each turn.
+Memory = Mind Palace (plugin `mindpalace`, default). One DB user/memory/mind.db; layers self/events/entities/knowledge/goals/daily + connection graph. The legacy plugin `memory` left core in 2.17: no legacy tools, pages or routes; old data comes in through Mind → Import (import_v2). An install whose old data still waits has NO memory engine until the user clicks Import, and you are told so each turn.
 
 SCOPES: one per chat, memory_scope (sidebar Mind section); 'global' overlay read-only for you (memories, goals, people; the library has NO overlay, own scope only); 'none' = no memory. Goals, library and entities ride the same scope (no goal/knowledge scope). Separate `people` scope ("contacts") = which person cards email/phone tools see.
 

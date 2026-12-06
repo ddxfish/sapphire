@@ -708,6 +708,16 @@ def test_inviting_another_sapphire_seats_her_when_she_joins(world, monkeypatch):
     other = rooms.create('other')
     d = rooms.import_room(other, {'room': rec})
     assert [x.get('kind') for x in d['seats']] == [None, None, 'sapphire']
+    # ... as a seat and nothing more: what the file grants a guest or a seat at the door is
+    # dropped (Krem, 2026-12-06), while a local seat keeps her settings
+    loaded = dict(rec, seats=[dict(x, settings={'toolset': 'all', 'memory_scope': 'default'}, memory_write=True)
+                              for x in rec['seats']] + [{'id': 'd1', 'kind': 'door', 'persona': 'claude',
+                                                         'settings': {'toolset': 'all'}, 'memory_write': True}])
+    d = rooms.import_room(rooms.create('third'), {'room': loaded})
+    by_kind = {x.get('kind'): x for x in d['seats']}
+    assert by_kind['sapphire']['settings'] == {} and by_kind['sapphire']['memory_write'] is False
+    assert by_kind['door']['settings'] == {} and by_kind['door']['memory_write'] is False
+    assert by_kind[None]['settings'] == {'toolset': 'all', 'memory_scope': 'default'} and by_kind[None]['memory_write'] is True
 
 
 def test_her_turn_is_one_ask_with_the_lines_since_her_last(world, monkeypatch, caplog):

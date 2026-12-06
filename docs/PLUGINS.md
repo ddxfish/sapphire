@@ -86,4 +86,4 @@ INSTALL: Store (System → Store) or your store_browse/store_install (installs +
 
 TRUST: official / verified author load; unsigned loads only with ALLOW_UNSIGNED_PLUGINS (Settings → Plugins banner switch, default off); tampered (edited signed files or an unknown key) never loads. Toolmaker-made plugins are unsigned. If a plugin "won't load", check its badge and the banner switch first, then Missing deps.
 
-MUTUALLY EXCLUSIVE: mindpalace vs any other memory-engine plugin (manifest essential: "memory"); the legacy `memory` plugin left core in 3.0. Writing plugins: plugin-author/ai-reference (your compact reference), plugin-author/README.
+MUTUALLY EXCLUSIVE: mindpalace vs any other memory-engine plugin (manifest essential: "memory"); the legacy `memory` plugin left core in 2.17. Writing plugins: plugin-author/ai-reference (your compact reference), plugin-author/README.

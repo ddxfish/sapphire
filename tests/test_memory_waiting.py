@@ -182,6 +182,31 @@ def test_mind_palace_switched_on_over_a_waiting_classic_install_is_written_down_
     assert said.reopened == 1 and 'memory-engine-unsaved' in said.forgot
 
 
+@pytest.mark.parametrize('old, new, starts', [
+    (12, 0, True),          # the old engine kept rows and the palace is empty: bring them across
+    (12, 3, False),         # a palace that holds anything is not filled behind the person's back
+    (0, 0, False),          # nothing to bring
+    (None, 0, False),       # a database that could not be counted starts nothing
+    (12, None, False),
+])
+def test_switching_mind_palace_on_by_hand_starts_the_import_into_an_empty_palace(monkeypatch, old, new, starts):
+    """Krem, 2026-12-06: Mind Palace on by hand over waiting memories is the
+    import too, when there is nothing in the palace yet. One fewer world: she
+    does not wake up with a memory engine and none of her memories."""
+    import core.plugin_loader as pl
+    import core.routes.plugins as routes
+    from core import notify
+    from plugins.mindpalace.tools import import_tools
+    did = []
+    monkeypatch.setattr(import_tools, 'reopen', lambda config: did.append('reopen'))
+    monkeypatch.setattr(import_tools, 'start', lambda config: did.append('start') or ('Import started.', True))
+    monkeypatch.setattr(pl, 'classic_memory_rows', lambda user_dir: old)
+    monkeypatch.setattr(pl, 'palace_memory_rows', lambda user_dir: new)
+    monkeypatch.setattr(notify, 'forget', lambda key: did.append(f'forget:{key}'))
+    routes._reopen_palace_import()
+    assert did == (['reopen', 'start', 'forget:memory-waiting'] if starts else ['reopen'])
+
+
 def test_a_palace_switched_back_on_after_being_off_reopens_nothing(switch):
     """Only the change FROM classic reopens the import. Off and on again by
     hand keeps what the person said about the Import tab."""

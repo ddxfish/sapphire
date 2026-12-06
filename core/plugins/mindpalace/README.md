@@ -13,7 +13,7 @@ a rail:
 | 4 | `goals` | What she's working toward: goals + subtasks + progress journal, woven into the graph |
 | 5 | `daily` | One summary per finished day, recorded after a daily compact and at every start, or handed over a day at a time by `/extract-daily` (`tools/daily.py`, the keeper functions; which days a chat has given is that chat's `plugin_chat_data`). Read-only for her; never tended by the librarian; out of the spider's frontier (`retells` edges lead from a day to its entities only; the person corrects them on the card, `POST days/tags`) |
 
-The classic Memory plugin left Sapphire's core in 3.0; the palace shares its
+The classic Memory plugin left Sapphire's core in 2.17; the palace shares its
 tool names, so no other memory engine runs beside it. `import_v2` copies the
 old stores in; the old DBs are opened read-only and stay as they were. The
 one write to them is the

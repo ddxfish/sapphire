@@ -422,13 +422,34 @@ def _reopen_palace_import():
     databases, so the palace's own reminder and its Import tab speak again
     while anything in them is still to come. Without this, an install that
     had tried the palace, pressed done and gone back to classic came up on
-    its old trial palace with no row, no tab and no word."""
+    its old trial palace with no row, no tab and no word.
+
+    And when the palace is EMPTY while the old engine kept rows, the import
+    starts by itself (Krem, 2026-12-06): switching Mind Palace on by hand over
+    waiting memories left her awake with none of them until someone found the
+    second button. A palace that already holds anything is not filled behind
+    the person's back; the reminder asks. A count that could not be read
+    starts nothing."""
     try:
         import config
         from plugins.mindpalace.tools import import_tools
         import_tools.reopen(config)
     except Exception as e:
         logger.warning(f"[PLUGINS] the palace's import reminder was not reopened: {e}")
+        return
+    try:
+        from core import plugin_loader as _pl
+        user_dir = _pl.USER_PLUGINS_JSON.parent.parent      # the root the loader counts at (its own note on the layout move)
+        old, new = _pl.classic_memory_rows(user_dir), _pl.palace_memory_rows(user_dir)
+        if old and new == 0:
+            msg, ok = import_tools.start(config)
+            if ok:
+                from core import memory_waiting, notify
+                notify.forget(memory_waiting.KEY)       # the "waiting" row would go on offering what is under way
+            logger.info(f"[PLUGINS] Mind Palace came on empty over {old} old memory rows: "
+                        f"{'the import was started' if ok else 'the import did not start (' + msg + ')'}")
+    except Exception as e:
+        logger.warning(f"[PLUGINS] the import was not started with the switch: {e}")
 
 
 @router.get("/api/memory-engine")

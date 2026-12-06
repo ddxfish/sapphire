@@ -55,7 +55,7 @@ Chats have two lanes:
 - **Mind layers**: each Mind tab (Self, Memories, Entities, Goals, and any plugin layers) has its own ⬇ Export / ⬆ Import pair, one layer × one scope per file. Import lands in the **currently viewed scope**, is additive and safe to re-run (it skips what's already there), and refuses a file from the wrong tab. Keyed (private) memories export verbatim, keys and all, so an export you asked for never drops your own data.
 - **Library** (Mind → Knowledge): the whole scope's library exports as a zip (files plus annotations), re-importable into any scope; re-imports skip documents already present.
 
-Moving from the old memory engine is its own guided flow: Mind → Import, see [MEMORY.md](MEMORY.md#coming-from-the-old-memory-engine). The old engine's own JSON export and import lanes left with it in 3.0.
+Moving from the old memory engine is its own guided flow: Mind → Import, see [MEMORY.md](MEMORY.md#coming-from-the-old-memory-engine). The old engine's own JSON export and import lanes left with it in 2.17.
 
 ## Importing
 

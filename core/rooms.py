@@ -691,6 +691,12 @@ def import_room(chat, data):
                 seat = dict(x)
                 fresh[seat['id']] = seat['id'] = uuid.uuid4().hex[:8]
                 seat['color'] = _color(seat.get('color'))
+                if not _local(seat):
+                    # A guest or a seat at the door comes in as a seat and nothing more (Krem,
+                    # 2026-12-06): the file's own grants for her are dropped. update_seat never
+                    # lets a guest carry settings ("a guest's brain is hers"); an import was the
+                    # way around it, and a file from someone else is where such a seat comes from.
+                    seat['settings'], seat['memory_write'] = {}, False
                 seats.append(seat)
         if isinstance(msgs, list):
             msgs = [dict(m, speaker=fresh[m['speaker']]) if isinstance(m, dict) and m.get('speaker') in fresh else m

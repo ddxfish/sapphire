@@ -415,7 +415,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 
 ### Memory
 
-> Her memory is the Mind Palace plugin, which serves its own routes under `/api/plugin/mindpalace/` (see its README in Help → Plugins and [MEMORY.md](MEMORY.md)). The legacy engine's routes (`/api/memory/…`, `/api/knowledge/…`, `/api/goals/…`) left with it in 3.0 and answer 404.
+> Her memory is the Mind Palace plugin, which serves its own routes under `/api/plugin/mindpalace/` (see its README in Help → Plugins and [MEMORY.md](MEMORY.md)). The legacy engine's routes (`/api/memory/…`, `/api/knowledge/…`, `/api/goals/…`) left with it in 2.17 and answer 404.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|

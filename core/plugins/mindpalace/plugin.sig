@@ -2,7 +2,7 @@
   "plugin": "mindpalace",
   "version": "1.2.1",
   "files": {
-    "README.md": "sha256:1fae1ed06501a750e199ec2d6b245c897110e120958148a1aa7327e879992a44",
+    "README.md": "sha256:93f2fdaf4da402e2c86ce11e264d60db1cf2398353213e74f6a841231f85420d",
     "hooks/chat_vaulted.py": "sha256:6ecede9c400d711a0ff056398286e2eccf354976c906af6e62d9c6a7fccedf99",
     "hooks/ready.py": "sha256:1a1379c1ff05c86fd6347c4bb9d0cd86775c7a105668e01d4bac22cea1c11519",
     "plugin.json": "sha256:0ad50f5bd091fffab030ed85422029302fa730f343581b6d847675bc99b9d237",
@@ -83,5 +83,5 @@
     "tools/temporal.py": "sha256:4c89314cda5e3419f4ac7925d0d9fa7353198473c79d7e7afc226246c101ab13",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "DYdy3OzPbm8MH4nkb/Xuf6zFQaa9Nwf15UtvrbqJ9WvPfFiR7xiQ18P1vQS5P/8lRWSlJkl5kBEh+BzjsJofCg=="
+  "signature": "ercycGWnNsMEbEPJ6/dVPwvC0VfKaq0E0u2zhpclW4UDMf91WRpbcnESFyBFwrgX2UdckhVvpA4slatw28eoBQ=="
 }

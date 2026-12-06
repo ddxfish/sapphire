@@ -259,7 +259,7 @@ Tools are provided by **plugins** and core modules. Memory tools live in `core/p
 | `functions/` | Standalone core tools: agents, ask_user, chatroom, devices, docs, documents, meta, network, notepad, scene, schedule_tool, slash_command, stage, web | Yes |
 | `user/plugins/*/tools/` | AI-created tool plugins | No |
 
-The classic memory plugin was the pre-palace engine. It left Sapphire in 3.0; `import_v2` reads its old databases without it.
+The classic memory plugin was the pre-palace engine. It left Sapphire in 2.17; `import_v2` reads its old databases without it.
 
 ### Enable/Disable
 
