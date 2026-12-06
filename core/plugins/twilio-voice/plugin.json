@@ -9,6 +9,7 @@
   "priority": 50,
   "default_enabled": true,
   "capabilities": {
+    "browser_only_settings": ["safety_rails"],
     "tools": ["tools/phone_tool.py", "tools/elevate_tool.py"],
     "settings": [
       {"key": "call_cues", "type": "boolean", "label": "Turn cue sounds on calls", "default": true,

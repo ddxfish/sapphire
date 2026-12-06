@@ -1824,3 +1824,4 @@ def test_a_seats_own_name_comes_off_her_line_and_a_pass_row_never_reaches_a_cue(
     assert cue == rooms._quoted('Krem', 'hi') + '\n\n' + rooms._your_turn('Ay') and 'pass' not in cue
     assert 'pass' not in str(rooms._view(rws + [{'role': 'assistant', 'content': 'yo', 'speaker': 'A'}],
                                          {'id': 'A', 'name': 'Ay'}, nm))
+

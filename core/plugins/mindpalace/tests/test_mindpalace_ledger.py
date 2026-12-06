@@ -485,8 +485,17 @@ def _deep(scope='v1'):
         return lg.detail_block(conn.cursor(), scope, ids)[0]
 
 
-def _page(scope='v1'):
-    return json.dumps(self_routes.get_ledger(query={'scope': scope}))
+def _page(scope='v1', token=False):
+    """The Ledger page as the person at their screen reads it, or as an API token does."""
+    import types
+    from core import prompt_vault as pv
+    request = types.SimpleNamespace(token=token)
+    real = pv.person_reads
+    pv.person_reads = lambda r=None: r is not None and not r.token
+    try:
+        return json.dumps(self_routes.get_ledger(query={'scope': scope}, request=request))
+    finally:
+        pv.person_reads = real
 
 
 def test_her_read_of_a_vault_items_old_rows_is_withheld_outside_a_private_turn(vault_world):
@@ -507,6 +516,15 @@ def test_the_ledger_page_shows_them_only_while_the_vault_is_open(vault_world):
     assert OLD_TEXT not in _page() and 'withheld' in _page()
     vault_world['unlocked'] = True
     assert OLD_TEXT in _page()
+
+
+def test_an_api_token_gets_the_locked_view_of_the_ledger_page(vault_world):
+    """The page read "as the person" for every caller: while the vault was open
+    an API token was handed the before and after text of vault prompts (v3
+    rung 4, 4T-0). A token gets the locked-vault view everywhere."""
+    vault_world['unlocked'] = True
+    assert OLD_TEXT not in _page(token=True) and 'withheld' in _page(token=True)
+    assert OLD_TEXT in _page(), "the person still reads it"
 
 
 def test_the_rows_themselves_are_never_changed(vault_world):

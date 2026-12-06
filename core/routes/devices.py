@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse, FileResponse
 
 from core.http_words import server_error
 from core import acting
-from core.auth import require_login, require_browser, check_endpoint_rate, get_client_ip, arrived
+from core.auth import require_login, require_browser, token_caller, check_endpoint_rate, get_client_ip, arrived
 
 try:                                                   # device settings name chats: a rename or a delete reaches them (this module is imported at boot; the engine loads on first use)
     from core.devices import voice as _voice
@@ -227,10 +227,10 @@ def things_now(device_id):
     return {"things": [dict(t, now=now.get(t["id"], "")) for t in e.things(row)]}
 
 
-def run_action(device_id, body):
+def run_action(device_id, body, owner=True):
     e = _engine()
     result, ok = e.run(device_id, body.get("capability"), body.get("action"), body.get("value"),
-                       owner=True)             # the user's own button
+                       owner=owner)            # the user's own button; an API token is not the user (below)
     out = {"text": e.text_of(result), "ok": ok}
     if isinstance(result, dict):
         out["images"] = result["images"]       # the Try button shows them
@@ -279,7 +279,7 @@ async def devices_list(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/devices")
-async def devices_add(request: Request, _=Depends(require_login)):
+async def devices_add(request: Request, _=Depends(require_browser)):
     _open(request, write=True)
     return await _do(add_device, await _body(request))
 
@@ -468,7 +468,7 @@ async def devices_remove(device_id: str, request: Request, _=Depends(require_log
 
 
 @router.post("/api/devices/{device_id}/connections")
-async def devices_connect(device_id: str, request: Request, _=Depends(require_login)):
+async def devices_connect(device_id: str, request: Request, _=Depends(require_browser)):
     _open(request, write=True)
     return await _do(connect_device, device_id, await _body(request))
 
@@ -494,7 +494,10 @@ async def devices_things(device_id: str, request: Request, _=Depends(require_log
 @router.post("/api/devices/{device_id}/run")
 async def devices_run(device_id: str, request: Request, _=Depends(require_login)):
     _open(request, write=True)
-    return await _do(run_action, device_id, await _body(request))
+    # `owner` skips the device's lock list, what the person ticked she may not use, and the
+    # owner-only and dangerous actions (the host's power, a card format, a firmware push). It
+    # means "the person pressed the button on the Devices page". A token ran with it (4T-0).
+    return await _do(run_action, device_id, await _body(request), not token_caller(request))
 
 
 # --- a stream on a board's glass (core/devices/glass.py) ----------------------

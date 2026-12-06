@@ -120,7 +120,7 @@ def put_section(section=None, body=None, **_):
     return {'success': True, 'message': msg}
 
 
-def _ledger_row(r, children=0, note_id=None, note_detail=None, report=None):
+def _ledger_row(r, children=0, note_id=None, note_detail=None, report=None, person=True):
     detail = None
     if r[7]:
         try:
@@ -142,14 +142,14 @@ def _ledger_row(r, children=0, note_id=None, note_detail=None, report=None):
             detail.pop('reason', None)
     # text a piece had before it moved into the vault: not shown while locked
     from plugins.mindpalace.tools import ledger as lg
-    detail = lg.shown_detail(r[4], r[5], detail, person=True)
+    detail = lg.shown_detail(r[4], r[5], detail, person=person)
     return {'id': r[0], 'ts': r[1], 'actor': r[2], 'action': r[3],
             'layer': r[4], 'target': r[5],
             'summary': report or r[6],   # a run's after-action replaces "running…"
             'detail': detail, 'children': children}
 
 
-def get_ledger(query=None, **_):
+def get_ledger(query=None, request=None, **_):
     """The Self page's Ledger panel (Ledger v1). Top-level rows newest-first
     with librarian-pass child counts; ?parent_id=N fetches one pass's
     children. Read-only surface — the UI never writes or stamps anything
@@ -160,6 +160,11 @@ def get_ledger(query=None, **_):
         return {'error': 'mind database unavailable'}, 500
     q = query or {}
     scope = q.get('scope') or 'default'
+    # The before/after text of a vault prompt is for the person at their own screen. An
+    # API token gets the locked-vault view everywhere else (Krem's ruling); here the page's
+    # "the app is the person" read handed it the text while the vault was open (4T-0).
+    from core import prompt_vault
+    person = prompt_vault.person_reads(request)
     try:   # close any in-flight prompt-edit session — readers see current truth
         from plugins.mindpalace.tools import prompt_audit
         prompt_audit.flush(scope, force=True)
@@ -182,7 +187,7 @@ def get_ledger(query=None, **_):
                 '  (SELECT COUNT(*) FROM ledger c WHERE c.parent_id = l.id) '
                 'FROM ledger l WHERE l.parent_id = ? AND l.scope = ? '
                 'ORDER BY l.id', (parent_id, scope)).fetchall()
-            return {'rows': [_ledger_row(r[:8], r[8]) for r in rows]}
+            return {'rows': [_ledger_row(r[:8], r[8], person=person) for r in rows]}
         rows = cur.execute(
             'SELECT l.id, l.ts, l.actor, l.action, l.layer, l.target, l.summary, l.detail, '
             '  (SELECT COUNT(*) FROM ledger c WHERE c.parent_id = l.id), '
@@ -212,7 +217,7 @@ def get_ledger(query=None, **_):
             unread = cur.execute(
                 f'SELECT COUNT(*) FROM ledger WHERE {unread_where}',
                 (scope,)).fetchone()[0]
-    return {'rows': [_ledger_row(r[:8], r[8], r[9], r[10], r[11]) for r in rows],
+    return {'rows': [_ledger_row(r[:8], r[8], r[9], r[10], r[11], person=person) for r in rows],
             'total': total, 'week': week, 'unread': unread,
             'last_read_ts': last_read}
 

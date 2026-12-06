@@ -140,6 +140,9 @@ async def create_backup(request: Request, _=Depends(require_login)):
     backup_type = data.get('type', 'manual')
     if backup_type not in ('daily', 'weekly', 'monthly', 'manual'):
         raise HTTPException(status_code=400, detail="Invalid backup type")
+    if backup_type != 'manual' and token_caller(request):
+        # each create rotates its own tier: seven `daily` creates aged out every real daily (4T-0)
+        raise HTTPException(status_code=403, detail="An API token makes manual backups. The daily, weekly and monthly ones are the schedule's.")
 
     # Hold the backup lock across create + rotate so this manual trigger
     # can't interleave with the 3am scheduled cycle. Witch-hunt 2026-04-21
@@ -623,6 +626,13 @@ def _task_private(system, task) -> bool:
         return True                     # cannot tell = private
 
 
+def _kept_task(system, task, request) -> bool:
+    """A private task does not exist for an API token: not in the list, and 404
+    by id. Running one was refused first (R4-3); its message could still be
+    read, rewritten or deleted (4T-0)."""
+    return bool(task) and token_caller(request) and _task_private(system, task)
+
+
 def _task_as_served(system, task: dict, request) -> dict:
     """The copy a caller gets. A browser: the task (its private target's name
     masked while the vault is sealed). An API token: also no secret, and no
@@ -649,8 +659,9 @@ def _token_task_write(request, data, stored=None):
     """What a token sent to create or change a task, made safe to save, or 403.
     Its `trigger_config` keeps the stored secrets and grants (it was never
     served the secrets, so an edit that sends back what it read must not strip
-    them); a different value for any of them is refused, and so is taking the
-    privacy flag off. A browser's body is returned as it came."""
+    them); a different value for any of them is refused. (A private task is
+    never reached here: for a token it does not exist.) A browser's body is
+    returned as it came."""
     if not token_caller(request) or not isinstance(data, dict):
         return data
     kept = (stored or {}).get("trigger_config") or {}
@@ -663,9 +674,6 @@ def _token_task_write(request, data, stored=None):
                 f"from a signed-in browser only, not with an API token: {', '.join(changed)}"))
         data = {**data, "trigger_config": {**{k: v for k, v in sent.items() if k not in _TASK_GRANTS},
                                            **{k: kept[k] for k in _TASK_GRANTS if k in kept}}}
-    if stored is not None and stored.get("privacy_required") and data.get("privacy_required") is False:
-        raise HTTPException(status_code=403, detail="A task's privacy flag is taken off from a signed-in browser only, "
-                                                    "not with an API token.")
     return data
 
 
@@ -675,7 +683,8 @@ async def list_continuity_tasks(request: Request, _=Depends(require_login), syst
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         return {"tasks": []}
     tasks = [_task_as_served(system, t, request)
-             for t in system.continuity_scheduler.list_tasks()]
+             for t in system.continuity_scheduler.list_tasks()
+             if not _kept_task(system, t, request)]
 
     # Type filter (new)
     from core.continuity.scheduler import task_type
@@ -716,7 +725,7 @@ async def get_continuity_task(task_id: str, request: Request, _=Depends(require_
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
     task = system.continuity_scheduler.get_task(task_id)
-    if task:
+    if task and not _kept_task(system, task, request):
         return _task_as_served(system, task, request)
     else:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -730,7 +739,7 @@ async def update_continuity_task(task_id: str, request: Request, _=Depends(requi
     data = await request.json()
     if token_caller(request):
         stored = system.continuity_scheduler.get_task(task_id)
-        if not stored:
+        if not stored or _kept_task(system, stored, request):
             raise HTTPException(status_code=404, detail="Task not found")
         data = _token_task_write(request, data, stored)
     try:
@@ -748,6 +757,8 @@ async def delete_continuity_task(task_id: str, request: Request, _=Depends(requi
     """Delete a continuity task."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
+    if _kept_task(system, system.continuity_scheduler.get_task(task_id), request):
+        raise HTTPException(status_code=404, detail="Task not found")
     if system.continuity_scheduler.delete_task(task_id):
         return {"status": "success"}
     else:

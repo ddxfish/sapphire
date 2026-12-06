@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse, Response
 
 import config
 from core.http_words import server_error
-from core.auth import require_login, require_browser, check_endpoint_rate, token_caller, token_may_see
+from core.auth import require_login, require_browser, check_endpoint_rate, token_caller, token_may_see, kept_from_token
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT
 from core.event_bus import publish, Events
 from core.request_context import session_origin
@@ -1697,10 +1697,13 @@ async def archive_chat(chat_name: str, request: Request, _=Depends(require_login
 
 
 @router.get("/api/chats/compress/status")
-async def compress_status(_=Depends(require_login)):
+async def compress_status(request: Request, _=Depends(require_login)):
     """Status of the one-at-a-time compress job (the UI polls this)."""
     from core.chat import compress
-    return compress.get_job_status()
+    status = compress.get_job_status()
+    if kept_from_token(request, status.get('chat')):      # a token is told a job runs, not in which private chat or what it says
+        status = {k: v for k, v in status.items() if k not in ('chat', 'progress', 'error', 'result')}
+    return status
 
 
 @router.get("/api/chats/compress/instructions")

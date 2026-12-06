@@ -136,6 +136,12 @@ BROWSER_ONLY = {
     ('POST', '/api/prompts/pieces/trash/purge'),
     ('POST', '/api/prompts/reset-chat-defaults'),
     ('DELETE', '/api/settings/chat-defaults'),
+
+    # ── 4T-0 (2026-12-06): found by the token-permissions recon ──
+    ('POST', '/api/devices'),                                   # a second "this computer" with its own backup folder = a plain
+    ('POST', '/api/devices/{device_id}/connections'),           # backup anywhere; a satellite row with a chosen key = a way in
+    ('POST', '/api/vault/unlock'),                              # the passphrase, guessed with no limit
+    ('POST', '/api/memory-engine/import'),                      # switches a plugin on (the toggle route is closed)
 }
 
 # Plugin routes go through one dispatcher, so the same tier is a manifest
@@ -196,10 +202,13 @@ PLUGIN_SETTINGS_BROWSER_ONLY = {
     'ssh': ['blacklist'],                                               # the ssh tool's command guard
     'calendar': ['GCAL_RELAY_URL'],                                     # where Google refresh tokens go
     'sapphire-store': ['store_url'],                                    # where her store tool installs plugins from
-    'discord': ['safety.tools_stay_in_server', 'safety.allow_direct_messages', 'bot.allow_all'],
+    'discord': ['safety.tools_stay_in_server', 'safety.allow_direct_messages', 'bot.allow_all', 'bot.allowlist_ids'],
     'email': ['allow_all_recipients', 'auto_reply_anyone'],             # who she may write to unattended
-    'social': ['SOCIAL_DEFAULT_MODE', 'SOCIAL_DROP_SCP'],               # post with no approval; an scp target
+    'social': ['SOCIAL_DEFAULT_MODE', 'SOCIAL_DROP_SCP', 'SOCIAL_DROP_URL'],   # post with no approval; where images are dropped
     'mindpalace': ['private_model_filter'],                             # off: private-model memories shown to cloud models
+    # 4T-0
+    'twilio-voice': ['safety_rails'],                                   # the public phone line's guard prompt
+    'wakeword-maker': ['data_dir'],                                     # where it writes: any folder
 }
 
 
@@ -352,6 +361,8 @@ CORE_SETTINGS_BROWSER_ONLY = {
     # what her own tools may switch
     'AI_TOOLSET_SWITCH_ENABLED', 'AI_MODEL_SWITCH_ENABLED', 'AI_MODEL_SWITCH_ROSTER', 'AI_MODEL_SWITCH_RATCHET',
     'SETUP_PENDING',                                            # makes the next boot install and switch on a plugin
+    # 4T-0: three credentials that are plain settings (a swapped key puts her speech in the caller's account)
+    'STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY',
 }
 
 

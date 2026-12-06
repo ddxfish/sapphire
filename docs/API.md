@@ -296,7 +296,7 @@ Vault state (`{exists, unlocked}`) rides the top-level `vault` key on `GET /api/
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | POST | `/api/vault/setup` | Create the vault and unlock it (409 if one exists). Browser session only: an API token gets 403 |
-| POST | `/api/vault/unlock` | Unlock with the passphrase (idempotent) |
+| POST | `/api/vault/unlock` | Unlock with the passphrase (idempotent) Browser session only: an API token gets 403 |
 | POST | `/api/vault/lock` | Lock now — synchronous; evicts a private active chat first |
 | POST | `/api/vault/rekey` | Change the passphrase (needs the current one; lock state preserved). Browser session only: an API token gets 403 |
 | POST | `/api/vault/move` | Move a prompt or piece in/out of the vault. Browser session only: an API token gets 403 |
@@ -407,7 +407,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/memory-engine` | What her memory is right now: the engine that runs, `classic-waiting` (old data waits for its import, with the row count) or `none` |
-| POST | `/api/memory-engine/import` | Turn Mind Palace on and start the import of the old data. If Mind Palace already runs, the import starts again and copies only what is new. 409 with the reason when there is no memory engine and nothing to import, when another memory engine runs, or when Mind Palace could not be turned on |
+| POST | `/api/memory-engine/import` | Turn Mind Palace on and start the import of the old data. If Mind Palace already runs, the import starts again and copies only what is new. 409 with the reason when there is no memory engine and nothing to import, when another memory engine runs, or when Mind Palace could not be turned on. Browser session only: an API token gets 403 |
 
 ### Per-Chat Documents (RAG)
 
@@ -706,7 +706,7 @@ Login required, except the 12 doors a device opens with its own key (marked **De
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/devices` | Every device with its status, and the device types |
-| POST | `/api/devices` | Add a device |
+| POST | `/api/devices` | Add a device. Browser session only: an API token gets 403 |
 | GET | `/api/devices/{id}` | One device: settings, status, what it can do |
 | PUT | `/api/devices/{id}` | Change a device. `locked` is a map `{capability: bool}` and changes only the capabilities it names. Browser session only: an API token gets 403 |
 | GET | `/api/devices/found/{driver}` | What that driver can see right now, for a pick list: `{found: [{id, name, kind}]}`. `?device=<id>` lends a saved device's settings to the look |
@@ -714,7 +714,7 @@ Login required, except the 12 doors a device opens with its own key (marked **De
 | POST | `/api/devices/provision` | `{label, driver?, location?, mac?, replace?, sapphire?}`: a board set up from the browser: the device row, two fresh keys, Sapphire's LAN address and cert. The page carries them to the board over USB. Browser session only: an API token gets 403 |
 | GET | `/api/devices/here` | This machine's likely LAN addresses `{sapphire, addresses}` |
 | DELETE | `/api/devices/{id}` | Remove a device and its stored secrets |
-| POST | `/api/devices/{id}/connections` | `{driver, config}`: add a connection (a part) to a device |
+| POST | `/api/devices/{id}/connections` | `{driver, config}`: add a connection (a part) to a device. Browser session only: an API token gets 403 |
 | DELETE | `/api/devices/{id}/connections/{driver}` | Remove one connection |
 | POST | `/api/devices/{id}/test` | Check the device now. Answers `{status, device}`: a device may have just said what it has |
 | POST | `/api/devices/{id}/run` | Run one action. Answers `{text, ok, images?}` |
@@ -891,6 +891,8 @@ AUTH:
 - Tasks for a token: secrets (`secret`, `elevate_key`) never served, never set; grants (`allow_elevation`, `elevate_toolset`, `chat_from_payload`) not settable; `chat_target` private = 404; `/run` of a private task = 403; privacy flag not removable
 - Chat settings, any caller: code-only keys dropped (twilio_hold, extra_tools, room, seat, room_guest, room_sync, surface, mode room/seat/librarian)
 - A token cannot re-dress the open chat while it is private (toolset activate, prompt load, spice-set activate, persona load, functions enable = 403)
+- Also browser only (4T-0): POST /api/devices, devices connections POST, vault unlock, memory-engine import; settings STT_FIREWORKS_API_KEY, TTS_ELEVENLABS_API_KEY, EMBEDDING_API_KEY
+- For a token: a private task does not exist (not listed, 404 by id); `POST /api/devices/{id}/run` runs WITHOUT owner rights (the device's locks and owner-only/danger rules apply); backup create = `manual` only; a plugin settings PUT answers with the keys sent, not the file; a room import drops guest and door seats; the game room's `session` names a chat like `chat` does (private = 404); `/api/system/status`, `/api/system/prompt`, `/api/toolsets/current`, `/api/functions`, `/api/personas/from-chat` and the game room with no session = 403 while the open chat is private; the agents, rooms and compress-status lists leave private chats out; the palace ledger gives the locked-vault view
 - Bearer auth needs no CSRF token
 - Persona key (token made with `persona`): works ONLY at /mcp; on any other route it counts as no key (401 on /api/*)
 - Open (no login): GET /api/health; /api/events/webhook/{path} (the task's own secret, when it has one: a webhook with none is open); /login, /setup (form CSRF, 5/60s per IP); /favicon.ico; static mounts /static /user-assets /user-fonts /core-widgets; the 12 device doors /api/devices/{id}/{wake,voice,room,text (POST+GET),press,ask,chats,chat,face/shown,history,events} (device key as Bearer)

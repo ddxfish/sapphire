@@ -11,7 +11,7 @@
   "default_enabled": false,
   "settingsUI": "plugin",
   "capabilities": {
-    "browser_only_settings": ["SOCIAL_DEFAULT_MODE", "SOCIAL_DROP_SCP"],
+    "browser_only_settings": ["SOCIAL_DEFAULT_MODE", "SOCIAL_DROP_SCP", "SOCIAL_DROP_URL"],
     "app": {
       "label": "Social",
       "icon": "📣",

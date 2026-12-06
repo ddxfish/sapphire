@@ -49,7 +49,7 @@ async def vault_setup(request: Request, _=Depends(require_browser)):
 
 
 @router.post("/api/vault/unlock")
-async def vault_unlock(request: Request, _=Depends(require_login)):
+async def vault_unlock(request: Request, _=Depends(require_browser)):
     """Unlock with the passphrase. Idempotent while unlocked."""
     _managed_guard()
     data = await request.json()

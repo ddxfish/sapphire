@@ -45,6 +45,7 @@
     ]
   },
   "capabilities": {
+    "browser_only_settings": ["data_dir"],
     "app": {
       "label": "Wakeword Maker",
       "icon": "🗣️",

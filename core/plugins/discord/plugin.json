@@ -17,7 +17,7 @@
   ],
   "settingsUI": "plugin",
   "capabilities": {
-    "browser_only_settings": ["safety.tools_stay_in_server", "safety.allow_direct_messages", "bot.allow_all"],
+    "browser_only_settings": ["safety.tools_stay_in_server", "safety.allow_direct_messages", "bot.allow_all", "bot.allowlist_ids"],
     "tools": [
       "tools/discord_tools.py"
     ],

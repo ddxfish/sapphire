@@ -10,7 +10,7 @@ _IS_WINDOWS = sys.platform == 'win32'
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
-from core.auth import require_login, require_browser
+from core.auth import require_login, require_browser, kept_from_token
 from core.api_fastapi import get_system
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def _validate_workspace(project):
 # --- Agent status routes ---
 
 @router.get("/api/agents/status")
-async def agent_status(chat: str = Query('', description="Filter by chat name"), _=Depends(require_login)):
+async def agent_status(request: Request, chat: str = Query('', description="Filter by chat name"), _=Depends(require_login)):
     system = get_system()
     if not hasattr(system, 'agent_manager'):
         return {"agents": []}
@@ -63,7 +63,7 @@ async def agent_status(chat: str = Query('', description="Filter by chat name"),
             hidden = bool(c) and (sm.is_chat_hidden(c) or sm.read_chat_settings(c) is None)
         except Exception:
             hidden = True
-        if not hidden:
+        if not hidden and not kept_from_token(request, c):     # a token: no private chat's agents, sealed or open
             out.append(a)
     return {"agents": out}
 
@@ -151,7 +151,7 @@ async def agent_kinds(_=Depends(require_login)):
 
 
 @router.get("/api/agents/chats")
-async def agent_chats(_=Depends(require_login)):
+async def agent_chats(request: Request, _=Depends(require_login)):
     """Chats that have agents - live, resting or recently finished - for the
     Agents page's sidebar. Hidden (sealed) chats are left out."""
     system = get_system()
@@ -170,6 +170,8 @@ async def agent_chats(_=Depends(require_login)):
             if sm.is_chat_hidden(name) is True or sm.read_chat_settings(name) is None:
                 continue
         except Exception:
+            continue
+        if kept_from_token(request, name):
             continue
         out.append({'chat': name, **n})
     out.sort(key=lambda x: (-x['live'], x['chat']))

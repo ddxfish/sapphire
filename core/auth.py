@@ -134,14 +134,23 @@ async def require_login(request: Request):
 
 # Routes that act on the chat the person has OPEN when no chat is named.
 _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/api/init',
-                   '/api/commands', '/api/tts', '/api/transcribe')
+                   '/api/commands', '/api/tts', '/api/transcribe',
+                   # 4T-0 (2026-12-06): the open chat's prompt (the LIVE one holds vault text while a
+                   # private chat is open), its pieces, tools and spice; and the game room, whose
+                   # routes act on the open chat when they are given no session
+                   '/api/system/status', '/api/system/prompt', '/api/toolsets/current', '/api/functions',
+                   '/api/plugin/game-room')
 # The same, for routes that carry a name in the middle: each re-dresses the
 # OPEN chat (its toolset, prompt, spice set, persona) and names no chat. They
 # were not on the list, so a token changed the brain of a private chat that
 # was open (v3 rung 4 hunt). Only these exact routes: reading the lists of
 # prompts, toolsets and personas stays open to a token.
 _POINTER_ACTIONS = re.compile(r'^/api/(toolsets/[^/]+/activate|prompts/[^/]+/load|spice-sets/[^/]+/activate'
-                              r'|personas/[^/]+/load|functions/enable)$')
+                              r'|personas/[^/]+/load|personas/from-chat|functions/enable)$')
+# Keys that name a chat, in a query or a JSON body. `session` is the game
+# room's name for the chat a game or story runs in: it was not read here, so a
+# token named ANY chat on some fifty routes, a private one included (4T-0).
+_CHAT_KEYS = ('chat', 'chat_name', 'chat_target', 'session')
 TOKEN_PRIVATE_MSG = "A private chat is open, and API tokens can't read or use private chats."
 
 
@@ -195,6 +204,21 @@ async def require_browser(request: Request, _=Depends(require_login)):
         raise HTTPException(status_code=403,
                             detail="This needs a signed-in browser, not an API token.")
     return True
+
+
+def kept_from_token(request, chat_name) -> bool:
+    """For an API token: is this a chat it is never shown (a private one)?
+    Always False for a browser. For the lists that name chats without being
+    asked about one (agents, rooms, the compress job), which the gate below
+    cannot see into. Cannot tell = kept."""
+    if not getattr(getattr(request, 'state', None), 'api_token', False) or not chat_name:
+        return False
+    try:
+        from core.api_fastapi import get_system
+        s = get_system().llm_chat.session_manager.get_settings_for(chat_name)
+        return bool(s is not None and s.get('private_chat'))
+    except Exception:
+        return True
 
 
 def token_may_see(event) -> bool:
@@ -257,15 +281,16 @@ async def token_gate(request: HTTPConnection):
         if params.get(key):
             named.add(str(params[key]))
     q = request.query_params
-    if q.get('chat'):
-        named.add(q['chat'])
+    for key in ('chat', 'session'):
+        if q.get(key):
+            named.add(q[key])
     if (q.get('scope') or '').startswith('__rag__:'):
         named.add(q['scope'][8:])
     if request.method in ('POST', 'PUT', 'DELETE', 'PATCH') and 'json' in request.headers.get('content-type', ''):
         try:
             body = await request.json()
             if isinstance(body, dict):
-                for key in ('chat', 'chat_name', 'chat_target'):     # chat_target: the chat a scheduled task answers in
+                for key in _CHAT_KEYS:          # chat_target: the chat a scheduled task answers in
                     if isinstance(body.get(key), str) and body[key]:
                         named.add(body[key])
         except Exception:

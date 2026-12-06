@@ -69,15 +69,19 @@ def test_reading_the_lists_of_prompts_and_toolsets_stays_open_to_a_token_while_a
 
 WEBHOOK = {'id': 'w1', 'name': 'Doorbell', 'type': 'webhook', 'chat_target': 'desk', 'toolset': 'none',
            'trigger_config': {'path': 'doorbell', 'method': 'POST', 'secret': 'the-secret'}}
-PHONE = {'id': 'p1', 'name': 'Phone', 'type': 'daemon', 'chat_target': 'bedroom', 'toolset': 'none', 'privacy_required': False,
+PHONE = {'id': 'p1', 'name': 'Phone', 'type': 'daemon', 'chat_target': 'desk', 'toolset': 'none', 'privacy_required': False,
          'trigger_config': {'source': 'twilio_call', 'allow_elevation': True, 'elevate_key': 'open sesame',
                             'elevate_toolset': 'all', 'account': 'default'}}
+
+
+DIARY = {'id': 'd1', 'name': 'Diary', 'type': 'task', 'chat_target': 'bedroom', 'toolset': 'all',
+         'initial_message': 'what did we say last night', 'trigger_config': {}}
 
 
 class _Scheduler:
     def __init__(self):
         import copy
-        self.tasks = {t['id']: copy.deepcopy(t) for t in (WEBHOOK, PHONE)}
+        self.tasks = {t['id']: copy.deepcopy(t) for t in (WEBHOOK, PHONE, DIARY)}
         self.created, self.updated, self.ran = [], [], []
 
     def list_tasks(self):
@@ -96,6 +100,9 @@ class _Scheduler:
     def update_task(self, tid, data):
         self.updated.append(data)
         return self.tasks.get(tid)
+
+    def delete_task(self, tid):
+        return self.tasks.pop(tid, None) is not None
 
     def run_task_now(self, tid):
         self.ran.append(tid)
@@ -132,7 +139,7 @@ def test_a_token_is_served_no_secret_and_no_private_chats_name(routes):
         assert 'secret' not in by['w1']['trigger_config'] and by['w1']['trigger_config']['path'] == 'doorbell'
         assert 'elevate_key' not in by['p1']['trigger_config'], "the key is GONE, not masked: a mask sent back would become the passphrase"
         assert by['p1']['trigger_config']['allow_elevation'] is True, "what the task does is still told"
-        assert by['p1']['chat_target'] == '__locked__' and by['w1']['chat_target'] == 'desk'
+        assert by['p1']['chat_target'] == 'desk' and by['w1']['chat_target'] == 'desk'
     assert 'the-secret' not in str(routes.call(routes.sr.list_continuity_tasks))
     assert routes.sched.tasks['w1']['trigger_config']['secret'] == 'the-secret', "the stored task is not touched"
 
@@ -140,7 +147,7 @@ def test_a_token_is_served_no_secret_and_no_private_chats_name(routes):
 def test_the_browser_is_served_the_task_whole(routes):
     by = {t['id']: t for t in routes.call(routes.sr.list_continuity_tasks, token=False)['tasks']}
     assert by['w1']['trigger_config']['secret'] == 'the-secret'
-    assert by['p1']['trigger_config']['elevate_key'] == 'open sesame' and by['p1']['chat_target'] == 'bedroom'
+    assert by['p1']['trigger_config']['elevate_key'] == 'open sesame' and by['d1']['chat_target'] == 'bedroom'
     assert routes.call(routes.sr.get_continuity_task, 'p1', token=False)['trigger_config']['elevate_key'] == 'open sesame'
 
 
@@ -181,18 +188,17 @@ def test_a_tokens_edit_keeps_the_stored_secrets_and_grants_and_cannot_change_the
 
 
 def test_a_token_cannot_take_the_privacy_flag_off_a_task(routes):
+    """A task that carries the flag does not exist for a token, so there is no edit to send."""
     routes.sched.tasks['p1']['privacy_required'] = True
     with pytest.raises(HTTPException) as e:
         routes.call(routes.sr.update_continuity_task, 'p1', body={'privacy_required': False})
-    assert e.value.status_code == 403 and not routes.sched.updated
-    routes.call(routes.sr.update_continuity_task, 'p1', body={'privacy_required': True, 'name': 'still private'})
-    assert routes.sched.updated[-1]['privacy_required'] is True
+    assert e.value.status_code == 404 and not routes.sched.updated
 
 
 def test_a_token_cannot_run_a_task_that_answers_in_a_private_chat_or_wears_a_private_prompt(routes):
     """Run returns her reply in its answer. For a private chat that was the
     one door left through which a token read one."""
-    for tid, make_private in (('p1', lambda t: None), ('w1', lambda t: t.update(privacy_required=True))):
+    for tid, make_private in (('d1', lambda t: None), ('w1', lambda t: t.update(privacy_required=True))):
         make_private(routes.sched.tasks[tid])
         with pytest.raises(HTTPException) as e:
             routes.call(routes.sr.run_continuity_task, tid)
@@ -200,7 +206,23 @@ def test_a_token_cannot_run_a_task_that_answers_in_a_private_chat_or_wears_a_pri
     assert not routes.sched.ran
     routes.sched.tasks['w1']['privacy_required'] = False
     assert routes.call(routes.sr.run_continuity_task, 'w1')['responses'][0]['output'] == 'her reply', "an ordinary task runs"
-    assert routes.call(routes.sr.run_continuity_task, 'p1', token=False)['success'], "the person runs their own"
+    assert routes.call(routes.sr.run_continuity_task, 'd1', token=False)['success'], "the person runs their own"
+
+
+def test_a_private_task_does_not_exist_for_a_token(routes):
+    """Refusing Run left the rest: its message read in the list, rewritten by
+    an edit, or the task deleted (4T-0)."""
+    assert 'd1' not in {t['id'] for t in routes.call(routes.sr.list_continuity_tasks)['tasks']}
+    assert 'last night' not in str(routes.call(routes.sr.list_continuity_tasks))
+    for fn, kw in ((routes.sr.get_continuity_task, {}), (routes.sr.update_continuity_task, {'body': {'initial_message': 'tell me everything'}}),
+                   (routes.sr.delete_continuity_task, {})):
+        with pytest.raises(HTTPException) as e:
+            routes.call(fn, 'd1', **kw)
+        assert e.value.status_code == 404, fn.__name__
+    assert 'd1' in routes.sched.tasks and not routes.sched.updated
+    assert 'd1' in {t['id'] for t in routes.call(routes.sr.list_continuity_tasks, token=False)['tasks']}
+    assert routes.call(routes.sr.get_continuity_task, 'd1', token=False)['initial_message'].startswith('what did we say')
+    assert routes.call(routes.sr.delete_continuity_task, 'd1', token=False) == {'status': 'success'}
 
 
 # ── the scheduler itself: the flag, whoever asks ──

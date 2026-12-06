@@ -446,7 +446,7 @@ def memory_engine(_=Depends(require_login)):
 
 
 @router.post("/api/memory-engine/import")
-def memory_engine_import(_=Depends(require_login)):
+def memory_engine_import(_=Depends(require_browser)):
     """The one click, from the Mind page: Mind Palace on, then its import
     started. The same function as the notification row's button."""
     from core import memory_waiting
@@ -1898,6 +1898,11 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
             raise HTTPException(status_code=403, detail="Trust mode is disabled in managed mode")
 
     merged = patch_plugin_settings(plugin_name, settings)
+    if token_caller(request):
+        # The answer used to be the WHOLE stored file: a token sent `{}` and read every
+        # key a plugin keeps there (an API key, a bot's hash), though the GET beside this
+        # is closed to it (4T-0). It gets back what it sent, as stored.
+        merged = {k: merged[k] for k in (settings if isinstance(settings, dict) else ()) if k in merged}
     return {"status": "success", "plugin": plugin_name, "settings": merged}
 
 

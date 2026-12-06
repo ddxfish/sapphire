@@ -9,7 +9,7 @@ import logging
 
 from fastapi import APIRouter, Request, Depends, HTTPException
 
-from core.auth import require_login
+from core.auth import require_login, kept_from_token, token_caller
 from core.chat.request_keys import from_a_request
 from core import rooms
 
@@ -38,8 +38,8 @@ async def _room_or_404(chat):
 
 
 @router.get("/api/rooms")
-async def list_rooms(_=Depends(require_login)):
-    return {"rooms": await _call(rooms.list_rooms)}
+async def list_rooms(request: Request, _=Depends(require_login)):
+    return {"rooms": [r for r in await _call(rooms.list_rooms) if not kept_from_token(request, r.get('chat'))]}
 
 
 @router.post("/api/rooms")
@@ -135,6 +135,12 @@ async def import_room(chat: str, request: Request, _=Depends(require_login)):
     if isinstance(room, dict) and isinstance(room.get('seats'), list):
         seats = [{**s, 'settings': from_a_request(s['settings'])} if isinstance(s, dict) and isinstance(s.get('settings'), dict) else s
                  for s in room['seats']]
+        if token_caller(request):
+            # A person's own export keeps its guests (a room travels whole). An API token's file
+            # does not seat another Sapphire or a persona at the door: imported as written, a guest
+            # seat aimed the room's lines at any Another-Sapphire device with no invitation and no
+            # yes from her (4T-0).
+            seats = [s for s in seats if not (isinstance(s, dict) and s.get('kind') in (rooms.GUEST, rooms.DOOR))]
         data = {**data, 'room': {**room, 'seats': seats}}
     return await _call(rooms.import_room, chat, data)
 
