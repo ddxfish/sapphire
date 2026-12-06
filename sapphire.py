@@ -1234,7 +1234,7 @@ class VoiceChatSystem:
         llm.closing = True      # begin_stream refuses new turns (inbox, cadence, continuity) from here on
         if not getattr(llm, 'any_streaming', lambda: False)():
             return
-        n = llm.cancel_streams()
+        n = llm.cancel_streams(everyone=True)       # the house is closing: every person's turns
         logger.info(f"Shutdown: cancelled {n} live turn(s), waiting up to {timeout}s for their writes")
         ev = getattr(getattr(llm, 'session_manager', None), '_no_streams_event', None)
         if ev is not None and not ev.wait(timeout):

@@ -231,7 +231,7 @@ class Rig:
                       ghost_messages._last, idle._any, idle._person, idle._seeded,
                       prompt_state._transient_overlay):
             self._hold(table)
-        mp.setattr(idle, '_hw', None, raising=False)
+        mp.setattr(idle, '_hw', {}, raising=False)
         mp.setattr(memory_waiting, 'waiting', lambda: None)
         mp.setattr(documents, '_tabs', lambda chat: [])
         mp.setattr(metrics.metrics, 'record', lambda *a, **k: None)

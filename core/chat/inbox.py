@@ -22,6 +22,12 @@
 # itself, so a tell returns at once and a tool inside her turn can queue
 # without deadlock. The idle Event is a hint; begin_stream is the judge - on
 # ChatBusy the item goes back to the head and the drainer backs off.
+#
+# A line is one PERSON's chat (v3 rung 4): two people each have a `default`,
+# and before this the second one's words stood in the first one's line and a
+# folded batch ran as whoever was first in it. The table is keyed (person,
+# chat name), every door finds its own person's line, and a line's drainer
+# does its own reads as the person whose line it is.
 import contextvars
 import logging
 import threading
@@ -120,8 +126,9 @@ class Item:
 
 
 class _Chat:
-    def __init__(self, name):
+    def __init__(self, name, person=acting.ONE):
         self.name = name
+        self.person = person        # whose chat: kept here, the drainer never asks who is acting
         self.lock = threading.Lock()
         self.now_q = deque()
         self.later_q = deque()
@@ -131,8 +138,17 @@ class _Chat:
         self.idle_since = None
 
 
-_chats = {}
+_chats = {}                   # (person, chat name) -> _Chat
 _lock = threading.Lock()
+
+
+def _key(chat):
+    return acting.key(str(chat or '').strip(), 'her inbox (core/chat/inbox.py)')
+
+
+def _find(chat):
+    """The line of the acting person's chat of this name, or None."""
+    return _chats.get(_key(chat))
 
 
 def header(who, kind='', what=''):
@@ -252,7 +268,7 @@ def _await(chat, item, timeout):
 
 def drop(chat, ticket, why='dropped'):
     """Remove one queued item. True if it was there."""
-    c = _chats.get(str(chat or '').strip())
+    c = _find(chat)
     if c is None:
         return False
     gone = None
@@ -274,9 +290,11 @@ def drop(chat, ticket, why='dropped'):
 
 def drop_chat(chat, why='chat gone', kind='gone'):
     """The chat was deleted: everything waiting on it is dropped."""
-    c = _chats.get(str(chat or '').strip())
-    if c is None:
-        return 0
+    c = _find(chat)
+    return _drop_line(c, why, kind) if c is not None else 0
+
+
+def _drop_line(c, why, kind):
     with c.lock:
         items = list(c.now_q) + list(c.later_q)
         c.now_q.clear()
@@ -298,7 +316,7 @@ def shutdown(why='Sapphire is restarting'):
         chats = list(_chats.values())
     n = 0
     for c in chats:
-        n += drop_chat(c.name, why, 'restart')
+        n += _drop_line(c, why, 'restart')        # every person's lines
     if n:
         logger.info(f"[INBOX] shutdown: {n} waiting item(s) dropped with notice")
     return n
@@ -308,17 +326,17 @@ def rename_chat(old, new):
     """A chat was renamed: its queue follows."""
     old, new = str(old or '').strip(), str(new or '').strip()
     with _lock:
-        c = _chats.pop(old, None)
+        c = _chats.pop(_key(old), None)
         if c is None or not new:
             return
         c.name = new
-        _chats[new] = c
+        _chats[(c.person, new)] = c
 
 
 def peek(chat):
     """What waits on a chat: [{ticket, source, lane, age}] - ids and sources
     only, never the text (the chip, the UI, a hidden chat's privacy)."""
-    c = _chats.get(str(chat or '').strip())
+    c = _find(chat)
     if c is None:
         return []
     with c.lock:
@@ -330,7 +348,7 @@ def peek(chat):
 def position(chat, ticket):
     """1-based place in line for a waiting item (people first, then machines),
     0 when it is not waiting."""
-    c = _chats.get(str(chat or '').strip())
+    c = _find(chat)
     if c is None:
         return 0
     with c.lock:
@@ -342,25 +360,29 @@ def position(chat, ticket):
 
 
 def depth(chat):
-    c = _chats.get(str(chat or '').strip())
+    c = _find(chat)
     if c is None:
         return 0
     with c.lock:
         return len(c.now_q) + len(c.later_q)
 
 
-def kick(chat):
-    """The chat may be free: look again now. Called when a stream ends."""
-    c = _chats.get(str(chat or '').strip())
+def kick(chat, person=None):
+    """The chat may be free: look again now. Called when a stream ends, with
+    the person the stream was registered for (it ends on whatever thread its
+    turn ended on); without one, the acting person's chat."""
+    c = _chats.get((person, str(chat or '').strip())) if person is not None else _find(chat)
     if c is not None:
         c.wake.set()
 
 
 def pending_counts(chat):
     """(questions, reports) waiting - for the trailing line of a drained turn."""
-    c = _chats.get(str(chat or '').strip())
-    if c is None:
-        return 0, 0
+    c = _find(chat)
+    return _counts(c) if c is not None else (0, 0)
+
+
+def _counts(c):
     with c.lock:
         items = list(c.now_q) + list(c.later_q)
     q = sum(1 for it in items if 'asks' in (it.header or ''))
@@ -369,11 +391,12 @@ def pending_counts(chat):
 
 # --- inside -------------------------------------------------------------------
 
-def _chat(name):
+def _chat(chat):
+    key = _key(chat)
     with _lock:
-        c = _chats.get(name)
+        c = _chats.get(key)
         if c is None:
-            c = _chats[name] = _Chat(name)
+            c = _chats[key] = _Chat(key[1], key[0])
         return c
 
 
@@ -580,9 +603,13 @@ def _drain(c):
     DRAINER_IDLE_EXIT_S of nothing; put() starts it again. Whatever ends this
     thread - the idle exit or something escaping _run (a BaseException from a
     door's run()) - leaves alive=False behind, so put() can start a new one: a
-    dead drainer with alive=True stranded the chat's whole line (race scout)."""
+    dead drainer with alive=True stranded the chat's whole line (race scout).
+    A house thread, serving one person's line: its own reads (is the chat
+    sealed, is it free, what is its privacy now) are done as that person. An
+    item still runs in the context it was put with, whoever put it."""
     try:
-        _drain_loop(c)
+        with acting.as_(c.person, 'inbox'):
+            _drain_loop(c)
     except BaseException as e:            # noqa: BLE001 - the thread is ending either way
         logger.error(f"[INBOX] a drainer died: {type(e).__name__}: {e}")
         raise
@@ -787,7 +814,7 @@ def _compose(c, items):
         parts.append((it.header + '\n' if it.header else '') + it.text)
     text = '\n\n'.join(parts)
     if items[0].lane == 'later':                   # a machine turn says what else waits; a person's words stay theirs
-        q, r = pending_counts(c.name)
+        q, r = _counts(c)
         waiting = q + r
         if waiting:
             text += f"\n\n[{waiting} more waiting in the inbox]"

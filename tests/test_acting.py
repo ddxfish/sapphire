@@ -251,6 +251,26 @@ def test_the_check_notes_a_place_once_and_refuses_nothing(monkeypatch, caplog):
     assert 'a tool running' not in acting.missing()
 
 
+def test_a_table_key_is_the_acting_persons():
+    """What the process keeps under a name two people can both use is kept
+    under key(name) (rung 4: the inbox, live turns, the idle clock, ...)."""
+    assert acting.key('default', 'a table (test)') == (acting.ONE, 'default')
+    with acting.as_('alice', 'test'):
+        assert acting.key('default', 'a table (test)') == ('alice', 'default')
+    assert acting.key('default', 'a table (test)') != ('alice', 'default')
+
+
+@pytest.mark.nobody_acting
+def test_a_table_key_with_nobody_acting_is_noted_and_is_the_one_persons(monkeypatch):
+    """Nothing is refused yet: a house thread that reads a person's table gets
+    the one person's entry, as the chat store answers, and its place is on the
+    list of doors to name. The day the refusal is switched on this test turns
+    over: nobody reads nothing."""
+    monkeypatch.setattr(acting, '_missing', {})
+    assert acting.key('default', 'a table (test)') == (acting.ONE, 'default')
+    assert [k.split(' <- ')[0] for k in acting.missing()] == ['a table (test)']
+
+
 @pytest.mark.nobody_acting
 def test_the_check_can_be_switched_off(monkeypatch):
     monkeypatch.setattr(acting, '_missing', {})
@@ -600,12 +620,18 @@ def test_a_browsers_voice_session_runs_as_the_person_who_started_it(monkeypatch)
 
 
 @pytest.mark.nobody_acting
-def test_her_unprompted_turn_acts_as_the_chats_owner(monkeypatch):
+def test_her_unprompted_turn_acts_as_whoever_armed_it(monkeypatch):
+    """The record keeps its person from the arming (rung 4-5): the organ's own
+    thread, where nobody is acting, fires the turn as them."""
     import core.api_fastapi  # noqa: F401
     from core import cadence
     seen = []
+    monkeypatch.setattr(cadence, '_records', {})
     monkeypatch.setattr(cadence, '_fire_as_owner', lambda rec: seen.append((acting.who(), rec['chat'])))
-    cadence._fire({'chat': 'default'})
+    with acting.as_(acting.ONE, 'browser'):
+        cadence.arm('default')
+        rec = cadence._rec('default')
+    cadence._fire(rec)
     assert seen == [(acting.Who(acting.ONE, 'cadence'), 'default')] and acting.who() is None
 
 

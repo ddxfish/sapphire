@@ -9,11 +9,15 @@ them (tmp/v3/RUNG4-RECON.md). Every test has the same shape:
     Alice does something. Bob, acting as himself, must not see it, take it,
     replace it or stop it.
 
-None of that holds today, so each test is an expected failure that MUST fail
-(strict). The step that keys a table by person turns its test green and
-removes the mark, and that step also adds the two tests this file cannot
-hold yet: one person alone sees no change, and a house thread with nobody
-acting reads nothing and is noted.
+A table still keyed by a bare name has its test marked an expected failure
+that MUST fail (strict). The step that keys it by person turns the test green
+and removes the mark. Rung 4-5 did that for what she is shown, the inbox, the
+live turns, the tickets, the idle clock and her own armed turns, through
+`acting.key(name)` (phone calls and devices: tests/test_conversation_manager.py,
+tests/test_devices_voice.py); one
+person alone sees no change (the turn golden and the whole suite hold that),
+and a thread with nobody acting is noted and still reads the one person's
+entry until the refusal is switched on (tests/test_acting.py).
 
 The same `default` for both is the point: with different names every test
 here would pass and prove nothing.
@@ -28,8 +32,6 @@ XFAIL = dict(strict=True)
 
 # ── perception: the latest camera frames or screen text for a chat ──
 
-@pytest.mark.xfail(**XFAIL, reason="perception._inbox is keyed by a bare chat name: Bob's cadence turn on his `default` "
-                   "takes Alice's frames and sends them to HIS model (R4-5)")
 def test_what_alice_showed_her_chat_is_not_taken_by_bobs(two_people, monkeypatch):
     from core import perception
     monkeypatch.setattr(perception, '_inbox', {})
@@ -58,8 +60,6 @@ def quiet_inbox(monkeypatch):
     return inbox
 
 
-@pytest.mark.xfail(**XFAIL, reason="inbox._chats is keyed by a bare chat name: Bob's message to his `default` stands in "
-                   "the same line as Alice's, and a folded batch runs as the FIRST item's person (R4-5, the worst one)")
 def test_what_waits_in_alices_chat_is_not_in_bobs_line(two_people, quiet_inbox):
     inbox = quiet_inbox
     with two_people.alice():
@@ -84,8 +84,6 @@ def chat_engine(tmp_path, monkeypatch):
     rig.close()
 
 
-@pytest.mark.xfail(**XFAIL, reason="LLMChat._streams_by_chat is keyed by a bare chat name: Alice's Stop in her chat sets "
-                   "the cancel flag on Bob's turn in his chat of the same name (R4-5)")
 def test_alices_stop_does_not_cancel_bobs_turn_in_a_chat_of_the_same_name(two_people, chat_engine):
     with two_people.bob():
         his, sid, name = chat_engine.begin_stream('side')
@@ -97,8 +95,6 @@ def test_alices_stop_does_not_cancel_bobs_turn_in_a_chat_of_the_same_name(two_pe
         chat_engine.end_stream(sid, name)
 
 
-@pytest.mark.xfail(**XFAIL, reason="cancel_streams(None) means EVERY stream in the process: the wake word's 'stop' "
-                   "(sapphire.py) ends every person's turn; it must come to mean this person's (R4-5)")
 def test_stop_everything_means_everything_of_mine(two_people, chat_engine):
     with two_people.bob():
         his, sid, name = chat_engine.begin_stream('side')
@@ -110,18 +106,139 @@ def test_stop_everything_means_everything_of_mine(two_people, chat_engine):
         chat_engine.end_stream(sid, name)
 
 
+def test_a_turn_that_ends_on_another_thread_frees_its_own_persons_chat(two_people, chat_engine, monkeypatch):
+    """A turn ends wherever its engine ended. Whose chat came free is read off
+    the registration, never off who is acting at that moment."""
+    from core.chat import inbox
+    kicked = []
+    monkeypatch.setattr(inbox, 'kick', lambda chat, person=None: kicked.append((person, chat)))
+    with two_people.alice():
+        _hers, a_sid, name = chat_engine.begin_stream('side')
+    with two_people.bob():
+        _his, b_sid, _ = chat_engine.begin_stream('side')
+    try:
+        chat_engine.end_stream(a_sid, name)             # as neither of them
+        assert kicked == [('alice', 'side')], "her line is told, his is not"
+        with two_people.alice():
+            assert chat_engine.chat_busy('side') is False
+        with two_people.bob():
+            assert chat_engine.chat_busy('side') is True, "his turn is still his chat's"
+    finally:
+        chat_engine.end_stream(b_sid, name)
+    assert chat_engine.any_streaming() is False
+
+
+def test_the_house_closing_stops_every_persons_turn(two_people, chat_engine):
+    """Shutdown is the one caller that means everyone (sapphire.py)."""
+    with two_people.alice():
+        hers, a_sid, name = chat_engine.begin_stream('side')
+    with two_people.bob():
+        his, b_sid, _ = chat_engine.begin_stream('side')
+    try:
+        assert chat_engine.cancel_streams(everyone=True) == 2
+        assert hers.cancel_flag is True and his.cancel_flag is True
+    finally:
+        chat_engine.end_stream(a_sid, name)
+        chat_engine.end_stream(b_sid, name)
+
+
+def test_a_line_is_served_as_its_person_and_an_item_runs_as_whoever_put_it(two_people, monkeypatch):
+    """Each line has a house thread of its own. Its checks (is the chat sealed,
+    is it free) are done as the person whose line it is; the turn itself runs
+    in the context it was queued with, door and all."""
+    from core import acting
+    from core.chat import inbox
+    monkeypatch.setattr(inbox, '_chats', {})
+    monkeypatch.setattr(inbox, '_system', lambda: None)
+    served, ran = [], []
+    gated = inbox._gated
+    monkeypatch.setattr(inbox, '_gated', lambda c, picked: served.append((c.person, acting.person())) or gated(c, picked))
+    try:
+        with two_people.alice('browser'):
+            hers = inbox.put('default', inbox.Item(run=lambda: ran.append(acting.who()) or 'hers', source='web', lane='now'))
+        with two_people.bob('device'):
+            his = inbox.put('default', inbox.Item(run=lambda: ran.append(acting.who()) or 'his', source='device:x', lane='now'))
+        assert hers.reply.result(5) == 'hers' and his.reply.result(5) == 'his'
+        assert sorted(served) == [('alice', 'alice'), ('bob', 'bob')]
+        assert {(w.person, w.door) for w in ran} == {('alice', 'browser'), ('bob', 'device')}
+    finally:
+        inbox.shutdown('test over')
+
+
+def test_a_renamed_chat_takes_its_own_persons_line_with_it(two_people, quiet_inbox):
+    inbox = quiet_inbox
+    with two_people.alice():
+        hers = inbox.put('default', inbox.Item(text='for Alice', source='agent:test'))
+    with two_people.bob():
+        his = inbox.put('default', inbox.Item(text='for Bob', source='agent:test'))
+        inbox.rename_chat('default', 'den')
+        assert [i['ticket'] for i in inbox.peek('den')] == [his.ticket] and inbox.peek('default') == []
+    with two_people.alice():
+        assert [i['ticket'] for i in inbox.peek('default')] == [hers.ticket] and inbox.peek('den') == []
+    assert inbox.shutdown('test over') == 2, "the house closing drops every person's line, with notice"
+
+
+# ── her unprompted turns: armed on a chat ──
+
+def test_what_alice_armed_on_her_chat_is_not_bobs_to_pause_or_fire(two_people, monkeypatch):
+    """core/cadence.py: a game room, a film, a timer arms her own turns on a
+    chat. The record keeps who armed it, and her turn fires as them: before,
+    the owner was looked up again by the chat's bare name."""
+    from core import acting, cadence
+    monkeypatch.setattr(cadence, '_records', {})
+    fired = []
+    monkeypatch.setattr(cadence, '_fire_as_owner', lambda rec: fired.append((acting.who(), rec['chat'])))
+    with two_people.alice():
+        assert cadence.arm('default', min_s=60, max_s=60)['armed'] is True
+    with two_people.bob():
+        assert cadence.status('default') == {'armed': False, 'chat': 'default'}
+        assert cadence.pause('default') is None and cadence.poke('default') is None
+        assert cadence.disarm('default') is False and cadence.armed() == []
+        assert cadence.arm('default', mode='event')['mode'] == 'event'
+    with two_people.alice():
+        assert cadence.status('default')['mode'] == 'timer' and cadence.armed() == ['default']
+        hers = cadence._rec('default')
+    with two_people.bob():
+        his = cadence._rec('default')
+    assert hers is not his
+    cadence._fire(hers)                                 # the organ's own thread: nobody is acting there
+    cadence._fire(his)
+    assert [(w.person, w.door, chat) for w, chat in fired] == [('alice', 'cadence', 'default'), ('bob', 'cadence', 'default')]
+    with two_people.bob():
+        assert cadence.disarm('default') is True
+    with two_people.alice():
+        assert cadence.status('default')['armed'] is True, "his disarm left hers"
+
+
+# ── a typed turn's ticket ──
+
+def test_alices_ticket_is_not_known_to_bob(two_people):
+    """A tab follows its own send by ticket (/api/chat/attach): eight hex
+    characters, listed by the queue. Knowing one is not owning it."""
+    import core.routes.chat as route
+    with two_people.alice():
+        route._ticket_note('tk-alice', chat='default')
+    try:
+        with two_people.bob():
+            assert route._ticket_lookup('tk-alice') is None
+        route._ticket_note('tk-alice', ended=1.0)       # the turn's own thread closes it, as whoever
+        with two_people.alice():
+            e = route._ticket_lookup('tk-alice')
+            assert e['chat'] == 'default' and e['ended'] == 1.0, "still hers"
+    finally:
+        route._TICKETS.pop('tk-alice', None)
+
+
 # ── her idle clock: when the person last said anything ──
 
-@pytest.mark.xfail(**XFAIL, reason="idle._person, idle._any and the one saved 'last word' are keyed by a bare chat name "
-                   "or by nothing: Bob talking makes Alice look present, so nothing idle-driven reaches her (R4-5)")
 def test_bob_talking_does_not_reset_alices_idle_clock(two_people, monkeypatch, tmp_path):
     from core import idle
     for table in ('_any', '_person'):
         monkeypatch.setattr(idle, table, {})
     monkeypatch.setattr(idle, '_seeded', set())
-    monkeypatch.setattr(idle, '_all_seeded', True)
-    monkeypatch.setattr(idle, '_hw', None)
-    monkeypatch.setattr(idle, '_hw_loaded', True)
+    monkeypatch.setattr(idle, '_all_seeded', {'alice', 'bob'})      # nothing stored to read
+    monkeypatch.setattr(idle, '_hw', {})
+    monkeypatch.setattr(idle, '_hw_loaded', {'alice', 'bob'})
     monkeypatch.setattr(idle, '_save_hw', lambda t: None)
     with two_people.alice():
         idle.touch('default', 'user', at=1000.0)

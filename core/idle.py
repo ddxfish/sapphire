@@ -23,6 +23,12 @@
 # cleared or deleted chat, or a vaulted one the restart seed cannot read,
 # used to drop it to an older chat's stamp ("quiet 3 days" minutes after
 # they spoke, hunt 19). Only the time is stored, never a chat.
+#
+# Every clock here is one PERSON's (v3 rung 4): the tables are keyed (person,
+# chat), "any chat" means any chat of theirs, and each has their own last
+# word. One person talking used to make the other look present. The saved
+# file is still the one idle.json: it is a person's own file (core/paths.py
+# HOMES) and gets a place per person when the data folder does.
 import json
 import logging
 import threading
@@ -30,7 +36,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
-from core import paths
+from core import acting, paths
 
 logger = logging.getLogger(__name__)
 
@@ -47,24 +53,28 @@ def is_person(source) -> bool:
 
 
 _lock = threading.Lock()
-_any = {}           # chat → epoch of its last message (anyone's)
-_person = {}        # chat → epoch of the person's last message
-_seeded = set()     # chats whose stored rows have been read once
-_all_seeded = False
+_any = {}           # (person, chat) → epoch of its last message (anyone's)
+_person = {}        # (person, chat) → epoch of the person's last message
+_seeded = set()     # (person, chat): chats whose stored rows have been read once
+_all_seeded = set() # people whose every chat has been read
 HW_FILE = paths.user('idle.json')
-_hw = None          # epoch of the person's last word anywhere, never lowered
-_hw_loaded = False
+_hw = {}            # person → epoch of their last word anywhere, never lowered
+_hw_loaded = set()  # people whose saved clock has been read
 
 
-def _load_hw():
-    global _hw, _hw_loaded
-    if _hw_loaded:
+def _me():
+    return acting.key('', 'her idle clock (core/idle.py)')[0]
+
+
+def _load_hw(me):
+    """Under _lock: read this person's saved clock, once."""
+    if me in _hw_loaded:
         return
-    _hw_loaded = True
+    _hw_loaded.add(me)
     try:
         t = float(json.loads(HW_FILE.read_text(encoding='utf-8')).get('person'))
         if 946684800 < t:
-            _hw = max(_hw or 0, min(t, time.time()))
+            _hw[me] = max(_hw.get(me) or 0, min(t, time.time()))
     except (OSError, ValueError, TypeError, AttributeError):
         pass
 
@@ -85,31 +95,34 @@ def touch(chat: str, role: str = 'assistant', at: Optional[float] = None):
     if not chat:
         return
     now = min(at or time.time(), time.time())       # a stamp from the future never pins the clock
-    global _hw
+    me = _me()
+    key = (me, chat)
     raised = False
     with _lock:
-        _any[chat] = max(now, _any.get(chat, 0))
+        _any[key] = max(now, _any.get(key, 0))
         if role in ('user', 'pair'):
-            _person[chat] = max(now, _person.get(chat, 0))
-            _load_hw()
-            if _hw is None or now > _hw:
-                _hw, raised = now, True
-        _seeded.add(chat)               # what lands now is newer than anything stored
+            _person[key] = max(now, _person.get(key, 0))
+            _load_hw(me)
+            if _hw.get(me) is None or now > _hw[me]:
+                _hw[me], raised = now, True
+        _seeded.add(key)                # what lands now is newer than anything stored
     if raised:
         _save_hw(now)
 
 
 def forget(chat: str, new_name: Optional[str] = None):
     """A chat cleared or deleted (its clock goes), or renamed (it moves)."""
+    me = _me()
+    old, new = (me, chat), (me, new_name)
     with _lock:
-        a, p = _any.pop(chat, None), _person.pop(chat, None)
-        _seeded.discard(chat)
+        a, p = _any.pop(old, None), _person.pop(old, None)
+        _seeded.discard(old)
         if new_name:
             if a:
-                _any[new_name] = a
+                _any[new] = a
             if p:
-                _person[new_name] = p
-            _seeded.add(new_name)
+                _person[new] = p
+            _seeded.add(new)
 
 
 def _epoch(stamp) -> Optional[float]:
@@ -124,9 +137,10 @@ def _epoch(stamp) -> Optional[float]:
 
 
 def _seed(chat: Optional[str]):
-    """Read the stored rows' timestamps once: one chat, or every chat (None)."""
-    global _all_seeded
-    if (chat is None and _all_seeded) or (chat is not None and chat in _seeded):
+    """Read the stored rows' timestamps once: one chat of the acting person's,
+    or every chat of theirs (None). Their own chat store answers."""
+    me = _me()
+    if (chat is None and me in _all_seeded) or (chat is not None and (me, chat) in _seeded):
         return
     try:
         from core.api_fastapi import get_system
@@ -136,34 +150,36 @@ def _seed(chat: Optional[str]):
         return                          # not latched: the next ask tries again (early boot)
     with _lock:
         for name, (any_ts, person_ts) in rows.items():
-            if name in _seeded:
+            key = (me, name)
+            if key in _seeded:
                 continue                # a touch since boot is newer
             a, p = _epoch(any_ts), _epoch(person_ts)
             if a:
-                _any[name] = a
+                _any[key] = a
             if p:
-                _person[name] = p
-            _seeded.add(name)
+                _person[key] = p
+            _seeded.add(key)
         if chat is None:
-            _all_seeded = True
+            _all_seeded.add(me)
         else:
-            _seeded.add(chat)
+            _seeded.add((me, chat))
 
 
 def since(chat: Optional[str] = None, person: bool = False) -> Optional[float]:
-    """Epoch of the last message in `chat` (None = in any chat); person=True:
-    the person's last. None when nothing is known."""
+    """Epoch of the last message in `chat` (None = in any chat of the acting
+    person's); person=True: the person's last. None when nothing is known."""
     _seed(chat)
+    me = _me()
     book = _person if person else _any
     with _lock:
         if chat is None:
-            t = max(book.values(), default=None)
+            t = max((at for (whose, _chat), at in book.items() if whose == me), default=None)
             if person:
-                _load_hw()
-                if _hw is not None:
-                    t = max(t or 0, _hw)
+                _load_hw(me)
+                if _hw.get(me) is not None:
+                    t = max(t or 0, _hw[me])
             return t
-        return book.get(chat)
+        return book.get((me, chat))
 
 
 def minutes(chat: Optional[str] = None, person: bool = False) -> Optional[float]:

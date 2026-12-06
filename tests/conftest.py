@@ -92,8 +92,8 @@ def _no_real_idle_clock(tmp_path, monkeypatch):
     try:
         import core.idle as _i
         monkeypatch.setattr(_i, "HW_FILE", tmp_path / "idle.json")
-        monkeypatch.setattr(_i, "_hw", None)
-        monkeypatch.setattr(_i, "_hw_loaded", False)
+        monkeypatch.setattr(_i, "_hw", {})
+        monkeypatch.setattr(_i, "_hw_loaded", set())
     except Exception:
         pass
 
@@ -167,15 +167,13 @@ def _fresh_inbox(monkeypatch):
     except Exception:
         yield
         return
-    for name in list(inbox._chats):
-        inbox.drop_chat(name, 'test start')
+    inbox.shutdown('test start')
     inbox._chats.clear()
     monkeypatch.setattr(inbox, 'SWEEP_S', 0.05)
     monkeypatch.setattr(inbox, 'BACKOFF_MIN', 0.005)
     monkeypatch.setattr(inbox, 'BACKOFF_MAX', 0.05)
     yield
-    for name in list(inbox._chats):
-        inbox.drop_chat(name, 'test over')
+    inbox.shutdown('test over')
     inbox._chats.clear()
 
 

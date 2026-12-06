@@ -48,7 +48,7 @@ THINK_BUDGET_CHARS = 32000
 # cut off three turns running. 32000 is about 8K tokens: a brake for a true runaway, no more.)
 
 _lock = threading.RLock()
-_records = {}                   # chat -> dict
+_records = {}                   # (person, chat) -> dict; the record keeps its person (v3 rung 4)
 _system = None
 
 
@@ -65,6 +65,22 @@ class Unreachable(RuntimeError):
 _thread = None
 _listening = False              # the AI_TYPING_END hook is registered once per process
 _stop = threading.Event()
+
+
+def _key(chat):
+    """Two people each have a chat called `default`: her unprompted turns on
+    one are armed, paused and poked by its own person (core/acting.py key)."""
+    return acting.key(chat, 'her own turns on a chat (core/cadence.py)')
+
+
+def _rec(chat):
+    """The record armed on the acting person's chat of this name, or None."""
+    return _records.get(_key(chat))
+
+
+def _still(rec):
+    """Under _lock: is this record still the one armed on its chat?"""
+    return _records.get((rec.get('person'), rec['chat'])) is rec
 
 
 def _now():
@@ -195,12 +211,14 @@ def arm(chat, *, mode='timer', min_s=60, max_s=180, paused=False, send_frames=Fa
         return status(chat)
     if mode == 'event':
         min_s = max_s = EVENT_FLOOR_S
+    key = _key(chat)
     with _lock:
-        rec = _records.get(chat)
+        rec = _records.get(key)
         fresh = rec is None
         if fresh:
-            rec = _records[chat] = {
-                'chat': chat, 'last_at': None, 'skips': 0, 'pending': None,
+            rec = _records[key] = {
+                'chat': chat, 'person': key[0],     # whose chat, kept from the arming: her turn fires as them
+                'last_at': None, 'skips': 0, 'pending': None,
                 'running': False, 'next_at': None, 'fired': 0, 'pokes': 0,
             }
         range_changed = (not fresh) and (rec.get('min_s') != min_s or rec.get('max_s') != max_s or rec.get('mode') != mode)
@@ -224,13 +242,14 @@ def arm(chat, *, mode='timer', min_s=60, max_s=180, paused=False, send_frames=Fa
 
 
 def disarm(chat, owner=None):
+    key = _key(chat)
     with _lock:
-        rec = _records.get(chat)
+        rec = _records.get(key)
         if not rec:
             return False
         if owner and rec.get('owner') and rec['owner'] != owner:
             return False
-        del _records[chat]
+        del _records[key]
     perception.clear(chat)
     logger.info(f"[CADENCE] disarmed '{chat}'")
     return True
@@ -238,7 +257,7 @@ def disarm(chat, owner=None):
 
 def pause(chat, paused=True):
     with _lock:
-        rec = _records.get(chat)
+        rec = _rec(chat)
         if not rec:
             return None
         rec['paused'] = bool(paused)
@@ -258,7 +277,7 @@ def hold(chat, on=True, ttl=HOLD_TTL):
     fires at its floor, and a person's own turn never asks the organ.
     Returns status(), None when the chat isn't armed."""
     with _lock:
-        rec = _records.get(chat)
+        rec = _rec(chat)
         if not rec:
             return None
         if on:
@@ -278,7 +297,7 @@ def poke(chat, note=None, force=False):
     a terminal moment (the castle fell) that always comes through. Timer
     mode pulls the next turn forward to that same floor."""
     with _lock:
-        rec = _records.get(chat)
+        rec = _rec(chat)
         if not rec:
             return None
         if rec['mode'] == 'event' and not force and (rec['pokes'] + 1) % rec['every']:
@@ -300,7 +319,7 @@ def touch(chat):
     Wired to AI_TYPING_END in start() (Krem 2026-10-10: talking to her
     resets her countdown)."""
     with _lock:
-        rec = _records.get(chat)
+        rec = _rec(chat)
         if not rec or rec['running']:
             return None
         rec['last_at'] = _now()
@@ -312,7 +331,7 @@ def touch(chat):
 
 def status(chat):
     with _lock:
-        rec = _records.get(chat)
+        rec = _rec(chat)
         if not rec:
             return {'armed': False, 'chat': chat}
         return _status_locked(rec)
@@ -333,8 +352,9 @@ def _status_locked(rec):
 
 
 def armed():
+    mine = _key('')[0]
     with _lock:
-        return sorted(_records)
+        return sorted(chat for person, chat in _records if person == mine)
 
 
 # ── the turn ────────────────────────────────────────────────────────────────
@@ -573,8 +593,9 @@ def fire_once(chat, text, images=None, speak=None, source='cadence'):
 
 
 def _fire(rec):
-    """One record's turn, as the owner of its chat (core/acting.py)."""
-    with acting.as_(acting.chat_owner(rec.get('chat')), 'cadence'):
+    """One record's turn, as the person who armed it (core/acting.py): kept on
+    the record, never looked up again by the chat's bare name."""
+    with acting.as_(rec.get('person'), 'cadence'):
         return _fire_as_owner(rec)
 
 
@@ -596,7 +617,7 @@ def _fire_as_owner(rec):
             images = images[-max(1, rec['frames_per_tick']):]
         run_turn(chat, text, images=images, speak=rec.get('speak'))
         with _lock:
-            if _records.get(chat) is rec:
+            if _still(rec):
                 rec['last_at'] = _now()
                 rec['skips'] = 0
                 rec['pending'] = None
@@ -607,14 +628,14 @@ def _fire_as_owner(rec):
                     rec['next_at'] = None
     except ChatBusy:
         with _lock:
-            if _records.get(chat) is rec:
+            if _still(rec):
                 rec['skips'] += 1
                 _set_next(rec, _gap(rec, stretch=True))
         logger.info(f"[CADENCE] '{chat}' busy — skipped ({rec['skips']}), gap stretched")
     except Exception as e:
         logger.warning(f"[CADENCE] turn on '{chat}' failed: {e}")
         with _lock:
-            if _records.get(chat) is rec:
+            if _still(rec):
                 _set_next(rec, _gap(rec))
                 rec['pending'] = None
     finally:
@@ -637,9 +658,10 @@ def _tick():
     now = _now()
     fire = []
     with _lock:
-        for chat, rec in list(_records.items()):
+        for key, rec in list(_records.items()):
+            chat = rec['chat']
             if now > rec['ttl_until']:
-                del _records[chat]
+                del _records[key]
                 logger.info(f"[CADENCE] '{chat}' expired (no keepalive) — disarmed")
                 continue
             if rec.get('held_until') and now >= rec['held_until']:
@@ -665,8 +687,8 @@ def _on_turn_end(event):
     """Bus listener (publisher's thread, returns at once): a turn ended on
     some chat — if that chat is armed, her clock restarts."""
     chat = ((event or {}).get('data') or {}).get('chat')
-    if chat and chat in _records:
-        touch(chat)
+    if chat and any(name == chat for _person, name in list(_records)):
+        touch(chat)                 # the publisher's person: the turn that ended is theirs
 
 
 def start(system):

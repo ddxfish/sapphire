@@ -173,6 +173,25 @@ def test_external_same_chat_refused_serialize_per_chat():
     assert len(mgr.external) == 2
 
 
+def test_two_peoples_calls_on_chats_of_one_name_are_two_lines(two_people):
+    """v3 rung 4: the busy line is one PERSON's chat. Bob's call on his
+    `default` was refused as busy while Alice's ran on hers (a lost call), and
+    each one's live call shielded the other's chat from their own Stop."""
+    system = _system_with_real_handoff()
+    mgr = ConversationManager(system, gate=MagicMock())
+    with two_people.alice():
+        assert mgr.start_external(_ctor(), chat_name="default", session_id="a") is not None
+        assert mgr.start_external(_ctor(), chat_name="default", session_id="a2") is None      # her own line is busy
+    with two_people.bob():
+        assert mgr.external_chats() == set(), "her call shields nothing of his"
+        assert mgr.start_external(_ctor(), chat_name="default", session_id="b") is not None
+        assert mgr.external_chats() == {"default"}
+        mgr.stop_external("b")
+        assert mgr.external_chats() == set()
+    with two_people.alice():
+        assert mgr.external_chats() == {"default"}, "hers is still live"
+
+
 def test_external_chatless_sessions_not_serialized():
     """chat_name=None sessions aren't collision-checked — only truthy names
     serialize (guards the `if chat_name` in the A2 check)."""

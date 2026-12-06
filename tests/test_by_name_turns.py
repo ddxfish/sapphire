@@ -119,14 +119,14 @@ def test_operator_on_active_chat_stays_pointer_bound(llm):
     assert chat == 'trinity'
     assert stream.target_chat is None          # today's path, in-memory brain
     assert stream.operator_lane is True
-    assert sid in llm._streams_by_chat['trinity']
+    assert sid in llm._streams_by_chat[llm._stream_key('trinity')]
 
 
 def test_operator_on_other_chat_is_pinned(llm):
     stream, _, chat = llm.begin_stream(chat_name='story_x', exclusive=True, operator=True)
     assert chat == 'story_x'
     assert stream.target_chat == 'story_x'     # A1 override, phone-call lane
-    assert 'story_x' in llm._streams_by_chat
+    assert llm._stream_key('story_x') in llm._streams_by_chat
 
 
 def test_driver_lane_keeps_unconditional_override(llm):

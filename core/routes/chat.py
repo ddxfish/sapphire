@@ -21,6 +21,7 @@ from core.stt.utils import can_transcribe
 from core.wakeword.wakeword_null import NullWakeWordDetector as _NullWakeWordDetector
 from core.chat.display_format import format_messages_for_display
 from core import paths
+from core import acting
 
 logger = logging.getLogger(__name__)
 
@@ -348,7 +349,11 @@ async def handle_chat_stream(request: Request, _=Depends(require_login), system=
 # it attached to whatever turn was live on the chat, another one's as often as
 # not once the inbox started turns back to back (race scout, 2026-10-07).
 import threading as _tl
-_TICKETS = {}                     # ticket -> {'chat', 'item', 'started', 'turn', 'ended'}
+# A ticket is its sender's (v3 rung 4): eight hex characters, and the queue
+# listing shows every waiting one, so knowing a ticket proved nothing about
+# whose turn it was. The person is stamped once, by the request that made the
+# ticket, and a lookup by anyone else finds nothing.
+_TICKETS = {}                     # ticket -> {'person', 'chat', 'item', 'started', 'turn', 'ended'}
 _TICKETS_LOCK = _tl.Lock()
 TICKET_KEEP_S = 180.0             # a finished ticket answers 'finished' this long, then is forgotten
 START_WAIT_S = 0.25               # a send's socket waits this long for its turn to start before it says `queued` and closes
@@ -364,14 +369,19 @@ def _ticket_note(ticket, **fields):
         for t, e in list(_TICKETS.items()):
             if e.get('ended') is not None and now - e['ended'] > TICKET_KEEP_S:
                 _TICKETS.pop(t, None)
-        e = _TICKETS.setdefault(ticket, {'chat': '', 'item': None, 'started': None, 'turn': None, 'ended': None})
+        e = _TICKETS.get(ticket)
+        if e is None:
+            e = _TICKETS[ticket] = {'person': acting.person(), 'chat': '', 'item': None, 'started': None,
+                                    'turn': None, 'ended': None}
         e.update(fields)
 
 
 def _ticket_lookup(ticket):
+    """The ticket's note, for the person whose send it was; None for anyone else."""
+    mine = acting.person()
     with _TICKETS_LOCK:
         e = _TICKETS.get(ticket)
-        return dict(e) if e else None
+        return dict(e) if e and e.get('person') == mine else None
 
 
 def _ticket_event(ticket, state, reason=''):

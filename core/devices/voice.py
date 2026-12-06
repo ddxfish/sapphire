@@ -45,6 +45,7 @@
 # voice engine made it.
 import asyncio
 import base64
+import contextlib
 import contextvars
 import hmac
 import io
@@ -824,7 +825,11 @@ def interrupt(device_id, only=None):
     if turn is None or (only is not None and turn is not only):
         return was
     try:
-        n = _system().llm_chat.cancel_streams(chat)
+        # as the person whose turn it is (the box kept them): the stop arrives on
+        # the device's own thread, and the chat's bare name is not enough to say whose
+        whose = turn.get('person')
+        with (acting.as_(whose, 'device') if whose is not None else contextlib.nullcontext()):
+            n = _system().llm_chat.cancel_streams(chat)
         if n:
             logger.info(f"[DEVICES] {device_id}: cut off at the device, the turn in chat '{chat}' is ended")
         return was or bool(n)
@@ -1120,9 +1125,15 @@ def _chat_moved(old, new):
     old, new = str(old or '').strip(), str(new or '').strip()
     if not old or old == new:
         return
+    # whose chat moved: the one who renamed or deleted it (this runs on a thread
+    # spawned from their event). Another person's device that talks in a chat of
+    # the same name keeps its setting.
+    mine = acting.key(old, "a device follows its chat (voice._chat_moved)")[0]
     try:
         e = _engine()
         for row in e.rows().values():
+            if acting.device_owner(row) != mine:
+                continue
             parts = {p['driver']: {'chat': new} for p in row.get('parts') or []
                      if p.get('driver') and str((p.get('config') or {}).get('chat') or '').strip() == old}
             if not parts:
@@ -1304,7 +1315,7 @@ def _turn_as_owner(row, chat, heard, reply=None, line=None, mute=False, images=N
     `images` are pictures that came with the words (a photo shared from a
     phone): kept in the chat like a pasted picture, not a glance.
     The light ends on idle, or on error when the person got no answer."""
-    device_id, failed, speech, box = row['id'], False, None, {}
+    device_id, failed, speech, box = row['id'], False, None, {'person': acting.person()}
     lane = f"device:{device_id}"
     with _lock:
         _turns.setdefault(device_id, []).append(box)

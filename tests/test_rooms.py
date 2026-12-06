@@ -138,8 +138,7 @@ def world(monkeypatch):
     yield sysm
     for c in list(rooms._rooms):
         rooms.stop(c)
-    for name in list(inbox._chats):
-        inbox.drop_chat(name, 'test over')
+    inbox.shutdown('test over')
     inbox._chats.clear()
     rooms._rooms.clear()
 

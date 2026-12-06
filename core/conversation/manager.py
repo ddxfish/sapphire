@@ -296,6 +296,8 @@ class ConversationManager:
             logger.warning(f"[CONV] start_external({source_label}) refused: its chat is private "
                            f"or can't be read, and calls use ordinary chats")
             return None
+        from core import acting
+        whose = acting.key(chat_name, 'a call starting (start_external)')[0]
         with self._external_lock:
             if len(self.external) >= cap:
                 logger.warning(f"[CONV] start_external({source_label}) refused — "
@@ -305,8 +307,10 @@ class ConversationManager:
             # start-of-session snapshot and persist the WHOLE messages column, so the
             # last writer silently erases the other's turns. One live stream per chat
             # name; a second caller targeting an already-live chat is refused here and
-            # rejected by the caller like a busy line.
-            if chat_name and any(r.get("chat") == chat_name for r in self.external.values()):
+            # rejected by the caller like a busy line. One PERSON's chat: another
+            # person's call on their own chat of the same name is not this line.
+            if chat_name and any(r.get("chat") == chat_name and r.get("person") == whose
+                                 for r in self.external.values()):
                 logger.warning(f"[CONV] start_external({source_label}) refused — "
                                f"chat '{chat_name}' already has a live session")
                 return None
@@ -319,7 +323,7 @@ class ConversationManager:
             except Exception as e:
                 logger.error(f"[CONV] start_external({source_label}) source build failed: {e}")
                 return None
-            self.external[sid] = {"driver": driver, "src": src, "chat": chat_name,
+            self.external[sid] = {"driver": driver, "src": src, "chat": chat_name, "person": whose,
                                   "label": source_label, "started": time.time()}
         logger.info(f"[CONV] start_external({source_label}) -> ON "
                     f"(session {sid}, {len(self.external)}/{cap} slots)")
@@ -342,12 +346,16 @@ class ConversationManager:
                     f"({len(self.external)} still active)")
 
     def external_chats(self):
-        """Chat names owned by live external sessions (phone calls). Web-origin
-        stop/cancel must leave these chats' streams alone even when the operator
-        is viewing one (viewing makes it the ACTIVE chat — chat-scoping alone
-        can't tell the surfaces apart)."""
+        """Chat names owned by the acting person's live external sessions (phone
+        calls). Web-origin stop/cancel must leave these chats' streams alone
+        even when the operator is viewing one (viewing makes it the ACTIVE chat —
+        chat-scoping alone can't tell the surfaces apart). Another person's call
+        on a chat of the same name shields nothing of mine."""
+        from core import acting
+        mine = acting.key('', "whose calls are live (external_chats)")[0]
         with self._external_lock:
-            return {rec.get("chat") for rec in self.external.values() if rec.get("chat")}
+            return {rec.get("chat") for rec in self.external.values()
+                    if rec.get("chat") and rec.get("person", mine) == mine}
 
     def stop(self):
         """Exit the OPERATOR's true speech mode and restore wakeword (idempotent).

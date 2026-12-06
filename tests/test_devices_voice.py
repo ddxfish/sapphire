@@ -808,6 +808,39 @@ def test_a_renamed_or_deleted_chat_follows_into_the_device_settings(home):
         assert sync.call_count == 2
 
 
+def test_a_chat_that_moved_takes_only_its_own_persons_devices(home, monkeypatch):
+    """v3 rung 4: a device row has an owner, and its `chat` setting names one of
+    THEIR chats. Someone else renaming a chat of the same name left this board
+    talking into a chat that was never its person's."""
+    from core import acting
+    engine.update('pi2', parts={'satellite': {'chat': 'kitchen'}})
+    monkeypatch.setattr(acting, 'device_owner', lambda row=None: 'bob')
+    with patch('core.devices.glass.sync_soon') as sync:
+        voice._chat_moved('kitchen', 'kitchen-old')                            # as someone who is not Bob
+        assert engine._part(engine.get('pi2'), 'satellite')['config']['chat'] == 'kitchen'
+        with acting.as_('bob', 'test'):
+            voice._chat_moved('kitchen', 'kitchen-old')
+        assert engine._part(engine.get('pi2'), 'satellite')['config']['chat'] == 'kitchen-old'
+        assert sync.call_count == 1
+
+
+def test_a_stop_at_a_device_ends_the_turn_as_the_person_whose_turn_it_is(home, monkeypatch):
+    """The stop arrives on the device's own thread. The turn's box kept its
+    person, so the chat's bare name is asked for as them."""
+    from core import acting
+    asked = []
+    llm = SimpleNamespace(cancel_streams=lambda chat: asked.append((acting.person(), chat)) or 1)
+    monkeypatch.setattr(voice, '_system', lambda: SimpleNamespace(llm_chat=llm))
+    box = {'person': 'bob'}
+    with voice._lock:
+        voice._running['pi2'] = (box, 'den')
+    try:
+        assert voice.interrupt('pi2') is True
+        assert asked == [('bob', 'den')]
+    finally:
+        voice._running.pop('pi2', None)
+
+
 # ── the stream door's fitter: a voice cut into seconds, resampled as one (2026-11-12) ──
 
 def test_fit_pcm_hands_on_what_already_fits_untouched():

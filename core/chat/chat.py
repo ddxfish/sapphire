@@ -230,12 +230,18 @@ class LLMChat:
         # many-personas/heartbeats isolation Krem wants.
         import threading as _threading
         self._streams_by_id = {}       # {stream_id: StreamingChat}
-        self._streams_by_chat = {}     # {chat_name: set(stream_id)}
+        self._streams_by_chat = {}     # {(person, chat_name): set(stream_id)}: _stream_key
         self._streams_lock = _threading.Lock()
 
         logger.info("LLMChat.__init__ completed")
 
     # ── Per-request streaming state API ──
+
+    @staticmethod
+    def _stream_key(chat_name):
+        """Whose turns: two people each have a chat called `default`, and one
+        of them saying Stop must not end the other's turn (v3 rung 4)."""
+        return acting.key(chat_name, 'her live turns (LLMChat streams)')
 
     def queued_target(self, chat_name):
         """begin_stream's chat argument for a turn that waited in the inbox for
@@ -353,6 +359,7 @@ class LLMChat:
         """begin_stream's critical section: the exclusive check and the
         registration are one, so two simultaneous sends can't both pass.
         Fills `tails` with the audio tails the new turn cuts."""
+        key = self._stream_key(chat_name)
         with self._streams_lock:
             if exclusive:
                 # A stream past llm_done is an audio tail: its history row is
@@ -360,7 +367,7 @@ class LLMChat:
                 # doesn't occupy the chat (2026-09-08, llm-done split) — the
                 # new turn preempts it below.
                 mine = [self._streams_by_id[i]
-                        for i in self._streams_by_chat.get(chat_name, set())
+                        for i in self._streams_by_chat.get(key, set())
                         if i in self._streams_by_id]
                 live = [s for s in mine if self._live(s)]
                 if live:
@@ -375,61 +382,67 @@ class LLMChat:
                 tails.extend(s for s in mine if s.llm_done and not s.cancel_flag
                              and (not s.target_chat or getattr(s, 'operator_lane', False)))
             self._streams_by_id[sid] = stream
-            self._streams_by_chat.setdefault(chat_name, set()).add(sid)
+            self._streams_by_chat.setdefault(key, set()).add(sid)
 
     def chat_busy(self, chat_name) -> bool:
         """Is a turn or a held task running on this chat right now? (An audio
         tail, whose rows are already written, is not.)"""
+        key = self._stream_key(chat_name)
         with self._streams_lock:
             return any(self._live(self._streams_by_id[i])
-                       for i in self._streams_by_chat.get(chat_name, set())
+                       for i in self._streams_by_chat.get(key, set())
                        if i in self._streams_by_id)
 
     def end_stream(self, stream_id, chat_name):
         """Unregister a stream. Idempotent. When the chat's last stream goes,
         the inbox is told the chat may be free (core/chat/inbox.py). Hands
         back the turn's vault lease if its own end has not (a task's hold
-        never runs the engine; a stream whose generator never started)."""
-        freed = False
+        never runs the engine; a stream whose generator never started).
+        Whose stream it was is read off the registration, never off who is
+        acting: a turn ends on whatever thread its engine ended on."""
+        freed = None
         with self._streams_lock:
             stream = self._streams_by_id.pop(stream_id, None)
             if stream is not None:
                 self._vault_release(stream.__dict__.pop('vault_lease', None))
-            ids = self._streams_by_chat.get(chat_name)
-            if ids is not None:
-                ids.discard(stream_id)
-                if not ids:
-                    self._streams_by_chat.pop(chat_name, None)
-                    freed = True
-        if freed and chat_name:
+            for key, ids in list(self._streams_by_chat.items()):
+                if stream_id in ids:
+                    ids.discard(stream_id)
+                    if not ids:
+                        self._streams_by_chat.pop(key, None)
+                        freed = key
+        if freed is not None and freed[1]:
             try:
                 from core.chat import inbox
-                inbox.kick(chat_name)
+                inbox.kick(freed[1], person=freed[0])
             except Exception as e:
-                logger.debug(f"inbox kick for '{chat_name}' failed: {e}")
+                logger.debug(f"inbox kick for '{freed[1]}' failed: {e}")
 
-    def _target_stream_ids(self, chat_name, exclude_chats):
-        """Shared targeting for cancel/stop: one chat's streams, or all streams
-        minus exclude_chats (e.g. live phone-call chats — surface isolation)."""
+    def _target_stream_ids(self, chat_name, exclude_chats, everyone=False):
+        """Shared targeting for cancel/stop, under the lock with `mine` (the
+        acting person, asked before it): one chat's streams, or every stream
+        of THIS PERSON's minus exclude_chats (e.g. live phone-call chats —
+        surface isolation). `everyone`: the house's own stop (shutdown)."""
+        if everyone:
+            return list(self._streams_by_id.keys())
+        mine = self._stream_key(chat_name or '')[0]
         if chat_name:
-            return list(self._streams_by_chat.get(chat_name, set()))
-        ids = list(self._streams_by_id.keys())
-        if exclude_chats:
-            skip = set()
-            for c in exclude_chats:
-                skip |= self._streams_by_chat.get(c, set())
-            ids = [i for i in ids if i not in skip]
-        return ids
+            return list(self._streams_by_chat.get((mine, chat_name), set()))
+        skip = set(exclude_chats or ())
+        return [i for (person, chat), ids in self._streams_by_chat.items()
+                if person == mine and chat not in skip for i in ids]
 
-    def cancel_streams(self, chat_name=None, exclude_chats=None):
+    def cancel_streams(self, chat_name=None, exclude_chats=None, everyone=False):
         """Set cancel_flag on active streams. If chat_name given, only that
         chat's streams (including every tab concurrently on it). Otherwise
-        all active streams across all chats, minus exclude_chats (live
-        phone-call chats — their streams belong to the phone surface).
-        Returns count of streams flagged.
+        every active stream of the acting person's, across their chats, minus
+        exclude_chats (live phone-call chats — their streams belong to the
+        phone surface). "Stop everything" is everything of MINE: one person's
+        wake-word stop must not end another's turn. `everyone=True` is the
+        house's (shutdown): every person's. Returns count of streams flagged.
         """
         with self._streams_lock:
-            ids = self._target_stream_ids(chat_name, exclude_chats)
+            ids = self._target_stream_ids(chat_name, exclude_chats, everyone)
             targets = [self._streams_by_id[i] for i in ids if i in self._streams_by_id]
         for s in targets:
             s.cancel_flag = True
@@ -448,11 +461,12 @@ class LLMChat:
         pump existed, unstarted) — that turn then streamed in silent and fell
         back to a whole-blob at the end. 2026-09-08.
         """
+        mine = self._stream_key(chat_name or '')[0]
         with self._streams_lock:
             if stream_id:
                 targets = []
-                for chat, ids in self._streams_by_chat.items():
-                    if exclude_chats and chat in exclude_chats:
+                for (person, chat), ids in self._streams_by_chat.items():
+                    if person != mine or (exclude_chats and chat in exclude_chats):
                         continue
                     for i in ids:
                         s = self._streams_by_id.get(i)
@@ -478,8 +492,9 @@ class LLMChat:
 
     def streams_for_chat(self, chat_name):
         """List of active StreamingChat instances for a chat (may be empty)."""
+        key = self._stream_key(chat_name)
         with self._streams_lock:
-            ids = list(self._streams_by_chat.get(chat_name, set()))
+            ids = list(self._streams_by_chat.get(key, set()))
             return [self._streams_by_id[i] for i in ids if i in self._streams_by_id]
 
     @staticmethod

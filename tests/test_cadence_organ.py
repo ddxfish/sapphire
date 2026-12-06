@@ -56,7 +56,7 @@ def test_clean_frames_strips_data_urls_and_refuses_junk():
 
 def test_stale_deposit_is_dropped(monkeypatch):
     perception.deposit('c', text='old')
-    perception._inbox['c']['at'] -= perception.TTL_S + 1
+    next(iter(perception._inbox.values()))['at'] -= perception.TTL_S + 1
     assert perception.take('c') is None
 
 
@@ -66,12 +66,12 @@ def test_arm_timer_sets_a_gap_and_keepalive_extends_ttl(monkeypatch):
     monkeypatch.setattr(cadence.random, 'uniform', lambda lo, hi: hi)
     st = cadence.arm('c', mode='timer', min_s=10, max_s=20, owner='t', ttl=5)
     assert st['armed'] and st['mode'] == 'timer' and 19 < st['next_in'] <= 20
-    first_next = cadence._records['c']['next_at']
+    first_next = cadence._rec('c')['next_at']
     st2 = cadence.arm('c', mode='timer', min_s=10, max_s=20, owner='t', ttl=50)   # keepalive
-    assert cadence._records['c']['next_at'] == first_next                      # the clock is kept
+    assert cadence._rec('c')['next_at'] == first_next                      # the clock is kept
     assert st2['ttl_in'] > 40
     cadence.arm('c', mode='timer', min_s=10, max_s=30, owner='t')               # range change → new gap
-    assert cadence._records['c']['next_at'] != first_next
+    assert cadence._rec('c')['next_at'] != first_next
 
 
 def test_turn_mode_disarms_and_event_mode_has_no_clock():
@@ -85,7 +85,7 @@ def test_pause_resume_and_poke(monkeypatch):
     monkeypatch.setattr(cadence.random, 'uniform', lambda lo, hi: lo)
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
     assert cadence.pause('c', True)['paused'] is True and cadence.status('c')['next_in'] is None
-    cadence._records['c']['next_at'] = time.time() - 5     # would have fired while paused
+    cadence._rec('c')['next_at'] = time.time() - 5     # would have fired while paused
     st = cadence.pause('c', False)
     assert st['paused'] is False and st['next_in'] > 90    # resume = a fresh gap, not an instant turn
     st = cadence.poke('c', 'wave 3 cleared')
@@ -116,10 +116,10 @@ def test_tick_expires_dead_records_and_fires_due_ones(monkeypatch):
     monkeypatch.setattr(cadence.threading, 'Thread', lambda target, args, daemon, name: types.SimpleNamespace(start=lambda: target(*args)))
     cadence.arm('dead', mode='timer', min_s=1, max_s=1, ttl=0.01)
     cadence.arm('live', mode='timer', min_s=1, max_s=1, ttl=60)
-    cadence._records['live']['next_at'] = time.time() - 1
+    cadence._rec('live')['next_at'] = time.time() - 1
     time.sleep(0.02)
     cadence._tick()
-    assert 'dead' not in cadence._records and fired == ['live']
+    assert cadence._rec('dead') is None and fired == ['live']
 
 
 # ── the turn door ───────────────────────────────────────────────────────────
@@ -194,7 +194,7 @@ def test_fire_skips_and_stretches_when_the_chat_is_busy(monkeypatch):
     sysobj, stream, llm = _system([], busy=True)
     cadence._system = sysobj
     cadence.arm('c', mode='timer', min_s=10, max_s=100)
-    rec = cadence._records['c']
+    rec = cadence._rec('c')
     rec['running'] = True
     cadence._fire(rec)
     assert rec['skips'] == 1 and rec['running'] is False
@@ -217,7 +217,7 @@ def test_fire_takes_the_inbox_and_uses_the_arming_prompt(monkeypatch):
         return f"cue: {percept['text']}"
     cadence.arm('c', mode='timer', min_s=1, max_s=1, send_frames=True, frames_per_tick=2, prompt=prompt)
     perception.deposit('c', frames=[{'data': 'aGk=', 'media_type': 'image/jpeg'}] * 5, text='wave 4')
-    rec = cadence._records['c']
+    rec = cadence._rec('c')
     with patch('core.cadence.publish'):
         cadence._fire(rec)
     assert seen['percept']['text'] == 'wave 4'
@@ -228,7 +228,7 @@ def test_fire_takes_the_inbox_and_uses_the_arming_prompt(monkeypatch):
     cadence.arm('c', mode='timer', min_s=1, max_s=1, send_frames=False, prompt=prompt)
     perception.deposit('c', frames=[{'data': 'aGk=', 'media_type': 'image/jpeg'}], text='t')
     with patch('core.cadence.publish'):
-        cadence._fire(cadence._records['c'])
+        cadence._fire(cadence._rec('c'))
     assert stream.seen[1] is None
 
 
@@ -372,10 +372,10 @@ def test_event_every_n_pokes_and_force():
     assert cadence.poke('e', 'w2')['pending'] is False
     st = cadence.poke('e', 'w3')
     assert st['pending'] is True and st['pokes'] == 0                  # the 3rd is hers
-    cadence._records['e']['pending'] = None                            # (fired)
+    cadence._rec('e')['pending'] = None                            # (fired)
     assert cadence.poke('e', 'w4')['pending'] is False
     assert cadence.poke('e', 'the castle fell', force=True)['pending'] is True
-    cadence._records['e']['pending'] = None
+    cadence._rec('e')['pending'] = None
     cadence.poke('e', 'w5')
     cadence.arm('e', mode='event', min_s=1, max_s=1, every=3)          # keepalive
     assert cadence.status('e')['pokes'] == 1
@@ -388,7 +388,7 @@ def test_off_disarms_and_event_mode_owns_its_floor():
     """One lever per nature (2026-09-10): 'off' disarms like 'turn'; event
     mode ignores the caller's min/max — its clock is the organ's floor."""
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    assert cadence.arm('c', mode='off')['armed'] is False and 'c' not in cadence._records
+    assert cadence.arm('c', mode='off')['armed'] is False and cadence._rec('c') is None
     st = cadence.arm('c', mode='event', min_s=60, max_s=180, every=2)
     assert st['min_s'] == st['max_s'] == cadence.EVENT_FLOOR_S and st['every'] == 2
     st = cadence.arm('c', mode='event', min_s=5, max_s=5, every=2)      # keepalive with other numbers
@@ -670,7 +670,7 @@ def test_run_turn_publishes_its_tool_calls_so_the_tab_paints_them_live():
 
 def test_touch_restarts_the_clock_and_ignores_her_own_turn():
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    rec = cadence._records['c']
+    rec = cadence._rec('c')
     rec['next_at'] = cadence._now() + 1          # about to fire
     rec['skips'] = 3
     st = cadence.touch('c')
@@ -690,7 +690,7 @@ def test_touch_restarts_the_clock_and_ignores_her_own_turn():
 
 def test_turn_end_on_the_bus_touches_only_armed_chats():
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    rec = cadence._records['c']
+    rec = cadence._rec('c')
     rec['next_at'] = cadence._now() + 1
     cadence._on_turn_end({'type': 'ai_typing_end', 'data': {'chat': 'other', 'foreign': True}})
     assert rec['next_at'] - cadence._now() <= 1
@@ -750,7 +750,7 @@ def test_a_failed_turn_raises_the_cause_in_words():
 def test_hold_freezes_the_clock_and_release_gives_back_what_was_left(monkeypatch):
     monkeypatch.setattr(cadence.random, 'uniform', lambda lo, hi: lo)
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    rec = cadence._records['c']
+    rec = cadence._rec('c')
     rec['next_at'] = cadence._now() + 70
     st = cadence.hold('c', True)
     assert st['held'] is True and st['next_in'] is None
@@ -763,12 +763,12 @@ def test_hold_freezes_the_clock_and_release_gives_back_what_was_left(monkeypatch
 
 def test_hold_release_never_lands_a_turn_on_the_play_button():
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    cadence._records['c']['next_at'] = cadence._now() + 2  # paused two seconds before her turn
+    cadence._rec('c')['next_at'] = cadence._now() + 2  # paused two seconds before her turn
     cadence.hold('c', True)
     st = cadence.hold('c', False)
     assert cadence.HOLD_FLOOR_S - 1 <= st['next_in'] <= cadence.HOLD_FLOOR_S
     cadence.arm('d', mode='timer', min_s=5, max_s=5)       # a fast room: the floor is its own min gap
-    cadence._records['d']['next_at'] = cadence._now() + 1
+    cadence._rec('d')['next_at'] = cadence._now() + 1
     cadence.hold('d', True)
     assert 4 <= cadence.hold('d', False)['next_in'] <= 5
 
@@ -776,13 +776,13 @@ def test_hold_release_never_lands_a_turn_on_the_play_button():
 def test_a_hold_is_a_lease_and_the_keepalive_does_not_undo_it(monkeypatch):
     monkeypatch.setattr(cadence.random, 'uniform', lambda lo, hi: lo)
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    cadence._records['c']['next_at'] = cadence._now() + 50
+    cadence._rec('c')['next_at'] = cadence._now() + 50
     cadence.hold('c', True, ttl=60)
     cadence.arm('c', mode='timer', min_s=100, max_s=100)   # the room's keepalive
     assert cadence.status('c')['held'] is True
     cadence.hold('c', True, ttl=60)                        # the holder's renewal keeps what was left
-    assert cadence._records['c']['held_left'] <= 50
-    cadence._records['c']['held_until'] = cadence._now() - 1   # the holder died
+    assert cadence._rec('c')['held_left'] <= 50
+    cadence._rec('c')['held_until'] = cadence._now() - 1   # the holder died
     monkeypatch.setattr(cadence.threading, 'Thread', MagicMock())
     cadence._tick()
     st = cadence.status('c')
@@ -792,7 +792,7 @@ def test_a_hold_is_a_lease_and_the_keepalive_does_not_undo_it(monkeypatch):
 def test_a_moment_comes_through_a_hold_and_a_touch_waits_inside_it(monkeypatch):
     monkeypatch.setattr(cadence.random, 'uniform', lambda lo, hi: lo)
     cadence.arm('c', mode='timer', min_s=100, max_s=100)
-    rec = cadence._records['c']
+    rec = cadence._rec('c')
     cadence.hold('c', True)
     cadence.poke('c', 'the credits', force=True)
     assert cadence._due(rec, cadence._now())               # no last turn: the moment fires, held or not
@@ -805,7 +805,7 @@ def test_a_moment_comes_through_a_hold_and_a_touch_waits_inside_it(monkeypatch):
 def test_arm_resuming_from_a_pause_rolls_a_fresh_gap(monkeypatch):
     monkeypatch.setattr(cadence.random, 'uniform', lambda lo, hi: lo)
     cadence.arm('c', mode='timer', min_s=100, max_s=100, paused=True)
-    cadence._records['c']['next_at'] = cadence._now() - 5  # her moment passed while paused
+    cadence._rec('c')['next_at'] = cadence._now() - 5  # her moment passed while paused
     st = cadence.arm('c', mode='timer', min_s=100, max_s=100, paused=False)   # the gear's checkbox, via the keepalive
     assert st['next_in'] > 90
 

@@ -47,8 +47,7 @@ def fast(monkeypatch):
     monkeypatch.setattr(inbox, '_system', lambda: None)
     monkeypatch.setattr(inbox, '_cadence_ready', lambda: True)
     yield
-    for name in list(inbox._chats):
-        inbox.drop_chat(name, 'test over')      # a drainer must not carry an item into the next test
+    inbox.shutdown('test over')      # a drainer must not carry an item into the next test
     inbox._chats.clear()
 
 
@@ -332,7 +331,7 @@ def test_the_drainer_goes_home_when_idle_and_comes_back(fast):
     eng = Engine()
     with patch('core.cadence.run_turn', eng):
         inbox.put('desk', inbox.Item(text='one', lane='later')).reply.result(timeout=3)
-        c = inbox._chats['desk']
+        c = inbox._find('desk')
         assert _wait(lambda: not c.alive, timeout=2)
         inbox.put('desk', inbox.Item(text='two', lane='later')).reply.result(timeout=3)
     assert [x['text'] for x in eng.calls] == ['one', 'two']

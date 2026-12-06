@@ -134,7 +134,7 @@ def test_a_chat_cannot_be_made_private_while_a_turn_is_running_on_it():
     live = types.SimpleNamespace(llm_done=False, cancel_flag=False, writes_done=False)
     tail = types.SimpleNamespace(llm_done=True, cancel_flag=False, writes_done=True)
     llm._streams_by_id = {'a': live, 'b': tail}
-    llm._streams_by_chat = {'desk': {'a'}, 'den': {'b'}}
+    llm._streams_by_chat = {llm._stream_key('desk'): {'a'}, llm._stream_key('den'): {'b'}}
     assert llm.chat_busy('desk') is True
     assert llm.chat_busy('den') is False, "an audio tail does not hold the chat"
     assert llm.chat_busy('nowhere') is False

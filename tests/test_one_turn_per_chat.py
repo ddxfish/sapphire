@@ -90,7 +90,7 @@ def test_exclusive_scoped_per_chat(llm):
     own chat (explicit chat_name), and vice versa."""
     llm.begin_stream(exclusive=True)                      # active: trinity
     llm.begin_stream('phone-line-1', exclusive=True)      # different chat
-    assert set(llm._streams_by_chat) == {'trinity', 'phone-line-1'}
+    assert {chat for _person, chat in llm._streams_by_chat} == {'trinity', 'phone-line-1'}
 
 
 def test_non_exclusive_lanes_unaffected(llm):

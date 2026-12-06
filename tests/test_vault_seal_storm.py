@@ -92,6 +92,7 @@ def _rig(sm):
         setattr(llm, name, types.MethodType(getattr(LLMChat, name), llm))
     llm._vault_release = LLMChat._vault_release
     llm._live = LLMChat._live
+    llm._stream_key = LLMChat._stream_key
     fm = llm.function_manager
     fm.snapshot_scopes.return_value = {}
     fm.snapshot_executors.return_value = {}

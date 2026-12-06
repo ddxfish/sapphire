@@ -190,7 +190,7 @@ def test_the_person_clock_never_moves_back(tmp_path):
     t = idle.since(None, person=True)
     idle.forget('a')                                            # cleared: its stamp goes
     assert idle.since(None, person=True) == pytest.approx(t)
-    idle._hw, idle._hw_loaded = None, False                     # a restart: read back from disk
+    idle._hw, idle._hw_loaded = {}, set()                       # a restart: read back from disk
     assert idle.since(None, person=True) == pytest.approx(t)
     assert idle.HW_FILE.exists() and 'a' not in idle.HW_FILE.read_text()
 

@@ -534,11 +534,13 @@ def test_the_window_probe_keeps_the_last_real_answer_and_reads_lan_names(monkeyp
 
 import time as _time
 
+from core import acting
+
 
 def test_the_idle_clock_counts_anyone_and_the_person(monkeypatch):
     from core import idle
     monkeypatch.setattr(idle, '_any', {}), monkeypatch.setattr(idle, '_person', {})
-    monkeypatch.setattr(idle, '_seeded', set()), monkeypatch.setattr(idle, '_all_seeded', True)
+    monkeypatch.setattr(idle, '_seeded', set()), monkeypatch.setattr(idle, '_all_seeded', {acting.ONE})
     now = _time.time()
     idle.touch('c', 'user', at=now - 3600)
     idle.touch('c', 'assistant', at=now - 600)
@@ -546,7 +548,7 @@ def test_the_idle_clock_counts_anyone_and_the_person(monkeypatch):
     idle.touch('d', 'assistant', at=now - 60)
     assert idle.minutes() < 1.1                                    # app-wide: the latest anywhere
     idle.forget('c', 'c2')
-    assert idle.minutes('c2', person=True) > 59 and 'c' not in idle._any
+    assert idle.minutes('c2', person=True) > 59 and (acting.ONE, 'c') not in idle._any
     assert idle.words(45) == '45 min' and idle.words(130) == '2 h 10 min' and idle.words(3000) == '2 days 2 h'
 
 
@@ -554,7 +556,7 @@ def test_the_idle_clock_seeds_from_stored_rows(monkeypatch):
     from core import idle
     from datetime import datetime, timedelta
     monkeypatch.setattr(idle, '_any', {}), monkeypatch.setattr(idle, '_person', {})
-    monkeypatch.setattr(idle, '_seeded', set()), monkeypatch.setattr(idle, '_all_seeded', False)
+    monkeypatch.setattr(idle, '_seeded', set()), monkeypatch.setattr(idle, '_all_seeded', set())
     old = (datetime.now() - timedelta(hours=3)).isoformat()
 
     class SM:
@@ -569,7 +571,8 @@ def test_the_idle_clock_seeds_from_stored_rows(monkeypatch):
 
 def test_her_ghost_line_tells_a_long_quiet(monkeypatch):
     from core import idle, ghost_messages
-    monkeypatch.setattr(idle, '_any', {'c': _time.time() - 7800}), monkeypatch.setattr(idle, '_seeded', {'c'})
+    monkeypatch.setattr(idle, '_any', {(acting.ONE, 'c'): _time.time() - 7800})
+    monkeypatch.setattr(idle, '_seeded', {(acting.ONE, 'c')})
     monkeypatch.setattr(config, 'IDLE_NOTICE_MINUTES', 60, raising=False)
     g = ghost_messages.build_ghost_message(None, {'spice_enabled': False}, '', chat_name='c')
     assert 'Quiet here: 2 h 10 min since the last message in this chat.' in g

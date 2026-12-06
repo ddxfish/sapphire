@@ -151,6 +151,23 @@ def account_owner(plugin=None, account=None):
     return ONE
 
 
+# ── Tables. Whatever the process keeps in memory under a name two people can
+# both use (each has a chat called `default`) is kept under key(name).
+
+def key(name, where: str) -> tuple:
+    """(person, name): the key of one person's entry in an in-memory table.
+    Asked with nobody acting, the place is noted and the entry is the one
+    person's, as the chat store answers (LLMChat.session_manager): nothing is
+    refused yet. A table that needs the person again later (a thread that
+    serves an entry, a reverse lookup) keeps key[0] in the entry itself and
+    never asks who is acting a second time."""
+    p = person()
+    if p is None:
+        expect(where)
+        p = ONE
+    return (p, name)
+
+
 # ── Threads. A new thread starts with an empty context, so one started from a
 # person's turn loses the person. These carry the person and NOTHING else of
 # the caller's context: not the memory scope, not the private flag, and not
