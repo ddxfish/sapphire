@@ -179,3 +179,101 @@ def test_the_shadow_never_raises(rig, monkeypatch):
 def turn_rig_mod():
     import turn_rig
     return turn_rig
+
+
+# ── her own edits take hold in the same turn (R4-6b, Krem's vote 3) ──
+
+def test_a_brain_built_again_wears_what_the_chats_settings_say_now(store):
+    store.held['asm'] = {'name': 'asm', 'type': 'assembled', 'content': 'You are Asm.'}
+    fm = FM()
+    carrier = {'chat': 'den', 'settings': {'prompt': 'mono', 'toolset': 'work'}, 'system_prompt': 'You are Mono.', 'tools': []}
+    assert brain.rebuild(fm, carrier, single_tools=True) is False, "nothing changed: the system row is not sent again"
+    assert carrier['tools'] == [{'function': {'name': 't'}}], "the tools are always the ones resolved now"
+    carrier['settings'].update(prompt='asm', toolset='play')            # what prompt_switch and switch_toolset write
+    assert brain.rebuild(fm, carrier, single_tools=True) is True
+    assert carrier['system_prompt'] == 'You are Asm.'
+    assert fm.asked[-1] == {'toolset': 'play', 'extras': None, 'add': None, 'drop': None, 'mode': 'assembled'}
+
+
+def test_a_store_that_cannot_be_read_mid_turn_leaves_the_brain_as_it_was(store, monkeypatch):
+    carrier = {'settings': {'prompt': 'mono'}, 'system_prompt': 'You are Mono.', 'tools': ['kept']}
+    monkeypatch.setattr(prompts, 'get_prompt', lambda name: (_ for _ in ()).throw(RuntimeError('unreadable')))
+    assert brain.rebuild(FM(), carrier) is False
+    assert carrier == {'settings': {'prompt': 'mono'}, 'system_prompt': 'You are Mono.', 'tools': ['kept']}
+    assert brain.rebuild(FM(), {'settings': None, 'system_prompt': 'x'}) is False       # nonsense in: nothing out
+    assert brain.rebuild(None, {}) is False
+
+
+def test_a_prompt_marked_private_is_not_put_on_mid_turn_in_a_chat_that_is_not_private(store):
+    """The turn's provider was chosen under the prompt it started with; the gate
+    that refuses a private prompt in an ordinary chat stands at a turn's start."""
+    store.held['secret'] = {'name': 'secret', 'type': 'monolith', 'content': 'Private words.', 'privacy_required': True}
+    carrier = {'settings': {'prompt': 'secret'}, 'system_prompt': 'You are Mono.', 'tools': []}
+    assert brain.rebuild(FM(), carrier) is False
+    assert carrier['system_prompt'] == 'You are Mono.'
+    carrier['settings']['private_chat'] = True                                # a private chat: its provider is a private one already
+    assert brain.rebuild(FM(), carrier) is True and carrier['system_prompt'] == 'Private words.'
+
+
+def _her_tool_writes(rig, monkeypatch, changes):
+    """The rig's tool `mind_save`, made to do what prompt_switch and
+    switch_toolset do from a turn in a chat by name: write the chat's settings."""
+    real = rig.fm.execute_function
+
+    def run(name, arguments, **kw):
+        if name == 'mind_save':
+            assert rig.sm.update_chat_settings(dict(changes))
+        return real(name, arguments, **kw)
+    monkeypatch.setattr(rig.fm, 'execute_function', run)
+
+
+def _system_row(call):
+    return next(m['content'] for m in call['messages'] if m['role'] == 'system')
+
+
+def test_a_turn_by_name_wears_the_prompt_and_tools_she_chose_in_that_same_turn(rig, monkeypatch):
+    """A satellite, a phone call, a tab on another chat. Her tools answered
+    "applies from its next turn": the rest of the turn ran as who she was."""
+    import turn_rig
+    _her_tool_writes(rig, monkeypatch, {'prompt': 'rig_asm2', 'toolset': turn_rig.MOD + 'rig_core'})
+    rig.say({'tool': 'mind_save', 'args': {'what': 'x'}}, 'done.')
+    rig.pinned('side', 'become someone else')
+    first, second = rig.take()
+    assert 'You are Mono' in _system_row(first) and 'mind_save' in first['tools'] and 'edit_whole' in first['tools']
+    assert 'You are Mono' not in _system_row(second), "the prompt she switched to, in the same turn"
+    assert 'core_time' in second['tools'] and 'mind_save' not in second['tools'], "and the toolset she chose"
+    assert 'edit_pieces' in second['tools'] and 'edit_whole' not in second['tools'], "filtered by the NEW prompt's mode"
+    rig.pinned('side', 'and the turn after')
+    assert _system_row(rig.take()[0]) == _system_row(second), "the next turn wears exactly what the rest of that one did"
+
+
+def test_a_turn_that_changed_nothing_sends_the_same_system_row_and_tools_again(rig):
+    rig.say({'tool': 'mind_save', 'args': {'what': 'x'}}, 'done.')
+    rig.pinned('side', 'just a tool')
+    first, second = rig.take()
+    assert _system_row(first) == _system_row(second) and first['tool_schemas'] == second['tool_schemas']
+
+
+def test_only_a_brain_built_from_a_chats_settings_follows_them(rig, monkeypatch):
+    """A room's seat and a guest are dressed by their caller (core/rooms.py):
+    the chat's stored settings are not theirs to follow."""
+    from core.chat import stream_brain
+    seen = []
+    monkeypatch.setattr(brain, 'rebuild', lambda *a, **k: seen.append(a) or False)
+    stream = rig.chat.begin_stream('side', exclusive=True)[0]
+    token = stream_brain.set_override({'chat': 'side', 'settings': {}, 'system_prompt': 'A seat.', 'tools': []})
+    try:
+        stream._follow_her_edits([{'role': 'system', 'content': 'A seat.'}])
+        assert seen == []
+        stream_brain.get_override()['follows'] = True
+        stream._follow_her_edits([{'role': 'system', 'content': 'A seat.'}])
+        assert len(seen) == 1
+    finally:
+        stream_brain.reset_override(token)
+        rig.chat.cancel_streams('side')
+
+
+def test_her_tools_say_when_the_change_is_worn():
+    from functions import meta
+    assert meta._takes_hold({'chat': 'den', 'follows': True}) == " (in effect now)"
+    assert meta._takes_hold({'chat': 'den'}) == " (applies from its next turn)"     # a task wears what the task says

@@ -175,6 +175,29 @@ class StreamingChat:
             pass
         return self.main_chat.function_manager.enabled_tools
 
+    def _follow_her_edits(self, messages):
+        """After a tool call: build this turn's brain again from its chat's
+        settings, which her tools may have just written (prompt_switch,
+        switch_toolset). The tools are picked up by the refresh that follows;
+        when the prompt text changed, the system row is sent again with the
+        same per-turn additions as the first one. Only a brain that was built
+        from a chat's stored settings follows them: a room seat's and a
+        guest's were built by their caller, and stay."""
+        try:
+            from core.chat.stream_brain import get_override
+            from core.brain import rebuild
+            carrier = get_override()
+            if not carrier or not carrier.get("follows"):
+                return
+            if not rebuild(self.main_chat.function_manager, carrier, single_tools=True):
+                return
+            row = messages[0] if messages else None
+            if isinstance(row, dict) and row.get("role") == "system" and not row.get("_dynamic"):
+                messages[0] = {**row, "content": self.main_chat._get_system_prompt()[0]}
+                logger.info("[BRAIN] her prompt changed mid-turn: the rest of this turn wears the new one")
+        except Exception as e:
+            logger.warning(f"[BRAIN] mid-turn edits not followed, the turn keeps what it has: {e}")
+
     def _add_user(self, content, **kw):
         """The turn's user row, written: from here an error row follows it."""
         self._user_row_pending = None
@@ -503,6 +526,9 @@ class StreamingChat:
                         from core.brain import build_brain
                         _b = build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True)
                         sess["system_prompt"], sess["tools"] = _b.system_prompt, _b.tools
+                        # built here from the chat's stored settings, so it FOLLOWS them:
+                        # built again after every tool call (_follow_her_edits)
+                        sess["follows"] = True
                     if sess:
                         _brain_token = stream_brain.set_override(sess)
                         _installed = True
@@ -1334,6 +1360,10 @@ class StreamingChat:
                     if iteration_tool_images:
                         from .chat import _inject_tool_images
                         _inject_tool_images(messages, iteration_tool_images, provider)
+
+                    # Her own edits take hold in THIS turn (Krem, v3 rung 4): the
+                    # prompt she switched to, the toolset she chose.
+                    self._follow_her_edits(messages)
 
                     # Refresh tools list — tool_load may have added new tools.
                     # Also refresh the allowed_tool_names guard set and the

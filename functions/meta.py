@@ -553,7 +553,9 @@ def _prompt_switch(args):
     # A turn under a stream override (a task, a satellite, a room seat) is not
     # the operator's chat: activating there swapped the persona of whatever
     # chat the person had open and wiped its moods (hunt 21, the toolset
-    # tool's own guard below). Its own chat takes the prompt from its next turn.
+    # tool's own guard below). Its own chat takes the prompt: for the rest of
+    # this turn when the turn's brain follows its chat (_takes_hold), else
+    # from its next turn.
     _ov = None
     try:
         from core.chat.stream_brain import get_override
@@ -568,7 +570,7 @@ def _prompt_switch(args):
         if not sm.update_chat_settings({"prompt": name}):
             return "Failed to update chat settings.", False
         publish(Events.CHAT_SETTINGS_CHANGED, {"chat": _ov["chat"], "settings": {"prompt": name}, "origin": None})
-        return f"Switched to '{name}' for this chat (applies from its next turn).", True
+        return f"Switched to '{name}' for this chat{_takes_hold(_ov)}.", True
 
     prompts.clear_transients()  # a mood doesn't survive becoming someone else
     ok, msg = prompts.activate_prompt(name, _system())
@@ -576,6 +578,15 @@ def _prompt_switch(args):
         return msg, False
     prompt_type = prompt_data.get('type', 'monolith') if isinstance(prompt_data, dict) else 'monolith'
     return f"Switched to '{name}' ({prompt_type}).", True
+
+
+def _takes_hold(carrier):
+    """When a change she made to this turn's chat is worn: a turn whose brain
+    was built from its chat's settings is built again after this tool call
+    (core/brain.py rebuild), so the rest of the turn already wears it. A task
+    wears what the task says for its whole run, so its chat changes from the
+    chat's next turn."""
+    return " (in effect now)" if (carrier or {}).get("follows") else " (applies from its next turn)"
 
 
 def _audit_emit(event):
@@ -1240,7 +1251,7 @@ def _switch_toolset(args):
         publish(Events.CHAT_SETTINGS_CHANGED,
                 {"chat": _ov["chat"], "settings": {"toolset": match}, "origin": None})
         logger.info(f"AI switched toolset to '{match}' for chat '{_ov['chat']}'")
-        return f"Switched to toolset '{match}' for this chat (applies from its next turn).", True
+        return f"Switched to toolset '{match}' for this chat{_takes_hold(_ov)}.", True
 
     # Write-first, matching the route twin (content.py activate_toolset):
     # a refused stamp (active chat changed mid-turn — eviction) aborts

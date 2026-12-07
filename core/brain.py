@@ -78,6 +78,41 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
     return Brain(name, prompt, (prompt.get('content') if prompt else '') or '', mode, tools)
 
 
+def rebuild(function_manager, carrier, **lane) -> bool:
+    """The brain of a turn in flight, built again from its chat's settings as
+    they are NOW. Her own tools write those settings mid-turn (the prompt she
+    switched to, the toolset she chose), and this is how the rest of that turn
+    wears them. `carrier` is the turn's stream-brain carrier: its `tools` are
+    replaced, and its `system_prompt` when the text changed. `lane`: the
+    flags the turn's first build used.
+
+    True when the prompt text changed: the caller sends the system row again.
+    Never raises. A prompt store that cannot be read leaves the brain as it
+    was (a turn must not lose its prompt and tools half way through).
+
+    A prompt MARKED PRIVATE is never put on mid-turn in a chat that is not
+    private. The turn's provider was chosen under the prompt it started with;
+    the gate that refuses such a prompt in such a chat stands at the start of
+    a turn (llm_providers/resolve.py _prompt_gate), and the next turn meets it."""
+    try:
+        settings = carrier.get('settings')
+        built = build_brain(function_manager, settings, **lane)
+    except Exception as e:
+        logger.warning(f"[BRAIN] not built again mid-turn, the turn keeps what it has: {e}")
+        return False
+    if built.prompt is None:
+        return False
+    carrier['tools'] = built.tools
+    if built.system_prompt == carrier.get('system_prompt'):
+        return False
+    if built.prompt.get('privacy_required') and not (isinstance(settings, dict) and settings.get('private_chat')):
+        logger.info("[BRAIN] a prompt marked private was chosen mid-turn in a chat that is not private: "
+                    "not worn this turn")
+        return False
+    carrier['system_prompt'] = built.system_prompt
+    return True
+
+
 # ── Shadow mode: the open chat's own turns ──────────────────────────────────
 # A typed turn in the chat on screen still wears the process-wide brain the
 # switch left behind. Before those turns build their own (and the switch stops
