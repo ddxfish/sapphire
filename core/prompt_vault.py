@@ -835,10 +835,9 @@ def rekey(current, new) -> tuple:
 
 
 def _handoff_active(gone_names):
-    """Active preset was a vault name → hand off to 'default' loudly, exactly
-    like prompt_packs.unregister_plugin. Runtime-only: stored chat settings
-    untouched, self-heals on next unlock. The live re-render is lock()'s own
-    last step (it runs for every seal, not only this case)."""
+    """The outfit the person wears came from a vault preset → it goes back to
+    the factory one, loudly. Runtime-only: stored chat settings untouched,
+    self-heals on next unlock (opening the chat puts the preset on again)."""
     if not gone_names:
         return
     try:
@@ -850,10 +849,9 @@ def _handoff_active(gone_names):
             # The piece state goes with the name: left behind, the sealed
             # preset's keys showed in her "active:" line on any later turn and
             # her next piece change forked them into a plaintext preset (A7).
-            prompt_state.reset_to_defaults()
-            prompt_state.set_active_preset_name('default')
-            logger.warning(f"[VAULT] Active prompt '{active}' sealed in locked "
-                           f"vault — active preset reset to 'default'.")
+            prompt_state.reset_to_defaults()            # pieces, name and privacy: the factory outfit
+            logger.warning("[VAULT] the outfit worn came from a preset now sealed in the "
+                           "locked vault — reset to the default outfit.")
     except Exception as e:
         logger.warning(f"[VAULT] active-preset handoff failed: {e}")
 

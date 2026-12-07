@@ -224,7 +224,8 @@ def test_put_chat_settings_missing_prompt_falls_back_with_real_content(chat_clie
     sm = mock_system.llm_chat.session_manager
     payload = {'prompt': 'no-such-prompt-xyz'}
     sm.get_chat_settings.return_value = payload
-    prev = prompts.get_active_preset_name()
+    from core import prompt_state
+    worn = dict(prompt_state._assembled_state)
     try:
         r = c.put(
             '/api/chats/trinity/settings',
@@ -232,9 +233,9 @@ def test_put_chat_settings_missing_prompt_falls_back_with_real_content(chat_clie
             json={'settings': payload},
         )
         assert r.status_code == 200
-        # the name the person is tracked as wearing is the default outfit ...
-        assert prompts.get_active_preset_name() == 'default'
-        # ... and that is what a turn in this chat builds: real, non-empty text
+        # the outfit the person wears is untouched by a prompt that is not there ...
+        assert dict(prompt_state._assembled_state) == worn
+        # ... and it is what a turn in this chat builds: real, non-empty text
         from core import brain
         built = brain.build_brain(MagicMock(), payload)
         assert built.prompt_name == 'no-such-prompt-xyz' and built.system_prompt.strip(), \
@@ -246,7 +247,8 @@ def test_put_chat_settings_missing_prompt_falls_back_with_real_content(chat_clie
                 assert args[0].get('prompt') != 'default', \
                     "missing-prompt fallback must never persist 'default'"
     finally:
-        prompts.set_active_preset_name(prev)
+        prompt_state._assembled_state.clear()
+        prompt_state._assembled_state.update(worn)
 
 
 def test_put_chat_settings_on_unknown_chat_returns_404(chat_client):

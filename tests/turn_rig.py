@@ -258,7 +258,6 @@ class Rig:
         mp.setattr(pm, '_monoliths', copy.deepcopy(MONOLITHS))
         mp.setattr(pm, '_spices', copy.deepcopy(SPICES))
         mp.setattr(pm, '_spice_meta', {})
-        mp.setattr(pm, '_active_preset_name', 'unknown')
         mp.setattr(pm, '_load_failed', {'pieces': False, 'monoliths': False, 'spices': False})
         mp.setattr(spice_set_manager, '_sets', copy.deepcopy(SPICE_SETS))
         self._hold(prompt_state._assembled_state)
@@ -382,7 +381,9 @@ class Rig:
         # `prompt`: the text the open chat's next turn builds. It was a hash of the process-wide
         # prompt cache (v3 rung 4-6d: there is none); the golden's hashes were retaken ONCE for that,
         # and nothing else in a picture moved (tests/test_turn_golden.py says how that was shown).
-        return {'preset': self.prompts.get_active_preset_name(), 'spice': spice['spice'],
+        # `preset`: the prompt the open chat wears, as a page names it (it was the per-person
+        # "active name" beside the chat, which is gone: the pictures taken then did not move)
+        return {'preset': brain.prompt_shown(built)['name'], 'spice': spice['spice'],
                 'next_spice': spice['next'], 'prompt': _sha(built.system_prompt),
                 'toolset': shown['name'],
                 'tools': shown['enabled_functions'],

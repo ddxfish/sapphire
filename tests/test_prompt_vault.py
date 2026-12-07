@@ -662,42 +662,38 @@ class TestFastPathKilled:
 
 
 class TestDegradedTurn:
-    """Locked vault + active preset pinned to a vault name → loud fallback to
-    assembled default (the standing H3 machinery, now covering the vault)."""
+    """Locked vault + a chat pinned to a vault name → its turn wears the
+    default outfit and says so, without the name (core/brain.py; it was a loud
+    fallback inside the process-wide prompt's renderer)."""
 
-    def test_get_current_prompt_falls_back_loudly(self, vault, caplog):
-        import logging
-        from core import prompt_state
+    def _built(self, private):
+        from unittest.mock import MagicMock
+        from core import brain
+        return brain.build_brain(MagicMock(), {'prompt': 'vlt_active', 'private_chat': private})
+
+    def test_a_chat_on_a_sealed_vault_prompt_wears_the_default_outfit_and_the_name_is_not_said(self, vault):
+        from core import brain, prompts
         pv.setup("key")
         pv.set_monolith("vlt_active", "Vault text")
         pv.lock()
-        old = prompt_state._assembled_state.get("active_preset", "default")
-        prompt_state._assembled_state["active_preset"] = "vlt_active"
-        try:
-            with caplog.at_level(logging.WARNING, logger="core.prompt_state"):
-                msg = prompt_state.get_current_prompt()
-            assert msg["role"] == "system"
-            assert "Vault text" not in msg["content"]
-            assert any("vlt_active" in r.message for r in caplog.records)
-        finally:
-            prompt_state._assembled_state["active_preset"] = old
+        for private in (False, True):
+            built = self._built(private)
+            assert built.missing_prompt == 'vlt_active'
+            assert "Vault text" not in built.system_prompt
+            assert built.system_prompt == prompts.get_prompt('default')['content']
+        assert brain.may_name('vlt_active') is False, "a locked vault may hold it: not ours to print"
 
     def test_heals_on_unlock(self, vault):
-        from core import prompt_state
         pv.setup("key")
         pv.set_monolith("vlt_active", "Vault text")
         pv.lock()
         pv.unlock("key")
-        old = prompt_state._assembled_state.get("active_preset", "default")
-        prompt_state._assembled_state["active_preset"] = "vlt_active"
-        try:
-            with pv.reading(True):      # the private chat that wears it
-                msg = prompt_state.get_current_prompt()
-            assert msg["content"] == "Vault text"
-            # any other reader: the assembled state, quietly (not a missing name)
-            assert "Vault text" not in prompt_state.get_current_prompt()["content"]
-        finally:
-            prompt_state._assembled_state["active_preset"] = old
+        mine = self._built(private=True)          # the private chat that wears it
+        assert mine.missing_prompt is None and mine.system_prompt == "Vault text"
+        # any other chat: it is there, withheld (not a missing name), and still private
+        other = self._built(private=False)
+        assert other.missing_prompt is None and "Vault text" not in other.system_prompt
+        assert other.prompt['privacy_required'] is True
 
 
 class TestVaultWarmth:

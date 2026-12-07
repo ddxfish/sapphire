@@ -100,7 +100,7 @@ Personal or sensitive prompts go in the **vault** — an encrypted store guarded
 - Un-ticking writes the prompt back out as plaintext, so it asks first
 - Only private chats and the editor read the vault, even while it's unlocked. An everyday prompt that wears a vault piece runs in an ordinary chat without that piece (see [PRIVACY.md](PRIVACY.md))
 - Vault prompts (and prompts using vault pieces) can't be exported — content stays inside
-- Lock the vault and they disappear from the selector; if one was active, the active prompt falls back to `default`
+- Lock the vault and they disappear from the selector; a chat still pointing at one runs on the `default` prompt until you unlock (it says so, without the name)
 - A chat still pointing at a sealed prompt shows **🗝 vault prompt (locked)** instead of its name — in the chat sidebar, the persona editor, and trigger editors alike. The name itself never leaves the vault, and the chat heals back to the real prompt when you unlock. While it's sealed, saving that name onto any chat is refused ("That prompt is asleep in the locked vault — unlock it, or pick another prompt") so a private prompt's name can't be copied into a public chat by accident
 - Prompts flagged private before the vault existed still show 🔒 and still refuse cloud providers — move them into the vault when convenient
 - A piece name the locked vault already uses can't be taken by a new plaintext piece ("…asleep in the locked vault — unlock it or pick another name"), and moving an item into the vault never replaces one already there
@@ -182,7 +182,8 @@ FILES:
 PRIVACY:
 - Vault membership is the privacy flag; new prompts saved in the editor or a private chat while the vault is unlocked go into it
 - A public chat's turns never read the vault: its prompt renders without vault pieces, and the prompt tools there show no vault items
-- Vault prompts refuse export; locked vault hides them and resets the active prompt to 'default'
+- Vault prompts refuse export; a locked vault hides them, and a chat pointing at one runs on 'default' (a notice each turn, the name withheld) until it is unlocked
+- 'default' = the outfit last put on (the pieces of the last assembled prompt a chat was opened with or switched to); a chat with no prompt, or whose prompt is missing, wears it. It counts as private when those pieces came from a private or vault prompt, whatever chat is on screen now
 - prompt_pieces create under a key the locked vault holds is refused ("asleep in the locked vault"): pick another key
 - In a private chat, prompt_pieces edit and prompt_edit refuse a plaintext (shared) item's text: create a new one instead, it is saved in the vault
 - See docs/PRIVACY.md

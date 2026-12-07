@@ -16,6 +16,49 @@ def test_the_default_prompt_carries_the_live_presets_privacy(monkeypatch):
     assert prompt_crud.get_prompt('default')['privacy_required'] is False
 
 
+def test_the_default_outfits_privacy_follows_the_pieces_not_the_chat_on_screen(monkeypatch):
+    """`default` renders the pieces the person last wore. Its privacy came from
+    "the active prompt's name", which was a MONOLITH's whenever the chat on
+    screen wore one: with a private preset's pieces still on and a public
+    monolith chat open, `default` read as public and that persona's text rode
+    a task or a satellite turn to a cloud model. The outfit carries its own
+    name and privacy now (v3 rung 4-6d)."""
+    import types
+    from core import api_fastapi, prompt_crud, prompt_state
+    from core.chat.llm_providers.resolve import _prompt_gate, PrivacyRefused
+    pm = prompt_state.prompt_manager
+    monkeypatch.setattr(pm, '_scenario_presets', {'diary': {'character': 'sapphire', '_privacy_required': True},
+                                                  'desk': {'character': 'sapphire'}})
+    monkeypatch.setattr(pm, '_monoliths', {'clerk': {'content': 'You are a clerk.', 'privacy_required': False},
+                                           'vow': {'content': 'A private monolith.', 'privacy_required': True}})
+    saved = dict(prompt_state._assembled_state)
+    system = types.SimpleNamespace(llm_chat=None)
+    try:
+        # the person opens a private chat that wears the private preset ...
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'diary', 'private_chat': True})
+        assert prompt_crud.get_prompt('default')['privacy_required'] is True
+        # ... then an ordinary chat on a public MONOLITH: the pieces worn are still the diary's
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'clerk', 'private_chat': False})
+        assert prompt_state.get_active_preset_name() == 'diary'
+        assert prompt_crud.get_prompt('default')['privacy_required'] is True, "it read as public here"
+        with pytest.raises(PrivacyRefused):
+            _prompt_gate('default', private=False)
+        # the other way round: public pieces on, a PRIVATE monolith on screen: `default` is not private
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'desk', 'private_chat': False})
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'vow', 'private_chat': True})
+        assert prompt_crud.get_prompt('default')['privacy_required'] is False, "it read as private here"
+        _prompt_gate('default', private=False)
+        # a private preset deleted while its pieces are worn: still its pieces
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'diary', 'private_chat': True})
+        monkeypatch.setattr(pm, 'save_scenario_presets', lambda **kw: True)
+        assert prompt_crud.delete_prompt('diary')
+        assert prompt_state.get_active_preset_name() == 'default'
+        assert prompt_crud.get_prompt('default')['privacy_required'] is True
+    finally:
+        prompt_state._assembled_state.clear()
+        prompt_state._assembled_state.update(saved)
+
+
 def test_a_remote_embedder_skips_a_private_turn():
     from core.chat.function_manager import scope_private
     from core.embeddings import _private_turn_refuses

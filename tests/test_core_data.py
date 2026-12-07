@@ -233,27 +233,17 @@ class TestPromptState:
         from core import prompt_state
         assert prompt_state is not None
     
-    def test_get_current_state_function_exists(self):
-        """get_current_state function should exist."""
+    def test_the_wardrobe_says_what_is_worn_and_nothing_about_the_open_chat(self):
+        """core/prompt_state.py holds the outfit a PERSON wears (what `default`
+        renders). "The current prompt", its mode and its pieces are a chat's:
+        its saved `prompt` setting, built by core/brain.py."""
         from core import prompt_state
-        
-        assert callable(prompt_state.get_current_state)
-    
-    def test_get_prompt_mode(self):
-        """Should return mode string."""
-        from core import prompt_state
-        
-        mode = prompt_state.get_prompt_mode()
-        
-        assert mode in ["monolith", "assembled"]
-    
-    def test_is_assembled_mode_returns_bool(self):
-        """is_assembled_mode should return boolean."""
-        from core import prompt_state
-        
-        result = prompt_state.is_assembled_mode()
-        
-        assert isinstance(result, bool)
+
+        assert isinstance(prompt_state.get_active_preset_name(), str)
+        assert isinstance(prompt_state.is_current_prompt_private(), bool)
+        for gone in ('get_current_state', 'get_prompt_mode', 'is_assembled_mode', 'get_current_prompt',
+                     'get_prompt_char_count', 'set_active_preset_name'):
+            assert not hasattr(prompt_state, gone), gone
     
     def test_assemble_prompt_function_exists(self):
         """assemble_prompt function should exist."""

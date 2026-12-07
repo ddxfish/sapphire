@@ -313,7 +313,6 @@ def wardrobe(monkeypatch):
     from core import prompt_state
     pm = prompt_state.prompt_manager
     monkeypatch.setattr(prompt_state, '_people', {})
-    monkeypatch.setattr(pm, '_shown', {}, raising=False)
     monkeypatch.setattr(pm, '_scenario_presets', {'pirate': {'character': 'pirate', 'location': 'ship'},
                                                   'clerk': {'character': 'clerk', 'location': 'office'}})
     return prompt_state
@@ -341,11 +340,11 @@ def test_the_name_on_alices_prompt_is_not_the_name_on_bobs(two_people, wardrobe)
     with two_people.alice():
         ps.apply_scenario('pirate')
     with two_people.bob():
-        assert ps.get_active_preset_name() == 'unknown' and ps._assembled_state['active_preset'] == 'default'
+        assert ps.get_active_preset_name() == 'default' == ps._assembled_state['active_preset']
         ps.apply_scenario('clerk')
     with two_people.alice():
         assert ps.get_active_preset_name() == 'pirate' == ps._assembled_state['active_preset']
-        assert ps.prompt_manager._active_preset_name == 'pirate', "the old name for it reads the same person's"
+        assert not hasattr(ps.prompt_manager, '_active_preset_name'), "one name, the outfit's own: no second one on the manager"
 
 
 def test_a_mood_alice_tried_on_is_not_worn_by_bob(two_people, wardrobe):

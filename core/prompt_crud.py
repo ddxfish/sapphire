@@ -162,16 +162,20 @@ def get_prompt(name: str):
         # continuity tasks on the same text the main chat runs.
         components = {k: (list(v) if isinstance(v, list) else v)
                       for k, v in prompt_state._assembled_state.items()
-                      if k not in ('spice', 'next_spice', 'active_preset')}
-        # Its privacy is the live preset's (hunt 21, Krem 1a): a task or a
-        # stream brain resolving 'default' while a private (or vaulted)
-        # scenario preset is active ran that persona's text on a cloud model
-        # with privacy forced off. Now it carries the flag and the resolver
-        # keeps it local, fail closed.
+                      if k != 'active_preset' and not str(k).startswith('_')}
+        # Its privacy is that of the OUTFIT (hunt 21, Krem 1a): a task or a
+        # stream brain resolving 'default' while the pieces of a private (or
+        # vaulted) preset are worn ran that persona's text on a cloud model
+        # with privacy forced off. The outfit carries where it came from and
+        # whether that was private (core/prompt_state.py), so this follows
+        # the PIECES. It followed "the active prompt's name", which was a
+        # monolith's whenever the chat on screen wore one: a private preset's
+        # pieces read as public, and a private monolith made public pieces
+        # read as private. Fail closed.
         active = prompt_state.get_active_preset_name()
         try:
             private = bool(prompt_state.is_current_prompt_private()) or (
-                bool(active) and active != 'unknown' and is_vault_prompt(active))
+                active != 'default' and is_vault_prompt(active))
         except Exception:
             private = True
         return {
@@ -185,31 +189,6 @@ def get_prompt(name: str):
         }
 
     return None
-
-
-def live_reader(system=None, settings=None) -> bool:
-    """May the LIVE prompt hold vault text? Only when the OPEN chat is
-    private. The live prompt is one process-wide cache and it is re-rendered
-    from threads that are nobody's turn (the file watcher, a lock, a by-name
-    turn's spice rail), so every render of it asks this - never the caller's
-    own reader. `settings`: the chat's snapshot when the caller holds one (a
-    chat switch applies it before anything else reads the store)."""
-    try:
-        if settings is not None and 'private_chat' in settings:
-            return bool(settings.get('private_chat'))
-        if system is None:
-            from core.api_fastapi import get_system
-            system = get_system()
-        sm = system.llm_chat.session_manager
-        return bool((getattr(sm, 'current_settings', None) or {}).get('private_chat'))
-    except Exception:
-        return False
-
-
-def live_reading(system=None, settings=None):
-    """`with live_reading(system):` around any render of the live prompt."""
-    from core import prompt_vault
-    return prompt_vault.reading(live_reader(system, settings))
 
 
 VAULT_LOCKED_MSG = "Vault is locked — unlock the vault to save this item."
@@ -406,10 +385,10 @@ def save_prompt(name: str, data: dict, allow_overwrite: bool = True,
         (success: bool, message: str)
     """
     try:
-        # Reserved sentinels: 'default' means "the current assembled state"
-        # (the resolver renders it live) and 'assembled' flips is_assembled_mode
-        # unconditionally. A stored prompt wearing either name would make the
-        # sentinel ambiguous — blocked at the write door (ruling 2026-08-09).
+        # Reserved sentinels: 'default' means "the outfit the person wears"
+        # (the resolver renders it live) and 'assembled' was a mode word. A
+        # stored prompt wearing either name would make the sentinel ambiguous
+        # — blocked at the write door (ruling 2026-08-09).
         if name in ('default', 'assembled'):
             msg = (f"'{name}' is a reserved name — it refers to the current "
                    f"assembled state. Pick another name.")
@@ -539,23 +518,19 @@ def save_prompt(name: str, data: dict, allow_overwrite: bool = True,
 def delete_prompt(name: str, reason: str = None) -> bool:
     """Delete a prompt from storage.
 
-    If the deleted prompt is currently active, auto-switch the active preset
-    to 'default' and publish SETTINGS_CHANGED. Without this, get_current_prompt
-    silently falls back to a stale assembled state — user deletes the active
-    prompt, next turn renders from whatever _assembled_state happens to hold.
-    Silent-default class. H3 fix 2026-04-22.
+    If it is the preset the person's outfit came from, the outfit is handed
+    off to 'default' (the pieces stay on, under no name; a private preset's
+    pieces stay private) and SETTINGS_CHANGED is published. A chat still
+    pointing at the deleted name wears `default` from its next turn and says
+    so (core/brain.py). H3 fix 2026-04-22: never a silent stale state.
     """
     try:
         deleted = False
 
-        # Detect active-before-delete so we can loudly hand off. Check both
-        # the state-dict active_preset and the prompt_manager attr (they can
-        # drift — separate scout finding) to cover either source.
+        # Is this the preset the person's outfit came from? Then the outfit
+        # is handed off to `default` below: the pieces stay on, under no name.
         try:
-            was_active = (
-                prompt_state._assembled_state.get("active_preset") == name
-                or getattr(prompt_manager, '_active_preset_name', None) == name
-            )
+            was_active = prompt_state.get_active_preset_name() == name and name != 'default'
         except Exception:
             was_active = False
 
@@ -596,16 +571,12 @@ def delete_prompt(name: str, reason: str = None) -> bool:
         # Hand off active state loudly if we just deleted the active prompt.
         if deleted and was_active:
             try:
-                prompt_state.set_active_preset_name('default')
+                prompt_state.set_worn_name('default')
                 logger.warning(
-                    f"Deleted prompt '{name}' was ACTIVE — active preset "
-                    f"reset to 'default'. Chats still pointing at '{name}' "
-                    f"will fall back to default on next activation."
+                    f"Deleted prompt '{name}' was the outfit worn — it is "
+                    f"'default' now. Chats still pointing at '{name}' wear "
+                    f"`default` from their next turn (and say so)."
                 )
-                # Re-render the live prompt too — before this, the running
-                # chat kept SPEAKING with the deleted prompt's text until the
-                # next activation (storage was updated, the brain wasn't).
-                revalidate_active(reason=f"deleted active prompt '{name}'")
                 try:
                     from core.event_bus import publish, Events
                     publish(Events.SETTINGS_CHANGED, {
@@ -1122,8 +1093,7 @@ def activate_prompt(name: str, system) -> tuple[bool, str]:
 
     Single implementation shared by the /api/prompts/{name}/load route and
     the meta tools (which previously duplicated this via loopback HTTP).
-    Preserves the route's original operation order. set_active_preset_name
-    publishes PROMPT_CHANGED for UI consumers.
+    Publishes PROMPT_CHANGED `loaded` for UI consumers.
 
     Stream-aware: during a phone/driver stream (brain override installed for
     a non-active chat) a prompt switch stamps THAT chat's settings only —
@@ -1169,14 +1139,18 @@ def activate_prompt(name: str, system) -> tuple[bool, str]:
             _sm.update_chat_settings({"prompt": _prev}, expected_active=_active)
             return False, (f"Preset '{name}' failed validation — activation "
                            f"aborted, previous prompt kept")
-    prompt_state.set_active_preset_name(name)
+    try:
+        from core.event_bus import publish, Events
+        publish(Events.PROMPT_CHANGED, {"name": name, "action": "loaded"})
+    except Exception:
+        pass
     return True, f"Activated '{name}'"
 
 
 def _revalidate_if_active_uses(pairs) -> None:
-    """Re-render the live prompt when a piece the ACTIVE preset wears just
-    changed. Piece writes only published COMPONENTS_CHANGED; the live chat
-    kept the old text until the next activation (scout S2, 2026-11-08)."""
+    """Put the outfit on again when a piece of the preset it came from just
+    changed (a piece renamed or removed from that preset: scout S2,
+    2026-11-08)."""
     try:
         active = prompt_state.get_active_preset_name()
         preset = prompt_manager.full_scenario_presets().get(active) if active else None
@@ -1213,29 +1187,24 @@ def revalidate_active(system=None, reason: str = "") -> bool:
             return False
 
         name = prompt_state.get_active_preset_name()
-        if not name or name == 'unknown':
-            return False
+        if name == 'default':
+            return True                 # the outfit came from no preset: nothing to put on again
 
         if name in prompt_manager.full_scenario_presets():
             if not prompt_state.apply_scenario(name):
-                # Active preset went bad under us (disk edit) — loud handoff
-                # to default, same H3 discipline as the vanished-name case.
-                logger.warning(f"[PROMPTS] Active preset '{name}' failed to "
+                # The preset went bad under us (disk edit) — loud handoff to
+                # default: the pieces stay on, under no name.
+                logger.warning(f"[PROMPTS] Worn preset '{name}' failed to "
                                f"re-apply — handing off to assembled default")
-                prompt_state.set_active_preset_name('default')
+                prompt_state.set_worn_name('default')
                 name = 'default'
-
-        # Rendered FOR the open chat: this runs from the file watcher, a vault
-        # lock and piece saves on any lane, and none of those is the reader.
-        with live_reading(system):
-            data = get_prompt(name)
-            if not isinstance(data, dict):
-                # Active name vanished from storage — loud handoff to default
-                # (same H3 discipline as delete_prompt). A vault prompt the
-                # open chat may not read is NOT this case: it resolves, withheld.
-                logger.warning(f"[PROMPTS] Active prompt '{name}' no longer resolves — "
-                               f"re-rendering as assembled default")
-                prompt_state.set_active_preset_name('default')
+        else:
+            # The preset the outfit came from is gone from storage (FULL view:
+            # a vault preset this reader may not see is not gone) — loud
+            # handoff to default, same H3 discipline as delete_prompt.
+            logger.warning(f"[PROMPTS] Worn preset '{name}' no longer resolves — "
+                           f"the outfit is 'default' now")
+            prompt_state.set_worn_name('default')
         logger.info(f"[PROMPTS] Revalidated active prompt '{name}'"
                     + (f" — {reason}" if reason else ""))
         return True
@@ -1602,11 +1571,8 @@ def rename_prompt(old: str, new: str, reason: str = None) -> tuple[bool, str]:
     # Referrers (chats, tasks, personas, new-chat defaults) — core/referrers.py.
     from core import referrers
     touched = referrers.prompt_renamed(old, new)
-    with prompt_state._state_lock:
-        if prompt_state._assembled_state.get("active_preset") == old:
-            prompt_state._assembled_state["active_preset"] = new
-    if getattr(prompt_manager, '_active_preset_name', None) == old:
-        prompt_manager._active_preset_name = new
+    if prompt_state.get_active_preset_name() == old:
+        prompt_state.set_worn_name(new)             # the outfit follows its preset's new name
     # The refs index is the ONLY vault-name surface while locked and holds
     # referenced names only — stamping an unreferenced new name wrote a
     # private prompt's name to plaintext (scout S4, 2026-11-08).

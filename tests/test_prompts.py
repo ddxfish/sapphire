@@ -582,14 +582,17 @@ class TestPromptState:
     """Test prompt state management."""
     
     def test_get_active_preset_name(self):
-        """Should return current active preset name."""
-        with patch('core.prompt_state.prompt_manager') as mock_mgr:
-            mock_mgr._active_preset_name = "custom_prompt"
-            
-            from core.prompt_state import get_active_preset_name
-            result = get_active_preset_name()
-            
-            assert result == "custom_prompt"
+        """The name of the preset the worn pieces came from: the outfit's own."""
+        from core import prompt_state
+        saved = dict(prompt_state._assembled_state)
+        try:
+            prompt_state.set_worn_name("custom_prompt")
+            assert prompt_state.get_active_preset_name() == "custom_prompt"
+            prompt_state.set_worn_name("")
+            assert prompt_state.get_active_preset_name() == "default"
+        finally:
+            prompt_state._assembled_state.clear()
+            prompt_state._assembled_state.update(saved)
     
     def test_a_chat_with_spice_off_holds_none(self):
         """Switching a chat's spice off empties ITS line (core/chat/turn_spice.py;

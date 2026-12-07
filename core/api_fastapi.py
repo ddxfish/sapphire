@@ -855,64 +855,39 @@ def _apply_chat_settings_unlocked(system, settings: dict):
 
 
 def _apply_prompt_setting(system, settings: dict):
-    """The chat's prompt into the live cache, rendered FOR this chat: the
-    vault's reader rule (core/prompt_vault.py) opens the vault only when the
-    chat is private. Whoever switched to it is not the reader."""
-    from core.prompt_crud import live_reading
+    """Opening a chat puts its outfit on the PERSON. That is all that is left
+    of the prompt leg (v3 rung 4-6d): a chat's turn builds its prompt from the
+    chat's saved settings (core/brain.py), and the pages and her tools read the
+    chat. What stays is the person's own wardrobe (core/prompt_state.py): the
+    pieces they last wore, which a chat on `default` renders (Krem's vote 1).
+
+    - an ordinary chat is being put on: no vault piece stays worn or timed
+      from the private chat that was open before it;
+    - the chat wears an assembled preset: its pieces go on (a preset that
+      fails validation leaves the outfit as it was);
+    - a monolith, or a prompt that is not there: the outfit is untouched.
+      (The turn itself says when its chat's prompt is not there.)
+    The pages are told to look again, as they always were."""
     if not (settings or {}).get('private_chat'):
-        # an ordinary chat is being put on: no vault piece stays worn or timed
-        # from the private chat that was open before it (prompt_state)
         try:
             from core import prompt_state
             if prompt_state.drop_vault_pieces():
-                logger.info("Vault pieces left the live state: the chat now open is an ordinary one")
+                logger.info("Vault pieces left the worn outfit: the chat now open is an ordinary one")
         except Exception as e:
-            logger.warning(f"could not clear vault pieces from the live state: {e}")
-    with live_reading(system, settings):
-        if "prompt" in settings:
-            prompt_name = settings["prompt"]
-            prompt_data = prompts.get_prompt(prompt_name)
-            # Existence is "prompt_data is a dict", NOT "content is truthy".
-            # The 'blank' prompt is an intentional empty-content prompt — it
-            # exists so users can run with NO system prompt. Treating empty
-            # content as "missing" silently kept the previous prompt loaded
-            # (Sapphire) and made `blank` a no-op. 2026-04-27 fix.
-            if isinstance(prompt_data, dict):
-                content = prompt_data.get('content', '') or ''
-                # Pieces BEFORE the live snapshot (C-5): a preset failing
-                # validation keeps the previous prompt and trackers intact.
-                ok = True
-                if prompt_name in prompts.prompt_manager.full_scenario_presets():
-                    ok = prompts.apply_scenario(prompt_name)
-                if ok:
-                    prompts.set_active_preset_name(prompt_name)
-                    logger.info(f"Applied prompt: {prompt_name}{' (empty content — blank mode)' if not content else ''}")
-                else:
-                    logger.error(f"Preset '{prompt_name}' failed to apply — keeping previous prompt")
-            else:
-                # Prompt not registered right now — run on 'default' for THIS
-                # turn, but never rewrite the chat's setting. "Missing" is
-                # usually transient: a plugin-provided prompt (a story costume
-                # rendered at runtime) is absent for the window between a
-                # reload and its re-registration. The old H3 behavior
-                # (2026-04-22) persisted the fallback, which turned that
-                # window into permanent loss of user intent — Sapphire woke up
-                # as 'default' mid-story and the costume could never come back
-                # (Sapph-not-Rose, 2026-08-05). Runtime falls back; the
-                # setting is the user's, and it stays.
-                from core.brain import may_name
-                logger.warning(
-                    f"Chat references a prompt that is not there"
-                    f"{' (' + repr(prompt_name) + ')' if may_name(prompt_name) else ''} — its turns "
-                    f"wear 'default'; the chat's setting is left intact so it heals if the "
-                    f"prompt re-registers."
-                )
-                # The person is tracked as wearing the default outfit meanwhile.
-                # (Telling them is the TURN's job now: it says so when it wears
-                # the fallback, core/chat/chat_streaming.py. This leg published a
-                # `chat_prompt_fallback` event per switch or save, with the name
-                # in it, sealed vault names included.)
-                prompts.set_active_preset_name('default')
+            logger.warning(f"could not clear vault pieces from the worn outfit: {e}")
+    if "prompt" not in (settings or {}):
+        return
+    prompt_name = settings["prompt"]
+    if prompt_name in prompts.prompt_manager.full_scenario_presets():
+        if prompts.apply_scenario(prompt_name):
+            logger.info(f"Outfit put on: {prompt_name}")
+        else:
+            logger.error(f"Preset '{prompt_name}' failed to apply — the outfit worn is kept")
+    # Vault names and names a locked vault may hold stay off the bus (it
+    # replays to new tabs): the pages only need to know to look again.
+    from core.brain import may_name
+    said = '' if (prompts.is_vault_prompt(prompt_name) or not may_name(prompt_name)) else prompt_name
+    publish(Events.PROMPT_CHANGED, {"name": said, "action": "loaded"})
 
 
 def _apply_chat_settings_rest(system, settings: dict):
@@ -1020,28 +995,20 @@ def reapply_if_active(system, domain: str, name: str, changed=None):
         if domain == 'toolset':
             publish(Events.TOOLSET_CHANGED, {"name": name})
         elif domain == 'prompt':
-            # Rendered FOR the open chat (the vault's reader rule): the editor
-            # that saved this reads the vault, the open chat may not.
-            from core.prompt_crud import live_reading
-            with live_reading(system):
-                data = prompts.get_prompt(name)
-                # Same fix as _apply_chat_settings: existence is "is dict",
-                # not "content truthy". An intentionally-empty prompt (the
-                # 'blank' prompt) must hot-reload correctly when edited.
-                # 2026-04-27 fix.
-                if isinstance(data, dict):
-                    # Re-run apply_scenario for assembled presets — setting
-                    # content alone left _assembled_state on the OLD pieces, and
-                    # the next spice rotation reassembled from them, silently
-                    # reverting the edit. Runs BEFORE set_system_prompt (C-5):
-                    # a bad edit keeps the previous prompt live instead of
-                    # half-applying.
-                    if name in prompts.prompt_manager.full_scenario_presets():
-                        if not prompts.apply_scenario(name):
-                            logger.error(f"Hot-reload: edited preset '{name}' failed "
-                                         f"validation — previous prompt kept")
-                            return
-                    publish(Events.PROMPT_CHANGED, {"name": name, "action": "reapplied"})
+            # Existence is "it is there", not "its content is truthy": the
+            # 'blank' prompt is empty on purpose (2026-04-27 fix).
+            if not isinstance(prompts.get_prompt(name), dict):
+                return
+            # An assembled preset: the pieces the person wears are a copy of
+            # it, put on again from what was just saved (left on the OLD
+            # pieces, `default` and her piece listing showed the edit undone).
+            # A bad edit keeps the outfit as it was (C-5).
+            if name in prompts.prompt_manager.full_scenario_presets():
+                if not prompts.apply_scenario(name):
+                    logger.error(f"Hot-reload: edited preset '{name}' failed "
+                                 f"validation — the outfit worn is kept")
+                    return
+            publish(Events.PROMPT_CHANGED, {"name": name, "action": "reapplied"})
         elif domain == 'persona':
             _persona_edited(system, name, changed)
             return

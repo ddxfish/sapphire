@@ -1025,20 +1025,27 @@ class FunctionManager:
         logger.info(f"Dynamic tools unregistered: {module_name}")
 
     def _get_current_prompt_mode(self) -> str:
-        """Get current prompt mode for filtering. Returns 'monolith' or 'assembled'."""
+        """For a caller that gives no mode: the mode of the prompt of the chat
+        in this context (the turn's own chat, else the one on screen), read
+        from its saved `prompt` as its build reads it (core/brain.py: `default`
+        for no name or one that is not there). 'assembled' or 'monolith'."""
         try:
-            from core.prompt_state import get_prompt_mode
-            return get_prompt_mode()
-        except ImportError:
-            logger.warning("Could not import get_prompt_mode, defaulting to 'monolith'")
-            return "monolith"
+            from core import prompts
+            from core.api_fastapi import get_system
+            settings = get_system().llm_chat.session_manager.get_chat_settings() or {}
+            data = prompts.get_prompt(settings.get('prompt') or 'default')
+            if not isinstance(data, dict):
+                data = prompts.get_prompt('default')
+            return (data.get('type') if isinstance(data, dict) else None) or 'assembled'
+        except Exception:
+            return "assembled"             # (what `default` is)
 
     def _apply_mode_filter(self, tools: list, mode: str = None) -> list:
         """Filter tools by prompt mode ('monolith' or 'assembled'). `mode` is
         the mode of the prompt the turn WEARS, given by every lane that builds
         its own brain (the open chat's turn, one named for another chat, a
-        task, a room seat). None: the mode of the open chat's live prompt, for
-        the few callers that still give none (it goes with the prompt leg)."""
+        task, a room seat). None: _get_current_prompt_mode, for the few callers
+        that give none."""
         if not self._mode_filters:
             return tools
 

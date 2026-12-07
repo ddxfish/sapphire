@@ -17,8 +17,8 @@ from core import paths
 logger = logging.getLogger(__name__)
 
 # The editor's routes: the person at the screen reads the vault while it is
-# unlocked (the reader rule, core/prompt_vault.py). Anything here that renders
-# the LIVE prompt still renders it for the open chat (prompt_crud.live_reading).
+# unlocked (the reader rule, core/prompt_vault.py). What the open CHAT is sent
+# is built for that chat's own reader, whoever asks (core/brain.py).
 router = APIRouter(dependencies=[Depends(prompt_vault.editor_reader)])
 
 

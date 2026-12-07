@@ -153,36 +153,51 @@ def test_assemble_uses_pack_pieces():
     assert "Pack emotion text" in text
 
 
+PACK_PRESET = {"components": {"emotions": {"pack_emotion": "Pack emotion text"}},
+               "scenario_presets": {"pack_outfit": {"character": "sapphire", "emotions": ["pack_emotion"]}}}
+
+
 def test_active_pack_prompt_handoff_on_unregister():
-    _register()
-    prev = prompt_state.get_active_preset_name()
+    """The outfit a person wears came from a pack's preset, and the pack is
+    unloaded: the outfit is `default` now (no stale pack name left behind),
+    and rendering still works. A CHAT pointing at a pack prompt that is gone
+    wears `default` from its next turn and says so (core/brain.py)."""
+    from unittest.mock import MagicMock
+    from core import brain
+    _register(pieces=PACK_PRESET)
+    saved = dict(prompt_state._assembled_state)
     try:
-        prompt_state.set_active_preset_name("pack_mono")
-        current = prompt_state.get_current_prompt()
-        assert "Pack monolith text" in current["content"]
+        assert prompt_state.apply_scenario("pack_outfit")
+        assert "Pack monolith text" in brain.build_brain(MagicMock(), {"prompt": "pack_mono"}).system_prompt
         prompt_packs.unregister_plugin(PLUGIN)
-        # Handoff reset the active preset — no stale pack name left behind
         assert prompt_state.get_active_preset_name() == "default"
-        # And rendering still works (assembled default fallback)
-        fallback = prompt_state.get_current_prompt()
-        assert "Pack monolith text" not in fallback["content"]
+        built = brain.build_brain(MagicMock(), {"prompt": "pack_mono"})
+        assert built.missing_prompt == "pack_mono" and "Pack monolith text" not in built.system_prompt
+        assert "Pack emotion text" not in built.system_prompt, "the pack's piece is gone with it"
     finally:
-        prompt_state.set_active_preset_name(prev)
+        prompt_state._assembled_state.clear()
+        prompt_state._assembled_state.update(saved)
 
 
 def test_user_shadow_survives_unregister_handoff():
-    _register(monoliths={"pack_mono": "Pack version"})
+    _register(monoliths={"pack_mono": "Pack version"}, pieces=PACK_PRESET)
     prompt_manager._monoliths["pack_mono"] = {"content": "User version", "privacy_required": False}
-    prev = prompt_state.get_active_preset_name()
+    prompt_manager._scenario_presets["pack_outfit"] = {"character": "sapphire"}
+    saved = dict(prompt_state._assembled_state)
     try:
-        prompt_state.set_active_preset_name("pack_mono")
+        from unittest.mock import MagicMock
+        from core import brain
+        assert prompt_state.apply_scenario("pack_outfit")
         prompt_packs.unregister_plugin(PLUGIN)
-        # User shadow exists — active preset must NOT be reset
-        assert prompt_state.get_active_preset_name() == "pack_mono"
-        assert "User version" in prompt_state.get_current_prompt()["content"]
+        # User shadows exist — the outfit keeps its name, the chat keeps its prompt
+        assert prompt_state.get_active_preset_name() == "pack_outfit"
+        built = brain.build_brain(MagicMock(), {"prompt": "pack_mono"})
+        assert built.missing_prompt is None and "User version" in built.system_prompt
     finally:
-        prompt_state.set_active_preset_name(prev)
+        prompt_state._assembled_state.clear()
+        prompt_state._assembled_state.update(saved)
         prompt_manager._monoliths.pop("pack_mono", None)
+        prompt_manager._scenario_presets.pop("pack_outfit", None)
 
 
 # ── kind taxonomy (story-prompt-kinds, 2026-08-19) ──────────────────────────

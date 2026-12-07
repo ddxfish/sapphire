@@ -58,7 +58,6 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(pm, 'save_components', lambda **kw: True)
     monkeypatch.setattr(pm, 'save_scenario_presets', lambda **kw: True)
     monkeypatch.setattr(pm, 'save_monoliths', lambda **kw: True)
-    monkeypatch.setattr(pm, '_active_preset_name', 'default', raising=False)
     saved = dict(ps._assembled_state)
     ps._assembled_state.clear()
     ps._assembled_state.update({'character': 'sapphire', 'emotions': [],
@@ -264,12 +263,13 @@ def test_gates_stay_shut_for_a_vault_prompt_on_a_closed_reader(world):
             assert data['privacy_required'] is True and SECRET not in data['content']
             with pytest.raises(PrivacyRefused):
                 _prompt_gate(name, private=False)
-        # the global flag, with a vault prompt active
-        ps._assembled_state['active_preset'] = 'private-preset'
-        pm._active_preset_name = 'private-preset'
-        assert ps.is_current_prompt_private() is True
-        assert ps.is_assembled_mode() is True, "and the mode is a fact, not a view"
+        # the outfit a person wears, when it came from a vault preset
+        assert ps.apply_scenario('private-preset')
+        assert ps.get_active_preset_name() == 'private-preset'
         assert pc.get_prompt('default')['privacy_required'] is True
+        assert pc.get_prompt('default')['type'] == 'assembled', "and the mode is a fact, not a view"
+        with pytest.raises(PrivacyRefused):
+            _prompt_gate('default', private=False)
         # a taken vault name stays taken
         assert pc.prompt_name_problem('private-persona') is not None
 
@@ -367,7 +367,6 @@ def _live(monkeypatch, private):
     llm = types.SimpleNamespace(session_manager=_FakeSM(private), function_manager=None)
     system = types.SimpleNamespace(llm_chat=llm)
     monkeypatch.setattr(af, 'get_system', lambda: system)
-    monkeypatch.setattr(pm, '_active_preset_name', 'plain', raising=False)
     ps._assembled_state['active_preset'] = 'plain'
     return system
 
@@ -433,7 +432,6 @@ def test_a7_a_sealed_vault_presets_keys_leave_the_live_state(world, monkeypatch)
     assert pv.set_preset('private-preset', {'character': 'sapphire', 'emotions': ['tender']})[0]
     with pv.reading(True):
         assert ps.apply_scenario('private-preset')
-    pm._active_preset_name = 'private-preset'
     assert pv.lock("user") is True
     assert ps.get_active_preset_name() == 'default'
     assert 'tender' not in ps._assembled_state.get('emotions', [])

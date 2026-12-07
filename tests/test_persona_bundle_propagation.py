@@ -36,9 +36,10 @@ def _make_fm_with_toolset():
     return fm
 
 
-def _toolsets_announced(monkeypatch):
+def _toolsets_announced(monkeypatch, prompts_said=None):
     """The toolset has no subsystem to receive it (a turn resolves its tools
-    from the chat's settings, v3 rung 4-6d): the apply tells the pages."""
+    from the chat's settings, v3 rung 4-6d): the apply tells the pages. The
+    same goes for the prompt (`prompts_said` collects those)."""
     from core import api_fastapi
     said = []
     real = api_fastapi.publish
@@ -46,6 +47,8 @@ def _toolsets_announced(monkeypatch):
     def publish(event, data=None, **kw):
         if event == api_fastapi.Events.TOOLSET_CHANGED:
             said.append((data or {}).get('name'))
+        if event == api_fastapi.Events.PROMPT_CHANGED and prompts_said is not None:
+            prompts_said.append((data or {}).get('name'))
         return real(event, data, **kw)
     monkeypatch.setattr(api_fastapi, 'publish', publish)
     return said
@@ -75,7 +78,6 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
         api_fastapi.prompts, 'get_prompt',
         lambda name: fake_prompt if name == 'anita' else None
     )
-    monkeypatch.setattr(api_fastapi.prompts, 'set_active_preset_name', MagicMock())
     # apply_scenario only fires for scenario presets; bypass via attr-check
     # `scenario_presets` is a read-only property on PromptManager; bypass the
     # scenario branch by stubbing it on the prompts module the route reads.
@@ -99,7 +101,8 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
         'spice_set': 'anita-spice',
     }
 
-    announced = _toolsets_announced(monkeypatch)
+    prompts_said = []
+    announced = _toolsets_announced(monkeypatch, prompts_said)
     api_fastapi._apply_chat_settings(system, settings)
 
     # 1. TTS subsystem received voice + pitch + speed
@@ -107,9 +110,9 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     system.tts.set_pitch.assert_called_with(1.1)
     system.tts.set_speed.assert_called_with(0.95)
 
-    # 2. The prompt is tracked as the one the person wears now (no text is
-    #    pushed anywhere: the chat's turn builds it)
-    api_fastapi.prompts.set_active_preset_name.assert_called_with('anita')
+    # 2. The pages are told the prompt (no text is pushed anywhere and no
+    #    name is kept beside the chat: its turn builds it from the setting)
+    assert prompts_said == ['anita']
 
     # 3. The pages were told the toolset (nothing holds it: the turn resolves it)
     assert announced == ['anita-tools']
@@ -138,7 +141,6 @@ def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):
         api_fastapi.prompts, 'get_prompt',
         lambda name: fake_prompt if name == 'p' else None
     )
-    monkeypatch.setattr(api_fastapi.prompts, 'set_active_preset_name', MagicMock())
     # `scenario_presets` is a read-only property on PromptManager; bypass the
     # scenario branch by stubbing it on the prompts module the route reads.
     monkeypatch.setattr(
@@ -157,9 +159,10 @@ def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):
         'toolset': 'minimal',
     }
 
-    announced = _toolsets_announced(monkeypatch)
+    prompts_said = []
+    announced = _toolsets_announced(monkeypatch, prompts_said)
     api_fastapi._apply_chat_settings(system, settings)
 
     # TTS failed but the rest still ran
-    api_fastapi.prompts.set_active_preset_name.assert_called_with('p')
+    assert prompts_said == ['p']
     assert announced == ['minimal']

@@ -100,16 +100,12 @@ def unregister_plugin(plugin_name):
         gone = set(pack['monoliths']) | set(pack['scenario_presets'])
         if active in gone and active not in prompt_manager._monoliths \
                 and active not in prompt_manager._scenario_presets:
-            prompt_state.set_active_preset_name('default')
+            prompt_state.set_worn_name('default')
             logger.warning(
-                f"[PROMPT-PACKS] Active prompt '{active}' came from disabled "
-                f"plugin '{plugin_name}' — active preset reset to 'default'."
+                f"[PROMPT-PACKS] The outfit worn ('{active}') came from disabled "
+                f"plugin '{plugin_name}' — it is 'default' now. A chat still "
+                f"pointing at that prompt wears `default` from its next turn."
             )
-            # Re-render the live prompt — without this the running chat kept
-            # speaking with the unregistered pack's text until the next
-            # activation (ghost-costume window).
-            from core.prompt_crud import revalidate_active
-            revalidate_active(reason=f"pack '{plugin_name}' unregistered")
     except Exception as e:
         logger.warning(f"[PROMPT-PACKS] active-preset handoff failed: {e}")
     _publish_changed()

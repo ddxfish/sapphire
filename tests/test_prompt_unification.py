@@ -218,15 +218,24 @@ class TestRuntimeStateHygiene:
             prompt_state._assembled_state.clear()
             prompt_state._assembled_state.update(saved)
 
-    def test_get_current_state_filters_metadata(self):
-        from core import prompt_state
+    def test_the_pieces_a_page_is_shown_hold_no_metadata(self):
+        """Underscore keys (_privacy_required, the outfit's own `_private`) are
+        bookkeeping, not pieces: they never ride a status payload."""
+        from core import brain, prompt_crud, prompt_state
         mgr = _mgr_with(COMPONENTS, presets={
             'p': {'character': 'testchar', '_privacy_required': True}})
-        mgr._active_preset_name = 'p'
-        with patch.object(prompt_state, 'prompt_manager', mgr):
-            state = prompt_state.get_current_state()
-        assert '_privacy_required' not in state
-        assert state.get('character') == 'testchar'
+        saved = dict(prompt_state._assembled_state)
+        try:
+            with patch.object(prompt_state, 'prompt_manager', mgr), \
+                 patch.object(prompt_crud, 'prompt_manager', mgr):
+                for name in ('p', 'default'):
+                    assert prompt_state.apply_scenario('p')
+                    state = brain.prompt_shown(brain.build_brain(MagicMock(), {'prompt': name}))['components']
+                    assert not [k for k in state if k.startswith('_')] and 'active_preset' not in state, name
+                    assert state.get('character') == 'testchar', name
+        finally:
+            prompt_state._assembled_state.clear()
+            prompt_state._assembled_state.update(saved)
 
 
 class TestRevalidateActive:
@@ -241,12 +250,12 @@ class TestRevalidateActive:
     def test_rerenders_active_preset(self):
         from core import prompt_state, prompt_crud
         mgr = _mgr_with(COMPONENTS, presets={'live': {'character': 'testchar'}})
-        mgr._active_preset_name = 'live'
         system = self._system()
         with patch.object(prompt_state, 'prompt_manager', mgr), \
              patch.object(prompt_crud, 'prompt_manager', mgr):
             saved = dict(prompt_state._assembled_state)
             try:
+                prompt_state._assembled_state['active_preset'] = 'live'      # the outfit came from `live`
                 prompt_state._assembled_state['character'] = 'something worn before the file changed'
                 ok = prompt_crud.revalidate_active(system, reason='test')
                 assert ok is True
@@ -259,15 +268,20 @@ class TestRevalidateActive:
     def test_vanished_active_hands_off_to_default(self):
         from core import prompt_state, prompt_crud
         mgr = _mgr_with(COMPONENTS)
-        mgr._active_preset_name = 'gone-prompt'
         system = self._system()
         saved = dict(prompt_state._assembled_state)
         try:
             with patch.object(prompt_state, 'prompt_manager', mgr), \
                  patch.object(prompt_crud, 'prompt_manager', mgr):
+                # the outfit came from a private preset that is gone from storage now
+                prompt_state._assembled_state.update({'active_preset': 'gone-prompt', 'character': 'testchar',
+                                                      '_private': True})
                 ok = prompt_crud.revalidate_active(system, reason='test')
                 assert ok is True
                 assert prompt_state.get_active_preset_name() == 'default'
+                assert prompt_state._assembled_state['character'] == 'testchar', "the pieces stay on"
+                assert prompt_state.is_current_prompt_private() is True, "and they are still a private prompt's"
+                assert prompt_crud.get_prompt('default')['privacy_required'] is True
         finally:
             prompt_state._assembled_state.clear()
             prompt_state._assembled_state.update(saved)
@@ -642,15 +656,41 @@ class TestDefaultIsAssembledMode:
     her out of the piece tools."""
 
     def test_default_is_assembled(self):
-        from core import prompt_state
+        """`default` IS an assembled prompt, whatever the person has on: the
+        mode her tools are filtered by, for a chat that wears it."""
+        from core import prompt_crud, prompt_state
         saved = dict(prompt_state._assembled_state)
         try:
             prompt_state._assembled_state['active_preset'] = 'default'
-            assert prompt_state.is_assembled_mode() is True
-            assert prompt_state.get_prompt_mode() == 'assembled'
+            assert prompt_crud.get_prompt('default')['type'] == 'assembled'
+            assert not hasattr(prompt_state, 'is_assembled_mode'), "the mode is the PROMPT's (get_prompt(name)['type'])"
         finally:
             prompt_state._assembled_state.clear()
             prompt_state._assembled_state.update(saved)
+
+    def test_a_caller_that_gives_no_mode_gets_the_mode_of_the_chat_in_its_context(self):
+        """resolve_tools(mode=None): it read the mode of "the active prompt"
+        beside the chat. It reads the chat's own prompt, as its build does."""
+        import types
+        import core.api_fastapi as api
+        from core import prompts
+        from core.chat.function_manager import FunctionManager
+        with patch.object(FunctionManager, '__init__', lambda self: None):
+            fm = FunctionManager()
+        settings = {}
+        sm = types.SimpleNamespace(get_chat_settings=lambda: dict(settings))
+        system = types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm))
+        store = {'mono': {'type': 'monolith', 'content': 'x'}, 'default': {'type': 'assembled', 'content': 'y'}}
+        with patch.object(api, 'get_system', lambda: system), \
+             patch.object(prompts, 'get_prompt', side_effect=lambda n: store.get(n)):
+            settings['prompt'] = 'mono'
+            assert fm._get_current_prompt_mode() == 'monolith'
+            settings['prompt'] = 'a prompt that is not there'
+            assert fm._get_current_prompt_mode() == 'assembled', "it wears `default` then"
+            settings.clear()
+            assert fm._get_current_prompt_mode() == 'assembled'
+        with patch.object(api, 'get_system', side_effect=RuntimeError('not up yet')):
+            assert fm._get_current_prompt_mode() == 'assembled'
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -725,16 +765,23 @@ class TestApplyScenarioAtomicity:
         with patch.object(prompt_state, 'prompt_manager', mgr):
             assert prompt_state.apply_scenario('no-such') is False
 
-    def test_stamps_both_trackers(self):
-        """R-8: apply_scenario stamps state AND manager attr — no drift."""
-        mgr = _mgr_with(COMPONENTS, presets={'p': {'character': 'testchar'}})
-        mgr._active_preset_name = 'old'
+    def test_the_outfit_carries_its_own_name_and_privacy(self):
+        """R-8, for good: there is ONE name, and it is the outfit's own (the
+        preset its pieces came from). There were two, kept from drifting."""
+        mgr = _mgr_with(COMPONENTS, presets={'p': {'character': 'testchar'},
+                                             'secret': {'character': 'testchar', '_privacy_required': True}})
         prev = {'character': 'other', 'extras': [], 'emotions': [],
                 'active_preset': 'old'}
         with self._with_state(mgr, prev) as ps:
             assert ps.apply_scenario('p') is True
-            assert ps._assembled_state['active_preset'] == 'p'
-            assert mgr._active_preset_name == 'p'
+            assert ps._assembled_state['active_preset'] == 'p' == ps.get_active_preset_name()
+            assert ps.is_current_prompt_private() is False
+            assert not hasattr(mgr, '_active_preset_name')
+            assert ps.apply_scenario('secret') is True and ps.is_current_prompt_private() is True
+            ps.set_worn_name('default')                      # its preset is deleted: the pieces stay on
+            assert ps.is_current_prompt_private() is True, "still a private prompt's pieces"
+            ps.reset_to_defaults()
+            assert ps.is_current_prompt_private() is False and ps.get_active_preset_name() == 'default'
 
     def test_in_place_mutation_not_rebind(self):
         """meta.py imports the dict object — apply must never rebind it."""
@@ -759,15 +806,23 @@ class TestActivationAbort:
     def test_activate_prompt_aborts_before_snapshot(self):
         from core import prompt_state, prompt_crud
         mgr = _mgr_with(COMPONENTS, presets={'bad': {'character': ['list']}})
-        mgr._active_preset_name = 'before'
         system = MagicMock()
-        with patch.object(prompt_state, 'prompt_manager', mgr), \
-             patch.object(prompt_crud, 'prompt_manager', mgr):
-            ok, msg = prompt_crud.activate_prompt('bad', system)
-        assert ok is False
-        assert 'abort' in msg.lower()
-        system.llm_chat.set_system_prompt.assert_not_called()
-        assert mgr._active_preset_name == 'before'
+        system.llm_chat.session_manager.get_chat_settings.return_value = {'prompt': 'before'}
+        saved = dict(prompt_state._assembled_state)
+        try:
+            prompt_state.set_worn_name('before')
+            with patch.object(prompt_state, 'prompt_manager', mgr), \
+                 patch.object(prompt_crud, 'prompt_manager', mgr):
+                ok, msg = prompt_crud.activate_prompt('bad', system)
+            assert ok is False
+            assert 'abort' in msg.lower()
+            assert prompt_state.get_active_preset_name() == 'before', "the outfit worn is untouched"
+            # and the stamp it took on the chat was put back
+            stamps = [c.args[0] for c in system.llm_chat.session_manager.update_chat_settings.call_args_list]
+            assert stamps == [{'prompt': 'bad'}, {'prompt': 'before'}]
+        finally:
+            prompt_state._assembled_state.clear()
+            prompt_state._assembled_state.update(saved)
 
 
 class TestUserBeatsPack:

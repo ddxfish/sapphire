@@ -460,12 +460,13 @@ def _prompt_pages(c):
             'blocked': status['prompt_privacy_required'], 'pieces': status['prompt']}
 
 
-def test_the_pages_name_the_open_chats_own_prompt_whatever_the_mirror_says(world):
+def test_the_pages_name_the_open_chats_own_prompt_whatever_the_person_is_wearing(world):
     c, _csrf, rig = world
     for chat, name, assembled in (('open', 'rig_asm', True), ('side', 'rig_mono', False), ('aside', 'rig_asm2', True)):
         rig.open(chat)
         with rig._acting():
-            rig.prompts.set_active_preset_name('a name something else left behind')      # the mirror, wrong on purpose
+            # what the PERSON wears (the old mirror), wrong on purpose: another prompt's outfit
+            assert rig.prompt_state.apply_scenario('rig_asm2' if name == 'rig_asm' else 'rig_asm')
             built = brain.open_brain(rig.chat)
         shown = _prompt_pages(c)
         assert shown['name'] == {name}, chat
@@ -486,9 +487,7 @@ def test_a_prompt_marked_private_blocks_the_page_and_the_turn_alike(world):
     assert rig.sm.create_chat('hush', {**BARE, 'prompt': 'secretive', 'toolset': 'none'})
     rig.open('open')
     assert _prompt_pages(c)['blocked'] is False
-    rig.open('hush')
-    with rig._acting():
-        rig.prompts.set_active_preset_name('rig_asm')          # the mirror says an ordinary prompt
+    rig.open('hush')                                       # (the person's outfit is still the ordinary rig_asm)
     assert _prompt_pages(c)['blocked'] is True
     with pytest.raises(PrivacyRefused):
         rig.web('hello')
@@ -566,11 +565,10 @@ def _her_tool(rig, monkeypatch, fn, chat=None):
 
 
 def _mirror_says(rig, preset):
-    """Leave the per-person mirror on ANOTHER prompt: its name and its pieces,
-    as a switch that was missed, or another person's, would."""
+    """Leave what the PERSON wears on ANOTHER prompt (its pieces, its name):
+    what was once a mirror of "the active prompt" that her tools read."""
     with rig._acting():
         assert rig.prompt_state.apply_scenario(preset)
-        rig.prompts.set_active_preset_name(preset)
 
 
 def _saved(rig, name):
@@ -695,6 +693,6 @@ def test_her_prompt_tools_read_no_mirror():
     import inspect
     from functions import meta
     src = "\n".join(line.split("#", 1)[0] for line in inspect.getsource(meta).splitlines())
-    for name in ('get_active_preset_name', 'get_current_prompt', 'get_prompt_mode', 'is_assembled_mode'):
+    for name in ('get_active_preset_name', 'set_worn_name', 'get_current_prompt', 'get_prompt_mode', 'is_assembled_mode'):
         assert name not in src, f'functions/meta.py reads the mirror again: {name}'
     assert src.count('_assembled_state') == 1, "the worn outfit is read in ONE place: the piece-delete guard"

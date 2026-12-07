@@ -521,27 +521,25 @@ class VoiceChatSystem:
             logger.warning(f"Boot game-chat handback skipped: {e}")
 
     def reprime_pack_prompt(self, moment="late registration"):
-        """Re-resolve the active chat's prompt against the CURRENT prompt
-        registry. Boot calls it after the plugin scan; late registrars
+        """Put the open chat's outfit on the person once its prompt is in the
+        prompt registry. Boot calls it after the plugin scan; late registrars
         (game-room's costume re-merge lands on a retry thread AFTER this,
         because costumes now live in the chat DB behind get_system — hunt
-        2026-08-17 P1) call it again once their names exist. Idempotent:
-        no-op when the active preset already matches."""
+        2026-08-17 P1) call it again once their names exist. Idempotent: no-op
+        when that outfit is already on. Only an assembled preset has pieces
+        to put on; the chat's TURNS need nothing from here (they build their
+        prompt from the registry when they run)."""
         try:
             from core import prompts as _prompts
             _want = (self.llm_chat.session_manager.get_chat_settings() or {}).get('prompt')
             if _want and _prompts.get_active_preset_name() != _want:
                 _pd = _prompts.get_prompt(_want)
                 if isinstance(_pd, dict):
-                    _prompts.set_active_preset_name(_want)
-                    # Pack-shipped assembled presets need their pieces in
-                    # _assembled_state too — without this the first spice
-                    # rotation reassembled from boot defaults.
-                    if _want in _prompts.prompt_manager.scenario_presets:
+                    if _want in _prompts.prompt_manager.full_scenario_presets():
                         if not _prompts.apply_scenario(_want):
                             logger.warning(f"Pack preset '{_want}' failed to apply "
                                            f"cleanly — pieces may be stale")
-                    logger.info(f"Re-primed prompt '{_want}' ({moment})")
+                        logger.info(f"Re-primed prompt '{_want}' ({moment})")
                 else:
                     # Never silent (Sapph-not-Rose bug, 2026-08-05): the chat
                     # wants a name no pack registered — its turns wear the
@@ -582,8 +580,10 @@ class VoiceChatSystem:
             if not prompt_details:
                 raise ValueError(f"Prompt '{prompt_name}' not found")
 
-            prompts.set_active_preset_name(prompt_name)
-            if hasattr(prompts.prompt_manager, 'scenario_presets') and prompt_name in prompts.prompt_manager.scenario_presets:
+            # The open chat's outfit goes on the person (an assembled preset's
+            # pieces: what a chat on `default` then renders). A monolith has
+            # none; nothing else is "primed": a turn builds its own prompt.
+            if prompt_name in prompts.prompt_manager.full_scenario_presets():
                 if not prompts.apply_scenario(prompt_name):
                     logger.warning(f"Preset '{prompt_name}' failed to apply cleanly "
                                    f"at boot — pieces may be stale")
@@ -600,9 +600,9 @@ class VoiceChatSystem:
                 logger.error(f"FATAL: Could not prime default prompt: {e}")
             # Nothing is "loaded" here any more: a turn builds its prompt when it
             # runs, and a chat whose prompt is not there wears the `default`
-            # outfit (core/brain.py). This used to put a hard-coded four-line
-            # persona into a process-wide prompt and call it 'fallback'.
-            prompts.set_active_preset_name('default')
+            # outfit (core/brain.py), which is the factory one until something
+            # is put on. This used to put a hard-coded four-line persona into a
+            # process-wide prompt and call it 'fallback'.
 
     def _apply_initial_chat_settings(self):
         """Apply chat settings for the active chat via the SAME path the

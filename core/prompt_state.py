@@ -14,15 +14,18 @@ logger = logging.getLogger(__name__)
 #
 # ONE PER PERSON (v3 rung 4, R4-6c: "the holder"). What a person is wearing
 # that no chat's settings and no stored prompt hold: the outfit `default`
-# renders (the pieces they last wore), the spice line of the chat on their
-# screen, the moods they tried on for some minutes. It lives in memory only,
-# as it always did, and is kept in _people under the person. The two module
-# names below are VIEWS of the acting person's own: every reader and writer of
-# `_assembled_state` and `_transient_overlay`, here and in meta.py and
-# prompt_crud.py, works on whoever is acting, unchanged. With nobody acting
-# the place is noted and the view is the one person's (core/acting.py key).
-# The third piece, the name of the prompt they have on, is kept the same way
-# on the prompt manager (prompt_manager._active_preset_name).
+# renders (the pieces they last wore, the name of the preset those came from
+# and whether it was private), and the moods they tried on for some minutes.
+# It lives in memory only, as it always did, and is kept in _people under the
+# person. The two module names below are VIEWS of the acting person's own:
+# every reader and writer of `_assembled_state` and `_transient_overlay`, here
+# and in meta.py and prompt_crud.py, works on whoever is acting. With nobody
+# acting the place is noted and the view is the one person's (core/acting.py
+# key).
+# THIS IS NOT "THE OPEN CHAT'S PROMPT" (v3 rung 4-6d). A chat's prompt is its
+# saved `prompt` setting; its turns, the pages and her tools read that. The
+# outfit here is what `default` wears, and opening a chat with an assembled
+# prompt, or activating one, is how a person puts an outfit on.
 _STATE_DEFAULTS = {
     "character": "sapphire",
     "location": "default",
@@ -205,111 +208,41 @@ def get_transients():
     return out
 
 
-def get_current_state():
-    """Get the current prompt's component state for UI display."""
-    active_name = get_active_preset_name()
-    if not active_name or active_name == 'unknown':
-        return {}
-
-    if active_name in prompt_manager.scenario_presets:
-        # Underscore keys (_privacy_required) are preset metadata, not
-        # components — don't ship them as phantom pieces in status payloads.
-        return {k: v for k, v in prompt_manager.scenario_presets[active_name].items()
-                if not k.startswith('_')}
-    if active_name in prompt_manager.monoliths:
-        return {
-            'character': 'monolith',
-            'location': 'n/a',
-            'goals': 'n/a'
-        }
-    return {}
-
+# ── The name of the outfit ──
+# `active_preset` in the state is the preset the worn pieces came from: put
+# there by apply_scenario with the pieces, and nowhere else. It is the
+# wardrobe's own label, not "the open chat's prompt": a chat's prompt is its
+# saved `prompt` setting, and everything that means the chat reads the chat
+# (core/brain.py, functions/meta.py). There used to be a second name beside
+# this one, on the prompt manager, set for monoliths too and read by the
+# pages, her tools and the privacy of `default` (v3 rung 4-6d).
 
 def get_active_preset_name():
-    """Get the name of the currently active prompt."""
-    if hasattr(prompt_manager, '_active_preset_name'):
-        return prompt_manager._active_preset_name
-    return 'unknown'
+    """The preset whose pieces the person is wearing: the outfit `default`
+    renders. `default` when it came from no preset (the factory outfit, after
+    a reset, or after its preset was deleted or sealed)."""
+    return _assembled_state.get("active_preset") or "default"
+
+
+def set_worn_name(name: str):
+    """The outfit stays on; what it is called changes. For a rename of its
+    preset, and for the hand-offs to `default` when the preset it came from
+    is gone (deleted, its plugin pack unloaded). No event."""
+    with _state_lock:
+        _assembled_state["active_preset"] = name or "default"
 
 
 def is_current_prompt_private():
-    """Check if the currently active prompt requires privacy mode."""
-    preset = get_active_preset_name()
-    if not preset or preset == 'unknown':
-        return False
-
-    # FULL views: a privacy answer never depends on who is reading. On the
-    # reader's view a vault prompt is absent for a closed reader, and "absent"
-    # read as "not private" here - the provider gate asks this function.
-    monos = prompt_manager.full_monoliths()
-    if preset in monos:
-        mono = monos[preset]
-        if isinstance(mono, dict):
-            return mono.get('privacy_required', False)
-        return False
-
-    presets = prompt_manager.full_scenario_presets()
-    if preset in presets:
-        return presets[preset].get('_privacy_required', False)
-
-    return False
-
-
-def set_active_preset_name(name: str):
-    """Track which preset is currently active. Publishes event for all consumers."""
-    global _assembled_state
-    prompt_manager._active_preset_name = name
-    _assembled_state["active_preset"] = name
-    from core.event_bus import publish, Events
-    publish(Events.PROMPT_CHANGED, {"name": name, "action": "loaded"})
-
-
-def get_prompt_char_count():
-    """Get character count of active prompt."""
-    from .prompt_crud import get_prompt
-    
-    active_name = get_active_preset_name()
-    if not active_name or active_name == 'unknown':
-        return 0
-    
-    prompt_data = get_prompt(active_name)
-    if not prompt_data:
-        return 0
-    
-    content = prompt_data.get('content', '')
-    return len(content)
-
-
-def get_current_prompt():
-    """Get the currently active prompt (monolith or assembled).
-
-    If the active_preset names a prompt that doesn't exist (e.g. deleted
-    after a chat was configured with it), log a WARN and fall back to
-    assembled default. Pre-2026-04-22 this was silent. H3 fix — surfaces
-    the silent-default class so a deleted prompt doesn't quietly become
-    whatever happens to be in _assembled_state.
-    """
-    preset = _assembled_state.get("active_preset", "default")
-
-    # The reader's view: a vault monolith's text is not there for a closed
-    # reader, who gets the assembled state below (the locked-vault world).
-    monos = prompt_manager.monoliths
-    if preset in monos:
-        mono = monos[preset]
-        text = mono.get('content', '') if isinstance(mono, dict) else mono
-        return {"role": "system", "content": prompt_manager._replace_templates(text)}
-
-    # Not a monolith — is it a known scenario preset, or a missing name?
-    # (Full views: a name the reader may not see is not a MISSING name.)
-    if preset != "default" and preset not in prompt_manager.full_scenario_presets() \
-            and preset not in prompt_manager.full_monoliths():
-        logger.warning(
-            f"active_preset='{preset}' not found in monoliths or scenario "
-            f"presets — falling back to assembled default. Was it deleted "
-            f"without updating the active state?"
-        )
-
-    return assemble_prompt()
+    """Is the outfit the person wears from a prompt marked private (or kept in
+    the vault)? This is the privacy of `default` (core/prompt_crud.get_prompt).
+    Read off the preset it came from while that preset exists (FULL view: a
+    privacy answer never depends on who is reading); else what was true when
+    it was put on. A deleted private preset's pieces are still its pieces."""
+    name = get_active_preset_name()
+    preset = prompt_manager.full_scenario_presets().get(name)
+    if isinstance(preset, dict):
+        return bool(preset.get('_privacy_required', False))
+    return bool(_assembled_state.get('_private'))
 
 
 def reset_to_defaults():
@@ -318,7 +251,7 @@ def reset_to_defaults():
         _assembled_state.clear()
         _assembled_state.update(
             {k: (list(v) if isinstance(v, list) else v) for k, v in _STATE_DEFAULTS.items()})
-        _assembled_state.update({"active_preset": "default"})
+        _assembled_state.update({"active_preset": "default"})        # (and no `_private`: the factory outfit is nobody's secret)
     return "Reset to default state"
 
 
@@ -376,27 +309,6 @@ def _with_timed(components):
     return state
 
 
-def is_assembled_mode():
-    """Check if currently using piece-based assembly.
-
-    'default' IS assembled mode — it's the sentinel for "current assembled
-    state", where delete-active / missing-prompt / pack-unregister handoffs
-    land. Before 2026-08-09 it fell through to monolith mode there: spice
-    never rotated again, expired transient pieces stuck in the live prompt,
-    and the piece tools were mode-filtered away while prompt_edit refused
-    with "use prompt_pieces" — a lockout with contradictory errors.
-    """
-    preset = _assembled_state.get("active_preset", "default")
-    # Full view: the mode is a fact about the active prompt, not about who asks.
-    return (preset in ("assembled", "default")
-            or preset in prompt_manager.full_scenario_presets())
-
-
-def get_prompt_mode() -> str:
-    """Get current prompt mode as string for tool filtering."""
-    return "assembled" if is_assembled_mode() else "monolith"
-
-
 def apply_scenario(scenario_name) -> bool:
     """Apply a scenario preset (piece-based). All-or-nothing.
 
@@ -408,9 +320,9 @@ def apply_scenario(scenario_name) -> bool:
     whole outfit. Components it omits reset to defaults (extras/emotions
     to []) instead of bleeding through from the previous preset.
 
-    Stamps BOTH active-name trackers (_assembled_state['active_preset']
-    and prompt_manager._active_preset_name) so they can't drift (R-8).
-    No event publish here — set_active_preset_name owns PROMPT_CHANGED.
+    The outfit carries its own label and privacy: `active_preset` (the
+    preset it came from) and `_private` (that preset was marked private, or is
+    kept in the vault, when it was put on). No event is published here.
 
     Returns True on success, False on unknown name / bad shape — callers
     abort activation cleanly on False, keeping the previous prompt live.
@@ -446,9 +358,16 @@ def apply_scenario(scenario_name) -> bool:
                 return False
             new_state[component_type] = value
 
+    from_vault = False
+    try:
+        from core import prompt_vault
+        from_vault = bool(prompt_vault.vault_has_prompt(scenario_name)
+                          and scenario_name not in prompt_manager._scenario_presets)
+    except Exception:
+        from_vault = True                       # cannot tell: fail closed
     with _state_lock:
         new_state["active_preset"] = scenario_name
+        new_state["_private"] = bool(scenario.get('_privacy_required', False)) or from_vault
         _assembled_state.clear()
         _assembled_state.update(new_state)
-    prompt_manager._active_preset_name = scenario_name
     return True
