@@ -87,16 +87,41 @@ def test_prompt_gate_passes_when_turn_is_private(monkeypatch):
         assert resolve('lanbox', private=True, prompt_name='secret', health='skip').key == 'lanbox'
 
 
-def test_prompt_gate_global_sentinel_reads_the_active_prompt(monkeypatch):
+def _store(default_private, **named):
+    """A prompt store: `default` (the outfit the person wears) and named ones."""
+    def get_prompt(name):
+        if name == 'default':
+            return {'name': 'default', 'type': 'assembled', 'content': 'worn', 'privacy_required': default_private}
+        return named.get(name)
+    return patch('core.prompts.get_prompt', side_effect=get_prompt)
+
+
+def test_prompt_gate_a_chat_that_names_no_prompt_is_judged_by_the_default_outfit(monkeypatch):
+    """GLOBAL = the chat has no prompt of its own. Its turn wears `default`
+    (core/brain.py), so that is what the gate judges. It read "the active
+    prompt": the chat on screen's, whatever chat the turn was in."""
     monkeypatch.setattr(lp, 'get_provider_by_key', MagicMock(return_value=_prov()))
-    with patch('core.prompts.is_current_prompt_private', return_value=True):
+    with _store(default_private=True), patch('core.prompts.is_current_prompt_private', return_value=False):
         with pytest.raises(PrivacyRefused):
             resolve('lanbox', prompt_name=GLOBAL)
-    with patch('core.prompts.is_current_prompt_private', return_value=False):
+    with _store(default_private=False), patch('core.prompts.is_current_prompt_private', return_value=True):
         assert resolve('lanbox', prompt_name=GLOBAL, health='skip').key == 'lanbox'
 
 
-def test_prompt_gate_unresolvable_name_is_not_private(monkeypatch):
+def test_prompt_gate_a_name_that_is_not_there_is_judged_by_the_default_outfit_it_wears(monkeypatch):
+    """The turn falls back to `default` (core/brain.py), which carries the
+    privacy of the outfit the person wears. The gate took "not there" as "not
+    private", so that outfit could ride a public chat's turn to a cloud model."""
+    monkeypatch.setattr(lp, 'get_provider_by_key', MagicMock(return_value=_prov()))
+    with _store(default_private=False):
+        assert resolve('lanbox', prompt_name='gone', health='skip').key == 'lanbox'
+    with _store(default_private=True):
+        with pytest.raises(PrivacyRefused):
+            resolve('lanbox', prompt_name='gone')
+        assert resolve('lanbox', private=True, prompt_name='gone', health='skip').key == 'lanbox'
+
+
+def test_prompt_gate_no_prompt_at_all_is_not_private(monkeypatch):
     monkeypatch.setattr(lp, 'get_provider_by_key', MagicMock(return_value=_prov()))
     with patch('core.prompts.get_prompt', return_value=None):
         assert resolve('lanbox', prompt_name='gone', health='skip').key == 'lanbox'

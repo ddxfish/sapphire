@@ -738,24 +738,10 @@ function initEventBus() {
     eventBus.on(eventBus.Events.SPICE_CHANGED, refreshAndUpdateScene);
     eventBus.on(eventBus.Events.COMPONENTS_CHANGED, refreshAndUpdateScene);
     eventBus.on(eventBus.Events.PROMPT_DELETED, refreshAndUpdateScene);
-    // chat_prompt_fallback fires PER DEGRADED TURN (chat pinned to a prompt
-    // that no longer resolves — e.g. asleep in a locked vault). Keyed out of
-    // the full init-refresh (a steady-state locked vault would hammer
-    // /api/init every turn) and surfaced as a throttled toast instead.
-    let lastFallbackToast = 0;
+    // (A chat whose prompt isn't there right now says so itself, per turn: a
+    // stream `notice`, toasted by views/chat.js. It was a `chat_prompt_fallback`
+    // settings event from the chat switch.)
     eventBus.on(eventBus.Events.SETTINGS_CHANGED, (data) => {
-        if (data?.key === 'chat_prompt_fallback') {
-            if (Date.now() - lastFallbackToast > 60000) {
-                lastFallbackToast = Date.now();
-                // Self-healing condition (setting kept; heals when the
-                // prompt re-registers — unlock, boot re-merge, room entry).
-                // A notice, not a red alert (Krem's ruling 2026-08-15).
-                const missing = (data?.reason || '').replace(/^missing:/, '');
-                ui.showToast(`Prompt '${missing}' isn't available right now (vault locked, or re-registering after a restart) — using the default prompt this turn`, 'info');
-            }
-            debouncedUpdateScene();
-            return;
-        }
         // ui.js mirrors this setting at module level and only reads it at
         // boot — cache-busting /api/init alone never reached the mirror, so
         // the toggle needed a page reload (hunt 2026-08-17 S5).

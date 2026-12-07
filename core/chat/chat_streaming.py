@@ -198,7 +198,8 @@ class StreamingChat:
                 return stream_brain.set_own({"system_prompt": None, "tools": built.tools,
                                              "dangling": built.dangling, "spice": spice})
             return stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools,
-                                         "dangling": built.dangling, "spice": spice})
+                                         "dangling": built.dangling, "missing_prompt": built.missing_prompt,
+                                         "spice": spice})
         except Exception as e:
             logger.warning(f"[BRAIN] the open chat's brain was not built, this turn has no tools: {e}")
             return None
@@ -563,7 +564,7 @@ class StreamingChat:
                         from core.brain import build_brain
                         _b = build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True)
                         sess["system_prompt"], sess["tools"] = _b.system_prompt, _b.tools
-                        sess["dangling"] = _b.dangling
+                        sess["dangling"], sess["missing_prompt"] = _b.dangling, _b.missing_prompt
                         # built here from the chat's stored settings, so it FOLLOWS them:
                         # built again after every tool call (_follow_her_edits)
                         sess["follows"] = True
@@ -885,15 +886,31 @@ class StreamingChat:
             # about the chat the turn runs in, on every lane, for as long as the
             # setting is broken. (It was a flag the chat switch left on the
             # manager, drained by whichever turn came next, in any chat.)
-            bad_ts = None
+            bad_ts = gone_prompt = None
             try:
                 from core.chat import stream_brain as _sb
                 _worn = _sb.get_override()
                 if _worn is None:
                     _worn = _sb.get_own()
                 bad_ts = (_worn or {}).get("dangling")
+                gone_prompt = (_worn or {}).get("missing_prompt")
             except Exception:
                 pass
+            if gone_prompt:
+                # THIS turn's chat names a prompt that is not there right now, and
+                # wears the default outfit instead (core/brain.py). Said by the
+                # turn it happens to: the chat switch used to say it, once per
+                # switch or settings save, and never for a turn by name. The
+                # name stays out of it while a locked vault may hold it.
+                from core.brain import may_name
+                _named = f" '{gone_prompt}'" if may_name(gone_prompt) else ""
+                logger.warning("[BRAIN] this turn's chat names a prompt that is not there: the default outfit this turn")
+                yield {
+                    "type": "notice",
+                    "message": (f"Prompt{_named} isn't available right now (vault locked, or re-registering "
+                                f"after a restart) — using the default prompt this turn. This chat's setting is kept."),
+                    "severity": "info",
+                }
             if bad_ts:
                 logger.warning(f"[BRAIN] toolset '{bad_ts}' does not exist: this turn runs with no tools from it")
                 yield {

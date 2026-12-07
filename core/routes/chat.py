@@ -765,22 +765,28 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
 
         chat_settings = _backfill_persona_visuals(chat_settings)
 
-        # Piece names of an ACTIVE vault preset ride this while unlocked —
-        # accepted (the unlocked world is open by design; /api/prompts lists
-        # them too). While locked this can't fire: lock()'s handoff resets
-        # the active preset before returning. Ruled at step-4 build.
-        prompt_state = prompts.get_current_state()
-        prompt_name = prompts.get_active_preset_name()
-        prompt_char_count = prompts.get_prompt_char_count()
-        prompt_privacy_required = prompts.is_current_prompt_private() and not chat_settings.get('private_chat', False)
-        is_assembled = prompts.is_assembled_mode()
+        # The brain this chat's next turn builds (core/brain.py): its prompt
+        # and its tools. The page is shown THAT, not a name and pieces kept
+        # beside it in the process. (A pointer still sealed on a private chat:
+        # nothing of that chat's is built, as none of its settings are served.)
+        from core import brain
+        if chat_settings.get('private_chat') and system.llm_chat.session_manager.pointer_sealed():
+            _built = brain.build_brain(system.llm_chat.function_manager, {'private_chat': True, 'toolset': 'none'})
+        else:
+            _built = brain.open_brain(system.llm_chat)
+        _prompt = brain.prompt_shown(_built)
+        # Piece names of a vault preset the open PRIVATE chat wears ride this
+        # while unlocked — accepted (the unlocked world is open by design;
+        # /api/prompts lists them too). An ordinary chat's build holds none.
+        prompt_state = _prompt["components"]
+        prompt_name = _prompt["name"]
+        prompt_char_count = _prompt["char_count"]
+        prompt_privacy_required = _prompt["privacy_required"] and not chat_settings.get('private_chat', False)
+        is_assembled = _prompt["mode"] == 'assembled'
 
         from core import prompt_vault
         vault_state = prompt_vault.vault_status()
 
-        # the brain this chat's next turn builds (core/brain.py): its tools, and its prompt for the meter
-        from core import brain
-        _built = brain.open_brain(system.llm_chat)
         toolset_info = brain.tools_shown(system.llm_chat.function_manager, _built)
         function_names = toolset_info["enabled_functions"]
         has_cloud_tools = toolset_info["has_network_tools"]
@@ -951,7 +957,8 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
                     'source': pack_sources.get(name) if name not in user_prompt_names else None,
                     'vault': prompts.is_vault_prompt(name)
                 })
-            current_prompt_name = prompts.get_active_preset_name()
+            from core import brain
+            current_prompt_name = brain.prompt_shown(brain.open_brain(system.llm_chat))["name"]      # the open chat's own
             current_prompt_data = prompts.get_prompt(current_prompt_name) if current_prompt_name else None
             # Visible view — hidden pack scaffolding stays out of UI payloads
             prompt_components = prompts.visible_components()

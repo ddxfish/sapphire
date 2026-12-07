@@ -14,6 +14,7 @@ measure is always the same: what the model was SENT.
 import pytest
 
 import turn_rig
+from core import brain
 from turn_rig import MOD, PROVIDER_KEY
 
 BARE = {'prompt': 'rig_mono', 'spice_enabled': False, 'inject_datetime': False, 'llm_primary': PROVIDER_KEY}
@@ -442,3 +443,101 @@ def test_no_app_code_pushes_a_prompt_text_into_the_process():
                 found.append(f'{path.relative_to(root)}:{n}: {line.strip()[:90]}')
     assert not found, 'a process-wide prompt is being written or read again:\n' + '\n'.join(found)
     assert 'sparkling personality' not in (root / 'sapphire.py').read_text(encoding='utf-8')
+
+
+# ── the prompt's name, mode and privacy: the chat's own (v3 rung 4-6d, leg 4b) ──
+# The pages read "the active prompt": a name (and through it the mode, the
+# pieces, a character count, the privacy flag that blocks Send in the browser)
+# kept per person beside the chat and lined up with it by the chat switch.
+# They read the open chat's own build now. So does the provider's privacy
+# gate, and a prompt that is not there is said by the turn that meets it.
+
+def _prompt_pages(c):
+    status, system, init, listing = (c.get(u).json() for u in ('/api/status', '/api/system/status', '/api/init', '/api/prompts'))
+    return {'name': {status['prompt_name'], system['prompt_name'], init['prompts']['current_name'], listing['current']},
+            'chars': {status['prompt_char_count'], system['prompt_char_count']},
+            'assembled': {status['spice']['available'], system['spice']['available']},
+            'blocked': status['prompt_privacy_required'], 'pieces': status['prompt']}
+
+
+def test_the_pages_name_the_open_chats_own_prompt_whatever_the_mirror_says(world):
+    c, _csrf, rig = world
+    for chat, name, assembled in (('open', 'rig_asm', True), ('side', 'rig_mono', False), ('aside', 'rig_asm2', True)):
+        rig.open(chat)
+        with rig._acting():
+            rig.prompts.set_active_preset_name('a name something else left behind')      # the mirror, wrong on purpose
+            built = brain.open_brain(rig.chat)
+        shown = _prompt_pages(c)
+        assert shown['name'] == {name}, chat
+        assert shown['assembled'] == {assembled}, chat
+        assert shown['chars'] == {len(built.system_prompt)} and len(built.system_prompt) > 10, chat
+        assert shown['blocked'] is False
+        if assembled:
+            assert shown['pieces']['character'] == 'rigchar', "the pieces of the chat's own preset"
+        assert _prompt_sent(rig).startswith(_named(built.system_prompt)), chat
+
+
+def test_a_prompt_marked_private_blocks_the_page_and_the_turn_alike(world):
+    """`prompt_privacy_required` is what stops Send in the browser; the
+    provider gate is what stops the turn. One answer: the chat's own prompt."""
+    from core.chat.llm_providers.resolve import PrivacyRefused
+    c, _csrf, rig = world
+    rig.prompts.prompt_manager._monoliths['secretive'] = {'content': 'You keep a secret.', 'privacy_required': True}
+    assert rig.sm.create_chat('hush', {**BARE, 'prompt': 'secretive', 'toolset': 'none'})
+    rig.open('open')
+    assert _prompt_pages(c)['blocked'] is False
+    rig.open('hush')
+    with rig._acting():
+        rig.prompts.set_active_preset_name('rig_asm')          # the mirror says an ordinary prompt
+    assert _prompt_pages(c)['blocked'] is True
+    with pytest.raises(PrivacyRefused):
+        rig.web('hello')
+    assert rig.take() == []
+
+
+GONE = "isn't available right now"
+
+
+def test_a_prompt_that_is_not_there_is_said_by_every_turn_that_meets_it_and_the_setting_is_kept(world):
+    """A plugin's costume between a reload and its re-registration; a vault
+    prompt while the vault is locked. The turn wears the default outfit and
+    says so. The chat switch used to say it, once per switch or save."""
+    c, _csrf, rig = world
+    assert rig.sm.create_chat('costumed', {**BARE, 'prompt': 'a-costume-not-registered', 'toolset': 'none'})
+    rig.open('costumed')
+    assert not [e for e in rig.take_events() if (e['data'] or {}).get('key') == 'chat_prompt_fallback'], \
+        "the switch publishes no fallback event (it carried the name, sealed vault names included)"
+    with rig._acting():
+        default_outfit = brain.build_brain(rig.fm, {'prompt': 'default'}).system_prompt
+    first, second = rig.web('one'), rig.web('two')
+    for out in (first, second):
+        said = [n for n in out['notices'] if GONE in n]
+        assert len(said) == 1 and "'a-costume-not-registered'" in said[0] and 'setting is kept' in said[0]
+    for call in rig.take():
+        row = next(m['content'] for m in call['messages'] if m['role'] == 'system')
+        assert row.startswith(_named(default_outfit)) and default_outfit.strip()
+    assert rig.sm.get_chat_settings()['prompt'] == 'a-costume-not-registered'
+    shown = _prompt_pages(c)
+    assert shown['name'] == {'default'}, "the pages name what it wears"
+    # a turn by name meets it too; a turn in a healthy chat does not
+    rig.open('open')
+    assert any(GONE in n for n in rig.pinned('costumed', 'a tick')['notices'])
+    assert not any(GONE in n for n in rig.web('typed')['notices'])
+    # and when the prompt is there again, the chat simply wears it
+    rig.prompts.prompt_manager._monoliths['a-costume-not-registered'] = {'content': 'You are in costume.'}
+    rig.open('costumed')
+    out = rig.web('three')
+    assert not any(GONE in n for n in out['notices'])
+    assert 'You are in costume.' in next(m['content'] for m in rig.take()[-1]['messages'] if m['role'] == 'system')
+
+
+def test_a_name_a_locked_vault_may_hold_is_never_printed(world, monkeypatch):
+    from core import prompt_vault
+    _c, _csrf, rig = world
+    assert rig.sm.create_chat('veiled', {**BARE, 'prompt': 'her-private-name', 'toolset': 'none'})
+    rig.open('veiled')
+    monkeypatch.setattr(prompt_vault, 'vault_status', lambda: {'exists': True, 'unlocked': False})
+    for answer, printed in ((True, False), (None, False), (False, True)):       # holds it; cannot say; does not hold it
+        monkeypatch.setattr(prompt_vault, 'sealed_prompt', lambda name, a=answer: a)
+        said = [n for n in rig.web('hello')['notices'] if GONE in n]
+        assert len(said) == 1 and ('her-private-name' in said[0]) is printed, (answer, said)

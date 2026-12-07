@@ -201,8 +201,15 @@ export default {
         // fallback after tool calls, etc.) — surfaced as toasts so the user
         // sees them clearly instead of having to scan the chat for "(no
         // response)" or chase a missing toolset in logs.
+        // A standing condition is said by EVERY turn it holds for (a chat
+        // whose prompt or toolset isn't there): the same words are toasted at
+        // most once a minute.
+        const noticeSaid = new Map();
         eventBus.on('chat_notice', (data) => {
             if (!data?.message) return;
+            const now = Date.now();
+            if (now - (noticeSaid.get(data.message) || 0) < 60000) return;
+            noticeSaid.set(data.message, now);
             ui.showToast(data.message, data.severity || 'warning');
         });
 

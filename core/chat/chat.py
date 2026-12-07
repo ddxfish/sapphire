@@ -978,7 +978,7 @@ class LLMChat:
             # the global flag IS the right one; a named prompt answers for
             # itself (the old pre-flight read the GLOBAL prompt for phone
             # streams — the wrong chat).
-            prompt_name=chat_settings.get('prompt') or GLOBAL,
+            prompt_name=chat_settings.get('prompt') or GLOBAL,     # no name: `default`, as its build wears
             timeout=_rt,
             # Session affinity ({session}): the EFFECTIVE chat, same one the
             # settings above came from — a phone stream keys its own chat.

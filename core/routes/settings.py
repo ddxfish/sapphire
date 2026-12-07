@@ -40,9 +40,12 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 async def get_system_status(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Get system status."""
     try:
-        prompt_state = prompts.get_current_state()
+        # the brain the open chat's next turn builds (core/brain.py): the page is shown that
         from core import brain
-        toolset_info = brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
+        _built = brain.open_brain(system.llm_chat)
+        _prompt = brain.prompt_shown(_built)
+        prompt_state = _prompt["components"]
+        toolset_info = brain.tools_shown(system.llm_chat.function_manager, _built)
         function_names = toolset_info["enabled_functions"]
         has_cloud_tools = toolset_info["has_network_tools"]
 
@@ -51,12 +54,12 @@ async def get_system_status(request: Request, _=Depends(require_login), system=D
         from core.chat import turn_spice
         _spice = turn_spice.shown(system.llm_chat.session_manager.get_active_chat_name(), chat_settings)
         current_spice, next_spice = _spice['spice'], _spice['next']
-        is_assembled = prompts.is_assembled_mode()
+        is_assembled = _prompt["mode"] == 'assembled'
 
         return {
             "prompt": prompt_state,
-            "prompt_name": prompts.get_active_preset_name(),
-            "prompt_char_count": prompts.get_prompt_char_count(),
+            "prompt_name": _prompt["name"],
+            "prompt_char_count": _prompt["char_count"],
             "functions": function_names,
             "toolset": toolset_info,
             "tts_enabled": config.TTS_ENABLED,

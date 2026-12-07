@@ -48,7 +48,7 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-GLOBAL = object()      # prompt_name sentinel: "chat has no prompt key → the globally active prompt decides"
+GLOBAL = object()      # prompt_name sentinel: "the chat names no prompt" = the `default` outfit (what its turn wears)
 HEALTH_TTL = 60.0
 _HEALTH_CACHE: Dict[str, float] = {}   # {provider_key: trusted_until_epoch}; fails are never cached
 
@@ -265,15 +265,18 @@ def normalize_pair_patch(current, patch, key='llm_primary', model_key='llm_model
 
 
 def _prompt_gate(prompt_name, private: bool) -> None:
+    """Refuse a prompt marked private in a chat that is not. Judges the prompt
+    the turn WEARS, by the rule its build uses (core/brain.py): the chat's own
+    prompt name, and `default` when it names none (GLOBAL) or one that is not
+    there. `default` is the outfit the person wears, and carries that
+    outfit's privacy: it was taken as never private here, and a chat with no
+    prompt key was judged by whatever chat was on screen."""
     try:
         from core import prompts as _prompts
-        if prompt_name is GLOBAL:
-            required = bool(_prompts.is_current_prompt_private())
-        else:
-            # Unresolvable name → the runtime falls back to the assembled
-            # default (never privacy_required), so the gate follows suit.
-            data = _prompts.get_prompt(prompt_name)
-            required = bool(isinstance(data, dict) and data.get('privacy_required', False))
+        data = _prompts.get_prompt('default' if prompt_name is GLOBAL else prompt_name)
+        if not isinstance(data, dict):
+            data = _prompts.get_prompt('default')
+        required = bool(isinstance(data, dict) and data.get('privacy_required', False))
         if required and not private:
             raise PrivacyRefused(
                 "This prompt is marked private — unlock the vault and "

@@ -900,30 +900,19 @@ def _apply_prompt_setting(system, settings: dict):
                 # as 'default' mid-story and the costume could never come back
                 # (Sapph-not-Rose, 2026-08-05). Runtime falls back; the
                 # setting is the user's, and it stays.
+                from core.brain import may_name
                 logger.warning(
-                    f"Chat references unknown prompt '{prompt_name}' — running on "
-                    f"'default' this turn; the chat's setting is left intact so it "
-                    f"heals if the prompt re-registers."
+                    f"Chat references a prompt that is not there"
+                    f"{' (' + repr(prompt_name) + ')' if may_name(prompt_name) else ''} — its turns "
+                    f"wear 'default'; the chat's setting is left intact so it heals if the "
+                    f"prompt re-registers."
                 )
-                # 'default' is the assembled-mode SENTINEL, not a prompt name —
-                # get_prompt('default') returns None on every stock install, which
-                # made this fallback dead code (post-fix review 2026-08-05: she
-                # silently kept the PREVIOUS chat's prompt). get_current_prompt()
-                # is the one API that resolves the sentinel; set the preset name
-                # first because it reads it.
+                # The person is tracked as wearing the default outfit meanwhile.
+                # (Telling them is the TURN's job now: it says so when it wears
+                # the fallback, core/chat/chat_streaming.py. This leg published a
+                # `chat_prompt_fallback` event per switch or save, with the name
+                # in it, sealed vault names included.)
                 prompts.set_active_preset_name('default')
-                try:
-                    # Ephemeral (2026-08-22): a transient notice for live
-                    # tabs, never replayed — this apply now also runs inside
-                    # the vault-lock eviction, three lines after lock()
-                    # cleared the replay ring to keep sealed names out of it.
-                    publish(Events.SETTINGS_CHANGED, {
-                        "key": "chat_prompt_fallback",
-                        "value": "default",
-                        "reason": f"missing:{prompt_name}",
-                    }, ephemeral=True)
-                except Exception:
-                    pass
 
 
 def _apply_chat_settings_rest(system, settings: dict):

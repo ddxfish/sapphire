@@ -31,6 +31,7 @@ class Brain(NamedTuple):
     tools: Optional[list]       # tool schemas in the one order, or None
     toolset: str = 'none'       # the toolset it was built for, by name: what a page shows as the chat's toolset
     dangling: Optional[str] = None   # a toolset the chat names that does not exist (it then runs with none)
+    missing_prompt: Optional[str] = None   # a prompt the chat names that is not there (it then wears `default`)
 
 
 def build_brain(function_manager, settings, *, missing_toolset='all', single_tools=False,
@@ -51,15 +52,20 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
     from core import prompts, prompt_vault
     settings = settings if isinstance(settings, dict) else {}
     name = settings.get('prompt') or 'default'
-    prompt = None
+    prompt = missing = None
     try:
         # Rendered FOR this chat (the vault's reader rule, core/prompt_vault.py):
         # an ordinary chat's turn gets no vault text while the vault is open.
         with prompt_vault.reading(bool(settings.get('private_chat'))):
             prompt = prompts.get_prompt(name)
             if not isinstance(prompt, dict):
-                # A name that is gone: the default outfit this turn (it heals when
-                # the prompt comes back), never the literal "System prompt not loaded."
+                # A name that is not there: the default outfit this turn, never
+                # the literal "System prompt not loaded.". Usually it is not
+                # there YET (a plugin's costume between a reload and its
+                # re-registration, a vault prompt while the vault is locked):
+                # the chat's setting is the person's, it stays, and the turn
+                # says so (`missing_prompt`).
+                missing = name
                 prompt = prompts.get_prompt('default')
             if timed and isinstance(prompt, dict):
                 prompt = _in_her_mood(prompt)
@@ -83,7 +89,39 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
     except Exception as e:
         logger.warning(f"[BRAIN] tools for toolset '{toolset}' could not be resolved, none this turn: {e}")
     return Brain(name, prompt, (prompt.get('content') if prompt else '') or '', mode,
-                 tools if isinstance(tools, list) else None, label, dangling)
+                 tools if isinstance(tools, list) else None, label, dangling, missing if prompt else None)
+
+
+def prompt_shown(built) -> dict:
+    """A built brain's prompt as a page shows it. `name`: the prompt the chat
+    WEARS (`default` when the one it names is not there); `asked`: the name in
+    the chat's settings. `privacy_required` answers for every reader (a vault
+    prompt this chat may not read still says it is private)."""
+    prompt = built.prompt if isinstance(built.prompt, dict) else {}
+    if built.mode == 'assembled':
+        parts = prompt.get('components')
+        pieces = {k: v for k, v in (parts if isinstance(parts, dict) else {}).items() if not str(k).startswith('_')}
+    else:
+        pieces = {'character': 'monolith', 'location': 'n/a', 'goals': 'n/a'} if prompt else {}
+    return {"name": 'default' if built.missing_prompt else built.prompt_name,
+            "asked": built.prompt_name, "missing": built.missing_prompt,
+            "mode": built.mode, "components": pieces,
+            "char_count": len(built.system_prompt or ''),
+            "privacy_required": bool(prompt.get('privacy_required'))}
+
+
+def may_name(prompt_name) -> bool:
+    """May a missing prompt's NAME be said (a notice, a log line)? Not while
+    the vault is locked and may hold a prompt of that name: a sealed name is
+    not ours to print."""
+    try:
+        from core import prompt_vault
+        state = prompt_vault.vault_status()
+        if state.get('exists') and not state.get('unlocked'):
+            return prompt_vault.sealed_prompt(prompt_name) is False
+        return True
+    except Exception:
+        return False
 
 
 def toolset_setting(settings, missing_toolset='all'):

@@ -81,7 +81,15 @@ async def list_prompts(request: Request, _=Depends(require_login)):
             'vault': prompts.is_vault_prompt(name)
         })
     from core import prompt_vault
-    return {"prompts": prompt_list, "current": prompts.get_active_preset_name(),
+    # "current": the prompt the chat on screen wears (its own setting; `default`
+    # when the one it names is not there), as its turn builds it
+    current = 'default'
+    try:
+        from core import brain
+        current = brain.prompt_shown(brain.open_brain(get_system().llm_chat))["name"]
+    except Exception:
+        pass
+    return {"prompts": prompt_list, "current": current,
             "vault_state": prompt_vault.vault_status(),
             "vault_refs": prompt_vault.refs_names(),
             # Hidden pack prompts ({name: kind}) — not in the list, but a
