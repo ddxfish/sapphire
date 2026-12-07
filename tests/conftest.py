@@ -489,9 +489,11 @@ def event_bus_capture(monkeypatch):
     """Every event published during the test, in order, and still delivered.
 
         .events   [(type, data)]
-        .full     [{'type', 'data', 'ephemeral', 'hidden'}]: data copied as it was
-                  at the publish, `hidden` when the bus dropped it for naming a
-                  sealed chat
+        .full     [{'type', 'data', 'ephemeral', 'hidden', 'owner'}]: data copied
+                  as it was at the publish, `hidden` when the bus dropped it
+                  for naming a sealed chat, `owner` whose the bus says it is
+                  (a person, acting.EVERYONE, or None: nobody was acting and
+                  the site named no one)
         .types()  the type names
 
     It wraps EventBus.publish itself, where every publish ends whichever way a
@@ -512,15 +514,16 @@ def event_bus_capture(monkeypatch):
     captured, full = [], []
     real = event_bus.EventBus.publish
 
-    def _capturing_publish(self, event_type, data=None, ephemeral=False):
+    def _capturing_publish(self, event_type, data=None, ephemeral=False, owner=event_bus._UNSET):
         captured.append((event_type, data))
         try:
             kept = copy.deepcopy(data)
         except Exception:
             kept = data
         full.append({'type': event_type, 'data': kept, 'ephemeral': bool(ephemeral),
-                     'hidden': event_bus._names_hidden_chat(data)})
-        return real(self, event_type, data, ephemeral=ephemeral)
+                     'hidden': event_bus._names_hidden_chat(data),
+                     'owner': event_bus.whose(event_type, owner, count=False)})
+        return real(self, event_type, data, ephemeral=ephemeral, owner=owner)
 
     monkeypatch.setattr(event_bus.EventBus, 'publish', _capturing_publish)
 

@@ -165,7 +165,7 @@ class TestLockEviction:
         import core.chat.history as hist
         published = []
         monkeypatch.setattr(hist, "publish",
-                            lambda et, data=None: published.append((et, data)))
+                            lambda et, data=None, **kw: published.append((et, data)))
         landing = sm.evict_private_active()
         return landing, published
 

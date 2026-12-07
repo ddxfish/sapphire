@@ -4130,7 +4130,9 @@ class ChatSessionManager:
                 # Server-initiated switch: origin None → every tab follows
                 # (transcript refresh + dropdown adopt). The activate route
                 # owns this publish on user-driven switches.
-                publish(Events.CHAT_SWITCHED, {"name": target, "origin": None})
+                # The store's own person: this runs at boot too, with nobody acting.
+                publish(Events.CHAT_SWITCHED, {"name": target, "origin": None},
+                        owner=acting.person() or acting.store_owner(self))
             except Exception:
                 pass
             return target

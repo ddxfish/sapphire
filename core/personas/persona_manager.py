@@ -131,7 +131,8 @@ class PersonaManager:
                     logger.error(f"[PERSONA] Could not preserve corrupt file: {rename_err}")
                 try:
                     from core.event_bus import publish, Events
-                    publish(Events.CONTINUITY_TASK_ERROR, {
+                    from core import acting
+                    publish(Events.CONTINUITY_TASK_ERROR, owner=acting.EVERYONE, data={
                         "task": "Personas",
                         "error": f"personas.json was corrupt — preserved as backup, "
                                  f"seeded from core defaults. Check user/personas/ "

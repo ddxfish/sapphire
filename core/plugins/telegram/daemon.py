@@ -184,7 +184,8 @@ async def _connect_accounts(plugin_loader, api_id: int, api_hash: str):
                     # Day-ruiner H7 2026-04-22.
                     try:
                         from core.event_bus import publish, Events
-                        publish(Events.CONTINUITY_TASK_ERROR, {
+                        # the daemon's own thread: nobody acts on it. The account's owner.
+                        publish(Events.CONTINUITY_TASK_ERROR, owner=acting.account_owner('telegram', account_name), data={
                             "task": "Telegram",
                             "error": f"Telegram account '{account_name}' session expired. "
                                      f"Daemon skipped this account — re-authenticate via "

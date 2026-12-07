@@ -1158,7 +1158,9 @@ async def webhook_endpoint(path: str, request: Request, system=Depends(get_syste
     result = system.continuity_scheduler.fire_event_task(task["id"], event_data)
 
     from core.event_bus import publish, Events
-    publish(Events.WEBHOOK_FIRED, {"path": path, "method": method, "task_id": task["id"]})
+    from core import acting                      # no login at this door: the task's owner
+    publish(Events.WEBHOOK_FIRED, {"path": path, "method": method, "task_id": task["id"]},
+            owner=acting.task_owner(task))
 
     return {"status": "triggered", "task": task["name"], "queued": result.get("queued", False)}
 

@@ -49,6 +49,29 @@ class _TheOnePerson:
 ONE = _TheOnePerson()
 
 
+class _Everyone:
+    """Not a person: the owner of what is the HOUSE's (this machine's speakers
+    and mic, the plugins, the settings and prompts everyone shares). An event
+    owned by EVERYONE goes to every person's tabs (core/event_bus.py). Like
+    ONE it cannot be saved or sent."""
+    __slots__ = ()
+
+    def __repr__(self):
+        return '<everyone>'
+
+    def __reduce__(self):
+        raise TypeError("everyone is not an id and must not be saved")
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+EVERYONE = _Everyone()
+
+
 class Who(NamedTuple):
     person: object      # ONE today; a person's id later
     door: str           # how they arrived: 'browser', 'token', 'device', 'task', 'voice', 'room', 'mcp', ...
@@ -155,6 +178,13 @@ def chat_owner(chat=None):
 
 
 def account_owner(plugin=None, account=None):
+    return ONE
+
+
+def store_owner(store=None):
+    """Whose store it is: a chat history, a vault. For work a store does on a
+    thread of its own with nobody acting (the vault's idle lock, the eviction
+    at boot): it is done for the person the store belongs to."""
     return ONE
 
 

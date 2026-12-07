@@ -90,7 +90,7 @@ class Rig:
             patch.object(gg, '_DOORS', {'act': self.door('act'), 'start': self.door('start'), 'new-session': self.door('new-session')}),
             patch.object(gg, '_glasses', {}),
             patch('core.devices.voice.say', lambda device, text, cs=None, voice=None, **kw: self.said.append((device, text, voice)) or ('', True)),
-            patch('core.event_bus.publish', lambda name, data=None, ephemeral=False: self.events.append((name, data, ephemeral))),
+            patch('core.event_bus.publish', lambda name, data=None, ephemeral=False, **kw: self.events.append((name, data, ephemeral))),
         ]
         for p in self.patches:
             p.start()

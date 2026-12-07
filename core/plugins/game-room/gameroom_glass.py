@@ -178,7 +178,9 @@ def _changed(g):
     """Every open room redraws (room-host.js listens); a session name is a chat name: ephemeral."""
     try:
         from core.event_bus import publish
-        publish('game_state_changed', {'game': g.game, 'session': g.session, 'glass': active(g.session)}, ephemeral=True)
+        # whose game it is: the one acting, or (a lock or shutdown ending every game) the session chat's owner
+        publish('game_state_changed', {'game': g.game, 'session': g.session, 'glass': active(g.session)}, ephemeral=True,
+                owner=acting.person() or acting.chat_owner(g.session))
     except Exception as e:
         logger.debug(f'game-room: bus: {e}')
 

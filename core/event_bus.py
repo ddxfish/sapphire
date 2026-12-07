@@ -5,9 +5,104 @@ import queue
 import time
 import json
 import logging
+import os
+import sys
 from typing import AsyncGenerator, Generator, Optional, Dict, Any
 
+from core import acting
+
 logger = logging.getLogger(__name__)
+
+
+# ── Whose an event is (v3 rung 4-7b) ──
+# Every event has an owner: a person, or acting.EVERYONE for what is the
+# house's. It rides on the event as an ATTRIBUTE, never a key: the event is
+# sent to a browser as JSON, and a key would go with it (and an owner is not a
+# thing that can be written down: see acting.ONE).
+#
+# The NAME of an event says which kind it is. The names below are the house's
+# and go to everyone whoever publishes them. Any other event is a person's:
+# the one acting where it is published, unless the publisher names another
+# (`owner=`: a store's, a task's, an account's, where a house thread publishes
+# for someone). One published with nobody acting and no owner named is
+# UNOWNED: it is still delivered to everyone, and counted (unowned()) so the
+# list of such places can be driven to nothing.
+#
+# tests/event_table.json is the ledger with the reason for each name;
+# tests/test_event_table.py holds this set to it.
+EVERYONE_EVENTS = frozenset({
+    # the machine: its speakers, mic and screens
+    "stt_recording_start", "stt_recording_end", "stt_processing", "stt_error", "wakeword_detected",
+    "tts_chunk_playing", "conversation_mode_changed", "avatar_state", "avatar_config", "plugin_notice",
+    # notification rows (they carry no owner yet)
+    "notification", "notification_progress", "notification_flash", "notification_read",
+    "notifications_read", "notification_gone", "notifications_cleared",
+    # the install's plumbing
+    "plugin_reloaded", "plugin_load_error", "reembed_progress", "sapphire_health_alert",
+    "system_warning", "wakeword_maker.job",
+    # the layer everyone shares: prompts, pieces, toolsets, spices, settings.
+    # A person's own layer (rung 6) names its owner at the site.
+    "prompt_changed", "prompt_deleted", "components_changed", "toolset_changed", "spice_changed",
+    "settings_changed",
+})
+
+_UNSET = object()           # "the publisher named no owner"
+_unowned = {}               # "event < where it was published" -> how many times
+_unowned_lock = threading.Lock()
+_HERE = os.path.normcase(__file__)
+
+
+class Event(dict):
+    """{type, data, timestamp} as every subscriber and listener gets it, and
+    whose it is: `event.owner` (a person, acting.EVERYONE, or None = unowned)."""
+    __slots__ = ('owner',)
+
+
+def whose(event_type, owner=_UNSET, count=True):
+    """The owner of an event published here and now (see EVERYONE_EVENTS)."""
+    if owner is not _UNSET:
+        return owner
+    if event_type in EVERYONE_EVENTS:
+        return acting.EVERYONE
+    owner = acting.person()
+    if owner is None and count:
+        _note_unowned(event_type)
+    return owner
+
+
+def _note_unowned(event_type):
+    f, where = sys._getframe(2), '?'
+    while f is not None:
+        if os.path.normcase(f.f_code.co_filename) != _HERE:
+            where = f"{os.path.basename(f.f_code.co_filename)}:{f.f_code.co_name}"
+            break
+        f = f.f_back
+    key = f"{event_type} < {where}"
+    with _unowned_lock:
+        seen = _unowned.get(key, 0)
+        _unowned[key] = seen + 1
+    if not seen:
+        logger.warning(f"[EVENTS] '{event_type}' was published with nobody acting and no owner named "
+                       f"({where}): it goes to everyone")
+
+
+def is_for(event, person) -> bool:
+    """May `person`'s stream carry this event? Its own, the house's, and one
+    nobody owns (unowned events are counted, not dropped: see whose()). The
+    stream's own `connected` and `keepalive` lines carry no owner and pass.
+    A stream with nobody behind it (person None) gets nothing that is a
+    person's. Asked at the SSE door only: a listener inside the server
+    (`on()`) sees every event, whoever's it is."""
+    owner = getattr(event, 'owner', acting.EVERYONE)
+    if owner is acting.EVERYONE or owner is None:
+        return True
+    return person is not None and owner == person
+
+
+def unowned() -> dict:
+    """{"event < where": count} of events published with no owner, since boot."""
+    with _unowned_lock:
+        return dict(_unowned)
 
 class EventBus:
     """Thread-safe pub/sub event bus. An event reaches whoever is listening
@@ -30,19 +125,20 @@ class EventBus:
         logger.info("EventBus initialized")
 
     def publish(self, event_type: str, data: Optional[Dict[str, Any]] = None,
-                ephemeral: bool = False):
+                ephemeral: bool = False, owner=_UNSET):
         """Publish an event to all subscribers (sync and async).
 
+        owner: whose it is, when that is not the person acting here (a store
+        or a task publishing from a house thread; acting.EVERYONE). Leave it
+        out everywhere else: see whose().
         ephemeral: accepted and ignored. It kept an event out of the replay
         ring; there is no ring. Core and plugin publishers still pass it."""
+        owner = whose(event_type, owner)
         if _names_hidden_chat(data):
             logger.debug(f"event '{event_type}' dropped — it names a chat sealed in the locked vault")
             return
-        event = {
-            "type": event_type,
-            "data": data or {},
-            "timestamp": time.time()
-        }
+        event = Event(type=event_type, data=data or {}, timestamp=time.time())
+        event.owner = owner
 
         with self._lock:
             dead_subscribers = []
@@ -290,9 +386,11 @@ def get_event_bus() -> EventBus:
     return _bus
 
 def publish(event_type: str, data: Optional[Dict[str, Any]] = None,
-            ephemeral: bool = False):
-    """Convenience function to publish to the global bus."""
-    get_event_bus().publish(event_type, data, ephemeral=ephemeral)
+            ephemeral: bool = False, owner=_UNSET):
+    """Convenience function to publish to the global bus. `owner`: see
+    EventBus.publish (handed on only when the caller named one)."""
+    named = {} if owner is _UNSET else {'owner': owner}
+    get_event_bus().publish(event_type, data, ephemeral=ephemeral, **named)
 
 
 class Events:

@@ -241,10 +241,12 @@ class Rig:
         # here, and a listener another test left on the bus must not hear this turn.
         from core import event_bus
         self.events = []
+        self.owners = []        # (event type, whose the bus says it is), beside the picture and not in it
 
-        def publish(bus, event_type, data=None, ephemeral=False):
+        def publish(bus, event_type, data=None, ephemeral=False, owner=event_bus._UNSET):
             self.events.append({'type': event_type, 'data': copy.deepcopy(data), 'ephemeral': bool(ephemeral),
                                 'hidden': event_bus._names_hidden_chat(data)})
+            self.owners.append((event_type, event_bus.whose(event_type, owner, count=False)))
         mp.setattr(event_bus.EventBus, 'publish', publish)
 
         # the prompt store: this rig's own prompts, pieces and spices, on its own folder

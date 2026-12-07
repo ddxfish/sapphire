@@ -168,6 +168,7 @@
   "core/event_bus.py::EventBus._hooks": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/event_bus.py::EventBus._subscribers": "PERSON each browser subscriber has to learn who it is (rung 4)",
   "core/event_bus.py::_bus": "HOUSE the process event bus (scout-read 2026-12-05)",
+  "core/event_bus.py::_unowned": "HOUSE a count, since boot, of events published with nobody acting and no owner named, by event and place (v3 rung 4-7b)",
   "core/event_bus.py::_hidden_chat_probes": "HOUSE one weak entry per chat store: every store is asked whether a chat is hidden (v3 rung 3F)",
   "core/extras.py::_job": "HOUSE install of a plugin extra's packages into the shared env; one at a time, nothing says who started it (scout-read 2026-12-05)",
   "core/games_registry.py::_games": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",

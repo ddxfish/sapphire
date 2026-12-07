@@ -585,7 +585,7 @@ class WakeWordDetector:
                         # "wakeword is silently dead." Otherwise the UI toggle
                         # still reads on, but Sapphire can't hear.
                         try:
-                            publish(Events.CONTINUITY_TASK_ERROR, {
+                            publish(Events.CONTINUITY_TASK_ERROR, owner=acting.EVERYONE, data={
                                 "task": "Wake Word",
                                 "error": f"Wake word stream recovery failed ({type(recovery_err).__name__}: "
                                          f"{recovery_err}). Audio input is dead — check mic, restart "

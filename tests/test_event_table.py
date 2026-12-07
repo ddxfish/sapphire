@@ -1,12 +1,15 @@
 """Every event the server publishes, and whose it is.
 
-The bus stamps nothing: an event goes to every open tab of every login. With
-two people, Alice's typing dots, her message_added and her task's spoken reply
-would reach Bob's tab. Rung 4 puts an owner on each event and filters at the
-SSE door (tmp/v3/RUNG4-RECON.md, 4F). That needs a list of every event name
-with a class, and a rule that keeps the list whole, because an event nobody
-classed is one the filter either leaks or loses. tests/event_table.json is the
-list, and a new event name fails this test until it has a line.
+The bus used to stamp nothing: an event went to every open tab of every login.
+With two people, Alice's typing dots, her message_added and her task's spoken
+reply would reach Bob's tab. Rung 4-7 puts an owner on each event
+(core/event_bus.py: the NAME says whether it is the house's or a person's, and
+a person's is whoever acts where it is published, or the owner the site names)
+and filters at the SSE door. That needs a list of every event name with a
+class, and a rule that keeps the list whole, because an event nobody classed
+is one the filter either leaks or loses. tests/event_table.json is the list,
+a new event name fails this test until it has a line, and the bus's own set
+of house names is held to it (test_the_house_names_on_the_bus_are_the_ledgers).
 
   PERSON  one person's. The words after say where the owner is read from:
           `chat:<key>` (the payload names a chat under that key), `id:<what>`
@@ -211,3 +214,17 @@ def test_the_list_is_well_formed():
 ])
 def test_the_scan_reads_what_it_says_it_reads(source, named, indirect):
     assert sites_in(source, 'x.py', {'MESSAGE_ADDED': 'message_added', 'NOTIFICATION': 'notification'}) == (named, indirect)
+
+
+def test_the_house_names_on_the_bus_are_the_ledgers():
+    """core/event_bus.EVERYONE_EVENTS decides who gets an event by its name.
+    It is this ledger's HOUSE, SYSTEM and LAYER lines, and settings_changed
+    (KEYED: every key is the house's until a person has settings of their
+    own). A name moved from one class to another moves there too."""
+    from core.event_bus import EVERYONE_EVENTS
+    events = _ledger()['events']
+    house = {k for k, v in events.items() if v.split()[0] in ('HOUSE', 'SYSTEM', 'LAYER')} | {'settings_changed'}
+    assert sorted(EVERYONE_EVENTS - house) == [], "on the bus as everyone's, not in the ledger as the house's"
+    assert sorted(house - EVERYONE_EVENTS) == [], "the ledger says the house's, the bus stamps a person"
+    persons = {k for k, v in events.items() if v.split()[0] in ('PERSON', 'MIXED')}
+    assert not persons & EVERYONE_EVENTS

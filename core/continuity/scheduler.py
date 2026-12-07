@@ -299,7 +299,9 @@ class ContinuityScheduler:
         # Publish event. `cancel_requested` publishes nothing: the run is
         # still live, and the old fall-through to COMPLETE flipped the body
         # LED idle / cleared the avatar rail at the ⏹ click (E2#5).
-        if status == "cancel_requested":
+        # `queued` neither: the run has not started. It fell through to COMPLETE
+        # too, and a waiting task was announced as a finished one.
+        if status in ("cancel_requested", "queued"):
             return
         from core.event_bus import publish, Events
         event_map = {
@@ -310,7 +312,10 @@ class ContinuityScheduler:
             "error": Events.CONTINUITY_TASK_ERROR,
         }
         event_type = event_map.get(status, Events.CONTINUITY_TASK_COMPLETE)
-        publish(event_type, {"task_id": task_id, "task_name": task_name, **entry})
+        # Whose task it is: these are logged from the scheduler's own threads,
+        # where nobody acts (the run itself acts as the owner, inside executor.run).
+        publish(event_type, {"task_id": task_id, "task_name": task_name, **entry},
+                owner=acting.person() or acting.task_owner(self._tasks.get(task_id)))
     
     # =========================================================================
     # TASK CRUD

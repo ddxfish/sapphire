@@ -505,7 +505,7 @@ def _changed(c):
                     return
             except Exception:
                 return
-        publish('inbox_changed', {'chat': c.name, 'depth': n}, ephemeral=True)
+        publish('inbox_changed', {'chat': c.name, 'depth': n}, ephemeral=True, owner=c.person)
     except Exception as e:
         logger.debug(f"[INBOX] inbox_changed not published: {e}")
 

@@ -653,7 +653,7 @@ class VoiceChatSystem:
             # thinks wakeword is up (UI toggle says on) but Sapphire is deaf.
             try:
                 from core.event_bus import publish, Events
-                publish(Events.CONTINUITY_TASK_ERROR, {
+                publish(Events.CONTINUITY_TASK_ERROR, owner=acting.EVERYONE, data={
                     "task": "Wake Word",
                     "error": f"Wake word initialization failed ({type(e).__name__}: {e}). "
                              f"Sapphire booted without wake word detection — "

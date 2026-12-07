@@ -55,7 +55,8 @@ def test_a_queued_send_closes_its_socket_and_the_bus_wakes_the_owner():
     assert "on('bus_connected', checkPending);" in sh and "document.addEventListener('visibilitychange'" in sh
     route = (Path(__file__).resolve().parent.parent / 'core' / 'routes' / 'chat.py').read_text(encoding='utf-8')
     assert 'KEEPALIVE_S = 15.0' in route and '": keepalive' not in route.split('def _turn_response')[1].split('for event in')[0]
-    assert "publish('inbox_ticket', {'ticket': ticket, 'state': state, 'reason': reason}, ephemeral=True)" in route
+    assert "publish('inbox_ticket', {'ticket': ticket, 'state': state, 'reason': reason}, ephemeral=True," in route
+    assert "owner=mine or acting.person())" in route, "the ticket's own person: a drop comes from the drainer or a restart"
     assert "viewer = turn.attach(audio=True) if sock['waiting'] else None" in route
 
 

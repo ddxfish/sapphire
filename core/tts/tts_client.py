@@ -585,7 +585,7 @@ class TTSClient:
             with self.lock:
                 if self.should_stop.is_set() or _stale():
                     return
-                publish(Events.TTS_PLAYING, {"surface": "local"})
+                publish(Events.TTS_PLAYING, {"surface": "local"}, owner=acting.EVERYONE)
 
             # Convert stereo to mono if needed
             if len(audio_data.shape) > 1:
@@ -661,7 +661,7 @@ class TTSClient:
                 if mine:
                     self._is_playing = False
             if was_playing:
-                publish(Events.TTS_STOPPED, {"surface": "local"})
+                publish(Events.TTS_STOPPED, {"surface": "local"}, owner=acting.EVERYONE)
             gc.collect()
 
     def _generate_and_play_audio_stream(self, text, gen=None):
@@ -775,7 +775,7 @@ class TTSClient:
                         if self.should_stop.is_set() or _stale():
                             stopped_early = True
                             break
-                        publish(Events.TTS_PLAYING, {"surface": "local"})
+                        publish(Events.TTS_PLAYING, {"surface": "local"}, owner=acting.EVERYONE)
                         playing_started = True
                     first_chunk_at = time.time() - t_start
                     logger.debug(f"[TTS-stream] first chunk playing at +{first_chunk_at*1000:.0f}ms")
@@ -831,7 +831,7 @@ class TTSClient:
                 if mine:
                     self._is_playing = False
             if was_playing and playing_started:
-                publish(Events.TTS_STOPPED, {"surface": "local"})
+                publish(Events.TTS_STOPPED, {"surface": "local"}, owner=acting.EVERYONE)
             gc.collect()
 
     def stop(self):
@@ -846,7 +846,7 @@ class TTSClient:
                 self._is_playing = False
                 was_playing = True
         if was_playing:
-            publish(Events.TTS_STOPPED, {"surface": "local"})
+            publish(Events.TTS_STOPPED, {"surface": "local"}, owner=acting.EVERYONE)
 
     def wait(self, timeout=300):
         """Block until TTS playback finishes or timeout (seconds)."""

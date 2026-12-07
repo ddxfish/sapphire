@@ -396,7 +396,10 @@ def _ticket_event(ticket, state, reason=''):
     if not ticket:
         return
     try:
-        publish('inbox_ticket', {'ticket': ticket, 'state': state, 'reason': reason}, ephemeral=True)
+        with _TICKETS_LOCK:                      # whose send it was: a drop comes from the drainer, or a restart
+            mine = (_TICKETS.get(ticket) or {}).get('person')
+        publish('inbox_ticket', {'ticket': ticket, 'state': state, 'reason': reason}, ephemeral=True,
+                owner=mine or acting.person())
     except Exception as e:
         logger.debug(f"[CHAT-STREAM] inbox_ticket not published: {e}")
 
@@ -717,9 +720,16 @@ async def event_stream(request: Request, _=Depends(require_login)):
     token = token_caller(request)
     stamp = None if token else request.session.get('pw')
     key_id = (getattr(getattr(request, 'state', None), 'token', None) or {}).get('id') if token else None
+    # Whose stream this is, taken here: the login check set who is acting for
+    # this request, and the generator below runs on after the route returned.
+    # The stream carries that person's events and the house's, never another
+    # person's (core/event_bus.is_for). This door is the ONLY place events are
+    # filtered by owner: the listeners inside the server see them all.
+    me = acting.person()
 
     async def generate():
         from core.setup import get_password_hash
+        from core.event_bus import is_for
         bus = get_event_bus()
         checked = time.monotonic()
         async for event in bus.async_subscribe():
@@ -733,6 +743,8 @@ async def event_stream(request: Request, _=Depends(require_login)):
                 from core.api_tokens import api_tokens
                 if api_tokens.get(key_id) is None:
                     return
+            if not is_for(event, me):
+                continue
             if token and not token_may_see(event):
                 continue
             # default=str: one publisher passing a datetime/Path/set must

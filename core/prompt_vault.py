@@ -98,7 +98,13 @@ class Vault:
         def run(*args, **kwargs):
             token = _bound.set(self)
             try:
-                return fn(*args, **kwargs)
+                # The idle clock is a house thread: nobody acts on it. What it
+                # does is done for the person whose vault this is: the flush,
+                # the eviction of their open private chat, the outfit handed
+                # back, and every event of it (which went out unowned, and
+                # the outfit went onto whoever a fallback picked).
+                with acting.unless_someone(acting.store_owner(self), 'vault'):
+                    return fn(*args, **kwargs)
             finally:
                 _bound.reset(token)
         return run

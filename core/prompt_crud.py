@@ -577,15 +577,9 @@ def delete_prompt(name: str, reason: str = None) -> bool:
                     f"'default' now. Chats still pointing at '{name}' wear "
                     f"`default` from their next turn (and say so)."
                 )
-                try:
-                    from core.event_bus import publish, Events
-                    publish(Events.SETTINGS_CHANGED, {
-                        "key": "active_prompt",
-                        "value": "default",
-                        "reason": f"deleted_active:{name}",
-                    })
-                except Exception:
-                    pass
+                # (A settings_changed for a key `active_prompt` went out here.
+                # No page read it, it was no setting, and its `reason` carried
+                # the deleted prompt's name, a vault preset's included.)
             except Exception as e:
                 logger.error(f"Active-preset reset after delete failed: {e}")
         
