@@ -79,4 +79,4 @@ MANAGE TOOLSETS:
 
 SWITCH ACTIVE TOOLSET:
 - User: chat sidebar toolset dropdown
-- AI: switch_toolset(name?) — no name lists toolsets; hidden unless AI_TOOLSET_SWITCH_ENABLED is on (Settings > Tools, default off)
+- AI: switch_toolset(name?) — no name lists toolsets; hidden unless AI_TOOLSET_SWITCH_ENABLED is on (Settings > Tools, default off); a switch takes hold for the rest of the same turn, in the open chat and in a chat reached by name (a scheduled task keeps the task's tools for its run)

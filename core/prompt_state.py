@@ -352,18 +352,31 @@ def live_state():
     pieces. One snapshot for the renderer and for the vault check on it."""
     # Snapshot mutable state under lock to prevent iteration crash
     with _state_lock:
-        state = {k: (list(v) if isinstance(v, list) else v) for k, v in _assembled_state.items()}
-        # Transient overlay shadows persistent state (unexpired entries only).
-        # Expired entries are skipped here and physically removed by
-        # expire_transients() on the per-turn rail.
-        now = time.time()
-        for comp, entry in _transient_overlay.items():
-            if isinstance(entry, list):
-                for key, exp in entry:
-                    if exp > now and key not in state.get(comp, []):
-                        state.setdefault(comp, []).append(key)
-            elif entry[1] > now:
-                state[comp] = entry[0]
+        return _with_timed(_assembled_state)
+
+
+def wear_timed(components: dict) -> dict:
+    """These pieces with the unexpired timed ones laid over them: a mood tried
+    on for some minutes is worn over whatever outfit the open chat's turn
+    builds (core/brain.py), as the live prompt wears it. A copy; with nothing
+    timed it equals what was given."""
+    with _state_lock:
+        return _with_timed(components)
+
+
+def _with_timed(components):
+    """(under _state_lock) a copy of `components` with the timed overlay on it.
+    Expired entries are skipped here and physically removed by
+    expire_transients() on the per-turn rail."""
+    state = {k: (list(v) if isinstance(v, list) else v) for k, v in components.items()}
+    now = time.time()
+    for comp, entry in _transient_overlay.items():
+        if isinstance(entry, list):
+            for key, exp in entry:
+                if exp > now and key not in state.get(comp, []):
+                    state.setdefault(comp, []).append(key)
+        elif entry[1] > now:
+            state[comp] = entry[0]
     return state
 
 

@@ -651,9 +651,16 @@ class LLMChat:
             _o = get_override()
             if _o and _o.get("system_prompt") is not None:
                 prompt_template = _o["system_prompt"] or "System prompt not loaded."
+            elif _o is None:
+                # the open chat's own turn wears the prompt it built (R4-6b)
+                from core.chat.stream_brain import get_own
+                _mine = get_own()
+                if _mine and _mine.get("system_prompt") is not None:
+                    prompt_template = _mine["system_prompt"] or "System prompt not loaded."
         except Exception:
             pass
         if prompt_template is None:
+            # no turn (a page asking), or a store that could not be read for the build
             prompt_template = self._live_prompt_for_turn() or "System prompt not loaded."
         prompt = prompt_template
 

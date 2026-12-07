@@ -32,7 +32,7 @@ class Brain(NamedTuple):
 
 
 def build_brain(function_manager, settings, *, missing_toolset='all', single_tools=False,
-                add_tools=None, drop_tools=None) -> Brain:
+                add_tools=None, drop_tools=None, timed=False) -> Brain:
     """The brain of a turn in a chat with these settings.
 
     missing_toolset: what a chat with no `toolset` runs with. 'all' for a
@@ -42,6 +42,9 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
         on for a while, hidden ones included: a phone call's passphrase tool).
     add_tools / drop_tools: the lane's own rule about single tools (a guest's
         join tool; what a room's seat may not use).
+    timed: wear the timed pieces (a mood tried on for some minutes) over an
+        assembled prompt. The open chat's own turn: the mood is the person's,
+        set from the chat on screen, and that chat's prompt has always worn it.
     """
     from core import prompts, prompt_vault
     settings = settings if isinstance(settings, dict) else {}
@@ -56,6 +59,8 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
                 # A name that is gone: the default outfit this turn (it heals when
                 # the prompt comes back), never the literal "System prompt not loaded."
                 prompt = prompts.get_prompt('default')
+            if timed and isinstance(prompt, dict):
+                prompt = _in_her_mood(prompt)
     except Exception as e:
         logger.warning(f"[BRAIN] prompt '{name}' could not be read, running with none this turn: {e}")
     if not isinstance(prompt, dict):
@@ -63,7 +68,9 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
     mode = prompt.get('type') if prompt else None
 
     if missing_toolset == 'all':
-        toolset = settings.get('toolset', 'all')
+        # `ability` is the toolset key of chats from before it was renamed: the
+        # switch has always read it, and a turn by name ran such a chat with `all`.
+        toolset = settings.get('toolset', settings.get('ability', 'all'))
     else:
         toolset = settings.get('toolset') or 'none'
     add = list(add_tools or ())
@@ -75,16 +82,35 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
                                                drop_tools=drop_tools, mode=mode)
     except Exception as e:
         logger.warning(f"[BRAIN] tools for toolset '{toolset}' could not be resolved, none this turn: {e}")
-    return Brain(name, prompt, (prompt.get('content') if prompt else '') or '', mode, tools)
+    return Brain(name, prompt, (prompt.get('content') if prompt else '') or '', mode,
+                 tools if isinstance(tools, list) else None)
 
 
-def rebuild(function_manager, carrier, **lane) -> bool:
+def _in_her_mood(prompt: dict) -> dict:
+    """An assembled prompt with the timed pieces laid over its own, rendered
+    again (for the same reader: the caller holds prompt_vault.reading). The
+    `default` outfit already wears them (prompt_crud.get_prompt). With nothing
+    timed, the prompt as it came."""
+    parts = prompt.get('components')
+    if prompt.get('type') != 'assembled' or prompt.get('name') == 'default' or not isinstance(parts, dict):
+        return prompt
+    from core import prompt_state
+    from core.prompt_manager import prompt_manager
+    worn = prompt_state.wear_timed(parts)
+    if worn == parts:
+        return prompt
+    return {**prompt, 'components': worn, 'content': prompt_manager.assemble_from_components(worn),
+            'vault': bool(prompt.get('vault')) or prompt_manager.wears_vault(worn)}
+
+
+def rebuild(function_manager, carrier, settings=None, **lane) -> bool:
     """The brain of a turn in flight, built again from its chat's settings as
     they are NOW. Her own tools write those settings mid-turn (the prompt she
     switched to, the toolset she chose), and this is how the rest of that turn
     wears them. `carrier` is the turn's stream-brain carrier: its `tools` are
-    replaced, and its `system_prompt` when the text changed. `lane`: the
-    flags the turn's first build used.
+    replaced, and its `system_prompt` when the text changed. `settings`: the
+    chat's, when the carrier does not hold them (the open chat's own turn
+    reads the store's live ones). `lane`: the flags the turn's first build used.
 
     True when the prompt text changed: the caller sends the system row again.
     Never raises. A prompt store that cannot be read leaves the brain as it
@@ -95,7 +121,7 @@ def rebuild(function_manager, carrier, **lane) -> bool:
     the gate that refuses such a prompt in such a chat stands at the start of
     a turn (llm_providers/resolve.py _prompt_gate), and the next turn meets it."""
     try:
-        settings = carrier.get('settings')
+        settings = carrier.get('settings') if settings is None else settings
         built = build_brain(function_manager, settings, **lane)
     except Exception as e:
         logger.warning(f"[BRAIN] not built again mid-turn, the turn keeps what it has: {e}")
@@ -113,29 +139,30 @@ def rebuild(function_manager, carrier, **lane) -> bool:
     return True
 
 
-# ── Shadow mode: the open chat's own turns ──────────────────────────────────
-# A typed turn in the chat on screen still wears the process-wide brain the
-# switch left behind. Before those turns build their own (and the switch stops
-# writing), every one of them builds a brain in the SHADOW and compares it
-# with the live one. Nothing is changed and nothing is sent differently: a
-# difference is logged, once per kind per chat, as a `[BRAIN] drift` line.
-# Those lines are the list of what the switch does that a build from the
-# chat's stored settings does not (a chat with no toolset key keeping the last
-# chat's tools; a tool put on for one chat by a plugin; a prompt edited and
-# not yet saved to the chat). The flip waits for a quiet week of them.
+# ── The live brain against the built one ────────────────────────────────────
+# A turn in the chat on screen wears the brain it BUILDS (since R4-6b). The
+# process-wide brain the chat switch writes is still what the app's pages and
+# her status tools show, until each leg of the switch is taken away. So every
+# such turn compares the two. Nothing is changed and nothing is sent
+# differently: a difference is logged, once per kind per chat, as a
+# `[BRAIN] drift` line. Those lines are the places where a page shows one
+# thing and a turn wears another (a chat with no toolset key, where the pages
+# still show the last chat's tools; tools picked by hand and never saved; a
+# tool a plugin put on this chat for a while).
 # The log never holds prompt text, and never a private chat's name.
 
 _drifts = {}                # (person, chat, kind, what) -> times seen; a diagnostic, cleared at restart
 
 
-def shadow(llm_chat):
-    """Build the open chat's brain and compare it with the live one. Returns
-    the differences found this turn (a list of words; [] = none). Never raises."""
+def shadow(llm_chat, built=None):
+    """Compare the open chat's built brain (`built`, or one built here) with
+    the live one. Returns the differences found this turn (a list of words;
+    [] = none). Never raises."""
     try:
         from core import acting
         sm = llm_chat.session_manager
         settings = sm.get_chat_settings() or {}
-        built = build_brain(llm_chat.function_manager, settings, single_tools=True)
+        built = built or build_brain(llm_chat.function_manager, settings, single_tools=True, timed=True)
         found = []
         # Compared as they are SENT: the live cache may already have the names filled in
         # (an assembled prompt is filled when it is assembled), the stored text never has.
@@ -164,7 +191,7 @@ def shadow(llm_chat):
                 first = key not in _drifts
                 _drifts[key] = _drifts.get(key, 0) + 1
                 if first:
-                    logger.warning(f"[BRAIN] drift ({kind}) in {said}: {what} (noted once; nothing was changed)")
+                    logger.warning(f"[BRAIN] drift ({kind}) in {said}: {what} (noted once; the turn wore the built one)")
         return [f"{kind}: {what}" for kind, what in found]
     except Exception as e:
         logger.debug(f"[BRAIN] shadow build skipped: {e}")

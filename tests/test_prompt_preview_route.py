@@ -27,8 +27,22 @@ def preview_client(client, mock_system, monkeypatch):
     return c, mock_system
 
 
-def test_active_chat_preview_is_core_assembly(preview_client):
+def test_active_chat_preview_is_core_assembly(preview_client, monkeypatch):
+    """The open chat's own turn builds its brain from the chat's settings and
+    wears it (v3 R4-6b), and so does its preview: never the live palette, which
+    is whatever the last chat switch left behind."""
     c, system = preview_client
+    system.llm_chat.function_manager.resolve_tools.return_value = [{'function': {'name': 'story_act'}}]
+    system.llm_chat.function_manager.get_enabled_function_names.return_value = ['the_live_palette']
+    from core import prompts
+    from core.chat import stream_brain
+    monkeypatch.setattr(prompts, 'get_prompt', lambda n: {'name': n, 'type': 'monolith', 'content': f'prompt:{n}'})
+    worn = {}
+
+    def _assemble(*a, **k):
+        worn['own'], worn['override'] = stream_brain.get_own(), stream_brain.get_override()
+        return ('PERSONA\n\n[Avatar] tags', 'user', None)
+    system.llm_chat._get_system_prompt.side_effect = _assemble
     r = c.get('/api/chats/trinity/prompt-preview')
     assert r.status_code == 200, r.text
     body = r.json()
@@ -36,7 +50,9 @@ def test_active_chat_preview_is_core_assembly(preview_client):
     assert body['ghost'] == '[envelope] room block'
     assert body['tools'] == ['story_act']
     assert body['surface'] == 'game'
-    # no override for the active chat
+    # its own brain, worn while the prompt is assembled; no override: its history and settings are the live ones
+    assert worn['own']['system_prompt'] == 'prompt:default' and worn['override'] is None
+    assert stream_brain.get_own() is None
     system.llm_chat.session_manager.make_stream_session.assert_not_called()
 
 

@@ -130,13 +130,14 @@ def test_a_chat_dressed_by_the_switch_shows_no_drift_before_or_after_its_turns(r
     assert brain.drifts() == {}
 
 
-def test_a_typed_turn_builds_the_shadow_and_changes_nothing(rig, monkeypatch):
+def test_a_typed_turn_compares_the_brain_it_built_with_the_live_one(rig, monkeypatch):
     seen = []
     real = brain.shadow
-    monkeypatch.setattr(brain, 'shadow', lambda llm: seen.append(real(llm)) or seen[-1])
+    monkeypatch.setattr(brain, 'shadow', lambda llm, built=None: seen.append((real(llm, built), built)) or seen[-1][0])
     rig.web('typed in the open chat')
-    assert seen == [[]], "one shadow build per typed turn"
-    rig.pinned('side', 'a turn by name builds its own brain already')
+    assert [found for found, _ in seen] == [[]], "one comparison per typed turn"
+    assert isinstance(seen[0][1], brain.Brain), "of the brain the turn built and wore, not a second build"
+    rig.pinned('side', 'a turn by name has its own brain and nothing live to compare it with')
     assert len(seen) == 1
     rig.pinned('open', "a voice turn named for the open chat: it has a carrier of its own")
     assert len(seen) == 1
@@ -151,7 +152,7 @@ def test_drift_is_said_once_per_kind_and_never_holds_prompt_text_or_a_private_ch
         brain.shadow(rig.chat)
     assert len(first) == 1 and first[0].startswith('tools: ') and 'built only' in first[0]
     lines = [r.getMessage() for r in caplog.records if '[BRAIN] drift' in r.getMessage()]
-    assert len(lines) == 1 and "in 'open'" in lines[0] and 'nothing was changed' in lines[0]
+    assert len(lines) == 1 and "in 'open'" in lines[0] and 'the turn wore the built one' in lines[0]
     assert sum(brain.drifts().values()) == 2, "counted every time, said once"
     # a prompt that differs: lengths only, never the words
     monkeypatch.setattr(type(rig.chat), '_live_prompt_for_turn', lambda self: 'A SECRET LIVE PROMPT')
@@ -277,3 +278,112 @@ def test_her_tools_say_when_the_change_is_worn():
     from functions import meta
     assert meta._takes_hold({'chat': 'den', 'follows': True}) == " (in effect now)"
     assert meta._takes_hold({'chat': 'den'}) == " (applies from its next turn)"     # a task wears what the task says
+
+
+# ── the flip: the open chat's own turn wears the brain it builds (R4-6b) ──
+
+def _sent(call):
+    return _system_row(call), call['tools']
+
+
+def test_the_open_chats_turn_wears_its_stored_settings_not_the_live_brain(rig):
+    """The process-wide brain was the only thing a typed turn knew. Leave it
+    wrong on purpose (what a partial apply, a plugin's stamp, another person's
+    switch would do): the turn is sent what THIS chat's settings say."""
+    import turn_rig
+    rig.web('before')
+    right = _sent(rig.take()[0])
+    rig.fm.update_enabled_functions([turn_rig.MOD + 'rig_core'])            # the live palette: two tools
+    rig.chat.set_system_prompt('THE LIVE CACHE, LEFT BEHIND BY SOMETHING ELSE.')
+    rig.web('after')
+    assert _sent(rig.take()[0]) == right
+
+
+def test_her_prompt_switch_in_the_open_chat_is_worn_for_the_rest_of_that_turn(rig, monkeypatch):
+    """Krem's vote 3. Only her tools reached the same turn before (the live
+    palette was read again after every tool call); the system row was built
+    once and her new prompt waited for the next turn."""
+    real = rig.fm.execute_function
+
+    def run(name, arguments, **kw):
+        if name == 'mind_save':
+            ok, msg = rig.prompts.activate_prompt('rig_mono', rig.system)       # what prompt_switch does on the open chat
+            assert ok, msg
+        return real(name, arguments, **kw)
+    monkeypatch.setattr(rig.fm, 'execute_function', run)
+    rig.say({'tool': 'mind_save', 'args': {'what': 'x'}}, 'done.')
+    rig.web('become Mono')
+    first, second = rig.take()
+    assert 'You are Mono' not in _system_row(first)
+    assert 'You are Mono' in _system_row(second), "the prompt she switched to, in the same turn"
+    assert 'Context written for the open chat.' in _system_row(second), "with the turn's own additions, as the first row had"
+    assert 'edit_whole' in second['tools'] and 'edit_pieces' not in second['tools'], "filtered by the new prompt's mode"
+    rig.web('and the turn after')
+    assert _sent(rig.take()[0]) == _sent(second)
+
+
+def test_her_toolset_switch_in_the_open_chat_still_takes_hold_in_the_same_turn(rig, monkeypatch):
+    import turn_rig
+    real = rig.fm.execute_function
+
+    def run(name, arguments, **kw):
+        if name == 'mind_save':
+            assert rig.sm.update_chat_settings({'toolset': turn_rig.MOD + 'rig_core'})    # switch_toolset writes the chat first
+        return real(name, arguments, **kw)
+    monkeypatch.setattr(rig.fm, 'execute_function', run)
+    rig.say({'tool': 'mind_save', 'args': {'what': 'x'}}, 'done.')
+    rig.web('fewer tools please')
+    first, second = rig.take()
+    assert 'mind_save' in first['tools'] and second['tools'] == ['core_time', 'core_note']
+    assert _system_row(first) == _system_row(second), "the prompt did not change: the row is not sent again"
+
+
+def test_a_mood_put_on_for_some_minutes_is_worn_by_the_open_chats_turn(rig):
+    """A timed piece lives in no chat's settings and in no stored prompt. The
+    live prompt wore it; a build from the stored preset alone would not."""
+    from core import prompt_state
+    build = lambda **lane: brain.build_brain(rig.fm, rig.sm.get_chat_settings(), single_tools=True, **lane).system_prompt
+    plain = build(timed=True)
+    rig.web('hello')
+    plain_row = _system_row(rig.take()[0])
+    assert prompt_state.set_transient_piece('location', 'default', 5) is not False
+    try:
+        rig.chat._reassemble_live()                                           # what the piece tool does after setting it
+        assert build(timed=True) != plain and build() == plain, "worn over the stored outfit only when the lane asks"
+        assert brain.shadow(rig.chat) == [], "and it is exactly what the live prompt wears"
+        rig.web('hello in a mood')
+        mood_row = _system_row(rig.take()[0])
+        assert mood_row != plain_row and 'Context written for the open chat.' in mood_row
+    finally:
+        prompt_state.clear_transients()
+    rig.web('the mood is over')
+    assert _system_row(rig.take()[0]) == plain_row
+
+
+def test_a_chat_from_before_the_toolset_key_was_renamed_keeps_its_tools(store):
+    fm = FM()
+    brain.build_brain(fm, {'prompt': 'mono', 'ability': 'old-name'})
+    brain.build_brain(fm, {'prompt': 'mono', 'ability': 'old-name', 'toolset': 'new-name'})
+    assert [a['toolset'] for a in fm.asked] == ['old-name', 'new-name']
+
+
+def test_a_prompt_store_that_cannot_be_read_leaves_the_turn_on_the_live_brain(rig, monkeypatch):
+    """Never a turn with no prompt: the live one is still there (until the switch stops writing it)."""
+    rig.web('before')
+    right = _sent(rig.take()[0])
+    real, failed = prompts.get_prompt, []
+
+    def once(name):                     # the build's read fails; the provider gate's, a moment later, does not
+        if not failed:
+            failed.append(name)
+            raise RuntimeError('unreadable')
+        return real(name)
+    monkeypatch.setattr(prompts, 'get_prompt', once)
+    rig.web('during')
+    assert failed and _sent(rig.take()[0]) == right
+
+
+def test_the_open_turns_own_brain_is_taken_off_when_the_turn_ends(rig):
+    from core.chat import stream_brain
+    rig.web('a turn')
+    assert stream_brain.get_own() is None and stream_brain.get_override() is None

@@ -1,3 +1,5 @@
+# 2.17.7 - Mind palace
+- Wide spread of mind palace changes for v3
 # 2.17.6 - Tests and docs
 - Updated docs for new features
 - Many tests and proof tools

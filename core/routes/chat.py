@@ -2071,24 +2071,30 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
     from core import prompts, ghost_messages
     llm = system.llm_chat
     sm = llm.session_manager
-    token = None
+    token = own = None
     try:
-        sess = None
+        from core.brain import build_brain            # the same build a turn in that chat gets
+        sess = worn = None
         if chat_name != sm.active_chat_name:
-            sess = sm.make_stream_session(chat_name)
+            sess = worn = sm.make_stream_session(chat_name)
             if not sess:
                 raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
-            from core.brain import build_brain        # the same build a turn in that chat gets
             b = build_brain(llm.function_manager, sess["settings"], single_tools=True)
             sess["system_prompt"], sess["tools"] = b.system_prompt, b.tools
             token = stream_brain.set_override(sess)
+        else:
+            # the open chat: its own turn builds its brain too, and wears it the same way
+            b = build_brain(llm.function_manager, sm.get_chat_settings() or {}, single_tools=True, timed=True)
+            if b.prompt is not None:
+                worn = {"system_prompt": b.system_prompt, "tools": b.tools}
+                own = stream_brain.set_own(worn)
         settings = sm.get_chat_settings()
         prompt, _user, _ = llm._get_system_prompt()
         ghost = ghost_messages.build_ghost_message(system, settings, "", chat_name=sm._effective_chat_name())
-        if sess is not None:
-            names = sorted(t["function"]["name"] for t in (sess["tools"] or []))
+        if worn is not None:
+            names = sorted(t["function"]["name"] for t in (worn["tools"] or []))
         else:
-            try:
+            try:                                      # its prompt could not be read: the live brain, as its turn would run
                 names = sorted(llm.function_manager.get_enabled_function_names() or [])
             except Exception:
                 names = []
@@ -2102,6 +2108,8 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
     finally:
         if token is not None:
             stream_brain.reset_override(token)
+        if own is not None:
+            stream_brain.reset_own(own)
 
 
 @router.get("/api/chats/{chat_name}/ghost-last")

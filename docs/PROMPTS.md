@@ -157,6 +157,7 @@ ASSEMBLED COMPONENTS (assembly order):
 AI TOOLS FOR PROMPTS (both modes):
 - prompt_view(name?) - view current (no name) or named prompt
 - prompt_switch(name?) - switch prompt; no name lists available
+- A switch, an edit of your prompt or a piece you put on takes hold for the REST OF THE SAME TURN (after that tool call your next step already wears it), in the open chat and in a chat reached by name (a satellite, a phone call, Telegram). A scheduled task wears what the task says for its whole run. A prompt marked private is not put on mid-turn in a chat that is not private.
 - prompt_create(name, content) - create new monolith prompt, does NOT activate it
 
 AI TOOLS FOR PROMPTS (assembled mode only):

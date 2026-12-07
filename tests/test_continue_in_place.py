@@ -242,6 +242,7 @@ class TestEngine:
             # the turn is OFFERED tool "t": with no tools offered, tool-shaped
             # text is just text (hunt 2026-11-12)
             fm.enabled_tools = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
+            fm.resolve_tools.return_value = fm.enabled_tools     # the open chat's turn builds its tools (R4-6b)
             fm.last_dangling_toolset = None
             sm = mock_main.session_manager
             sm.get_chat_settings.return_value = {}

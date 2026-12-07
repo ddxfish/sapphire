@@ -163,22 +163,49 @@ class StreamingChat:
         self.brain = None
 
     def _effective_enabled_tools(self):
-        """A1: the tool list for THIS turn — a per-stream override's tools when the
-        turn targets a non-active chat, else the global active toolset. An override
-        with tools=None means that chat's toolset is 'none' → no tools this turn."""
+        """The tool list for THIS turn: its own brain's. A turn in a chat by
+        name carries it in the stream override (A1), the open chat's own turn
+        in its own-brain carrier (R4-6b). tools=None means that chat's
+        toolset is 'none' → no tools this turn. With neither (the open chat's
+        prompt store could not be read for the build), the live palette."""
         try:
-            from core.chat.stream_brain import get_override
+            from core.chat.stream_brain import get_override, get_own
             o = get_override()
+            if o is None:
+                o = get_own()
             if o is not None:
                 return o.get("tools") or []
         except Exception:
             pass
         return self.main_chat.function_manager.enabled_tools
 
+    def _wear_own_brain(self):
+        """Build the open chat's brain for this turn and put it on. Returns the
+        token to take it off with, or None when it was not put on: the prompt
+        store could not be read, and the turn then runs on the live brain, as
+        every such turn did before. A brain that is worn is compared with the
+        live one (core/brain.py shadow)."""
+        try:
+            from core.brain import build_brain, shadow
+            from core.chat import stream_brain
+            sm = self.main_chat.session_manager
+            built = build_brain(self.main_chat.function_manager, sm.get_chat_settings() or {},
+                                single_tools=True, timed=True)
+            if built.prompt is None:
+                logger.warning("[BRAIN] the open chat's prompt could not be read: this turn runs on the live brain")
+                return None
+            token = stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools})
+            shadow(self.main_chat, built)
+            return token
+        except Exception as e:
+            logger.warning(f"[BRAIN] the open chat's brain was not built, this turn runs on the live one: {e}")
+            return None
+
     def _follow_her_edits(self, messages):
         """After a tool call: build this turn's brain again from its chat's
         settings, which her tools may have just written (prompt_switch,
-        switch_toolset). The tools are picked up by the refresh that follows;
+        switch_toolset, an edit of her own prompt, a mood put on for some
+        minutes). The tools are picked up by the refresh that follows;
         when the prompt text changed, the system row is sent again with the
         same per-turn additions as the first one. Only a brain that was built
         from a chat's stored settings follows them: a room seat's and a
@@ -187,9 +214,16 @@ class StreamingChat:
             from core.chat.stream_brain import get_override
             from core.brain import rebuild
             carrier = get_override()
-            if not carrier or not carrier.get("follows"):
-                return
-            if not rebuild(self.main_chat.function_manager, carrier, single_tools=True):
+            if carrier is None:
+                # the open chat's own turn: its settings are the store's live ones
+                from core.chat.stream_brain import get_own
+                mine = get_own()
+                if not mine or not rebuild(self.main_chat.function_manager, mine,
+                                           settings=self.main_chat.session_manager.get_chat_settings() or {},
+                                           single_tools=True, timed=True):
+                    return
+            elif not carrier.get("follows") or not rebuild(self.main_chat.function_manager, carrier,
+                                                           single_tools=True):
                 return
             row = messages[0] if messages else None
             if isinstance(row, dict) and row.get("role") == "system" and not row.get("_dynamic"):
@@ -432,6 +466,7 @@ class StreamingChat:
         # for phone streams), and silently self-disabled on ImportError.
 
         _brain_token = None   # A1: declared before the try so the finally is always safe
+        _own_token = None     # the open chat's own brain (R4-6b), the same way
         _reg_chat, _reg_pinned = None, False   # F1: what begin_streaming was told; the finally mirrors it
         provider_key = None   # named in a failed turn's words (llm_errors)
 
@@ -647,10 +682,11 @@ class StreamingChat:
                 if not (_pinned_to and _pinned_to != _open):
                     self.main_chat.refresh_spice_if_needed()
                     if not _pinned_to:
-                        # the open chat's own turn still wears the live brain: build one in the
-                        # shadow and note where the two differ (core/brain.py; nothing is changed)
-                        from core.brain import shadow as _shadow
-                        _shadow(self.main_chat)
+                        # The open chat's own turn builds its brain as every other turn does
+                        # (core/brain.py), from this chat's settings, and wears it in place of
+                        # the process-wide one the switch left behind. After the spice rail:
+                        # a timed piece that ran out a moment ago is already off.
+                        _own_token = self._wear_own_brain()
                 else:
                     try:
                         from core.chat import stream_brain as _sb, turn_spice
@@ -1795,6 +1831,9 @@ class StreamingChat:
             # override: it would skip the outgoing chat's flush and resync
             # the override chat's store from a trimmed in-memory window
             # (day-ruiner hunt 2026-08-17).
+            if _own_token is not None:
+                from core.chat import stream_brain as _sb_own
+                _sb_own.reset_own(_own_token)
             if _brain_token is not None:
                 try:
                     from core.chat import stream_brain

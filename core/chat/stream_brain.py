@@ -51,3 +51,30 @@ def reset_override(token) -> None:
         _override.reset(token)
     except Exception:
         pass
+
+
+# ── The open chat's own turn (v3 rung 4, R4-6b) ──
+# A turn in the chat on screen builds its brain too (core/brain.py), and wears
+# it instead of the process-wide one the chat switch left behind. It carries
+# ONLY that: {"system_prompt": <base prompt str>, "tools": <tool list or None>}.
+# Its history, its settings and its name are the store's live ones, and stay
+# so: get_override() above still means "a turn in a chat BY NAME", and every
+# reader that asks it (her tools, the store's writers, the voice) answers for
+# the open chat exactly as it did. An override, where there is one, wins.
+_own: ContextVar = ContextVar("turn_own_brain", default=None)
+
+
+def get_own() -> Optional[Dict[str, Any]]:
+    return _own.get()
+
+
+def set_own(brain: Optional[Dict[str, Any]]):
+    """Set for the current context. Returns a token for reset_own()."""
+    return _own.set(brain)
+
+
+def reset_own(token) -> None:
+    try:
+        _own.reset(token)
+    except Exception:
+        pass
