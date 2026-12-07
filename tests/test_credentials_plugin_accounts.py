@@ -84,8 +84,7 @@ def test_undecryptable_secret_reads_as_empty(creds_manager):
     mgr.set_plugin_account('social', 'p/c', secrets={'token': 'abc'})
     data = json.loads(creds_file.read_text(encoding='utf-8'))
     data['plugin_accounts']['social']['p/c']['secrets']['token'] = 'enc:garbage'
-    creds_file.write_text(json.dumps(data), encoding='utf-8')
-    mgr.reload()
+    creds_file.write_text(json.dumps(data), encoding='utf-8')         # the next read follows the file
     assert mgr.get_plugin_account('social', 'p/c')['secrets'] == {'token': ''}
     assert mgr.list_plugin_accounts('social')[0]['secrets'] == ['token']
 

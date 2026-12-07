@@ -382,9 +382,14 @@ def test_a_driver_without_a_watcher_lives_on_the_heartbeat(rig):
     _add()
     with patch.object(presence, 'HEARTBEAT', 0.1):
         presence.start()
-        assert _until(lambda: len(rig.tends) >= 3)
+        assert _until(lambda: len(rig.tends) >= 1)
+        threads = threading.active_count()
+        assert _until(lambda: len(rig.tends) >= 4)
     assert presence._watchers['keys']['idle'] is True
-    assert threading.active_count() < 40                              # no thread per heartbeat
+    # No thread per heartbeat. Counted from the first beat, not against a fixed
+    # number: the threads other tests left alive in this process count too, and
+    # "under 40" failed in a parallel run with 43 of theirs (2026-12-07).
+    assert threading.active_count() <= threads
 
 
 def test_a_driver_that_does_not_ask_is_left_alone(rig):

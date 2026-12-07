@@ -10,6 +10,7 @@ Stores credentials in platform-appropriate config directory:
 This keeps credentials OUT of the project directory and backups.
 """
 
+import copy
 import json
 import os
 import sys
@@ -18,13 +19,16 @@ import base64
 import getpass
 import logging
 import re
+import secrets
 import socket
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 from core.setup import CONFIG_DIR, SOCKS_CONFIG_FILE, CLAUDE_API_KEY_FILE
 from core.settings_manager import _fsync_file, _fsync_dir
 from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps
-from core import paths
+from core import acting, paths
 
 try:
     from cryptography.fernet import Fernet, InvalidToken
@@ -75,6 +79,74 @@ def _pinned_identity(live: str) -> str:
     except OSError as e:
         logger.error(f"Could not pin the scramble identity: {e}")
     return live
+
+_salt_lock = threading.Lock()
+_BYTES = getattr(os, 'O_BINARY', 0)      # Windows: without it a descriptor writes every 0x0A as two bytes
+
+
+def _read_salt() -> bytes:
+    """The salt as the file holds it. Whatever is there is the salt, even
+    nothing at all: every secret already stored was scrambled with exactly
+    those bytes. One shorter than a salt is ever made is given a moment
+    first: on a folder that cannot hard-link, its maker may be between naming
+    the file and filling it."""
+    salt = SCRAMBLE_SALT_FILE.read_bytes()
+    for _ in range(5):
+        if len(salt) >= 32:
+            break
+        time.sleep(0.02)
+        salt = SCRAMBLE_SALT_FILE.read_bytes()
+    return salt
+
+
+def _salt() -> bytes:
+    """The scramble salt, made on first use and never made twice. Every
+    manager in this process and every Sapphire under this OS user has to end
+    up with the SAME one: a second salt written over the first leaves
+    everything scrambled with the first unreadable at the next start. It used
+    to be "not there? write it", and two first uses at one moment could both
+    write. Now the bytes are whole under a temp name before a hard link gives
+    them the real one, and a link never overwrites (as core/person.py mints
+    its id): of two makers exactly one wins and the other takes the winner's.
+    A salt that is there is only ever read."""
+    with _salt_lock:
+        try:
+            return _read_salt()
+        except FileNotFoundError:
+            pass
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        salt = os.urandom(32)
+        tmp = SCRAMBLE_SALT_FILE.with_name(f'{SCRAMBLE_SALT_FILE.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp')
+        new = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _BYTES
+        try:
+            with os.fdopen(os.open(tmp, new, 0o600), 'wb') as f:
+                f.write(salt)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.link(tmp, SCRAMBLE_SALT_FILE)
+            except FileExistsError:
+                return _read_salt()                  # another Sapphire made it first: theirs is the salt
+            except OSError:
+                # A folder that cannot hard-link: make the name itself, still
+                # never over another's. (A reader can meet it empty for an
+                # instant: _read_salt waits for that.)
+                try:
+                    fd = os.open(SCRAMBLE_SALT_FILE, new, 0o600)
+                except FileExistsError:
+                    return _read_salt()
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(salt)
+                    f.flush()
+                    os.fsync(f.fileno())
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        logger.info("Created scramble salt file")
+        return salt
+
 
 # Schema for credentials.json
 DEFAULT_CREDENTIALS = {
@@ -134,7 +206,11 @@ def _get_env_var_for_provider(provider: str) -> str:
 
 
 class CredentialsManager:
-    """Manages credentials stored outside project directory."""
+    """One credentials file and everything in it. The first person's is
+    CREDENTIALS_FILE and is the module's `credentials`; each later person has
+    a manager of their own on a file beside it (`of`, at the end of this
+    module). Every manager scrambles with the same key: the salt and the
+    machine identity are the OS user's, not a person's."""
 
     corrupt_error = None     # why the file can't be read; while set, every save is refused
 
@@ -150,7 +226,7 @@ class CredentialsManager:
         one. One stat per read. The re-read itself is the lock's: taking it
         from outside is what follows the file."""
         if self._held is not None:
-            sig = file_sig(CREDENTIALS_FILE)
+            sig = file_sig(self._path)
             if sig is not None and sig != self._seen:
                 with self._lock:
                     pass
@@ -160,17 +236,30 @@ class CredentialsManager:
     def _credentials(self, table):
         self._held = table
 
-    def __init__(self):
+    def __init__(self, path=None, migrate=True):
+        """`path`: this manager's file; none given is the first person's.
+        `migrate=False` is for a later person's file: nothing is carried into
+        it from the house's old key files or from settings.json (those are the
+        first person's keys), and no file is written until there is something
+        to save."""
+        self._own_path = Path(path) if path else None
+        self._migrate = migrate
         self._credentials = None
         self._scramble_key = None
         # Every change here is made under this lock. Taking it re-reads the
         # file when another Sapphire under this OS user changed it, and holds
         # an OS lock for the change (core.fs_utils.FreshLock): a save never
         # writes an old copy over what the other one saved.
-        self._lock = FreshLock(self._refresh, lambda: CREDENTIALS_FILE.with_suffix('.lock'))
+        self._lock = FreshLock(self._refresh, lambda: self._path.with_suffix('.lock'))
         with self._lock:
             self._load()
-            sweep_temps(CREDENTIALS_FILE)
+            sweep_temps(self._path)
+
+    @property
+    def _path(self) -> Path:
+        """This manager's file. The first person's is looked up at each use,
+        never kept: CREDENTIALS_FILE is what a test points somewhere else."""
+        return self._own_path or CREDENTIALS_FILE
 
     def _refresh(self):
         """With the lock just taken: follow the file if it changed on disk.
@@ -183,11 +272,11 @@ class CredentialsManager:
         empty file), and the migrations there take the settings lock."""
         if self._held is None:
             return
-        sig = file_sig(CREDENTIALS_FILE)
+        sig = file_sig(self._path)
         if sig is None or sig == self._seen:
             return
         try:
-            with open(CREDENTIALS_FILE, 'r', encoding='utf-8-sig') as f:
+            with open(self._path, 'r', encoding='utf-8-sig') as f:
                 loaded = json.load(f)
             if not isinstance(loaded, dict):
                 raise ValueError("the file is not a JSON object")
@@ -208,13 +297,14 @@ class CredentialsManager:
     
     def _load(self):
         """Load credentials from file, migrating legacy files if needed."""
-        logger.info(f"Loading credentials, checking {CREDENTIALS_FILE}")
-        self._seen = file_sig(CREDENTIALS_FILE)     # before the read: a write in between is re-read later
+        path = self._path
+        logger.info(f"Loading credentials, checking {path}")
+        self._seen = file_sig(path)     # before the read: a write in between is re-read later
 
-        if CREDENTIALS_FILE.exists():
+        if path.exists():
             try:
                 # utf-8-sig: a BOM from a Notepad edit must not make every key unreadable
-                with open(CREDENTIALS_FILE, 'r', encoding='utf-8-sig') as f:
+                with open(path, 'r', encoding='utf-8-sig') as f:
                     loaded = json.load(f)
                 if not isinstance(loaded, dict):
                     raise ValueError("the file is not a JSON object")
@@ -227,7 +317,9 @@ class CredentialsManager:
                 self._ensure_schema()      # fills what a newer version expects
             except Exception as e:
                 logger.error(f"Credentials loaded, but the schema pass failed (file left as it is): {e}")
-            logger.info(f"Loaded credentials from {CREDENTIALS_FILE}")
+            logger.info(f"Loaded credentials from {path}")
+        elif not self._migrate:
+            self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)     # in memory: the first save makes the file
         else:
             logger.info(f"Credentials file does not exist, creating with defaults")
             self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)
@@ -245,8 +337,8 @@ class CredentialsManager:
             from datetime import datetime
             import shutil
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            backup = CREDENTIALS_FILE.with_suffix(f'.json.corrupt.{timestamp}')
-            shutil.copy2(CREDENTIALS_FILE, backup)
+            backup = self._path.with_suffix(f'.json.corrupt.{timestamp}')
+            shutil.copy2(self._path, backup)
             logger.critical(f"Unreadable credentials copied to {backup}")
         except Exception as backup_err:
             logger.error(f"Could not copy the unreadable credentials: {backup_err}")
@@ -254,7 +346,7 @@ class CredentialsManager:
         if not kept:
             self._held = self._deep_copy(DEFAULT_CREDENTIALS)
         self.corrupt_error = (
-            f"Your saved keys and passwords ({CREDENTIALS_FILE}) can't be read ({e}). Sapphire is "
+            f"Your saved keys and passwords ({self._path}) can't be read ({e}). Sapphire is "
             + ("keeping the ones she already had" if kept else "running without them")
             + " and won't save over the file. Fix the file (she reads it again by herself), or start fresh"
             + (f" (a copy is kept at {backup})." if backup else "."))
@@ -267,7 +359,7 @@ class CredentialsManager:
             self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)
             if not self._save():
                 raise RuntimeError("could not write a fresh credentials file")
-        return "Started fresh. Your old file is kept beside it as credentials.json.corrupt.<date>."
+        return f"Started fresh. Your old file is kept beside it as {self._path.name}.corrupt.<date>."
 
     def _deep_copy(self, d: dict) -> dict:
         """Deep copy a nested dict."""
@@ -309,8 +401,10 @@ class CredentialsManager:
             if not self._save():
                 logger.warning("Schema update could not be saved to disk")
         # Always sweep stale api_keys from settings.json into credentials
-        self._migrate_settings_api_keys()
-        self._migrate_service_api_keys()
+        # (the first person's file only: settings.json's keys are theirs)
+        if self._migrate:
+            self._migrate_settings_api_keys()
+            self._migrate_service_api_keys()
 
     def _migrate_legacy(self):
         """Migrate from legacy credential files."""
@@ -500,13 +594,14 @@ class CredentialsManager:
             if self.corrupt_error:
                 logger.error("[CREDENTIALS] save refused: the credentials file is unreadable - fix it or start fresh")
                 return False
+            path = self._path
             try:
-                CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                path.parent.mkdir(parents=True, exist_ok=True)
 
                 # A temp file of this save's own: two installs that both
                 # missed the OS lock wrote ONE credentials.tmp, and a rename
                 # could put half a file in place of everyone's keys.
-                tmp_path, f = private_temp(CREDENTIALS_FILE)
+                tmp_path, f = private_temp(path)
                 with f:
                     json.dump(self._held, f, indent=2)
                     _fsync_file(f)
@@ -519,14 +614,14 @@ class CredentialsManager:
                 # a look at the file afterwards could record another process's
                 # save as seen, and the next save here would wipe it.
                 wrote = file_sig(tmp_path)
-                replace_with_retry(tmp_path, CREDENTIALS_FILE)
+                replace_with_retry(tmp_path, path)
                 self._seen = wrote
-                _fsync_dir(CREDENTIALS_FILE.parent)
+                _fsync_dir(path.parent)
 
-                logger.info(f"Saved credentials to {CREDENTIALS_FILE}")
+                logger.info(f"Saved credentials to {path}")
                 return True
             except Exception as e:
-                logger.error(f"Failed to save credentials to {CREDENTIALS_FILE}: {e}")
+                logger.error(f"Failed to save credentials to {path}: {e}")
                 try:
                     tmp_path.unlink()
                 except Exception:
@@ -622,16 +717,7 @@ class CredentialsManager:
         if Fernet is None:
             raise RuntimeError("cryptography package not installed — cannot scramble")
 
-        # Create salt file on first use
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        if SCRAMBLE_SALT_FILE.exists():
-            salt = SCRAMBLE_SALT_FILE.read_bytes()
-        else:
-            salt = os.urandom(32)
-            SCRAMBLE_SALT_FILE.write_bytes(salt)
-            if sys.platform != 'win32':
-                os.chmod(SCRAMBLE_SALT_FILE, 0o600)
-            logger.info("Created scramble salt file")
+        salt = _salt()
 
         # Machine identity: hostname + OS username. In Docker the hostname is
         # the container id, so the first one seen is pinned beside the salt.
@@ -1637,9 +1723,11 @@ class CredentialsManager:
     # =========================================================================
 
     def get_ssh_servers(self) -> list:
-        """Get list of configured SSH servers."""
+        """The configured SSH servers: a copy. It was the list itself, and a
+        caller that changed what it was given changed what the next save of
+        ANY section wrote to the file."""
         ssh = self._credentials.get('ssh', {})
-        return ssh.get('servers', [])
+        return copy.deepcopy(ssh.get('servers', []))
 
     def get_ssh_server(self, name: str) -> dict | None:
         """Get a single SSH server by friendly name (case-insensitive)."""
@@ -1654,7 +1742,7 @@ class CredentialsManager:
             try:
                 if 'ssh' not in self._credentials:
                     self._credentials['ssh'] = {}
-                self._credentials['ssh']['servers'] = servers
+                self._credentials['ssh']['servers'] = copy.deepcopy(servers)
                 if not self._save():
                     logger.error("Failed to persist SSH servers to disk")
                     return False
@@ -1695,12 +1783,41 @@ class CredentialsManager:
             }
         
         return summary
-    
-    def reload(self):
-        """Reload credentials from disk."""
-        with self._lock:
-            self._load()
 
 
 # Singleton instance
 credentials = CredentialsManager()
+
+# ── One file per person (v3 rung 4-9) ──
+# The first person's credentials are `credentials` above, on the file every
+# version before this one wrote: nothing about it moves. Each later person
+# has their own file beside it, `credentials.<their id>.json`, read and
+# written by a manager of its own. No such file exists on a one-person
+# install, and a later person's is made when they first save something (an
+# empty `.lock` file beside it appears the first time they are asked for).
+
+_others = {}                      # a later person's id -> their manager, made on first ask
+_others_lock = threading.Lock()
+_ID_RE = re.compile(r'[0-9a-f]{32}')
+
+
+def of(person=None) -> CredentialsManager:
+    """The credentials of `person` (default: whoever is acting).
+
+    The one person and the house are answered with `credentials`, and so is
+    nobody acting: nothing is refused for a missing person yet (rung 4-11),
+    and with one person it is the only answer there is. A person NAMED here
+    that this install does not know is refused: a wrong name must never be
+    answered with someone else's keys. `person` is a person (acting.person(),
+    acting.owner_of(a stored id)), never the stored id itself."""
+    who = acting.person() if person is None else person
+    if who is None or who is acting.ONE or who is acting.EVERYONE:
+        return credentials
+    pid = acting.stamp(who)
+    if pid is None or not _ID_RE.fullmatch(pid):        # it names a file: never anything but an id
+        raise ValueError("not a person this install knows")
+    with _others_lock:
+        theirs = _others.get(pid)
+        if theirs is None:
+            theirs = _others[pid] = CredentialsManager(CONFIG_DIR / f'credentials.{pid}.json', migrate=False)
+        return theirs

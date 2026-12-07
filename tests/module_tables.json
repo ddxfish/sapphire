@@ -102,6 +102,7 @@
   "core/continuity/scheduler.py::ContinuityScheduler._tasks": "PERSON tasks get an owner each (rung 4)",
   "core/continuity/scheduler.py::croniter": "PURE lazily imported croniter class (scout-read 2026-12-05)",
   "core/conversation/manager.py::ConversationManager.external": "RANDOM session id; each session keeps its person (rung 4-5): the busy line and external_chats() are one person's",
+  "core/credentials_manager.py::_others": "PERSON a later person's id -> the manager of their own credentials file (credentials.<id>.json); empty on a one-person install (v3 rung 4-9b)",
   "core/dashboard_widgets/__init__.py::_registry": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/devices/door.py::_tries": "HOUSE (scout-read 2026-12-04, not re-read by Claude: every devices table is keyed by a device, driver, port or key id)",
   "core/devices/door.py::_used": "HOUSE (scout-read 2026-12-04, not re-read by Claude: every devices table is keyed by a device, driver, port or key id)",

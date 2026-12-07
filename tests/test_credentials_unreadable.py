@@ -27,11 +27,11 @@ def test_boot_on_an_unreadable_file_leaves_it_alone(tmp_path):
         assert isinstance(json.loads(f.read_text(encoding='utf-8')), dict)
 
 
-def test_a_reload_of_a_broken_file_keeps_what_was_loaded(tmp_path):
+def test_a_reread_of_a_broken_file_keeps_what_was_loaded(tmp_path):
     for cm, f in _manager(tmp_path, '{"llm": {"claude": {"api_key": "sk-good"}}}'):
         assert cm.corrupt_error is None
         f.write_text('{"llm": ', encoding='utf-8')
-        cm.reload()
+        assert cm.get_llm_api_key('claude') == 'sk-good'      # a read looks at the file and finds it broken
         assert cm.corrupt_error
         assert cm._credentials['llm']['claude']['api_key'] == 'sk-good'
         assert f.read_text(encoding='utf-8') == '{"llm": '
