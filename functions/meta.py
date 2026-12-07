@@ -423,17 +423,6 @@ def _status_string() -> str:
     return f"{_get_current_preset_name()}({len(content)}): {_pieces_summary()}"
 
 
-def _resnapshot(system):
-    """Re-assemble the active prompt and push it into the live chat —
-    rendered FOR the open chat (the vault's reader rule, core/prompt_vault.py)."""
-    from core import prompts
-    from core.prompt_crud import live_reading
-    with live_reading(system):
-        prompt_data = prompts.get_current_prompt()
-        content = prompt_data.get('content') if isinstance(prompt_data, dict) else str(prompt_data)
-        system.llm_chat.set_system_prompt(content)
-
-
 def _save_and_activate_assembled(system, state=None) -> str:
     """Persist an assembled state as the active preset and re-activate.
 
@@ -796,8 +785,7 @@ def _prompt_pieces(args):
         minutes = args.get('minutes')
         if minutes:
             minutes = max(1, min(int(minutes), MAX_TRANSIENT_MINUTES))
-            prompts.set_transient_piece(component, key, minutes)
-            _resnapshot(system)
+            prompts.set_transient_piece(component, key, minutes)      # worn from this turn's next model call (brain.rebuild)
             _act(key, True, ttl=minutes)
             return f"Set {component}='{key}' for {minutes}m (temporary — reverts automatically). {_status_string()}", True
         # Candidate-state pattern (DR-7): snapshot, mutate the COPY, save
@@ -822,7 +810,6 @@ def _prompt_pieces(args):
         system = _system()
         # Transient entries first — dropping one never touches the preset
         if key and prompts.remove_transient_piece(component, key):
-            _resnapshot(system)
             _act(key, False)
             return f"Removed temporary {component} '{key}'. {_status_string()}", True
         if component in LIST_COMPONENTS:

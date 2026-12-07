@@ -37,6 +37,11 @@ import turn_rig
 from turn_rig import MOD
 
 GOLDEN = Path(__file__).with_name('turn_golden.json')
+# RETAKEN ONCE, 2026-12-07 (v3 rung 4-6d, leg 4a), for one key: `live_after.prompt` was a hash of the
+# process-wide prompt cache, and is now a hash of the prompt the open chat's next turn builds (tests/turn_rig.py
+# live). A key-by-key diff of the file before and after: 14 differences, every one that key, every one the same
+# pair of hashes (the cache held the same prompt two ways: as stored, and with the names filled in after a spice
+# turn-over; the build is always the stored text). No `calls`, `events`, `result` or other `live_after` key moved.
 TASK = {'prompt': 'rig_mono', 'toolset': 'all', 'inject_datetime': False}
 
 

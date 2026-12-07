@@ -74,7 +74,12 @@ async def get_history(request: Request, chat: str = None, _=Depends(require_logi
     else:
         raw_messages = sm.get_messages_for_display()
         chat_name = sm.get_active_chat_name()
-        prompt_content = system.llm_chat.current_system_prompt or ""
+        # the prompt its next turn builds (core/brain.py), for the context meter
+        try:
+            from core.brain import open_brain
+            prompt_content = open_brain(system.llm_chat).system_prompt or ""
+        except Exception:
+            prompt_content = ""
     display_messages = format_messages_for_display(raw_messages)
 
     # Display rows already fold `thinking` INTO content (history.py
@@ -773,9 +778,10 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
         from core import prompt_vault
         vault_state = prompt_vault.vault_status()
 
-        # the tools this chat's next turn is given (core/brain.py), not a list left in the process
+        # the brain this chat's next turn builds (core/brain.py): its tools, and its prompt for the meter
         from core import brain
-        toolset_info = brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
+        _built = brain.open_brain(system.llm_chat)
+        toolset_info = brain.tools_shown(system.llm_chat.function_manager, _built)
         function_names = toolset_info["enabled_functions"]
         has_cloud_tools = toolset_info["has_network_tools"]
 
@@ -801,7 +807,7 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
         )
 
         try:
-            prompt_content = system.llm_chat.current_system_prompt or ""
+            prompt_content = _built.system_prompt or ""
             prompt_tokens = count_tokens(prompt_content) if prompt_content else 0
         except Exception:
             prompt_tokens = 0
@@ -2095,7 +2101,7 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
                 worn = {"system_prompt": b.system_prompt, "tools": b.tools}
                 own = stream_brain.set_own(worn)
         settings = sm.get_chat_settings()
-        prompt, _user, _ = llm._get_system_prompt()
+        prompt, _user, _ = llm._get_system_prompt()       # (no prompt on the carrier: it builds once more, see there)
         ghost = ghost_messages.build_ghost_message(system, settings, "", chat_name=sm._effective_chat_name())
         # (the open chat's prompt could not be read: its tools are built all the same)
         names = sorted(t["function"]["name"] for t in ((worn["tools"] if worn is not None else b.tools) or []))

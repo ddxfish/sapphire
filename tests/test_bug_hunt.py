@@ -564,7 +564,6 @@ class TestChatReadsAllScopes:
             mock_session._in_tool_cycle = False
             chat_obj.session_manager = mock_session
             chat_obj.history = mock_session
-            chat_obj.current_system_prompt = "test prompt"
             # Not under test; keeps the run off real spice/RAG/ghost state.
             chat_obj.refresh_spice_if_needed = lambda: False
             chat_obj._build_base_messages = lambda ui, images=None, files=None: [

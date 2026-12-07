@@ -708,16 +708,20 @@ class TestVaultWarmth:
         from unittest.mock import MagicMock, patch
         import config
         from core.chat.chat import LLMChat
+        from core.chat import stream_brain
         obj = LLMChat.__new__(LLMChat)
-        obj.current_system_prompt = 'Base.'
         obj.session_manager = MagicMock()
         obj.session_manager.get_chat_settings.return_value = {
             'prompt': chat_prompt_name, 'spice_enabled': False}
-        with patch.object(config, 'DEFAULT_USERNAME', 'T', create=True), \
-             patch('core.chat.chat.hook_runner') as mock_hooks, \
-             patch('core.chat.stream_brain.get_override', return_value=None):
-            mock_hooks.has_handlers.return_value = False
-            obj._get_system_prompt()
+        token = stream_brain.set_own({'system_prompt': 'Base.', 'tools': None})     # the prompt the turn built
+        try:
+            with patch.object(config, 'DEFAULT_USERNAME', 'T', create=True), \
+                 patch('core.chat.chat.hook_runner') as mock_hooks, \
+                 patch('core.chat.stream_brain.get_override', return_value=None):
+                mock_hooks.has_handlers.return_value = False
+                obj._get_system_prompt()
+        finally:
+            stream_brain.reset_own(token)
 
     def test_building_the_system_prompt_never_feeds_the_idle_clock(self, vault):
         """It did, for a chat wearing a vault prompt: but this build runs for

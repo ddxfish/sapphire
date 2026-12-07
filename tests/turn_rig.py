@@ -7,8 +7,8 @@ that reaches the model is the same as before. This rig is how that is shown.
 
 It is the REAL engine, not a mock of it:
   - a real ChatSessionManager on a temp folder, with real chats and settings;
-  - the real chat switch (core.api_fastapi.apply_on_switch) writing the
-    process-wide prompt and spice;
+  - the real chat switch (core.api_fastapi.apply_on_switch), which puts the
+    chat's outfit on the person;
   - the real prompt store, with prompts and pieces made here;
   - a real FunctionManager whose registry holds only the tool files made here
     (the shipped tools would make the picture differ per machine and per day);
@@ -284,7 +284,6 @@ class Rig:
             chat = LLMChat()
         chat._provider_cache = {}
         chat.session_manager = self.sm
-        chat.current_system_prompt = None
         chat.function_manager = fm
         chat.pending_notices = []
         chat.tool_engine = ToolCallingEngine(fm)
@@ -376,11 +375,15 @@ class Rig:
         settings. The pictures taken while there was a copy did not move."""
         from core import brain
         from core.chat import turn_spice
-        shown = brain.tools_shown(self.fm, brain.open_brain(self.chat))
         with self._acting():
+            built = brain.open_brain(self.chat)
             spice = turn_spice.held(self.sm.get_active_chat_name())     # the open chat's own line (it has no process-wide copy)
+        shown = brain.tools_shown(self.fm, built)
+        # `prompt`: the text the open chat's next turn builds. It was a hash of the process-wide
+        # prompt cache (v3 rung 4-6d: there is none); the golden's hashes were retaken ONCE for that,
+        # and nothing else in a picture moved (tests/test_turn_golden.py says how that was shown).
         return {'preset': self.prompts.get_active_preset_name(), 'spice': spice['spice'],
-                'next_spice': spice['next'], 'prompt': _sha(self.chat.current_system_prompt),
+                'next_spice': spice['next'], 'prompt': _sha(built.system_prompt),
                 'toolset': shown['name'],
                 'tools': shown['enabled_functions'],
                 'voice': self.system.tts.voice_name}

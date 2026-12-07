@@ -37,15 +37,21 @@ def test_toolset_save_hot_reloads_active_chat():
 
 
 def test_prompt_save_hot_reloads_active_chat():
-    """Active chat uses prompt 'P'. User edits 'P'. Re-apply must push
-    the fresh content into system.llm_chat.set_system_prompt."""
-    from core.api_fastapi import reapply_if_active
+    """Active chat uses prompt 'P'. User edits 'P'. An assembled preset's
+    pieces are put on the person again and the pages are told. No text is
+    pushed anywhere: the chat's next turn builds its prompt from what was
+    saved (tests/test_brain.py, tests/test_pages_show_what_the_turn_wears.py)."""
+    from core.api_fastapi import reapply_if_active, Events
     system = _make_system({"prompt": "sapphire"})
     with patch("core.api_fastapi.prompts") as mock_prompts, \
-         patch("core.api_fastapi.publish"):
+         patch("core.api_fastapi.publish") as mock_publish:
         mock_prompts.get_prompt.return_value = {"content": "you are sapphire v2"}
+        mock_prompts.prompt_manager.full_scenario_presets.return_value = {"sapphire": {}}
+        mock_prompts.apply_scenario.return_value = True
         reapply_if_active(system, "prompt", "sapphire")
-    system.llm_chat.set_system_prompt.assert_called_once_with("you are sapphire v2")
+    mock_prompts.apply_scenario.assert_called_once_with("sapphire")
+    mock_publish.assert_called_once_with(Events.PROMPT_CHANGED, {"name": "sapphire", "action": "reapplied"})
+    system.llm_chat.set_system_prompt.assert_not_called()
 
 
 def _wearing(persona="anita", **chat):
@@ -182,20 +188,26 @@ def test_empty_chat_settings_is_safe():
     reapply_if_active(system, "toolset", "anything")
 
 
-def test_prompt_with_empty_content_applies_empty_string():
+def test_prompt_with_empty_content_is_a_prompt_not_a_missing_one():
     """An existing prompt with empty content is a valid state — the user's
-    'blank' prompt is intentionally empty so they can run with NO system
-    prompt. The hot-reload must apply the empty content (clearing the live
-    prompt), NOT silently skip and leave the previous prompt loaded.
-    Pre-2026-04-27, falsy-content was treated as "missing" and the previous
-    prompt stayed active — making 'blank' a no-op. Regression test."""
-    from core.api_fastapi import reapply_if_active
+    'blank' prompt is intentionally empty. Existence is "it is there", not
+    "its content is truthy": the save is hot-reloaded like any other (the
+    pages are told). Pre-2026-04-27, falsy content was treated as "missing"
+    and the previous prompt stayed on, making 'blank' a no-op; the build a
+    turn makes has the same rule (core/brain.py: `isinstance(prompt, dict)`)."""
+    from core.api_fastapi import reapply_if_active, Events
+    from core import brain
     system = _make_system({"prompt": "blank"})
     with patch("core.api_fastapi.prompts") as mock_prompts, \
-         patch("core.api_fastapi.publish"):
+         patch("core.api_fastapi.publish") as mock_publish:
         mock_prompts.get_prompt.return_value = {"content": ""}
+        mock_prompts.prompt_manager.full_scenario_presets.return_value = {}
         reapply_if_active(system, "prompt", "blank")
-    system.llm_chat.set_system_prompt.assert_called_once_with("")
+    mock_publish.assert_called_once_with(Events.PROMPT_CHANGED, {"name": "blank", "action": "reapplied"})
+    with patch("core.prompts.get_prompt", side_effect=lambda n: {"name": n, "type": "monolith", "content": ""}
+               if n == "blank" else {"name": n, "type": "monolith", "content": "THE DEFAULT ONE"}):
+        built = brain.build_brain(MagicMock(), {"prompt": "blank"})
+    assert built.prompt_name == "blank" and built.system_prompt == "", "blank is worn, not replaced by the default"
 
 
 def test_prompt_with_none_get_result_is_silent_noop():

@@ -1116,8 +1116,9 @@ def save_components_batch(items: dict, keep=frozenset(), overwrite: bool = True,
 
 
 def activate_prompt(name: str, system) -> tuple[bool, str]:
-    """Activate a prompt: snapshot into the live chat, track the active
-    preset, apply scenario pieces, persist to chat settings.
+    """Activate a prompt: persist it to the chat's settings (its turns build
+    their prompt from that), put an assembled preset's pieces on the person,
+    track the active preset.
 
     Single implementation shared by the /api/prompts/{name}/load route and
     the meta tools (which previously duplicated this via loopback HTTP).
@@ -1161,19 +1162,13 @@ def activate_prompt(name: str, system) -> tuple[bool, str]:
     if not _sm.update_chat_settings({"prompt": name}, expected_active=_active):
         return False, (f"Active chat changed mid-activation — '{name}' not "
                        f"applied")
-    # The live text is rendered FOR the open chat (the vault's reader rule),
-    # whoever asked: the editor reads the vault, a public chat's prompt does not.
-    with live_reading(system):
-        data = get_prompt(name) or data
-        content = data.get('content') if isinstance(data, dict) else str(data)
-        # C-5 still holds: a preset that fails validation aborts with the live
-        # prompt AND tracker untouched — and now restores the stamp it took.
-        if name in prompt_manager.full_scenario_presets():
-            if not prompt_state.apply_scenario(name):
-                _sm.update_chat_settings({"prompt": _prev}, expected_active=_active)
-                return False, (f"Preset '{name}' failed validation — activation "
-                               f"aborted, previous prompt kept")
-        system.llm_chat.set_system_prompt(content)
+    # C-5 still holds: a preset that fails validation aborts with the worn
+    # pieces AND tracker untouched — and restores the stamp it took.
+    if name in prompt_manager.full_scenario_presets():
+        if not prompt_state.apply_scenario(name):
+            _sm.update_chat_settings({"prompt": _prev}, expected_active=_active)
+            return False, (f"Preset '{name}' failed validation — activation "
+                           f"aborted, previous prompt kept")
     prompt_state.set_active_preset_name(name)
     return True, f"Activated '{name}'"
 
@@ -1197,12 +1192,13 @@ def _revalidate_if_active_uses(pairs) -> None:
 
 
 def revalidate_active(system=None, reason: str = "") -> bool:
-    """Re-render the ACTIVE prompt into the live chat after storage changed
-    underneath it: file-watcher reload, pack unregister, delete-active,
-    active-preset edit. One function closes the whole staleness class —
-    before it, an edit to the active assembled preset went live then was
-    silently REVERTED by the next spice rotation (apply_scenario was never
-    re-run, so _assembled_state kept the old pieces).
+    """Put the ACTIVE prompt's pieces on again after storage changed
+    underneath them: file-watcher reload, pack unregister, delete-active,
+    active-preset edit, a vault lock. The pieces the person wears are a COPY
+    of the preset's (core/prompt_state.py), and this is what keeps the copy
+    true; a name that no longer resolves hands off to `default`. (It also
+    re-rendered a process-wide prompt text. That is gone: a turn builds its
+    prompt from the store when it runs, core/brain.py.)
     """
     try:
         if system is None:
@@ -1240,9 +1236,6 @@ def revalidate_active(system=None, reason: str = "") -> bool:
                 logger.warning(f"[PROMPTS] Active prompt '{name}' no longer resolves — "
                                f"re-rendering as assembled default")
                 prompt_state.set_active_preset_name('default')
-                data = get_prompt('default')
-
-            system.llm_chat.set_system_prompt((data or {}).get('content', '') or '')
         logger.info(f"[PROMPTS] Revalidated active prompt '{name}'"
                     + (f" — {reason}" if reason else ""))
         return True

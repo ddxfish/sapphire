@@ -36,7 +36,6 @@
   "core/backup_targets.py::_providers": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/backup_targets.py::last_ship": "HOUSE last backup ship result; a backup is the whole data folder (scout-read 2026-12-05)",
   "core/backup_targets.py::shipping": "HOUSE filename of the backup being shipped now; one ship at a time (scout-read 2026-12-05)",
-  "core/brain.py::_drifts": "HOUSE a diagnostic: where the shadow brain differed from the live one; keyed (person, chat, kind, what)",
   "core/cadence.py::_listening": "HOUSE once-latch: the typing-end hook is registered (scout-read 2026-12-05)",
   "core/cadence.py::_records": "PERSON keyed (person, chat name) since rung 4-5; the record keeps who armed it and her turn fires as them",
   "core/cadence.py::_system": "HOUSE the app object; cadence reaches chats only through its single session manager (scout-read 2026-12-05)",

@@ -49,7 +49,6 @@ def status_client(client, mock_system, monkeypatch):
     mock_system.wake_detector = NullWakeWordDetector('dummy_model_path')
     mock_system.whisper_client = NullWhisperClient()
 
-    mock_system.llm_chat.current_system_prompt = 'You are test.'
 
     # config knobs
     import config

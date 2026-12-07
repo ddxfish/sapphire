@@ -107,8 +107,9 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     system.tts.set_pitch.assert_called_with(1.1)
     system.tts.set_speed.assert_called_with(0.95)
 
-    # 2. Prompt subsystem received the loaded content
-    system.llm_chat.set_system_prompt.assert_called_with('You are Anita.')
+    # 2. The prompt is tracked as the one the person wears now (no text is
+    #    pushed anywhere: the chat's turn builds it)
+    api_fastapi.prompts.set_active_preset_name.assert_called_with('anita')
 
     # 3. The pages were told the toolset (nothing holds it: the turn resolves it)
     assert announced == ['anita-tools']
@@ -160,5 +161,5 @@ def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):
     api_fastapi._apply_chat_settings(system, settings)
 
     # TTS failed but the rest still ran
-    system.llm_chat.set_system_prompt.assert_called_with('You are P.')
+    api_fastapi.prompts.set_active_preset_name.assert_called_with('p')
     assert announced == ['minimal']

@@ -380,3 +380,65 @@ def test_the_switch_has_no_spice_leg_left():
         src = "\n".join(line.split("#", 1)[0] for line in inspect.getsource(fn).splitlines())
         for writer in ('spice', 'save_spices'):
             assert writer not in src, f'{fn.__name__} touches the spice again: {writer}'
+
+
+# ── the prompt text: no process-wide copy (v3 rung 4-6d, leg 4a) ──
+# `llm_chat.current_system_prompt` was the one prompt of the process: written by
+# the chat switch and eight other places, counted by two pages, returned raw by
+# one route and sent by any turn that had nothing better. A turn builds its own
+# now, for its own chat's reader, and the pages read that build.
+
+def _prompt_sent(rig, text='hi'):
+    rig.web(text)
+    return next(m['content'] for m in rig.take()[-1]['messages'] if m['role'] == 'system')
+
+
+def _named(text):
+    return (text or '').replace('{user_name}', 'Tester').replace('{ai_name}', 'Sapphire')
+
+
+def test_the_prompt_route_answers_with_the_open_chats_own_prompt_and_follows_a_switch(world):
+    """GET /api/system/prompt with no name returned the raw cache: whatever was
+    written last, for whatever reader, with no check."""
+    c, _csrf, rig = world
+    seen = {}
+    for chat in ('open', 'side', 'open'):
+        rig.open(chat)
+        body = c.get('/api/system/prompt').json()
+        assert body['source'] == 'active_memory_template'
+        assert _prompt_sent(rig).startswith(_named(body['prompt'])), chat
+        seen.setdefault(chat, body['prompt'])
+        assert body['prompt'] == seen[chat], "the same chat reads the same, before and after another was open"
+    assert seen['open'] != seen['side'] and 'Mono' in seen['side'] and 'Mono' not in seen['open']
+
+
+def test_the_context_meter_counts_the_open_chats_own_prompt(world):
+    from core.chat.history import count_tokens
+    c, _csrf, rig = world
+    for chat in ('side', 'open'):                    # no turn yet in either: the meter is the prompt alone
+        rig.open(chat)
+        with rig._acting():
+            from core import brain
+            want = count_tokens(brain.open_brain(rig.chat).system_prompt)
+        assert want > 0
+        assert c.get('/api/status').json()['context']['used'] == want, chat
+        assert c.get('/api/history').json()['context']['used'] == want, chat
+
+
+def test_no_app_code_pushes_a_prompt_text_into_the_process():
+    """The two names kept for plugins are DEFINED in chat.py; nothing calls the
+    setter, and the hard-coded boot persona that lived in the cache is gone."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    files = [root / 'sapphire.py']
+    for top in ('core', 'functions'):
+        files += [p for p in (root / top).rglob('*.py') if 'tests' not in p.parts]
+    gone = re.compile(r'\.set_system_prompt\s*\(|\.current_system_prompt\b|_live_prompt_for_turn|_reassemble_live|_prompt_reader')
+    found = []
+    for path in files:
+        for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if gone.search(line.split('#', 1)[0]):
+                found.append(f'{path.relative_to(root)}:{n}: {line.strip()[:90]}')
+    assert not found, 'a process-wide prompt is being written or read again:\n' + '\n'.join(found)
+    assert 'sparkling personality' not in (root / 'sapphire.py').read_text(encoding='utf-8')

@@ -337,7 +337,13 @@ def test_the_ledger_watcher_sees_a_vault_presets_pieces_on_any_lane(world):
         assert prompt_audit._covers('private-preset', {**event, 'key': 'other'}) is False
 
 
-# ── the live prompt cache ──
+# ── the open chat's prompt: rendered for THAT chat, by whoever asks ──
+# There was one process-wide prompt text (`llm_chat.current_system_prompt`),
+# re-rendered from threads that were nobody's turn, marked with the reader it
+# was rendered for and checked again at the one place it was sent from. It is
+# gone (v3 rung 4-6d): a turn BUILDS its prompt from its chat's settings, and
+# the build opens the vault only for a private chat (core/brain.py). So these
+# hold by construction now, and are kept as what they guard: the text itself.
 
 class _FakeSM:
     _is_streaming = False
@@ -356,17 +362,20 @@ class _FakeSM:
 
 
 def _live(monkeypatch, private):
-    """A system whose open chat wears 'plain', on the REAL cache methods."""
+    """A system whose open chat wears 'plain'."""
     import core.api_fastapi as af
-    from core.chat.chat import LLMChat
-    llm = types.SimpleNamespace(current_system_prompt=None, session_manager=_FakeSM(private))
-    for name in ('set_system_prompt', '_live_reader', '_reassemble_live', '_live_prompt_for_turn'):
-        setattr(llm, name, types.MethodType(getattr(LLMChat, name), llm))
+    llm = types.SimpleNamespace(session_manager=_FakeSM(private), function_manager=None)
     system = types.SimpleNamespace(llm_chat=llm)
     monkeypatch.setattr(af, 'get_system', lambda: system)
     monkeypatch.setattr(pm, '_active_preset_name', 'plain', raising=False)
     ps._assembled_state['active_preset'] = 'plain'
     return system
+
+
+def _its_prompt(system):
+    """What the open chat's next turn is sent, and what a page is shown."""
+    from core.brain import open_brain
+    return open_brain(system.llm_chat).system_prompt
 
 
 def test_a4_a_public_chats_live_prompt_never_holds_vault_text(world, monkeypatch):
@@ -375,42 +384,48 @@ def test_a4_a_public_chats_live_prompt_never_holds_vault_text(world, monkeypatch
     system = _live(monkeypatch, private=False)
     with pv.reading(True):                         # an editor route did this
         assert pc.revalidate_active(system=system, reason="test")
-    assert SECRET not in system.llm_chat.current_system_prompt
-    assert 'You are Sapphire.' in system.llm_chat.current_system_prompt
+        text = _its_prompt(system)
+    assert SECRET not in text
+    assert 'You are Sapphire.' in text
 
 
 def test_a_private_chats_live_prompt_keeps_its_vault_text_on_any_lane(world, monkeypatch):
-    """The file watcher's re-render is nobody's turn (closed reader). It must
+    """The file watcher's re-apply is nobody's turn (closed reader). It must
     not strip the open private chat's persona."""
     system = _live(monkeypatch, private=True)
     assert pv.reader_ok() is False
     assert pc.revalidate_active(system=system, reason="file watcher")
-    assert SECRET in system.llm_chat.current_system_prompt
+    assert SECRET in _its_prompt(system)
     assert ps.get_active_preset_name() == 'plain', "and no handoff to default"
 
 
 def test_a4_lock_scrubs_vault_text_from_the_live_prompt(world, monkeypatch):
     system = _live(monkeypatch, private=True)
-    assert pc.revalidate_active(system=system)
-    assert SECRET in system.llm_chat.current_system_prompt, "setup: cache armed"
+    assert SECRET in _its_prompt(system), "setup: its prompt holds vault text"
     assert pv.lock("user") is True
     assert not pv.vault_unlocked()
-    assert SECRET not in system.llm_chat.current_system_prompt
+    assert SECRET not in _its_prompt(system)
 
 
 def test_the_send_point_never_ships_a_cache_rendered_for_another_reader(world, monkeypatch):
-    """The last line: a cache rendered for a private chat, and the chat is
-    public by the time the turn sends (a flip nothing re-rendered for)."""
+    """A chat that was private and is public by the time the turn sends (a
+    flip nothing re-rendered for): there is no earlier render to ship. The
+    text follows the chat's flag at the moment it is built, both ways."""
     system = _live(monkeypatch, private=True)
     llm = system.llm_chat
-    assert pc.revalidate_active(system=system)
-    assert SECRET in llm.current_system_prompt
+    assert SECRET in _its_prompt(system)
     llm.session_manager.current_settings['private_chat'] = False
-    assert SECRET not in llm._live_prompt_for_turn()
+    assert SECRET not in _its_prompt(system)
+    assert SECRET not in llm_get_template(llm)
     # and the other way: turned private since, so its vault text arrives
-    assert SECRET not in llm.current_system_prompt
     llm.session_manager.current_settings['private_chat'] = True
-    assert SECRET in llm._live_prompt_for_turn()
+    assert SECRET in _its_prompt(system)
+
+
+def llm_get_template(llm):
+    """The plugin-facing reader (LLMChat.get_system_prompt_template), on this stand-in."""
+    from core.chat.chat import LLMChat
+    return LLMChat.get_system_prompt_template(llm) or ''
 
 
 def test_a7_a_sealed_vault_presets_keys_leave_the_live_state(world, monkeypatch):
@@ -422,7 +437,7 @@ def test_a7_a_sealed_vault_presets_keys_leave_the_live_state(world, monkeypatch)
     assert pv.lock("user") is True
     assert ps.get_active_preset_name() == 'default'
     assert 'tender' not in ps._assembled_state.get('emotions', [])
-    assert SECRET not in system.llm_chat.current_system_prompt
+    assert SECRET not in _its_prompt(system)
 
 
 # ── Root C: writes route by lock state, not by where content came from ──

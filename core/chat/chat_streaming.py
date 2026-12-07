@@ -184,26 +184,23 @@ class StreamingChat:
         spice line its rail gave it (core/chat/turn_spice.py worn). Returns the
         token to take it off with (None: it could not be built at all, and the
         turn has no tools). When only the prompt store could not be read, the
-        built TOOLS are worn and the prompt is the live one (`system_prompt`
-        None: chat.py _get_system_prompt), as such a turn's prompt always was.
-        A prompt that is worn is compared with the live one (core/brain.py
-        shadow)."""
+        built TOOLS are worn and `system_prompt` is None: chat.py
+        _get_system_prompt then tries the build once more, and failing that
+        sends "System prompt not loaded.", as every by-name lane does."""
         try:
-            from core.brain import build_brain, shadow
+            from core.brain import build_brain
             from core.chat import stream_brain
             sm = self.main_chat.session_manager
             built = build_brain(self.main_chat.function_manager, sm.get_chat_settings() or {},
                                 single_tools=True, timed=True)
             if built.prompt is None:
-                logger.warning("[BRAIN] the open chat's prompt could not be read: this turn runs on the live prompt")
+                logger.warning("[BRAIN] the open chat's prompt could not be read for this turn")
                 return stream_brain.set_own({"system_prompt": None, "tools": built.tools,
                                              "dangling": built.dangling, "spice": spice})
-            token = stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools,
-                                          "dangling": built.dangling, "spice": spice})
-            shadow(self.main_chat, built)
-            return token
+            return stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools,
+                                         "dangling": built.dangling, "spice": spice})
         except Exception as e:
-            logger.warning(f"[BRAIN] the open chat's brain was not built, this turn has the live prompt and no tools: {e}")
+            logger.warning(f"[BRAIN] the open chat's brain was not built, this turn has no tools: {e}")
             return None
 
     def _follow_her_edits(self, messages):

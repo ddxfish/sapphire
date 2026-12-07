@@ -232,10 +232,13 @@ def test_put_chat_settings_missing_prompt_falls_back_with_real_content(chat_clie
             json={'settings': payload},
         )
         assert r.status_code == 200
-        mock_system.llm_chat.set_system_prompt.assert_called()
-        content = mock_system.llm_chat.set_system_prompt.call_args[0][0]
-        assert isinstance(content, str) and content.strip(), \
-            "fallback must apply non-empty assembled-default content"
+        # the name the person is tracked as wearing is the default outfit ...
+        assert prompts.get_active_preset_name() == 'default'
+        # ... and that is what a turn in this chat builds: real, non-empty text
+        from core import brain
+        built = brain.build_brain(MagicMock(), payload)
+        assert built.prompt_name == 'no-such-prompt-xyz' and built.system_prompt.strip(), \
+            "a missing prompt must fall back to non-empty assembled-default content"
         # The runtime fell back; the SETTING stays the user's.
         for call in sm.update_chat_settings.call_args_list:
             args = call[0]

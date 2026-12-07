@@ -230,7 +230,9 @@ class TestRuntimeStateHygiene:
 
 
 class TestRevalidateActive:
-    """Storage changed under the active prompt -> live chat re-renders."""
+    """Storage changed under the active prompt -> the pieces the person wears
+    are put on again from it (no prompt TEXT is pushed anywhere: a turn builds
+    its own, v3 rung 4-6d)."""
 
     def _system(self):
         system = MagicMock()
@@ -243,11 +245,16 @@ class TestRevalidateActive:
         system = self._system()
         with patch.object(prompt_state, 'prompt_manager', mgr), \
              patch.object(prompt_crud, 'prompt_manager', mgr):
-            ok = prompt_crud.revalidate_active(system, reason='test')
-        assert ok is True
-        system.llm_chat.set_system_prompt.assert_called_once()
-        pushed = system.llm_chat.set_system_prompt.call_args[0][0]
-        assert 'You are Test.' in pushed
+            saved = dict(prompt_state._assembled_state)
+            try:
+                prompt_state._assembled_state['character'] = 'something worn before the file changed'
+                ok = prompt_crud.revalidate_active(system, reason='test')
+                assert ok is True
+                assert prompt_state._assembled_state['character'] == 'testchar', "the preset's pieces, put on again"
+            finally:
+                prompt_state._assembled_state.clear()
+                prompt_state._assembled_state.update(saved)
+        system.llm_chat.set_system_prompt.assert_not_called()
 
     def test_vanished_active_hands_off_to_default(self):
         from core import prompt_state, prompt_crud
@@ -264,7 +271,7 @@ class TestRevalidateActive:
         finally:
             prompt_state._assembled_state.clear()
             prompt_state._assembled_state.update(saved)
-        system.llm_chat.set_system_prompt.assert_called_once()
+        system.llm_chat.set_system_prompt.assert_not_called()
 
     def test_no_system_is_clean_noop(self):
         from core import prompt_crud
@@ -303,7 +310,9 @@ class TestActivateStreamAware:
              patch('core.chat.stream_brain.get_override', return_value=None):
             ok, _ = prompt_crud.activate_prompt('costume', system)
         assert ok is True
-        system.llm_chat.set_system_prompt.assert_called_once_with('I am the costume')
+        # the activation IS the stamp on the chat: its turns build their prompt from it
+        assert system.llm_chat.session_manager.update_chat_settings.call_args[0][0] == {'prompt': 'costume'}
+        system.llm_chat.set_system_prompt.assert_not_called()
 
 
 class TestProviderPrivacyGate:
@@ -399,16 +408,21 @@ class TestTemplateOrdering:
     def test_custom_context_gets_templated(self):
         import config
         from core.chat.chat import LLMChat
+        from core.chat import stream_brain
         obj = LLMChat.__new__(LLMChat)
-        obj.current_system_prompt = 'Base prompt for {user_name}.'
         obj.session_manager = MagicMock()
         obj.session_manager.get_chat_settings.return_value = {
             'custom_context': 'Context about {user_name}.', 'spice_enabled': False}
-        with patch.object(config, 'DEFAULT_USERNAME', 'TestUser', create=True), \
-             patch('core.chat.chat.hook_runner') as mock_hooks, \
-             patch('core.chat.stream_brain.get_override', return_value=None):
-            mock_hooks.has_handlers.return_value = False
-            prompt, username, _ = obj._get_system_prompt()
+        # the prompt the turn built and wears (core/brain.py)
+        token = stream_brain.set_own({'system_prompt': 'Base prompt for {user_name}.', 'tools': None})
+        try:
+            with patch.object(config, 'DEFAULT_USERNAME', 'TestUser', create=True), \
+                 patch('core.chat.chat.hook_runner') as mock_hooks, \
+                 patch('core.chat.stream_brain.get_override', return_value=None):
+                mock_hooks.has_handlers.return_value = False
+                prompt, username, _ = obj._get_system_prompt()
+        finally:
+            stream_brain.reset_own(token)
         assert 'Base prompt for TestUser.' in prompt
         assert 'Context about TestUser.' in prompt
         assert '{user_name}' not in prompt

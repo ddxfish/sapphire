@@ -212,7 +212,6 @@ class LLMChat:
             self.session_manager = ChatSessionManager(max_history=config.LLM_MAX_HISTORY)
         
 
-        self.current_system_prompt = None
         self.function_manager = FunctionManager()
         # Notices to surface to the user as toasts (e.g. dangling toolset
         # detected, empty-content fallback). Populated by chat() and the
@@ -532,63 +531,30 @@ class LLMChat:
                 return t
         return None
 
-    def set_system_prompt(self, prompt_content: str) -> bool:
-        self.current_system_prompt = prompt_content
-        # Which reader this text was rendered for (the vault's reader rule,
-        # core/prompt_vault.py). _live_prompt_for_turn checks it before the
-        # text is sent, so a cache rendered for a private chat never rides a
-        # public turn, whatever set it.
-        from core import prompt_vault
-        self._prompt_reader = prompt_vault.reader_ok()
-        return True
-
+    # ── The prompt has no copy on this object (v3 rung 4-6d) ──
+    # `current_system_prompt` was the one process-wide prompt: the text of the
+    # chat on screen, written by the chat switch and a dozen other places, and
+    # sent by any turn that had nothing better. Every turn now wears the prompt
+    # it builds from its chat's saved settings (core/brain.py), rendered for
+    # THAT chat's reader (the vault's rule), and the pages read the same build.
+    # The two names below are kept for plugins (docs/plugin-author/hooks.md).
     def get_system_prompt_template(self) -> Optional[str]:
-        return self.current_system_prompt
-
-    def _live_reader(self) -> bool:
-        """May the live prompt hold vault text? Only when the OPEN chat is
-        private (prompt_crud.live_reader, read off this object's own store)."""
-        return bool((getattr(self.session_manager, 'current_settings', None) or {}).get('private_chat'))
-
-    def _reassemble_live(self):
-        """Re-assemble the live prompt from the current piece state, FOR the
-        open chat. The spice rail runs this from by-name turns too, and those
-        must not decide what the open chat's prompt may hold."""
-        from core import prompts, prompt_vault
-        with prompt_vault.reading(self._live_reader()):
-            prompt_data = prompts.get_current_prompt()
-            content = prompt_data['content'] if isinstance(prompt_data, dict) else str(prompt_data)
-            self.set_system_prompt(content)
-
-    def _live_prompt_for_turn(self) -> Optional[str]:
-        """The live prompt cache, checked against the vault's reader rule at
-        the one place it is sent from. Three cases, last line of defence:
-        rendered for a private chat and this turn's chat is not (re-render,
-        and if it STILL holds vault text the open chat is private and this
-        turn belongs to another chat: render this turn's own prompt closed);
-        rendered closed and the chat has turned private since (re-render so
-        its vault prompt arrives); otherwise the cache as it is."""
+        """The prompt text of the chat on screen (in a turn by name: of that
+        turn's chat), as its turn builds it. Kept for plugins."""
         try:
-            from core import prompt_vault
-            settings = self.session_manager.get_chat_settings() or {}
-            turn_private = bool(settings.get('private_chat'))
-            mark = bool(getattr(self, '_prompt_reader', False))
-            if mark != turn_private and (mark or prompt_vault.vault_unlocked()):
-                import types
-                from core.prompt_crud import revalidate_active
-                revalidate_active(system=types.SimpleNamespace(llm_chat=self),
-                                  reason="live prompt rendered for another reader")
-                mark = bool(getattr(self, '_prompt_reader', False))
-            if mark and not turn_private:
-                from core import prompts
-                with prompt_vault.reading(False):
-                    data = prompts.get_prompt(settings.get('prompt') or 'default')
-                logger.warning("[VAULT] live prompt holds vault text and this turn's chat "
-                               "is not private - sent this chat's own prompt instead")
-                return (data or {}).get('content', '') if isinstance(data, dict) else ''
+            from core.brain import open_brain
+            return open_brain(self).system_prompt
         except Exception as e:
-            logger.error(f"[VAULT] live prompt reader check failed: {e}")
-        return self.current_system_prompt
+            logger.warning(f"[BRAIN] the prompt could not be built for a reader: {e}")
+            return None
+
+    def set_system_prompt(self, prompt_content: str) -> bool:
+        """Kept so a plugin that calls it does not crash. It does NOTHING: no
+        process-wide prompt exists to set. A chat's prompt is its saved
+        `prompt` setting (core.prompts.activate_prompt, or the chat settings)."""
+        logger.warning("set_system_prompt() does nothing since v3: put a prompt on a chat with "
+                       "core.prompts.activate_prompt(name, system) or its `prompt` setting.")
+        return False
 
     def refresh_spice_if_needed(self):
         """The per-turn rail of a turn in the OPEN chat. Returns the spice the
@@ -600,11 +566,11 @@ class LLMChat:
         from core.chat import turn_spice
 
         # Transient prompt pieces ride the same per-turn rail as spice: drop
-        # expired ones and re-snapshot so a tried-on mood falls off by itself.
+        # expired ones so a tried-on mood falls off by itself (the turn's
+        # build, which follows, wears what is left).
         try:
-            if prompts.expire_transients() and prompts.is_assembled_mode():
-                self._reassemble_live()
-                logger.info("[PIECES] Transient piece(s) expired — reassembled prompt")
+            if prompts.expire_transients():
+                logger.info("[PIECES] Transient piece(s) expired")
         except Exception as e:
             logger.error(f"[PIECES] Transient expiry check failed: {e}")
 
@@ -618,12 +584,6 @@ class LLMChat:
             return ''
         if line != before:
             logger.info(f"[SPICE] the spice turned over in '{chat}' (had one: {bool(before)}, has one: {bool(line)})")
-            try:
-                # (the live prompt cache was re-rendered whenever the spice moved; kept until the prompt leg)
-                if prompts.is_assembled_mode():
-                    self._reassemble_live()
-            except Exception as e:
-                logger.error(f"[SPICE] live prompt not re-rendered: {e}")
         return line
 
 
@@ -649,8 +609,18 @@ class LLMChat:
         except Exception:
             pass
         if prompt_template is None:
-            # no turn (a page asking), or a store that could not be read for the build
-            prompt_template = self._live_prompt_for_turn() or "System prompt not loaded."
+            # No turn's own prompt in this context: a caller outside any turn,
+            # or a turn whose prompt store could not be read when it built its
+            # brain. Build it now (for a turn: once more), for THIS chat. A
+            # store that still cannot be read gives the same words every
+            # by-name lane has always sent then. There is no other chat's
+            # prompt lying in the process to send instead.
+            try:
+                from core.brain import open_brain
+                prompt_template = open_brain(self).system_prompt
+            except Exception as e:
+                logger.error(f"[BRAIN] no prompt could be built for this turn: {e}")
+            prompt_template = prompt_template or "System prompt not loaded."
         prompt = prompt_template
 
         # Build context parts from chat settings

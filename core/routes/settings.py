@@ -80,6 +80,9 @@ async def get_system_prompt(request: Request, prompt_name: str = None, _=Depends
         content = prompt_data.get('content') if isinstance(prompt_data, dict) else str(prompt_data)
         return {"prompt": content, "source": f"storage: {prompt_name}"}
     else:
+        # The open chat's prompt as its next turn builds it, rendered for THAT
+        # chat's reader (an ordinary chat never shows vault text, whoever asks).
+        # It was the raw process-wide prompt cache, with no reader check at all.
         prompt_template = system.llm_chat.get_system_prompt_template()
         return {"prompt": prompt_template, "source": "active_memory_template"}
 

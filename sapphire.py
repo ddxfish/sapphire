@@ -533,7 +533,6 @@ class VoiceChatSystem:
             if _want and _prompts.get_active_preset_name() != _want:
                 _pd = _prompts.get_prompt(_want)
                 if isinstance(_pd, dict):
-                    self.llm_chat.set_system_prompt(_pd.get('content', '') or '')
                     _prompts.set_active_preset_name(_want)
                     # Pack-shipped assembled presets need their pieces in
                     # _assembled_state too — without this the first spice
@@ -545,11 +544,11 @@ class VoiceChatSystem:
                     logger.info(f"Re-primed prompt '{_want}' ({moment})")
                 else:
                     # Never silent (Sapph-not-Rose bug, 2026-08-05): the chat
-                    # wants a name no pack registered — she wears the boot
-                    # fallback until something re-activates a real prompt.
+                    # wants a name no pack registered — its turns wear the
+                    # `default` outfit until the name is there (core/brain.py).
                     logger.warning(f"Prompt re-prime ({moment}): chat wants "
                                    f"'{_want}' but no such name is registered — "
-                                   f"wearing the boot fallback until re-activation")
+                                   f"its turns wear `default` until it is")
         except Exception as e:
             logger.warning(f"Prompt re-prime ({moment}) failed: {e}")
 
@@ -583,8 +582,6 @@ class VoiceChatSystem:
             if not prompt_details:
                 raise ValueError(f"Prompt '{prompt_name}' not found")
 
-            content = prompt_details['content'] if isinstance(prompt_details, dict) else str(prompt_details)
-            self.llm_chat.set_system_prompt(content)
             prompts.set_active_preset_name(prompt_name)
             if hasattr(prompts.prompt_manager, 'scenario_presets') and prompt_name in prompts.prompt_manager.scenario_presets:
                 if not prompts.apply_scenario(prompt_name):
@@ -598,18 +595,14 @@ class VoiceChatSystem:
             # routine; anything else is still a real error. 2026-08-03.
             if isinstance(e, ValueError) and "not found" in str(e):
                 logger.warning(f"Prompt not primed yet ({e}) — pack prompts register "
-                               f"during plugin scan; re-prime follows. Fallback until then.")
+                               f"during plugin scan; re-prime follows. `default` until then.")
             else:
                 logger.error(f"FATAL: Could not prime default prompt: {e}")
-            fallback_prompt = (
-                "You are Sapphire! You have a sparkling personality. \n"
-                "Call me Human Protagonist. You trust me. \n"
-                "You have short natural conversations. \n"
-                "Reference former chats to be consistent.\n"
-            )
-            self.llm_chat.set_system_prompt(fallback_prompt)
-            prompts.set_active_preset_name('fallback')
-            logger.warning("System loaded with fallback prompt.")
+            # Nothing is "loaded" here any more: a turn builds its prompt when it
+            # runs, and a chat whose prompt is not there wears the `default`
+            # outfit (core/brain.py). This used to put a hard-coded four-line
+            # persona into a process-wide prompt and call it 'fallback'.
+            prompts.set_active_preset_name('default')
 
     def _apply_initial_chat_settings(self):
         """Apply chat settings for the active chat via the SAME path the

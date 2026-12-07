@@ -885,7 +885,6 @@ def _apply_prompt_setting(system, settings: dict):
                 if prompt_name in prompts.prompt_manager.full_scenario_presets():
                     ok = prompts.apply_scenario(prompt_name)
                 if ok:
-                    system.llm_chat.set_system_prompt(content)
                     prompts.set_active_preset_name(prompt_name)
                     logger.info(f"Applied prompt: {prompt_name}{' (empty content — blank mode)' if not content else ''}")
                 else:
@@ -913,9 +912,6 @@ def _apply_prompt_setting(system, settings: dict):
                 # is the one API that resolves the sentinel; set the preset name
                 # first because it reads it.
                 prompts.set_active_preset_name('default')
-                _fb = prompts.get_current_prompt()
-                _fb_content = (_fb or {}).get('content') if isinstance(_fb, dict) else ''
-                system.llm_chat.set_system_prompt(_fb_content or '')
                 try:
                     # Ephemeral (2026-08-22): a transient notice for live
                     # tabs, never replayed — this apply now also runs inside
@@ -1014,11 +1010,11 @@ def reapply_if_active(system, domain: str, name: str, changed=None):
     wearing it, saved (_persona_edited). The chat keeps everything the edit
     did not touch.
 
-    When a user edits a prompt that the active chat is currently using,
-    saving the file alone does not refresh the in-memory runtime
-    (current_system_prompt stays stale until re-activation). This helper
-    closes that gap. A toolset has no runtime copy to refresh (the next turn
-    resolves it from the saved file): the pages are told to look again.
+    When a user edits an assembled prompt that the active chat is wearing,
+    the pieces the person wears (core/prompt_state.py) are put on again from
+    the saved preset. The prompt TEXT has no runtime copy to refresh, and
+    neither has a toolset: the next turn builds both from what was saved.
+    The pages are told to look again.
 
     No-op when the active chat doesn't reference `name`. Wrapped in a broad
     try/except so a hot-reload failure never breaks the save response.
@@ -1056,7 +1052,6 @@ def reapply_if_active(system, domain: str, name: str, changed=None):
                             logger.error(f"Hot-reload: edited preset '{name}' failed "
                                          f"validation — previous prompt kept")
                             return
-                    system.llm_chat.set_system_prompt(data.get('content', '') or '')
                     publish(Events.PROMPT_CHANGED, {"name": name, "action": "reapplied"})
         elif domain == 'persona':
             _persona_edited(system, name, changed)

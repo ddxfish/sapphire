@@ -13,8 +13,10 @@
 # to the default outfit and a toolset that cannot be resolved gives no tools,
 # because a raise here would drop a heartbeat or a wake-word turn.
 #
-# The switch stops writing leg by leg (R4-6d): scopes and tools are done; the
-# prompt, spice and voice legs follow, and shadow() goes with the prompt leg.
+# Nothing else holds a turn's prompt or tools (R4-6d): the process-wide prompt
+# cache the chat switch wrote is gone, as the tool list and the spice went
+# before it. While both existed, every typed turn compared the two (`shadow`,
+# a `[BRAIN] drift` log line); with one source there is nothing to compare.
 import logging
 from typing import NamedTuple, Optional
 
@@ -214,58 +216,3 @@ def rebuild(function_manager, carrier, settings=None, **lane) -> bool:
         return False
     carrier['system_prompt'] = built.system_prompt
     return True
-
-
-# ── The live prompt against the built one ───────────────────────────────────
-# A turn in the chat on screen wears the brain it BUILDS (since R4-6b). The
-# process-wide PROMPT the chat switch writes is still what the app's pages and
-# her prompt tools show, until that leg of the switch is taken away (the tools
-# leg went in R4-6d: pages and turns read one build). So every such turn
-# compares the two prompts. Nothing is changed and nothing is sent
-# differently: a difference is logged, once per kind per chat, as a
-# `[BRAIN] drift` line: a place where a page shows one prompt and a turn
-# wears another.
-# The log never holds prompt text, and never a private chat's name.
-
-_drifts = {}                # (person, chat, kind, what) -> times seen; a diagnostic, cleared at restart
-
-
-def shadow(llm_chat, built=None):
-    """Compare the open chat's built brain (`built`, or one built here) with
-    the live one. Returns the differences found this turn (a list of words;
-    [] = none). Never raises."""
-    try:
-        from core import acting
-        sm = llm_chat.session_manager
-        settings = sm.get_chat_settings() or {}
-        built = built or build_brain(llm_chat.function_manager, settings, single_tools=True, timed=True)
-        found = []
-        # Compared as they are SENT: the live cache may already have the names filled in
-        # (an assembled prompt is filled when it is assembled), the stored text never has.
-        import config
-        user = str(getattr(config, 'DEFAULT_USERNAME', 'Human Scum')).replace('{', '').replace('}', '')
-        named = lambda text: (text or '').replace('{user_name}', user).replace('{ai_name}', 'Sapphire')
-        live_prompt, built_prompt = named(llm_chat._live_prompt_for_turn()), named(built.system_prompt)
-        if built_prompt != live_prompt:
-            found.append(('prompt', f"live {len(live_prompt)} chars, built {len(built_prompt)} "
-                                    f"(the chat's prompt setting: {built.prompt_name!r})"))
-        # (The tools have no live copy to compare with since R4-6d: the pages read this same build.)
-        if found:
-            private = bool(settings.get('private_chat'))
-            chat = sm.get_active_chat_name()
-            said = 'a private chat' if private else f"'{chat}'"
-            for kind, what in found:
-                key = (acting.person(), chat, kind, what)
-                first = key not in _drifts
-                _drifts[key] = _drifts.get(key, 0) + 1
-                if first:
-                    logger.warning(f"[BRAIN] drift ({kind}) in {said}: {what} (noted once; the turn wore the built one)")
-        return [f"{kind}: {what}" for kind, what in found]
-    except Exception as e:
-        logger.debug(f"[BRAIN] shadow build skipped: {e}")
-        return []
-
-
-def drifts() -> dict:
-    """{(person, chat, kind, what): times} since the process started."""
-    return dict(_drifts)

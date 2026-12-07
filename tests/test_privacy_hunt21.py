@@ -55,7 +55,6 @@ def lanes(monkeypatch):
     sm = SimpleNamespace(get_active_chat_name=lambda: 'main')
     monkeypatch.setattr(meta, '_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm)))
     monkeypatch.setattr(meta, '_save_and_activate_assembled', lambda system, state=None: calls.append(('save', state)) or 'p')
-    monkeypatch.setattr(meta, '_resnapshot', lambda system: calls.append('resnapshot'))
     monkeypatch.setattr(meta, '_audit_emit', lambda e: None)
     monkeypatch.setattr(meta, '_status_string', lambda: '')
     monkeypatch.setattr('core.prompts.visible_components', lambda: {'emotions': {'happy': 'x'}, 'character': {'sapphire': 'x'}})
@@ -86,7 +85,7 @@ def test_a_call_or_a_task_cannot_rewrite_the_operators_prompt(lanes, override):
         assert not ok and 'unchanged' in msg
     finally:
         stream_brain._override.reset(tok)
-    assert calls == []                                    # nothing saved, activated or re-snapshotted
+    assert calls == []                                    # nothing saved, activated or put on
 
 
 def test_the_open_chat_keeps_its_tools_however_the_turn_arrived(lanes):

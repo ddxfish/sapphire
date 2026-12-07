@@ -312,7 +312,6 @@ def test_history_naming_the_active_chat_uses_the_live_singleton(client, mock_sys
     sm.get_active_chat_name.return_value = 'trinity'
     sm.get_messages_for_display.return_value = []
     sm.is_chat_degraded.return_value = None
-    mock_system.llm_chat.current_system_prompt = ''
     r = c.get('/api/history?chat=trinity')
     assert r.status_code == 200 and r.json()['chat_name'] == 'trinity'
     sm.get_display_messages_for.assert_not_called()
