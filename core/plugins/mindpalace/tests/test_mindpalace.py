@@ -491,8 +491,6 @@ def _make_bare_fm():
     fm._loop_warn_map = {}
     fm._mode_filters = {}
     fm._settings_gates = {}
-    fm._enabled_tools = []
-    fm.current_toolset_name = "none"
     fm._tools_lock = threading.Lock()
     return fm
 

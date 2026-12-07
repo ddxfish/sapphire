@@ -4,7 +4,7 @@ the same assembly (`_get_system_prompt` / `build_ghost_message`). The
 story room's 👁 preview used to stitch this client-side and silently
 dropped plugin injections (avatar instructions she was getting unseen).
 
-- active chat: no brain override; the live enabled-tools list
+- active chat: no brain override; its own built brain, as its turn wears it
 - other chat: stream-brain override for the duration, reset after
 - missing chat: 404
 """
@@ -20,7 +20,6 @@ def preview_client(client, mock_system, monkeypatch):
     sm.active_chat_name = 'trinity'
     sm.get_chat_settings.return_value = {'surface': 'game', 'toolset': 'none'}
     mock_system.llm_chat._get_system_prompt.return_value = ('PERSONA\n\n[Avatar] tags', 'user', None)
-    mock_system.llm_chat.function_manager.get_enabled_function_names.return_value = ['story_act']
     from core import ghost_messages
     monkeypatch.setattr(ghost_messages, 'build_ghost_message',
                         lambda system, settings, user_input='', chat_name=None: '[envelope] room block')
@@ -29,11 +28,9 @@ def preview_client(client, mock_system, monkeypatch):
 
 def test_active_chat_preview_is_core_assembly(preview_client, monkeypatch):
     """The open chat's own turn builds its brain from the chat's settings and
-    wears it (v3 R4-6b), and so does its preview: never the live palette, which
-    is whatever the last chat switch left behind."""
+    wears it (v3 R4-6b), and so does its preview."""
     c, system = preview_client
     system.llm_chat.function_manager.resolve_tools.return_value = [{'function': {'name': 'story_act'}}]
-    system.llm_chat.function_manager.get_enabled_function_names.return_value = ['the_live_palette']
     from core import prompts
     from core.chat import stream_brain
     monkeypatch.setattr(prompts, 'get_prompt', lambda n: {'name': n, 'type': 'monolith', 'content': f'prompt:{n}'})

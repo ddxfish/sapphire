@@ -610,7 +610,7 @@ def test_update_self_refuses_wake_tools_section(palace):
 def test_wake_tools_block_runs_caps_and_degrades(palace, monkeypatch):
     calls = []
 
-    def fake_exec(tool, params, scopes):
+    def fake_exec(tool, params, scopes, allowed):
         calls.append((tool, params))
         if tool == 'boom':
             raise RuntimeError('kaput')
@@ -634,8 +634,36 @@ def test_wake_tools_block_runs_caps_and_degrades(palace, monkeypatch):
     assert ('silent',) not in [(c[0],) for c in calls]
 
 
+def test_a_wake_tool_runs_only_if_the_turn_it_wakes_in_was_given_it(palace, monkeypatch):
+    """The wake hands each tool call the tools of ITS turn, read before the
+    worker threads start (a thread starts with no turn of its own). There is
+    no process-wide "enabled" list for the manager to fall back to."""
+    from unittest.mock import MagicMock
+    import core.api_fastapi as api
+    from core.chat.function_manager import turn_tools
+    system = MagicMock()
+    monkeypatch.setattr(api, 'get_system', lambda: system)
+    seen = []
+
+    def execute_function(tool, params, scopes=None, allowed_tools=None):
+        seen.append((tool, set(allowed_tools)))
+        return 'ran' if tool in allowed_tools else 'refused'
+    system.llm_chat.function_manager.execute_function = execute_function
+    system.llm_chat.function_manager.all_possible_tools = []
+    _arm('get_inbox')
+    _arm('get_weather')
+    token = turn_tools.set(frozenset({'read_self', 'get_inbox'}))        # what this turn's model was given
+    try:
+        block = st._wake_tools_block(pt, 'default')
+    finally:
+        turn_tools.reset(token)
+    assert sorted(seen) == [('get_inbox', {'get_inbox', 'read_self'}), ('get_weather', {'get_inbox', 'read_self'})]
+    assert '— get_inbox: ran' in block.replace('\n', ' ') or 'ran' in block
+    assert 'refused' in block
+
+
 def test_wake_tools_timeout_notes_itself(palace, monkeypatch):
-    def slow(tool, params, scopes):
+    def slow(tool, params, scopes, allowed):
         time.sleep(0.5)
         return 'too late'
 
@@ -649,7 +677,7 @@ def test_wake_tools_timeout_notes_itself(palace, monkeypatch):
 
 def test_read_self_appends_wake_tools_and_extra_tools_gate(palace, monkeypatch):
     monkeypatch.setattr(st, '_execute_wake_tool',
-                        lambda t, p, s: 'inbox: 2 unread')
+                        lambda t, p, s, a: 'inbox: 2 unread')
     _arm('get_inbox')
     text, ok = st._read_self('default', depth=1)
     assert ok and '◆ Wake tools' in text and 'inbox: 2 unread' in text

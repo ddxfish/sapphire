@@ -310,7 +310,7 @@ def set_session_settings(body=None, query=None, **_):
             current[key] = val
     from core.api_fastapi import get_system
     from gameroom_story import session as story_session
-    story_session._stamp_settings(get_system(), session, {'game_room': current}, runtime_toolset=False)
+    story_session._stamp_settings(get_system(), session, {'game_room': current})
     s2 = gc._chat_settings(session) or {}
     gid = str(s2.get('game_id') or '')
     if s2.get('mode') != 'game' or gid.startswith('story:'):
@@ -332,9 +332,7 @@ def apply_room_model(body=None, **_):
         return {'success': False, 'detail': 'session required'}
     from core.api_fastapi import get_system
     from gameroom_story import session as story_session
-    story_session._stamp_settings(get_system(), sess_name,
-                                  {'llm_primary': override},
-                                  runtime_toolset=False)
+    story_session._stamp_settings(get_system(), sess_name, {'llm_primary': override})
     return {'success': True, 'applied': override}
 
 

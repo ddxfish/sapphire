@@ -5,9 +5,10 @@ registry to {} and fall through to the seed migrations. Two consequences:
 
   1. LIVE WIPE — the file watcher's reload() catching a mid-write /
      transiently corrupt user/toolsets.json emptied the registry, so every
-     toolset name dangled; the next update_enabled_functions() fell to the
-     'none' fallback → zero tools, cemented until restart, while the UI
-     still showed the chat's stored toolset.
+     toolset name dangled; the next toolset apply fell to the 'none'
+     fallback → zero tools, cemented until restart, while the UI still
+     showed the chat's stored toolset. (Since v3 rung 4-6d nothing is
+     applied or cemented: each turn resolves the name again.)
   2. DISK CLOBBER — with _toolsets == {}, the 'default'/'limited_web' seed
      migration ran and _save_to_user() REPLACED the unreadable file with
      two factory toolsets, destroying user data that might have been

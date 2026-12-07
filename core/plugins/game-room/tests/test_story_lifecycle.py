@@ -21,11 +21,7 @@ class FakeFunctionManager:
     ITS settings (core/brain.py), as the real manager resolves them."""
 
     def __init__(self):
-        self.calls = []
         self.loaded = {sess.STORY_TOOLS_MODULE: ["story_act"]}
-
-    def update_enabled_functions(self, names, extra_toolsets=None):
-        self.calls.append((list(names), list(extra_toolsets or [])))
 
     def resolve_tool_names(self, names):
         return [], names[0], None
@@ -105,18 +101,18 @@ def test_start_targets_named_session_not_live_chat(system, engine):
     # ...and the live chat is untouched: no costume, no cockpit, no runtime.
     assert st.get_active().get("main") is None
     assert sm.settings["main"] == {"prompt": "sapphire", "toolset": "all"}
-    assert system.llm_chat.function_manager.calls == []
 
 
-def test_start_on_live_chat_applies_runtime(system, engine):
+def test_start_on_live_chat_stamps_its_settings_and_that_is_all(system, engine):
     msg, ok = sess.start(system, "goblin-den", session="main")
     assert ok, msg
     sm = system.llm_chat.session_manager
     assert sm.settings["main"]["toolset"] == "none"
     assert sm.settings["main"]["extra_toolsets"] == [sess.STORY_TOOLS_MODULE]
-    # Live chat → the enabled-tools runtime leg fires too.
-    assert system.llm_chat.function_manager.calls == [
-        (["none"], [sess.STORY_TOOLS_MODULE])]
+    # No runtime leg: the chat's next model call resolves its tools from the
+    # settings just stamped (core/brain.py), on screen or not.
+    fm = system.llm_chat.function_manager
+    assert [t["function"]["name"] for t in fm.resolve_tools("none", [sess.STORY_TOOLS_MODULE])] == ["story_act"]
 
 
 def test_start_warns_when_the_chat_it_starts_in_has_no_referee_tool(system, engine):
@@ -224,9 +220,6 @@ def test_start_stamps_game_surface_and_end_returns_it(system, engine):
     assert "surface" not in sm.settings["main"]          # live chat untouched
     sess.end(system, session="story-chat")
     assert sm.settings["story-chat"]["surface"] == "chat"
-    # end's runtime leg never fires for a surface-only stamp (no toolset in
-    # the patch → would have applied 'all')
-    assert system.llm_chat.function_manager.calls == []
 
 
 def test_reassert_heals_missing_surface(system, engine, monkeypatch):

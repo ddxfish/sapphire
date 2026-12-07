@@ -209,14 +209,16 @@ class TestApplyOnSwitch:
 
 
 class TestWiring:
-    def test_boot_installs_hook_after_post_scan_toolset_apply(self):
-        """Pre-scan apply = the 2026-08-19 'Enabled: []' class. The hook
-        must be installed AFTER the one post-scan toolset apply, and never
-        inside _apply_initial_chat_settings."""
+    def test_boot_installs_hook_after_the_plugin_scan(self):
+        """The hook must be installed AFTER the plugin scan (the two boot
+        switches run before plugin prompts and tools exist), and never inside
+        _apply_initial_chat_settings. Boot applies no toolset at all: a turn
+        resolves its tools when it runs (v3 rung 4-6d)."""
         src = (ROOT / "sapphire.py").read_text(encoding="utf-8")
-        post_scan = src.index("Apply the toolset now that plugin tools are registered")
+        post_scan = src.index("plugin_loader.scan(function_manager=")
         install = src.index("session_manager.on_switched =")
         assert install > post_scan
+        assert "update_enabled_functions" not in src
         m = re.search(r"def _apply_initial_chat_settings\(self\):[\s\S]+?\n    def ", src)
         assert m and "on_switched" not in m.group(0)
 

@@ -1231,11 +1231,8 @@ def _switch_toolset(args):
         return f"Toolset '{name}' not found. Available: {', '.join(available)}", False
 
     # Background lane (phone/cron/agent — a stream override is installed):
-    # the settings write targets the stream's own chat, and the RUNTIME
-    # palette is the operator's — swapping it out from under them (and
-    # dropping their extra_toolsets, which the stub override starved) was
-    # hunt finding M11 (2026-08-17). The stream's next turn re-resolves its
-    # tools from the chat settings it just wrote.
+    # the settings write targets the stream's own chat, whose turns
+    # re-resolve their tools from the chat settings just written.
     _ov = None
     try:
         from core.chat.stream_brain import get_override
@@ -1243,8 +1240,8 @@ def _switch_toolset(args):
     except Exception:
         pass
     if _ov and _ov.get("ephemeral"):
-        # Chatless background turn: no chat to stamp, and the fall-through
-        # below is a LIVE palette swap on the operator (the M11 class).
+        # Chatless background turn: no chat to stamp (the fall-through below
+        # would stamp the operator's open chat).
         return ("You're not in a chat right now (background task) — toolset "
                 "unchanged. This turn's tools were set by the task.", False)
     # Captured BEFORE the reads below — if a vault eviction retargets the
@@ -1259,24 +1256,13 @@ def _switch_toolset(args):
         logger.info(f"AI switched toolset to '{match}' for chat '{_ov['chat']}'")
         return f"Switched to toolset '{match}' for this chat{_takes_hold(_ov)}.", True
 
-    # Write-first, matching the route twin (content.py activate_toolset):
-    # a refused stamp (active chat changed mid-turn — eviction) aborts
-    # BEFORE the live palette flips, so nothing needs healing. The old
-    # apply-then-write order left the runtime wearing the requested set
-    # over the landing chat's settings (hunt 2026-09-04 S5-07).
+    # The switch is the write to the chat (the route twin: content.py
+    # activate_toolset). A refused stamp (active chat changed mid-turn, an
+    # eviction) changes nothing. The rest of this turn and every later one
+    # resolve their tools from the settings just saved (core/brain.py).
     if not system.llm_chat.session_manager.update_chat_settings(
             {"toolset": match}, expected_active=_intended):
         return "Active chat changed mid-switch — toolset not saved.", False
-    # The chat's extra_toolsets stay on across a deliberate toolset switch —
-    # settings still claim them (the "include story tools" checkbox), so the
-    # runtime must keep matching (extras-decay site #9, 2026-08-05).
-    extras = None
-    try:
-        extras = (system.llm_chat.session_manager.get_chat_settings()
-                  or {}).get('extra_toolsets') or None
-    except Exception:
-        pass
-    fm.update_enabled_functions([match], extra_toolsets=extras)
     publish(Events.TOOLSET_CHANGED, {"name": match})
     logger.info(f"AI switched toolset to: {match}")
 

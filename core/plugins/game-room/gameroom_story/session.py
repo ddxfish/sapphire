@@ -129,7 +129,7 @@ def refresh_prompt(system, session=None):
     # only live in the chat view (avatar) stop injecting here. Asserted on
     # entry so runs started before the stamp existed heal too.
     if _settings_for(system, chat).get("surface") != "game":
-        _stamp_settings(system, chat, {"surface": "game"}, runtime_toolset=False)
+        _stamp_settings(system, chat, {"surface": "game"})
     return True
 
 
@@ -421,7 +421,7 @@ def _chat_exists(system, chat):
 
 def _is_live(system, chat):
     """True when `chat` is the chat this execution context actually runs in —
-    the only case where global runtime stamps (system prompt, enabled tools)
+    the only case where global runtime stamps (the system prompt)
     are correct. Otherwise settings are written by name and land when that
     chat next activates (story/reassert asserts them at the door)."""
     sm = system.llm_chat.session_manager
@@ -438,9 +438,10 @@ def _settings_for(system, chat):
         return {}
 
 
-def _stamp_settings(system, chat, patch, runtime_toolset=True):
-    """Persist chat settings for `chat`; apply the live toolset only when
-    that chat is the one running this turn."""
+def _stamp_settings(system, chat, patch):
+    """Persist chat settings for `chat`. That is the whole of it: a turn
+    resolves its tools from its chat's settings (core/brain.py), so a stamped
+    toolset is on from that chat's next model call, on screen or not."""
     sm = system.llm_chat.session_manager
     try:
         if _is_live(system, chat):
@@ -449,14 +450,6 @@ def _stamp_settings(system, chat, patch, runtime_toolset=True):
             sm.set_named_chat_settings(chat, patch)
     except Exception as e:
         logger.warning(f"[STORY] settings stamp failed for '{chat}': {e}")
-    if not (runtime_toolset and _is_live(system, chat)):
-        return
-    try:
-        system.llm_chat.function_manager.update_enabled_functions(
-            [patch.get("toolset") or "all"],
-            extra_toolsets=patch.get("extra_toolsets") or None)
-    except Exception as e:
-        logger.warning(f"[STORY] toolset runtime apply failed: {e}")
 
 
 def _activate_prompt_for(system, chat, prompt_name):
@@ -1432,7 +1425,7 @@ def _end(system, session):
                          "surface": "chat"})
     else:
         # cockpit stays, but the story no longer owns the chat's surface
-        _stamp_settings(system, chat, {"surface": "chat"}, runtime_toolset=False)
+        _stamp_settings(system, chat, {"surface": "chat"})
     st.clear_active(chat)
     # The run's untagged canvas (AI placements on the default story) dies
     # with the run; a named scenario's copy stays for the gear to reopen on.

@@ -96,8 +96,6 @@ def _rig(sm):
     fm = llm.function_manager
     fm.snapshot_scopes.return_value = {}
     fm.snapshot_executors.return_value = {}
-    fm.enabled_tools = []
-    fm.last_dangling_toolset = None
     llm._build_base_messages.return_value = [{"role": "system", "content": "s"},
                                              {"role": "user", "content": "hi"}]
     llm.tool_engine.extract_function_call_from_text.return_value = None

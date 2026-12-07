@@ -31,17 +31,29 @@ def _make_fm_with_toolset():
     fm._tools_lock = threading.Lock()
     fm.all_possible_tools = []
     fm._mode_filters = {}
-    fm.current_toolset_name = "none"
     fm.function_modules = {}
-    fm._enabled_tools = []
-    fm.update_enabled_functions = MagicMock()
     fm.set_rag_scope = MagicMock()
     return fm
 
 
+def _toolsets_announced(monkeypatch):
+    """The toolset has no subsystem to receive it (a turn resolves its tools
+    from the chat's settings, v3 rung 4-6d): the apply tells the pages."""
+    from core import api_fastapi
+    said = []
+    real = api_fastapi.publish
+
+    def publish(event, data=None, **kw):
+        if event == api_fastapi.Events.TOOLSET_CHANGED:
+            said.append((data or {}).get('name'))
+        return real(event, data, **kw)
+    monkeypatch.setattr(api_fastapi, 'publish', publish)
+    return said
+
+
 def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     """[REGRESSION_GUARD] One persona-style settings dict must propagate to
-    TTS (voice/pitch/speed), prompt, scopes, spice_set, AND toolset.
+    TTS (voice/pitch/speed), prompt, spice_set, AND the toolset's event.
 
     Voice mode amplifier: persona switches fire 100x/session. A silent
     skip in any of the 5 try blocks at api_fastapi.py:504-614 would be
@@ -97,6 +109,7 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
         'spice_set': 'anita-spice',
     }
 
+    announced = _toolsets_announced(monkeypatch)
     api_fastapi._apply_chat_settings(system, settings)
 
     # 1. TTS subsystem received voice + pitch + speed
@@ -107,10 +120,8 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     # 2. Prompt subsystem received the loaded content
     system.llm_chat.set_system_prompt.assert_called_with('You are Anita.')
 
-    # 3. Toolset subsystem received the toolset name. Positional args only —
-    # the call also carries extra_toolsets (the union primitive, 2026-08-03)
-    # and pinning the full signature made this fail on an unrelated change.
-    assert fm.update_enabled_functions.call_args[0] == (['anita-tools'],)
+    # 3. The pages were told the toolset (nothing holds it: the turn resolves it)
+    assert announced == ['anita-tools']
 
     # 4. Spice subsystem set the active name
     assert spice_set_manager.active_name == 'anita-spice'
@@ -155,8 +166,9 @@ def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):
         'toolset': 'minimal',
     }
 
+    announced = _toolsets_announced(monkeypatch)
     api_fastapi._apply_chat_settings(system, settings)
 
-    # TTS failed but the rest still ran (positional args only — see above)
+    # TTS failed but the rest still ran
     system.llm_chat.set_system_prompt.assert_called_with('You are P.')
-    assert fm.update_enabled_functions.call_args[0] == (['minimal'],)
+    assert announced == ['minimal']

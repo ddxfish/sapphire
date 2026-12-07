@@ -2098,30 +2098,8 @@ class PluginLoader:
                             "error": "Reload blocked — signature or load failure",
                         })
                         return
-                    # Re-enable tools in active toolset. Capture the toolset
-                    # name UNDER the function_manager's tools lock so a
-                    # concurrent toolset save (dev-watcher fires while user
-                    # is mid-save) can't slip a stale name past us and
-                    # silently clobber their save. 2026-05-16.
-                    if self._function_manager:
-                        fm = self._function_manager
-                        with fm._tools_lock:
-                            current = fm.current_toolset_name
-                        if current:
-                            # Carry the active chat's extra_toolsets through the
-                            # resync — a by-name-only re-apply silently strips
-                            # them from the enabled set (story-tools decay bug,
-                            # 2026-08-03). Settings survive; runtime must too.
-                            extras = None
-                            try:
-                                from core.api_fastapi import get_system
-                                _sys = get_system()
-                                if _sys is not None:
-                                    extras = (_sys.llm_chat.session_manager.get_chat_settings()
-                                              or {}).get('extra_toolsets') or None
-                            except Exception:
-                                pass
-                            fm.update_enabled_functions([current], extra_toolsets=extras)
+                    # (No toolset to re-enable: a turn resolves its tools from
+                    # the registry this reload just refilled, core/brain.py.)
                     logger.info(f"[PLUGINS] Reloaded: {name}")
                     self._fire_plugins_ready("reload")
                     from core.event_bus import publish, Events

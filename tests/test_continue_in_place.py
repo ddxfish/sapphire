@@ -39,8 +39,6 @@ def _run(provider_events=(), *, continue_from="T1", prefill=PREFILL, raise_exc=N
     fm = mock_main.function_manager
     fm.snapshot_scopes.return_value = {}
     fm.snapshot_executors.return_value = {}
-    fm.enabled_tools = []
-    fm.last_dangling_toolset = None
     sm = mock_main.session_manager
     sm.get_chat_settings.return_value = {}
     sm.get_active_chat_name.return_value = "t_chat"
@@ -241,9 +239,8 @@ class TestEngine:
             fm.snapshot_executors.return_value = {}
             # the turn is OFFERED tool "t": with no tools offered, tool-shaped
             # text is just text (hunt 2026-11-12)
-            fm.enabled_tools = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
-            fm.resolve_tools.return_value = fm.enabled_tools     # the open chat's turn builds its tools (R4-6b)
-            fm.last_dangling_toolset = None
+            # (the open chat's turn builds its tools, R4-6b)
+            fm.resolve_tools.return_value = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
             sm = mock_main.session_manager
             sm.get_chat_settings.return_value = {}
             sm.get_active_chat_name.return_value = "t_chat"

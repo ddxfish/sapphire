@@ -247,8 +247,6 @@ def test_images_ephemeral_persists_the_words_only():
     fm = mock_main.function_manager
     fm.snapshot_scopes.return_value = {}
     fm.snapshot_executors.return_value = {}
-    fm.enabled_tools = []
-    fm.last_dangling_toolset = None
     sm = mock_main.session_manager
     sm.get_chat_settings.return_value = {}
     sm.get_active_chat_name.return_value = 't'

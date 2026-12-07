@@ -31,9 +31,10 @@ def status_client(client, mock_system, monkeypatch):
     mock_system.llm_chat.list_chats.return_value = [{'name': 'trinity'}]
 
     fm = mock_system.llm_chat.function_manager
-    fm.get_enabled_function_names.return_value = ['tool_a']
-    fm.get_current_toolset_info.return_value = {'name': 'default', 'function_count': 1}
-    fm.has_network_tools_enabled.return_value = False
+    # the open chat's tools, as its next turn resolves them (core/brain.py)
+    fm.resolve_tools.return_value = [{'function': {'name': 'tool_a'}}]
+    fm.resolve_tool_names.return_value = ([], 'default', None)
+    fm.get_network_functions.return_value = []
 
     # H4 2026-04-22: status reads system.llm_chat.any_streaming() — was
     # a direct read of streaming_chat.is_streaming on the singleton.

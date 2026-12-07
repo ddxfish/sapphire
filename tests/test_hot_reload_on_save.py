@@ -22,17 +22,13 @@ def _make_system(chat_settings):
 
 
 def test_toolset_save_hot_reloads_active_chat():
-    """Active chat uses toolset 'X'. User edits 'X'. Re-apply must fire."""
+    """Active chat uses toolset 'X'. User edits 'X'. The pages are told; the
+    chat's next turn resolves 'X' from the saved file (nothing to re-apply:
+    tests/test_pages_show_what_the_turn_wears.py)."""
     from core.api_fastapi import reapply_if_active
     system = _make_system({"toolset": "my-dnd"})
     with patch("core.api_fastapi.publish") as mock_publish:
         reapply_if_active(system, "toolset", "my-dnd")
-    # Positional args only: the call also carries extra_toolsets (the union
-    # primitive, 2026-08-03) and pinning the full signature made this fail on
-    # an unrelated change.
-    fm = system.llm_chat.function_manager
-    assert fm.update_enabled_functions.call_count == 1
-    assert fm.update_enabled_functions.call_args[0] == (["my-dnd"],)
     # TOOLSET_CHANGED must fire so sidebars + listeners refresh
     assert any(
         call.args and call.args[1].get("name") == "my-dnd"
@@ -157,7 +153,6 @@ def test_save_does_not_reapply_when_not_active():
     system = _make_system({"toolset": "currently-active"})
     with patch("core.api_fastapi.publish") as mock_publish:
         reapply_if_active(system, "toolset", "some-other-toolset")
-    system.llm_chat.function_manager.update_enabled_functions.assert_not_called()
     # Should NOT fire TOOLSET_CHANGED — this save doesn't touch any
     # active chat's runtime state.
     assert not any(
@@ -172,10 +167,7 @@ def test_save_survives_reapply_exception():
     plumbing bugs. We don't re-raise, we log and move on."""
     from core.api_fastapi import reapply_if_active
     system = _make_system({"toolset": "boom"})
-    system.llm_chat.function_manager.update_enabled_functions.side_effect = RuntimeError(
-        "simulated hot-reload failure"
-    )
-    with patch("core.api_fastapi.publish"):
+    with patch("core.api_fastapi.publish", side_effect=RuntimeError("simulated hot-reload failure")):
         # Must NOT raise
         reapply_if_active(system, "toolset", "boom")
 
@@ -188,7 +180,6 @@ def test_empty_chat_settings_is_safe():
     system.llm_chat.session_manager.get_chat_settings.return_value = None
     # Must NOT raise AttributeError on None.get(...)
     reapply_if_active(system, "toolset", "anything")
-    system.llm_chat.function_manager.update_enabled_functions.assert_not_called()
 
 
 def test_prompt_with_empty_content_applies_empty_string():

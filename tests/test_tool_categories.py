@@ -66,7 +66,6 @@ def _fm(meta):
     fm.function_modules = {"web": {"available_functions": ['web_search']}}
     fm._mode_filters = {}
     fm._settings_gates = {}
-    fm._enabled_tools = []
     fm._tool_meta = {n: {'category': m['category'], 'writes': m.get('writes', False),
                          'module': m.get('module', 'm'), 'plugin': m.get('plugin', '')} for n, m in meta.items()}
     return fm

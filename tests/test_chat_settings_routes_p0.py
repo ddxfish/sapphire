@@ -27,12 +27,8 @@ def _make_fm():
     fm._tools_lock = threading.Lock()
     fm.all_possible_tools = []
     fm._mode_filters = {}
-    fm.current_toolset_name = "none"
     fm.function_modules = {}
-    fm._enabled_tools = []
     # Response-shape helpers that the PUT handler calls
-    fm.get_current_toolset_info = MagicMock(return_value={'name': 'none'})
-    fm.get_enabled_function_names = MagicMock(return_value=[])
     return fm
 
 
@@ -162,12 +158,9 @@ def test_activate_unknown_chat_returns_400(chat_client):
 def test_put_chat_settings_response_includes_toolset_state(chat_client):
     """[PROACTIVE] Response must include toolset + functions + state_tools so
     the frontend can update the sidebar sync without a second round-trip.
-    They are built from the settings just saved (core/brain.py), never read
-    from a list on the manager: the manager's own answers are poisoned here.
+    They are built from the settings just saved (core/brain.py).
     The values, on the real engine: tests/test_pages_show_what_the_turn_wears.py."""
     c, csrf, mock_system, fm, captured = chat_client
-    fm.get_current_toolset_info.return_value = {'name': 'the-list-on-the-manager'}
-    fm.get_enabled_function_names.return_value = ['read_file', 'write_file']
     mock_system.llm_chat.session_manager.get_chat_settings.return_value = {'toolset': 'none'}
 
     r = c.put(
@@ -190,7 +183,7 @@ def test_put_chat_settings_on_inactive_chat_writes_by_name_without_live_apply(ch
     that is NOT active writes that chat's settings BY NAME — the Twilio
     daemon and mode-tagged game/story sessions are load-bearing on this —
     and must NEVER touch the live chat's runtime: no settings apply, no
-    scope apply, no toolset sync. The old 400 was never the point;
+    scope apply. The old 400 was never the point;
     CONTAINMENT is (a call naming a session must not restamp the live
     chat's brain — finding 1.1's bug class, asserted at the core layer)."""
     from unittest.mock import MagicMock
@@ -198,7 +191,6 @@ def test_put_chat_settings_on_inactive_chat_writes_by_name_without_live_apply(ch
     sm = mock_system.llm_chat.session_manager
     sm.get_active_chat_name.return_value = 'trinity'
     sm.set_named_chat_settings.return_value = True
-    fm.update_enabled_functions = MagicMock()
 
     r = c.put(
         '/api/chats/other_chat/settings',
@@ -211,7 +203,6 @@ def test_put_chat_settings_on_inactive_chat_writes_by_name_without_live_apply(ch
     sm.set_named_chat_settings.assert_called_once_with('other_chat', {'memory_scope': 'x'})
     # 2. The live legs did NOT fire.
     sm.update_chat_settings.assert_not_called()
-    fm.update_enabled_functions.assert_not_called()
     assert captured == {}       # no scope written (none is, by any route)
     # 3. Response shape tells the UI not to repaint tool pills from a write
     #    that never touched the live runtime.

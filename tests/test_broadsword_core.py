@@ -291,7 +291,6 @@ def _fm():
     fm.function_modules = {"mod": {"available_functions": ["a", "hidden_x"]}}
     fm._mode_filters = {}
     fm._settings_gates = {}
-    fm._enabled_tools = []
     return fm
 
 

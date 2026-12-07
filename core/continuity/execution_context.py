@@ -285,7 +285,7 @@ class ExecutionContext:
     def _resolve_tools(self) -> Optional[List[Dict]]:
         """Resolve toolset to tool list. READ-ONLY — no mutation of FunctionManager.
         `extra_toolsets` in task settings unions module/toolset sets on top,
-        same semantics as update_enabled_functions."""
+        resolved by the manager's one rule (resolve_tools)."""
         toolset_name = self.task_settings.get("toolset", "none")
         extra_toolsets = self.task_settings.get("extra_toolsets") or []
         # ONE rule, in the manager (broadsword H12) — same names the live

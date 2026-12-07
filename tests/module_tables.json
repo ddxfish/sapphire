@@ -54,7 +54,6 @@
   "core/chat/chat.py::LLMChat.pending_notices": "PERSON notices for whoever has the open chat",
   "core/chat/compress.py::_day_keeper": "HOUSE the palace callback registered as day keeper; each call passes sm and chat (scout-read 2026-12-05)",
   "core/chat/compress.py::_job": "PERSON the one compress/extract job (chat name, progress): Bob is blocked by, sees and can stop Alice's (scout-read 2026-12-05)",
-  "core/chat/function_manager.py::FunctionManager._enabled_tools": "PERSON the open chat's tools, set by a chat switch (rung 4: a turn builds its own)",
   "core/chat/function_manager.py::FunctionManager._function_module_map": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/chat/function_manager.py::FunctionManager._hidden_tools": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/chat/function_manager.py::FunctionManager._is_local_map": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",

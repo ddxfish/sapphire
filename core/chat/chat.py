@@ -723,7 +723,7 @@ class LLMChat:
         """Toolset name -> tool-schema list, READ-ONLY (mirrors
         ExecutionContext._resolve_tools; no function_manager mutation).
         extra_toolsets unions module/toolset function sets on top — same
-        semantics as update_enabled_functions (chat setting `extra_toolsets`;
+        semantics as resolve_tools (chat setting `extra_toolsets`;
         'none' + extras is the story engine's default).
         extra_tools: single function NAMES on top (chat setting `extra_tools`),
         whatever the toolset says and hidden ones included: how a plugin hands

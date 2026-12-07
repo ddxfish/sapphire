@@ -252,8 +252,7 @@ def test_the_one_order_is_the_toolset_then_its_extras_then_single_tools(rig):
     got = fm.resolve_tools(MOD + 'rig_story', [MOD + 'rig_core'], add_tools=['mind_find'], drop_tools=['core_note'],
                            mode='assembled')
     assert names(got) == ['story_act', 'story_look', 'core_time', 'mind_find']
-    fm.update_enabled_functions([MOD + 'rig_story'], [MOD + 'rig_core'])           # the live setter, same toolset and extras
-    assert names(fm.enabled_tools) == names(fm.resolve_tools(MOD + 'rig_story', [MOD + 'rig_core'], mode='assembled')) \
+    assert names(fm.resolve_tools(MOD + 'rig_story', [MOD + 'rig_core'], mode='assembled')) \
         == ['story_act', 'story_look', 'core_time', 'core_note']
     # the mode is the caller's, whatever prompt is live (an assembled one, in the rig)
     assert 'edit_whole' in names(fm.resolve_tools(MOD + 'rig_mode', mode='monolith'))

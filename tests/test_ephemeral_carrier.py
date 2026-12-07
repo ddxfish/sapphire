@@ -271,7 +271,6 @@ class TestIdiomFlips:
              patch.object(_tsm, "get_toolset_names", return_value=[]):
             msg, ok = meta._switch_toolset({"name": "all"})
         assert ok is False and "not in a chat" in msg
-        sys_mock.llm_chat.function_manager.update_enabled_functions.assert_not_called()
 
     def test_activate_prompt_ephemeral_refuses(self, sm):
         from core import prompt_crud
@@ -349,7 +348,6 @@ class TestWriteFirstReorders:
              patch.object(sm, "update_chat_settings", return_value=False):
             msg, ok = meta._switch_toolset({"name": "all"})
         assert ok is False
-        sys_mock.llm_chat.function_manager.update_enabled_functions.assert_not_called()
 
     def test_activate_prompt_refused_stamp_leaves_live_untouched(self, sm):
         from core import prompt_crud

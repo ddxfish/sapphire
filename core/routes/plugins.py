@@ -102,32 +102,16 @@ def _staging_signature_gate(staging_dir):
 
 
 def _sync_toolset_after_change(action):
-    """Re-apply the active toolset + notify the frontend after a plugin
-    install/uninstall/revert. Active chat's extra_toolsets ride along — a
-    by-name-only re-apply strips them (extras-decay class, 2026-08-05).
-    Best-effort: files already changed; a sync hiccup shouldn't fail the call.
+    """Tell the pages to read the open chat's tools again after a plugin
+    install/uninstall/revert/toggle. Nothing is re-applied: a turn resolves
+    its tools from the registry when it runs (core/brain.py). Best-effort.
     """
     try:
         system = get_system()
         if not (system and system.llm_chat):
             return
-        fm = system.llm_chat.function_manager
-        current = fm.current_toolset_name
-        if current:
-            extras = None
-            try:
-                extras = (system.llm_chat.session_manager.get_chat_settings()
-                          or {}).get('extra_toolsets') or None
-            except Exception:
-                pass
-            fm.update_enabled_functions([current], extra_toolsets=extras)
-        from core.event_bus import publish, Events
-        toolset_info = fm.get_current_toolset_info()
-        publish(Events.TOOLSET_CHANGED, {
-            "name": current or "custom",
-            "action": action,
-            "function_count": toolset_info.get("function_count", 0)
-        })
+        from core.api_fastapi import tools_changed
+        tools_changed(system, action)
     except Exception:
         pass
 
@@ -654,32 +638,8 @@ def toggle_plugin(plugin_name: str, request: Request, _=Depends(require_browser)
                             plugin_loader._plugins[plugin_name]["enabled"] = False
                 reload_required = False
 
-                # Re-sync toolset so enabled functions reflect the plugin change
-                try:
-                    system = get_system()
-                    if system and hasattr(system, 'llm_chat'):
-                        toolset_info = system.llm_chat.function_manager.get_current_toolset_info()
-                        toolset_name = toolset_info.get("name", "custom")
-                        # Carry extra_toolsets through — a by-name-only re-apply
-                        # strips them from the enabled set, so toggling ANY
-                        # plugin mid-story cost her story_act: she narrates but
-                        # nothing advances (extras-decay site #6, 2026-08-05).
-                        extras = None
-                        try:
-                            extras = (system.llm_chat.session_manager.get_chat_settings()
-                                      or {}).get('extra_toolsets') or None
-                        except Exception:
-                            pass
-                        system.llm_chat.function_manager.update_enabled_functions(
-                            [toolset_name], extra_toolsets=extras)
-                        from core.event_bus import publish, Events
-                        publish(Events.TOOLSET_CHANGED, {
-                            "name": toolset_name,
-                            "action": "plugin_toggle",
-                            "function_count": toolset_info.get("function_count", 0)
-                        })
-                except Exception:
-                    pass  # Best-effort; tools will sync on next chat
+                # the pages read the open chat's tools again (nothing to re-apply)
+                _sync_toolset_after_change("plugin_toggle")
         except HTTPException:
             raise
         except Exception as e:

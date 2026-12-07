@@ -37,7 +37,7 @@
     "tests/test_library_path_fallback.py": "sha256:59ba6c815030cbc4dcab8b15acf3f105e19fca18b237ab53d22ffe451524cc06",
     "tests/test_memory_dates.py": "sha256:dbf705c9aeb658ce603889d25af9173d238406c06564e47d645c48863aa5c56f",
     "tests/test_memory_save_image.py": "sha256:41c693457dc90617a3cac3b963cb2744351408a4d47b9d1febcb91c3ddbe7893",
-    "tests/test_mindpalace.py": "sha256:be6bd0e8b1c87bdd1dd3967c3446a8cff036ac47ea4190b283391892ed876ac6",
+    "tests/test_mindpalace.py": "sha256:f1fb0b354560ba98c0839fe76f63d8a39fd9be149bb2bac16d4945e08537dc75",
     "tests/test_mindpalace_dedup_human.py": "sha256:86e2ca4d32df1775e324363452a7b4115a792d719a08211d416c4e81cadb4976",
     "tests/test_mindpalace_goals.py": "sha256:0b2936414306f5f968db391304a1b3a8fa9eb7056f3c1074aa2744763988a83b",
     "tests/test_mindpalace_import.py": "sha256:24852e4a6816138ae53c529128281deb2e6bd149c456bec7681fac15380b020d",
@@ -47,7 +47,7 @@
     "tests/test_mindpalace_librarian.py": "sha256:c366285b4dff7bcf9198adfdd6c9bb5d3f04fb946e7bb9ee5c98b6dea4858962",
     "tests/test_mindpalace_maintenance.py": "sha256:58e7b9f40791f7ffa84c0aa76a996dd365595d02d9cc2d6a9dc15a5e48d60a98",
     "tests/test_mindpalace_metadata.py": "sha256:8c7dd81b8da6a72e162414d04c4ba409ce085aed5f8816cf59bf1fa249b19363",
-    "tests/test_mindpalace_self.py": "sha256:64d1c77029c4b38fef7776f95918a68f80e03cd8221bd5a2adf12ea8813dd684",
+    "tests/test_mindpalace_self.py": "sha256:d3189c83a9ba88bb9bb57f562165423403caa80e7d70acace38b0d321fa27da5",
     "tests/test_mindpalace_spider.py": "sha256:cefb232eee5f5299e0de065250a68b81ed87c2c19703d5e7de1465e49a05cb05",
     "tests/test_mindpalace_templates.py": "sha256:3feb501e85e16b5b784803dde6a7d729ad7bbe29076091c1911db9ac3fbd62e1",
     "tests/test_mindpalace_transfer.py": "sha256:ad344135e102f0b2272c71bdc32f94eb05ca03cb70574d485d4ebcae5e18b3cc",
@@ -81,12 +81,12 @@
     "tools/metadata.py": "sha256:357e88459b5ef59bb2333b087fd68a2006ff5ac61b0a9cb885c6469f776e9972",
     "tools/palace_tools.py": "sha256:24da9bcf98cfe055d9aeddd192f94865b71b5e04ac24ad83aaf87545685fb253",
     "tools/prompt_audit.py": "sha256:4d845754bc1c3808383daef6ed3a1caaa2fc7c5c3cfbbfc35cf923f55b70cccd",
-    "tools/self_tools.py": "sha256:b3ea82c7498572f3f232033189d1d9de6ba346669d796549cdd91b2893166199",
+    "tools/self_tools.py": "sha256:014e32d080b4cedff600adb620773c0882e66cb20a62849c2ebbf658509ba9e5",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
     "tools/templates.py": "sha256:1d9dc056fcb5006faef08ef1a314b32fbe89900c2e8db28ec5c7d4741017b933",
     "tools/temporal.py": "sha256:4c89314cda5e3419f4ac7925d0d9fa7353198473c79d7e7afc226246c101ab13",
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "OJMv446ny/50LZlTBFErY0yrt7OOADUVrBshJUTEV7O3EtMfgY7KmXWi5YLOZZ8npCk/Ko/W6hDbCcZSWDHdCQ=="
+  "signature": "pneRQZyuQ96OsSHMm+//mWwLCvGrQ7xXB5oZkHuVeWhR3gWsKTxgJogagyjFbnSsbHJIM42gDRQzkv5ORgWuDg=="
 }

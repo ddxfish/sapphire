@@ -605,13 +605,27 @@ def _wake_tool_rows(cursor, scope):
         'WHERE scope = ? ORDER BY position, id', (scope,)).fetchall()
 
 
-def _execute_wake_tool(tool, params, scopes):
+def _execute_wake_tool(tool, params, scopes, allowed):
     """One tool through the manager's full gate stack, with the wake call's
     own context restored in the worker thread (ContextVars don't cross
-    threads on their own). Seam — tests monkeypatch this."""
+    threads on their own): its scopes, and `allowed`, the tools of the turn
+    the wake runs in. A wake tool that turn was not given is refused, as any
+    tool call is. Seam — tests monkeypatch this."""
     from core.api_fastapi import get_system
     fm = get_system().llm_chat.function_manager
-    return fm.execute_function(tool, params, scopes=scopes)
+    return fm.execute_function(tool, params, scopes=scopes, allowed_tools=allowed)
+
+
+def _wake_allowed():
+    """The tools of the turn this wake runs in (outside a turn: of the chat on
+    screen), read in the CALLING thread. Empty when it cannot be read."""
+    try:
+        from core.api_fastapi import get_system
+        from core.brain import turn_tools_shown
+        return set(turn_tools_shown(get_system().llm_chat)["enabled_functions"])
+    except Exception as e:
+        logger.warning(f"[SELF] wake tools: this turn's tools could not be read, none will run: {e}")
+        return set()
 
 
 def _wake_tools_block(pt, scope):
@@ -632,6 +646,7 @@ def _wake_tools_block(pt, scope):
             scopes = snapshot_all_scopes()
         except Exception:
             scopes = {}
+        allowed = _wake_allowed()
 
         results = {}
 
@@ -644,7 +659,7 @@ def _wake_tools_block(pt, scope):
             except Exception:
                 params = {}
             try:
-                results[rid] = str(_execute_wake_tool(tool, params, scopes))
+                results[rid] = str(_execute_wake_tool(tool, params, scopes, allowed))
             except Exception as e:
                 results[rid] = f"(failed: {e})"
 

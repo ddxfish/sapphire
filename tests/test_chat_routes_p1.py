@@ -29,11 +29,7 @@ def _make_fm():
     fm._tools_lock = threading.Lock()
     fm.all_possible_tools = []
     fm._mode_filters = {}
-    fm.current_toolset_name = "none"
     fm.function_modules = {}
-    fm._enabled_tools = []
-    fm.get_current_toolset_info = MagicMock(return_value={'name': 'none'})
-    fm.get_enabled_function_names = MagicMock(return_value=[])
     return fm
 
 
@@ -79,17 +75,23 @@ def chat_client(client, mock_system, scope_snapshot, monkeypatch):
 
 # ─── 2.12 Toolset 'none' clears enabled functions ────────────────────────────
 
-def test_put_toolset_none_clears_enabled_functions(chat_client):
-    """[PROACTIVE] Setting toolset='none' in chat settings must empty
-    FunctionManager._enabled_tools immediately (before response).
+def _registry(fm, *names):
+    """Give the bare manager a registry to resolve from."""
+    fm.all_possible_tools = [{'function': {'name': n}} for n in names]
+    fm._hidden_tools, fm._settings_gates, fm._network_functions = set(), {}, set()
 
-    Note: the route applies settings from `session_manager.get_chat_settings()`
-    after update — so we mock that to return our payload.
+
+def test_put_toolset_none_clears_enabled_functions(chat_client):
+    """[PROACTIVE] Setting toolset='none' in chat settings answers with no
+    tools: the response is built from the settings just saved.
+
+    Note: the route reads `session_manager.get_chat_settings()` after the
+    update — so we mock that to return our payload.
     """
     c, csrf, mock_system, fm, captured = chat_client
     payload = {'toolset': 'none'}
     mock_system.llm_chat.session_manager.get_chat_settings.return_value = payload
-    fm._enabled_tools = [{'function': {'name': 'read_file'}}]
+    _registry(fm, 'read_file')
 
     r = c.put(
         '/api/chats/trinity/settings',
@@ -97,19 +99,19 @@ def test_put_toolset_none_clears_enabled_functions(chat_client):
         json={'settings': payload},
     )
     assert r.status_code == 200
-    assert fm._enabled_tools == []
-    assert fm.current_toolset_name == 'none'
+    assert r.json()['functions'] == [] and r.json()['toolset']['name'] == 'none'
 
 
 # ─── 2.13 Legacy 'ability' key still switches toolset ────────────────────────
 
 def test_put_legacy_ability_key_still_switches_toolset(chat_client):
-    """[PROACTIVE] Old clients send 'ability' instead of 'toolset' — the route
-    still honors it (see core/api_fastapi.py _apply_chat_settings)."""
+    """[PROACTIVE] Old clients send 'ability' instead of 'toolset' — a chat
+    that carries only that key still runs with it (core/brain.py
+    toolset_setting), and the pages are told (the switch's event)."""
     c, csrf, mock_system, fm, captured = chat_client
     payload = {'ability': 'none'}
     mock_system.llm_chat.session_manager.get_chat_settings.return_value = payload
-    fm._enabled_tools = [{'function': {'name': 'ghost'}}]
+    _registry(fm, 'ghost')
 
     r = c.put(
         '/api/chats/trinity/settings',
@@ -117,8 +119,11 @@ def test_put_legacy_ability_key_still_switches_toolset(chat_client):
         json={'settings': payload},
     )
     assert r.status_code == 200
-    assert fm._enabled_tools == []
-    assert fm.current_toolset_name == 'none'
+    assert r.json()['functions'] == [] and r.json()['toolset']['name'] == 'none'
+    # with no key at all the same chat is given everything
+    mock_system.llm_chat.session_manager.get_chat_settings.return_value = {}
+    r = c.put('/api/chats/trinity/settings', headers={'X-CSRF-Token': csrf}, json={'settings': {}})
+    assert r.json()['functions'] == ['ghost'] and r.json()['toolset']['name'] == 'all'
 
 
 # ─── 2.16 PUT settings idempotent ────────────────────────────────────────────

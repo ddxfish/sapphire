@@ -152,7 +152,7 @@ _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/
 # was open (v3 rung 4 hunt). Only these exact routes: reading the lists of
 # prompts, toolsets and personas stays open to a token.
 _POINTER_ACTIONS = re.compile(r'^/api/(toolsets/[^/]+/activate|prompts/[^/]+/load|spice-sets/[^/]+/activate'
-                              r'|personas/[^/]+/load|personas/from-chat|functions/enable)$')
+                              r'|personas/[^/]+/load|personas/from-chat)$')
 # Keys that name a chat, in a query or a JSON body. `session` is the game
 # room's name for the chat a game or story runs in: it was not read here, so a
 # token named ANY chat on some fifty routes, a private one included (4T-0).

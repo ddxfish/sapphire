@@ -17,9 +17,6 @@ def system(monkeypatch):
     sm.get_chat_settings.return_value = {"prompt": "web-prompt", "private_chat": False}
     sm.get_active_chat_name.return_value = "web-chat"
     fm = sysm.llm_chat.function_manager
-    # the list a chat switch leaves on the manager: nothing reads it
-    fm._enabled_tools = [{"function": {"name": f"stale_tool_{i}"}} for i in range(7)]
-    fm.current_toolset_name = "stale"
     # what a build from the chat's settings resolves (core/brain.py)
     fm.resolve_tools.return_value = [{"function": {"name": f"web_tool_{i}"}} for i in range(80)]
     fm.resolve_tool_names.return_value = ([], "sapphire", None)
@@ -45,7 +42,7 @@ def test_a_discord_turn_reads_its_own_tools_chat_and_prompt(system):
 
 def test_outside_a_turn_it_reads_the_tools_the_chat_on_screen_is_given(system):
     """Asked by a page, with no turn running: the open chat's tools as its next
-    turn builds them, and that chat's toolset. Never the list on the manager."""
+    turn builds them, and that chat's toolset."""
     s = S.get_full_status_sync(scope=None)["session"]
     assert s["function_count"] == 80 and s["chat"] == "web-chat" and s["prompt"] == "web-prompt"
     assert s["toolset"] == "sapphire" and s["tool_names"][0] == "web_tool_0"

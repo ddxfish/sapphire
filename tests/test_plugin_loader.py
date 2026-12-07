@@ -528,7 +528,6 @@ def _make_mock_fm():
     fm.function_modules = {}
     fm.all_possible_tools = []
     fm.execution_map = {}
-    fm._enabled_tools = []
     fm._network_functions = set()
     fm._hidden_tools = set()
     fm._is_local_map = {}
@@ -536,7 +535,6 @@ def _make_mock_fm():
     fm._function_module_map = {}
     fm._mode_filters = {}
     fm._settings_gates = {}
-    fm.current_toolset_name = "none"
     return fm
 
 
@@ -603,7 +601,7 @@ class TestPluginToolRegistration:
         assert "test_tool" not in fm.execution_map
         assert len(fm.all_possible_tools) == 0
 
-    def test_unregister_clears_enabled_tools(self, temp_dirs):
+    def test_unregistered_tools_resolve_no_more(self, temp_dirs):
         fm = _make_mock_fm()
         plugin_dir = _make_plugin(temp_dirs["plugins"], "enabled-test", {
             "name": "enabled-test", "version": "1.0.0",
@@ -612,12 +610,11 @@ class TestPluginToolRegistration:
         _make_tool_file(plugin_dir, "tools/my_tool.py", [SAMPLE_TOOL])
 
         fm.register_plugin_tools("enabled-test", plugin_dir, ["tools/my_tool.py"])
-        # Simulate tools being enabled
-        fm._enabled_tools = list(fm.all_possible_tools)
-        assert len(fm._enabled_tools) == 1
+        # a chat on 'all' is given it at its next turn (resolved, not kept in a list)
+        assert len(fm.resolve_tools("all")) == 1
 
         fm.unregister_plugin_tools("enabled-test")
-        assert len(fm._enabled_tools) == 0
+        assert fm.resolve_tools("all") is None
 
     def test_missing_tool_file_no_crash(self, temp_dirs):
         fm = _make_mock_fm()
@@ -1146,14 +1143,12 @@ def execute(function_name, arguments, config):
             fm.function_modules = {}
             fm.execution_map = {}
             fm.all_possible_tools = []
-            fm._enabled_tools = []
             fm._mode_filters = {}
             fm._network_functions = set()
             fm._hidden_tools = set()
             fm._is_local_map = {}
             fm._loop_warn_map = {}
             fm._function_module_map = {}
-            fm.current_toolset_name = "none"
             fm.register_plugin_tools("idem_a", plugin_dir, ["tools/idem_a_tool.py"])
 
         assert canonical in sys.modules, "register_plugin_tools should install canonical name in sys.modules"
@@ -1188,14 +1183,12 @@ def execute(function_name, arguments, config):
                 fm.function_modules = {}
                 fm.execution_map = {}
                 fm.all_possible_tools = []
-                fm._enabled_tools = []
                 fm._mode_filters = {}
                 fm._network_functions = set()
                 fm._hidden_tools = set()
                 fm._is_local_map = {}
                 fm._loop_warn_map = {}
                 fm._function_module_map = {}
-                fm.current_toolset_name = "none"
                 fm.register_plugin_tools("idem_b", plugin_dir, ["tools/idem_b_tool.py"])
 
             # The module in sys.modules should still be the pre-seeded stub,
@@ -1230,7 +1223,6 @@ def on_load():
             fm.function_modules = {}
             fm.execution_map = {}
             fm.all_possible_tools = []
-            fm._enabled_tools = []
             fm._mode_filters = {}
             fm._network_functions = set()
             fm._hidden_tools = set()
@@ -1238,7 +1230,6 @@ def on_load():
             fm._loop_warn_map = {}
             fm._function_module_map = {}
             fm._settings_gates = {}
-            fm.current_toolset_name = "none"
             return fm
         try:
             _fm().register_plugin_tools("hook_a", plugin_dir, ["tools/hook_a_tool.py"])
@@ -1271,7 +1262,6 @@ def execute(function_name, arguments, config):
             fm.function_modules = {}
             fm.execution_map = {}
             fm.all_possible_tools = []
-            fm._enabled_tools = []
             fm._mode_filters = {}
             fm._network_functions = set()
             fm._hidden_tools = set()
@@ -1279,7 +1269,6 @@ def execute(function_name, arguments, config):
             fm._loop_warn_map = {}
             fm._function_module_map = {}
             fm._settings_gates = {}
-            fm.current_toolset_name = "none"
             fm.register_plugin_tools("idem_c", plugin_dir, ["tools/idem_c_tool.py"])
             assert canonical in sys.modules, "sanity: canonical should be registered"
             fm.unregister_plugin_tools("idem_c")

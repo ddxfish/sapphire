@@ -311,7 +311,6 @@ def test_the_self_memory_rule_through_the_real_resolver():
     fm.function_modules = {"mod": {"available_functions": ['web_search', 'get_time', 'save_memory', 'search_memory']}}
     fm._mode_filters = {}
     fm._settings_gates = {}
-    fm._enabled_tools = []
     fm._tool_meta = {n: {'category': 'memory', 'writes': n in MEM_WRITE, 'module': 'm', 'plugin': 'mindpalace'} for n in MEM_READ + MEM_WRITE}
     fm._tool_meta.update({'web_search': {'category': 'web', 'writes': False, 'module': 'web', 'plugin': ''},
                           'get_time': {'category': 'system', 'writes': False, 'module': 'clock', 'plugin': 'clock'}})

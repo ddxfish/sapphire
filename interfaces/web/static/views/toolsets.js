@@ -1,5 +1,5 @@
 // views/toolsets.js - Toolset manager view
-import { getToolsets, getCurrentToolset, getFunctions, activateToolset, saveCustomToolset, deleteToolset, enableFunctions, setToolsetEmoji } from '../shared/toolset-api.js';
+import { getToolsets, getCurrentToolset, getFunctions, activateToolset, saveCustomToolset, deleteToolset, setToolsetEmoji } from '../shared/toolset-api.js';
 import { PERSONA_TABS } from '../shared/persona-tabs.js';
 import { renderSectionTabs, bindSectionTabs } from '../shared/section-tabs.js';
 import { renderPanelList, bindPanelList } from '../shared/panel-list.js';
@@ -484,15 +484,8 @@ function debouncedSave() {
                 selected.functions = acceptedFunctions;
                 selected.function_count = acceptedFunctions.length;
 
-                // The server-side reapply_if_active inside /api/toolsets/custom
-                // ALREADY updates the runtime state when this is the active
-                // toolset — no second POST needed. Previously this branch also
-                // called `await enableFunctions(enabled)` which flipped
-                // current_toolset_name to "custom" (update_enabled_functions
-                // with a list >1 falls through to the custom branch), disabling
-                // the plugin auto-add path at function_manager.py:421 and
-                // breaking subsequent plugin reloads. 2026-05-20 toolset-state
-                // corruption fix.
+                // Saving is all it takes: a chat's next turn resolves its
+                // tools from the saved toolset, the open chat's included.
                 const isActive = currentToolset && currentToolset.name === selectedName;
                 if (isActive) {
                     updateScene();

@@ -43,16 +43,6 @@ export async function activateToolset(name) {
   return await res.json();
 }
 
-export async function enableFunctions(functionList) {
-  const res = await fetch('/api/functions/enable', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ functions: functionList })
-  });
-  if (!res.ok) throw await responseError(res);
-  return await res.json();
-}
-
 export async function saveCustomToolset(name, functionList) {
   const res = await fetch('/api/toolsets/custom', {
     method: 'POST',

@@ -70,7 +70,6 @@ def _system(**chats):
     fm.function_modules = {}
     fm._mode_filters = {}
     fm._settings_gates = {}
-    fm._enabled_tools = []
     sm = Store(**chats)
     llm = types.SimpleNamespace(session_manager=sm, function_manager=fm,
                                 list_chats=lambda: [{"name": n} for n in sm.chats])

@@ -43,8 +43,9 @@ scope_private:   ContextVar[bool] = ContextVar('scope_private',   default=False)
 # snapshot → restore in execute_function. First consumer: mindpalace metadata.
 tool_context:    ContextVar       = ContextVar('tool_context',    default=None)
 # The tool names THIS turn was given (execute_function's allowed_tools, set on
-# every lane): get_self_info's tool list. The live palette is the operator's
-# web chat, never a Discord / task / satellite turn's (hunt, 2026-10-28).
+# every lane): get_self_info's and list_tools' tool list, and what a tool that
+# runs another tool may run. A Discord / task / satellite turn's own, never the
+# tools of the chat on the operator's screen (hunt, 2026-10-28).
 turn_tools:      ContextVar       = ContextVar('turn_tools',      default=None)
 
 # Scope registry — single source of truth for all scope operations.
@@ -315,7 +316,6 @@ class FunctionManager:
         self.function_modules = {}
         self.execution_map = {}
         self.all_possible_tools = []
-        self._enabled_tools = []  # Internal storage (ability-filtered)
         self._mode_filters = {}   # module_name -> MODE_FILTER dict
         self._settings_gates = {}  # module_name -> {func_name: settings_key} (SETTINGS_GATED)
         self._network_functions = set()  # Function names that require network access
@@ -337,16 +337,14 @@ class FunctionManager:
         # a writer (a self agent's read-only memory). Lives BESIDE the schema,
         # like `hidden`/`network`: providers never see it.
         self._tool_meta = {}
-        # Track what was REQUESTED, not reverse-engineered
-        self.current_toolset_name = "none"
-        # Set when update_enabled_functions() is called with a dangling toolset
-        # name; consumed by API layer to surface a toast, then cleared.
-        self.last_dangling_toolset = None
+        # NO "enabled tools" live here (v3 rung 4-6d). This is the registry:
+        # what exists. What a turn is GIVEN is resolved from its chat's
+        # settings each time (resolve_tools, core/brain.py), and the pages read
+        # that same resolve. There used to be a second copy (`_enabled_tools`,
+        # `current_toolset_name`), written by the chat switch and patched by a
+        # dozen re-syncs whenever a plugin moved.
         
         self._load_function_modules()
-        
-        # Initialize with no tools - user/chat settings will override
-        self.update_enabled_functions(['none'])
 
     def _say_user_functions_retired(self):
         """Loose tool files in user/functions/ stopped loading. Say so: in the
@@ -690,42 +688,6 @@ class FunctionManager:
                         self.all_possible_tools.append(tool)
                         self.execution_map[tool['function']['name']] = executor
 
-                    # If "all" toolset is active, add new tools to _enabled_tools too
-                    # (hidden tools excluded — 'all' never includes them)
-                    if self.current_toolset_name == "all":
-                        enabled_names = {t['function']['name'] for t in self._enabled_tools}
-                        for tool in tools:
-                            fname = tool['function']['name']
-                            if fname not in enabled_names and fname not in self._hidden_tools:
-                                self._enabled_tools.append(tool)
-                    # If a SAVED toolset is active and it references one of
-                    # these new tools by name, auto-add it too. Without this,
-                    # a freshly-loaded plugin's tools sit in all_possible_tools
-                    # but not _enabled_tools — LLM never sees them, even though
-                    # the active toolset definition says they should be on.
-                    # 2026-05-16 fix.
-                    elif self.current_toolset_name not in ("none", "custom") \
-                            and toolset_manager.toolset_exists(self.current_toolset_name):
-                        # Defensive: a user-hand-edited toolsets.json could have
-                        # 'functions' set to null or a string. set() of either
-                        # raises (TypeError) or silently iterates characters
-                        # (string). Either case ends up in the broad except
-                        # below, which swallows the error and leaves the plugin
-                        # partially registered. Guard explicitly. 2026-05-16.
-                        raw_funcs = toolset_manager.get_toolset_functions(self.current_toolset_name)
-                        if isinstance(raw_funcs, list):
-                            active_funcs = set(raw_funcs)
-                            enabled_names = {t['function']['name'] for t in self._enabled_tools}
-                            for tool in tools:
-                                fname = tool['function']['name']
-                                if fname in active_funcs and fname not in enabled_names:
-                                    self._enabled_tools.append(tool)
-                        else:
-                            logger.warning(
-                                f"Toolset '{self.current_toolset_name}' has malformed "
-                                f"functions field ({type(raw_funcs).__name__}, expected list) "
-                                f"— skipping auto-add for plugin '{plugin_name}'"
-                            )
 
                 logger.info(f"Plugin '{plugin_name}' tool '{module_name}': {len(tools)} tools registered")
                 self._startup_tool_module(canonical_name, plugin_name)
@@ -824,8 +786,6 @@ class FunctionManager:
 
                 self.all_possible_tools = [t for t in self.all_possible_tools
                                            if t['function']['name'] not in func_names]
-                self._enabled_tools = [t for t in self._enabled_tools
-                                       if t['function']['name'] not in func_names]
                 self._mode_filters.pop(module_name, None)
                 self._settings_gates.pop(module_name, None)
 
@@ -848,8 +808,8 @@ class FunctionManager:
 
         For plugins whose tool module defines ``get_tools()`` (a settings-aware
         schema builder), re-invoke it and copy the fresh description/parameters
-        onto the EXISTING tool dict objects. Because ``all_possible_tools`` and
-        ``_enabled_tools`` hold the same dict references the LLM reads each turn,
+        onto the EXISTING tool dict objects. Because every turn's tool list is
+        resolved from ``all_possible_tools`` (the same dict references),
         the update is seen on the next chat turn — no re-register, no module
         re-exec (so module-level state is preserved), and no toolset/membership
         change (tool NAMES are stable). Lets a plugin's tool description react to
@@ -1041,33 +1001,6 @@ class FunctionManager:
                     self._loop_warn_map[fname] = lw
                 self.all_possible_tools.append(tool)
 
-            # If "all" toolset is active, add to enabled too (hidden excluded)
-            if self.current_toolset_name == "all":
-                enabled_names = {t['function']['name'] for t in self._enabled_tools}
-                for tool in tools:
-                    fname = tool['function']['name']
-                    if fname not in enabled_names and fname not in self._hidden_tools:
-                        self._enabled_tools.append(tool)
-            # Same auto-add for saved toolsets that reference these tools
-            # (mirrors register_plugin_tools fix). 2026-05-16.
-            elif self.current_toolset_name not in ("none", "custom") \
-                    and toolset_manager.toolset_exists(self.current_toolset_name):
-                # See register_plugin_tools for the malformed-functions-field
-                # rationale — defensive guard against corrupted user JSON.
-                raw_funcs = toolset_manager.get_toolset_functions(self.current_toolset_name)
-                if not isinstance(raw_funcs, list):
-                    logger.warning(
-                        f"Toolset '{self.current_toolset_name}' has malformed "
-                        f"functions field ({type(raw_funcs).__name__}, expected list) "
-                        f"— skipping dynamic auto-add for module '{module_name}'"
-                    )
-                    raw_funcs = []
-                active_funcs = set(raw_funcs)
-                enabled_names = {t['function']['name'] for t in self._enabled_tools}
-                for tool in tools:
-                    fname = tool['function']['name']
-                    if fname in active_funcs and fname not in enabled_names:
-                        self._enabled_tools.append(tool)
 
         logger.info(f"Dynamic tools registered: {module_name} ({len(tools)} tools)")
 
@@ -1088,8 +1021,6 @@ class FunctionManager:
 
             self.all_possible_tools = [t for t in self.all_possible_tools
                                        if t['function']['name'] not in func_names]
-            self._enabled_tools = [t for t in self._enabled_tools
-                                   if t['function']['name'] not in func_names]
 
         logger.info(f"Dynamic tools unregistered: {module_name}")
 
@@ -1105,8 +1036,9 @@ class FunctionManager:
     def _apply_mode_filter(self, tools: list, mode: str = None) -> list:
         """Filter tools by prompt mode ('monolith' or 'assembled'). `mode` is
         the mode of the prompt the turn WEARS, given by every lane that builds
-        its own brain (a turn named for another chat, a task, a room seat).
-        None is for the live list only: the open chat's own mode."""
+        its own brain (the open chat's turn, one named for another chat, a
+        task, a room seat). None: the mode of the open chat's live prompt, for
+        the few callers that still give none (it goes with the prompt leg)."""
         if not self._mode_filters:
             return tools
 
@@ -1163,48 +1095,10 @@ class FunctionManager:
             return tools
         return [t for t in tools if t['function']['name'] not in blocked]
 
-    @property
-    def enabled_tools(self) -> list:
-        """Get enabled tools filtered by current prompt mode."""
-        tools = self._apply_settings_gate(self._apply_mode_filter(self._enabled_tools))
-
-        # Final dedup — Claude API requires unique tool names
-        seen = set()
-        deduped = []
-        for tool in tools:
-            name = tool['function']['name']
-            if name not in seen:
-                seen.add(name)
-                deduped.append(tool)
-            else:
-                logger.warning(f"Duplicate tool '{name}' removed from enabled_tools")
-        return deduped
-
     def snapshot_executors(self) -> dict:
         """Snapshot current execution_map — use to protect against reload during tool execution."""
         with self._tools_lock:
             return dict(self.execution_map)
-
-    def update_enabled_functions(self, enabled_names: list, extra_toolsets: list = None):
-        """Update enabled tools from a toolset/ability name, optionally
-        unioning extra module/toolset function sets on top WITHOUT changing
-        current_toolset_name — the "toolset + extras" primitive. Driven by
-        the per-chat `extra_toolsets` settings list (first customer: the
-        story engine's "include story tools" checkbox; 'none' + extras is
-        the story default). Read-only mirrors (_resolve_toolset_tools,
-        ExecutionContext._resolve_tools) implement the same union."""
-        self._update_enabled_base(enabled_names)
-        if extra_toolsets:
-            self._union_extra_toolsets(extra_toolsets)
-
-    def _union_extra_toolsets(self, extras: list):
-        with self._tools_lock:
-            have = {t['function']['name'] for t in self._enabled_tools}
-            fn_set = self._extra_names(extras, have)
-            if fn_set:
-                self._enabled_tools.extend(
-                    t for t in self.all_possible_tools
-                    if t['function']['name'] in fn_set)
 
     # ── tool metadata: category, writes, scope ──────────────────────────────
     def _record_tool_meta(self, tools, module_name, category=None, plugin_name='', expires=None):
@@ -1312,15 +1206,15 @@ class FunctionManager:
         an ad-hoc function list.
         Returns (names, label, dangling):
           names    — function names the selection resolves to
-          label    — what current_toolset_name would become
+          label    — the toolset's name as a page shows it
                      ("all"/"none"/module/toolset/"custom"; "none" for dangling)
           dangling — the unknown single name, else None
         Hidden tools (`_hidden_tools`: librarian ritual verbs, elevate_toolset)
         drop out of "all", a module, and an ad-hoc list; ONLY a saved toolset
         naming them resolves them — that is intent, the others are stale state.
-        The live setter and every read-only lane (stream-brain chats, cron,
-        Discord/Telegram/email auto-replies) share this; the two mirrors that
-        skipped the hidden rule offered `run_librarian` to a phone call."""
+        Every lane shares this (the open chat, stream-brain chats, cron,
+        Discord/Telegram/email auto-replies); the two mirrors that skipped
+        the hidden rule offered `run_librarian` to a phone call."""
         names = list(enabled_names or [])
         if len(names) == 1:
             one = names[0]
@@ -1369,10 +1263,10 @@ class FunctionManager:
 
     def resolve_tools(self, toolset_name, extra_toolsets=None, add_tools=None, drop_tools=None,
                       closed_scopes=None, mode=None, warn=True):
-        """READ-ONLY tool schemas for a toolset setting + extras: the same
-        names as the live setter would enable, then the mode filter and the
-        settings gate. None when nothing resolves. Used by every lane that
-        must not mutate the manager (stream-brain chats, ExecutionContext).
+        """The tool schemas for a toolset setting + extras: the names by the
+        one rule (resolve_tool_names), then the mode filter and the settings
+        gate. None when nothing resolves. Pure: every lane's tools come from
+        here (core/brain.py for a chat's turn, ExecutionContext for a task).
         add_tools / drop_tools: function NAMES taken off, then put on, before
         the filters - a lane's own rule about single tools. DROP FIRST: a lane
         that names a tool in both means "whatever the toolset said, THIS one
@@ -1403,7 +1297,7 @@ class FunctionManager:
             if shed:
                 logger.info(f"resolve_tools: {len(shed)} tool(s) shed, their scope is closed here: {sorted(shed)}")
                 want -= shed
-        # ONE order, the live setter's: the toolset's own tools, then what the
+        # ONE order: the toolset's own tools, then what the
         # extras add, then single tools put on, each group in registry order.
         # This returned the whole union in registry order: a chat with extras
         # was sent one tool order when typed into and another on every other
@@ -1414,69 +1308,30 @@ class FunctionManager:
         tools = self._apply_settings_gate(self._apply_mode_filter(tools, mode))
         return tools or None
 
-    def _update_enabled_base(self, enabled_names: list):
-        """Update enabled tools based on function names from config or ability name."""
-        with self._tools_lock:
-            # "custom" is a sentinel for "ad-hoc selection", not a real
-            # toolset name. Callers (plugin toggle/reload re-sync) often pass
-            # back current_toolset_name without realizing this — and naively
-            # filtering all_possible_tools against ["custom"] yields zero
-            # matches, wiping _enabled_tools silently. Re-derive from the
-            # current selection. 2026-05-16.
-            if len(enabled_names) == 1 and enabled_names[0] == "custom":
-                enabled_names = [t['function']['name'] for t in self._enabled_tools]
-                if not enabled_names:
-                    self.current_toolset_name = "custom"
-                    self._enabled_tools = []
-                    logger.info("Re-apply 'custom' with empty selection — no tools enabled")
-                    return
+    # ── For plugins written against the older API (docs/plugin-author/hooks.md) ──
+    # Core calls none of these (tests/test_toolset_state_corruption_regression.py).
+    def tools_here(self) -> list:
+        """The tool names of the turn running in this context, or, outside any
+        turn, of the chat on screen as its next turn resolves them. Empty when
+        that cannot be read (no system yet)."""
+        try:
+            from core.api_fastapi import get_system
+            from core.brain import turn_tools_shown
+            return list(turn_tools_shown(get_system().llm_chat)["enabled_functions"])
+        except Exception:
+            return []
 
-            enabled_names, label, dangling = self.resolve_tool_names(enabled_names)
-            self.current_toolset_name = label
-            if dangling:
-                # Record the bad name so the API layer can surface a toast;
-                # the next chat demonstrates the failure (no tools) if the
-                # user ignores it. Old behaviour silently fell through to
-                # "custom" → zero tools with no signal. 2026-05-16.
-                logger.warning(
-                    f"Toolset/ability '{dangling}' does not exist (likely deleted or "
-                    f"a stale chat setting). Falling back to 'none' — fix the "
-                    f"chat's toolset setting to restore tool access."
-                )
-                self.last_dangling_toolset = dangling
-                self._enabled_tools = []
-                logger.info(f"Fallback applied: zero tools enabled (dangling reference: {dangling!r})")
-                return
-            if label == "none":
-                self._enabled_tools = []
-                logger.debug("Ability 'none' - all functions disabled")
-                return
+    def get_enabled_function_names(self):
+        """Kept for plugins: tools_here()."""
+        return self.tools_here()
 
-            # Store expected count before filtering
-            expected_count = len(enabled_names)
-
-            # Filter to only functions that actually exist
-            self._enabled_tools = [
-                tool for tool in self.all_possible_tools
-                if tool['function']['name'] in enabled_names
-            ]
-
-            actual_names = [tool['function']['name'] for tool in self._enabled_tools]
-            missing = set(enabled_names) - set(actual_names)
-
-            if missing:
-                # Not a failure — the toolset still loads minus the missing
-                # functions. Most common cause: a plugin removed a tool or
-                # a plugin is currently disabled. Logging at INFO so this
-                # doesn't surface as a "Recent error" on the status page.
-                logger.info(
-                    f"Toolset '{self.current_toolset_name}' references "
-                    f"{len(missing)} unavailable function(s) (likely a "
-                    f"removed/disabled plugin tool): {missing}"
-                )
-
-            logger.debug(f"Toolset '{self.current_toolset_name}': {len(self._enabled_tools)}/{expected_count} functions loaded")
-            logger.debug(f"Enabled: {actual_names}")
+    def update_enabled_functions(self, enabled_names: list, extra_toolsets: list = None):
+        """Kept so a plugin that calls it does not crash. It does NOTHING: there
+        is no process-wide list of enabled tools to update (v3). A chat's tools
+        follow its saved `toolset` / `extra_toolsets` settings."""
+        logger.warning("update_enabled_functions() does nothing since v3: save the chat's `toolset` setting instead "
+                       "(session_manager.update_chat_settings / set_named_chat_settings). "
+                       f"Asked for: {list(enabled_names or [])[:5]}")
 
     def is_valid_toolset(self, ability_name: str) -> bool:
         """Check if a toolset name is valid (exists in toolsets, modules, or is special)."""
@@ -1495,29 +1350,15 @@ class FunctionManager:
         toolsets.extend(toolset_manager.get_toolset_names())
         return sorted(set(toolsets))
 
-    def get_enabled_function_names(self):
-        """Get list of currently enabled function names (mode-filtered)."""
-        return [tool['function']['name'] for tool in self.enabled_tools]
-
     def _get_tool_parameters(self, function_name):
         """Return a tool's JSON-Schema `parameters` dict, or None if unavailable.
-        Used by execute_function() to coerce arg types. Reads the internal
-        (pre-mode-filter) list so the schema is found even when the executing
-        tool isn't in the current mode-filtered view."""
-        # The operator's set first, then every registered tool: a background
-        # lane (task, Discord, a non-active chat) runs tools that are not in
-        # the operator's live toolset, and skipped arg coercion for them.
-        for tools in (self._enabled_tools, getattr(self, 'all_possible_tools', ())):
-            for tool in tools:
-                fn = tool.get('function', {})
-                if fn.get('name') == function_name:
-                    return fn.get('parameters')
+        Used by execute_function() to coerce arg types. Reads the registry:
+        every registered tool, whatever chat or lane runs it."""
+        for tool in getattr(self, 'all_possible_tools', ()):
+            fn = tool.get('function', {})
+            if fn.get('name') == function_name:
+                return fn.get('parameters')
         return None
-
-    def has_network_tools_enabled(self) -> bool:
-        """Check if any currently enabled tools require network access."""
-        enabled_names = set(self.get_enabled_function_names())
-        return bool(enabled_names & self._network_functions)
 
     def get_network_functions(self) -> list:
         """Get list of all functions that require network access."""
@@ -1527,35 +1368,6 @@ class FunctionManager:
         """Names of tools flagged 'hidden': true — kept out of UI enumeration
         and 'all'/module/custom selection; saved toolsets resolve them by name."""
         return set(self._hidden_tools)
-
-    def get_current_toolset_info(self):
-        """Get info about current toolset configuration."""
-        actual_count = len(self.enabled_tools)  # Uses property, so mode-filtered
-        base_count = len(self._enabled_tools)   # Pre-mode-filter count
-        expected_count = base_count
-        
-        if self.current_toolset_name == "all":
-            expected_count = len([t for t in self.all_possible_tools
-                                  if t['function']['name'] not in self._hidden_tools])
-        elif self.current_toolset_name == "none":
-            expected_count = 0
-        elif toolset_manager.toolset_exists(self.current_toolset_name):
-            expected_count = len(toolset_manager.get_toolset_functions(self.current_toolset_name))
-        elif self.current_toolset_name in self.function_modules:
-            expected_count = len([n for n in self.function_modules[self.current_toolset_name]['available_functions']
-                                  if n not in self._hidden_tools])
-        
-        mode = self._get_current_prompt_mode()
-
-        return {
-            "name": self.current_toolset_name,
-            "function_count": actual_count,
-            "base_count": base_count,
-            "expected_count": expected_count,
-            "enabled_functions": self.get_enabled_function_names(),
-            "prompt_mode": mode,
-            "status": "ok" if base_count == expected_count else "partial",
-        }
 
     # --- Scope methods (thin wrappers around registry functions) ---
 
@@ -1654,9 +1466,9 @@ class FunctionManager:
         scopes: optional dict to re-apply ContextVars before execution.
                  Needed because Starlette's iterate_in_threadpool creates
                  fresh context copies per generator yield.
-        allowed_tools: optional set/list of function names that were sent to the LLM.
-                       When provided, validates against this snapshot instead of
-                       current enabled_tools (prevents race conditions on plugin reload).
+        allowed_tools: set/list of function names that were sent to the LLM; the
+                       call is validated against this snapshot (a plugin reload
+                       mid-turn cannot change it). None: tools_here().
         executor_snapshot: optional dict of {name: executor} captured at stream start.
                            Prevents reload from yanking executor mid-chat.
         with_success: when True, returns (result, success) instead of the bare
@@ -1671,10 +1483,15 @@ class FunctionManager:
 
         start_time = time.time()
 
-        # Validate function was available when sent to LLM (snapshot)
-        # or is currently enabled (fallback). An EMPTY snapshot is a turn that
-        # was given no tools - it must never fall back to the operator's live set.
-        check_names = set(allowed_tools) if allowed_tools is not None else self.get_enabled_function_names()
+        # Validate function was available when sent to LLM (snapshot). An
+        # EMPTY snapshot is a turn that was given no tools. Every core door
+        # names its own list (a turn, a task, the MCP door, the device engine,
+        # the palace's wake tools). A caller that names none (a plugin's own
+        # code, the documented `execute_function(name, args)`) may run what its
+        # TURN was given, or outside any turn what the chat on screen is given
+        # (tools_here): the same answer the old process-wide list gave, read
+        # from the chat's settings now.
+        check_names = set(allowed_tools) if allowed_tools is not None else set(self.tools_here())
         if function_name not in check_names:
             logger.warning(f"Function '{function_name}' called but not enabled. Enabled: {check_names}")
             # Make the error LLM-actionable. The old terse message ("not currently

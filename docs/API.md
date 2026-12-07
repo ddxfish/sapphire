@@ -336,7 +336,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | PUT | `/api/personas/{name}` | Update persona |
 | DELETE | `/api/personas/{name}` | Delete persona |
 | POST | `/api/personas/{name}/duplicate` | Clone persona |
-| POST | `/api/personas/{name}/load` | Activate persona on current chat. An API token gets 403 while the open chat is private (the same for `/api/toolsets/{n}/activate`, `/api/prompts/{n}/load`, `/api/spice-sets/{n}/activate`, `/api/functions/enable`) |
+| POST | `/api/personas/{name}/load` | Activate persona on current chat. An API token gets 403 while the open chat is private (the same for `/api/toolsets/{n}/activate`, `/api/prompts/{n}/load`, `/api/spice-sets/{n}/activate`) |
 | POST | `/api/personas/from-chat` | Create persona from current chat settings |
 | POST | `/api/personas/{name}/avatar` | Upload avatar (max 4MB) |
 | DELETE | `/api/personas/{name}/avatar` | Remove avatar |
@@ -385,7 +385,6 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | DELETE | `/api/toolsets/{name}` | Delete toolset |
 | POST | `/api/toolsets/{name}/emoji` | Set toolset emoji |
 | GET | `/api/functions` | List all available functions |
-| POST | `/api/functions/enable` | Enable specific functions |
 
 ### Spices
 

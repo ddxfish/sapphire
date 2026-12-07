@@ -393,42 +393,28 @@ class VoiceChatSystem:
         except Exception as _e:
             logger.warning(f"Memory import offer skipped: {_e}")
 
-        # Apply the toolset now that plugin tools are registered — this is the
-        # ONE boot apply for the toolset leg (_apply_initial_chat_settings
-        # strips it; plugin tools don't exist that early — same dependency
-        # the prompt leg has).
-        #
-        # Source of truth is the CHAT'S STORED SETTINGS, never
-        # fm.current_toolset_name. History: the 2026-05-16/20 block here
-        # captured fm.current and re-applied it, which healed the common case
-        # (name resolved early, plugin tools filtered out) but NOT the
-        # dangling case — an unresolvable name rewrites current to 'none',
-        # and re-applying 'none' cements zero tools until a human toggles
-        # the chat's toolset while the UI still shows the stored setting
-        # (Prime 'Enabled: []', 2026-08-19). Settings are intent; fm state
-        # is a runtime echo that may already be the fallback.
-        # extra_toolsets ride from the same settings read (extras-decay
-        # class, 2026-08-05).
+        # No toolset is applied at boot (v3 rung 4-6d): nothing in the process
+        # holds "the enabled tools". Each turn resolves its tools from its
+        # chat's stored settings when it runs (core/brain.py), so plugin tools
+        # registered by the scan above are simply there. The block that stood
+        # here re-applied the open chat's toolset after the scan, and its
+        # history (a name resolved before its plugin loaded, 'Enabled: []' on
+        # Prime, 2026-08-19) is the history of keeping a second copy.
         try:
-            _cs = self.llm_chat.session_manager.get_chat_settings() or {}
-            _tk = "toolset" if "toolset" in _cs else "ability" if "ability" in _cs else None
-            if _tk:
-                fm = self.llm_chat.function_manager
-                fm.update_enabled_functions([_cs[_tk]],
-                                            extra_toolsets=_cs.get("extra_toolsets") or None)
-                logger.info(f"Toolset '{_cs[_tk]}' applied after plugin scan "
-                            f"({len(fm.get_enabled_function_names())} functions)")
+            from core import brain
+            _shown = brain.tools_shown(self.llm_chat.function_manager, brain.open_brain(self.llm_chat))
+            logger.info(f"The open chat's toolset after the plugin scan: '{_shown['name']}' "
+                        f"({_shown['function_count']} functions)")
         except Exception as e:
-            logger.warning(f"Post-scan toolset apply failed: {e}")
+            logger.debug(f"open chat's tools not read at boot: {e}")
 
         # SWITCH MEANS APPLY (2026-08-22): from here on, every successful
         # set_active_chat applies the landing chat's settings to the brain
         # via apply_on_switch. The vault-lock eviction switched the store
         # and left the FM on the private chat's toolset while the sidebar
         # painted the landing chat's (Prime, 2026-08-22). Installed HERE,
-        # after the post-scan toolset apply: the two boot switches (game-
-        # chat handback, boot eviction) ran pre-scan and must never apply a
-        # toolset before plugin tools exist ('Enabled: []' class). Captures
+        # after the plugin scan: the two boot switches (game-chat handback,
+        # boot eviction) ran pre-scan, before plugin prompts exist. Captures
         # self — get_system() raises 503 until the server is up.
         from core.api_fastapi import apply_on_switch
         self.llm_chat.session_manager.on_switched = (
@@ -639,15 +625,9 @@ class VoiceChatSystem:
         point — Sapph-not-Rose class; the runtime prompt leg would flap to
         'default' and publish a spurious fallback event).
 
-        Toolset is stripped for the SAME reason (2026-08-19): plugin tools
-        aren't registered yet, so an early apply drops every plugin-provided
-        function ("references N unavailable function(s)" each boot) — and if
-        the name lands in the dangling fallback, current_toolset_name is
-        rewritten to 'none', which the old capture-from-fm post-scan reapply
-        then faithfully re-applied, cementing zero tools until a human
-        toggled the chat's toolset (Prime 'Enabled: []' bug). The post-scan
-        resync owns the toolset leg — applied once, from the chat's stored
-        settings, after its dependencies exist."""
+        Toolset is stripped too: there is no toolset leg any more (a turn
+        builds its tools, v3 rung 4-6d), only its event for the pages, and
+        no page is open yet."""
         try:
             settings = self.llm_chat.session_manager.get_chat_settings()
             from core.api_fastapi import _apply_chat_settings

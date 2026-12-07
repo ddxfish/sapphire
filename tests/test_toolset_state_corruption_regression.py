@@ -96,65 +96,39 @@ def test_toolsets_js_debouncedSave_does_not_double_post():
     )
 
 
-def test_sapphire_post_scan_apply_reads_chat_settings_not_fm_state():
-    """ROOT CAUSE #2 — boot toolset apply must come from CHAT SETTINGS.
+def test_there_is_no_second_copy_of_a_chats_tools_to_corrupt():
+    """ROOT CAUSES #1 and #2, closed for good (v3 rung 4-6d, 2026-12-07).
 
-    History: the 2026-05-16/20 post-scan block captured
-    fm.current_toolset_name and re-applied it. That healed the common case
-    (name resolved early, plugin tools filtered out — current kept the
-    name) but NOT the dangling case: an unresolvable name at the early
-    apply rewrites current to 'none', and re-applying 'none' cements zero
-    tools until a human toggles the chat's toolset — while the UI still
-    shows the stored setting (Prime 'Enabled: []', 2026-08-19).
+    Both lived in a second copy of the open chat's tools: a list on the
+    function manager (`_enabled_tools`, `current_toolset_name`) that the chat
+    switch wrote and a dozen call sites re-synced whenever a plugin moved, a
+    toolset was saved or the app booted. Each re-sync was a place for the copy
+    to go wrong (a name resolved before its plugin loaded, a "custom" label
+    that turned the auto-add off, extras dropped by a by-name re-apply). The
+    copy is deleted: a turn resolves its tools from its chat's settings when
+    it runs, and the pages read that same resolve (core/brain.py).
 
-    Contract now: the pre-scan apply STRIPS the toolset keys entirely
-    (plugin tools don't exist yet — same dependency the prompt leg has),
-    and the post-scan apply resolves the toolset from the chat's STORED
-    settings (intent), never from fm state (a runtime echo that may
-    already be the fallback).
+    This pins that nothing in the app reaches for the copy again.
+    The behaviour: tests/test_pages_show_what_the_turn_wears.py and
+    tests/test_function_manager.py (TestNewToolIsThereForTheToolsetThatNamesIt).
     """
+    gone = re.compile(r'\.(update_enabled_functions|get_enabled_function_names|get_current_toolset_info'
+                      r'|has_network_tools_enabled|_enabled_tools|current_toolset_name|last_dangling_toolset)\b'
+                      r'|function_manager\.enabled_tools\b|\bfm\.enabled_tools\b')
+    files = [ROOT / "sapphire.py"]
+    for top in ("core", "functions"):
+        files += [p for p in (ROOT / top).rglob("*.py") if "tests" not in p.parts]
+    found = []
+    for path in files:
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if gone.search(line.split("#", 1)[0]):
+                found.append(f"{path.relative_to(ROOT)}:{n}: {line.strip()[:90]}")
+    assert not found, "a second copy of the open chat's tools is being read or written again:\n" + "\n".join(found)
+
+    # and boot still keeps the toolset keys out of its early apply (no page is open to tell yet)
     src = (ROOT / "sapphire.py").read_text(encoding="utf-8")
-
-    # Post-scan block: anchored to its comment, must read get_chat_settings
-    # and must NOT re-apply a captured fm.current_toolset_name.
-    m = re.search(
-        r'#\s*Apply the toolset now that plugin tools are registered'
-        r'[\s\S]+?update_enabled_functions\([^)]*\)',
-        src,
-    )
-    assert m, "Couldn't find post-scan toolset apply block in sapphire.py"
-    block = m.group(0)
-    assert "get_chat_settings" in block, (
-        "sapphire.py post-scan toolset apply no longer reads the chat's "
-        "stored settings. It must resolve the toolset name from "
-        "get_chat_settings() — fm.current_toolset_name is a runtime echo "
-        "that reads 'none' after a dangling fallback, and re-applying it "
-        "cements zero tools until a human toggles the chat's toolset."
-    )
-    assert "update_enabled_functions([current]" not in block, (
-        "sapphire.py post-scan toolset apply re-applies a captured "
-        "fm.current_toolset_name again. That value is 'none' whenever the "
-        "early apply hit the dangling fallback — re-applying it cements "
-        "zero enabled tools (Prime 'Enabled: []', 2026-08-19). Apply from "
-        "the chat's stored settings instead."
-    )
-
-    # Pre-scan apply: _apply_initial_chat_settings must strip toolset keys
-    # so the only boot toolset apply happens post-scan.
-    m2 = re.search(
-        r'def _apply_initial_chat_settings\(self\):[\s\S]+?'
-        r'_apply_chat_settings\([^)]*\)',
-        src,
-    )
-    assert m2, "Couldn't find _apply_initial_chat_settings in sapphire.py"
-    body = m2.group(0)
-    assert '"toolset"' in body and '"ability"' in body, (
-        "_apply_initial_chat_settings no longer strips the toolset/ability "
-        "keys. Applying the toolset before plugin_loader.scan() drops every "
-        "plugin-provided function ('references N unavailable function(s)' "
-        "each boot) and can land in the dangling fallback. The post-scan "
-        "apply owns the toolset leg."
-    )
+    m2 = re.search(r'def _apply_initial_chat_settings\(self\):[\s\S]+?_apply_chat_settings\([^)]*\)', src)
+    assert m2 and '"toolset"' in m2.group(0) and '"ability"' in m2.group(0)
 
 
 def test_save_custom_toolset_response_echoes_accepted_functions():

@@ -401,26 +401,13 @@ def execute(function_name, arguments, config):
                             plugin_loader.reload_plugin(name)
                             reloaded.append(name)
 
-                # Re-sync toolset so new/updated tools are available
+                # New/updated tools are in the registry: a turn resolves its
+                # tools from it. The pages are told to read the count again.
                 try:
-                    from core.api_fastapi import get_system
+                    from core.api_fastapi import get_system, tools_changed
                     system = get_system()
                     if system and hasattr(system, 'llm_chat'):
-                        toolset_info = system.llm_chat.function_manager.get_current_toolset_info()
-                        toolset_name = toolset_info.get("name", "custom")
-                        # reload_plugin carried extras; a bare re-apply here
-                        # negated it (extras-decay site #10, 2026-08-05)
-                        extras = None
-                        try:
-                            extras = (system.llm_chat.session_manager.get_chat_settings()
-                                      or {}).get('extra_toolsets') or None
-                        except Exception:
-                            pass
-                        system.llm_chat.function_manager.update_enabled_functions(
-                            [toolset_name], extra_toolsets=extras)
-                        # Notify frontend so toolset count refreshes
-                        from core.event_bus import publish, Events
-                        publish(Events.TOOLSET_CHANGED, {"name": toolset_name})
+                        tools_changed(system, "toolmaker")
                 except Exception:
                     pass
 

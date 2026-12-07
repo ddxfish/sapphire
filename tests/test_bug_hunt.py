@@ -177,7 +177,7 @@ class TestChatSwitchAtomicity:
 # =============================================================================
 
 class TestFunctionManagerThreadSafety:
-    """update_enabled_functions must be thread-safe."""
+    """Resolving tools from several lanes at once must be safe."""
 
     def test_has_tools_lock(self):
         """FunctionManager should have _tools_lock attribute."""
@@ -189,7 +189,9 @@ class TestFunctionManagerThreadSafety:
             assert hasattr(mgr, '_tools_lock')
 
     def test_concurrent_toolset_updates(self):
-        """Concurrent update_enabled_functions should not corrupt state."""
+        """Two lanes resolving different toolsets at once each get their own.
+        (This guarded a setter racing on one shared "enabled" list; there is
+        no such list now, v3 rung 4-6d: resolve_tools writes nothing.)"""
         from core.chat.function_manager import FunctionManager
 
         with patch.object(FunctionManager, '__init__', lambda self: None):
@@ -203,33 +205,31 @@ class TestFunctionManagerThreadSafety:
                 {'function': {'name': 'func_a'}},
                 {'function': {'name': 'func_b'}},
             ]
-            mgr._enabled_tools = []
             mgr._mode_filters = {}
+            mgr._settings_gates = {}
             mgr._hidden_tools = set()
-            mgr.current_toolset_name = "none"
 
             errors = []
 
-            def toggle(name, count):
+            def toggle(name, want, count):
                 for _ in range(count):
                     try:
-                        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                            mock_ts.toolset_exists.return_value = False
-                            mgr.update_enabled_functions([name])
+                        got = [t['function']['name'] for t in mgr.resolve_tools(name)]
+                        if got != [want]:
+                            errors.append(f"{name} resolved {got}")
                     except Exception as e:
                         errors.append(str(e))
 
-            t1 = threading.Thread(target=toggle, args=("mod_a", 50))
-            t2 = threading.Thread(target=toggle, args=("mod_b", 50))
-            t1.start()
-            t2.start()
-            t1.join(timeout=5)
-            t2.join(timeout=5)
+            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+                mock_ts.toolset_exists.return_value = False
+                t1 = threading.Thread(target=toggle, args=("mod_a", "func_a", 50))
+                t2 = threading.Thread(target=toggle, args=("mod_b", "func_b", 50))
+                t1.start()
+                t2.start()
+                t1.join(timeout=5)
+                t2.join(timeout=5)
 
             assert len(errors) == 0, f"Errors: {errors}"
-            # Final state should be consistent
-            assert mgr.current_toolset_name in ("mod_a", "mod_b")
-            assert len(mgr._enabled_tools) == 1
 
 
 # =============================================================================
@@ -263,7 +263,9 @@ class TestToolsetRestoration:
     """Toolset must be restored after isolated and foreground tasks."""
 
     def test_isolated_chat_restores_toolset(self):
-        """isolated_chat should restore original toolset after execution."""
+        """A task that runs with other tools leaves nothing to restore: it
+        resolves its own and writes nothing (it once saved the process-wide
+        toolset, changed it, and put it back in a finally)."""
         from core.chat.function_manager import FunctionManager
 
         with patch.object(FunctionManager, '__init__', lambda self: None):
@@ -274,26 +276,17 @@ class TestToolsetRestoration:
                 {'function': {'name': 'func_a'}},
                 {'function': {'name': 'func_b'}},
             ]
-            mgr._enabled_tools = [{'function': {'name': 'func_a'}}]
             mgr._mode_filters = {}
-            mgr.current_toolset_name = "original_toolset"
-
-            # Simulate what isolated_chat does: save, change, restore
-            original = mgr.current_toolset_name
+            mgr._settings_gates = {}
+            mgr._hidden_tools = set()
+            before = dict(vars(mgr))
 
             with patch('core.chat.function_manager.toolset_manager') as mock_ts:
                 mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions(["none"])
+                assert mgr.resolve_tools("none") is None                       # the task's own
+                assert len(mgr.resolve_tools("all")) == 2                      # the chat's, untouched
 
-            assert mgr.current_toolset_name == "none"
-
-            # Restore (as isolated_chat's finally block does)
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions([original])
-
-            # We can't assert exact toolset name since "original_toolset" isn't a real
-            # module/toolset, but the pattern is correct
+            assert vars(mgr) == before
 
 
 # =============================================================================
@@ -527,10 +520,8 @@ class TestChatReadsAllScopes:
         with patch.object(FunctionManager, '__init__', lambda self: None):
             mgr = FunctionManager()
             mgr._tools_lock = threading.Lock()
-            mgr._enabled_tools = []
             mgr._mode_filters = {}
             mgr._settings_gates = {}
-            mgr.current_toolset_name = "none"
             mgr.function_modules = {}
             mgr.all_possible_tools = []
 
@@ -541,7 +532,6 @@ class TestChatReadsAllScopes:
         mgr.set_rag_scope = lambda val: rag_calls.append(val)
         mgr.snapshot_scopes = lambda: {}
         mgr.snapshot_executors = lambda: {}
-        mgr.last_dangling_toolset = None
 
         chat_settings = {
             "memory_scope": "shared",
@@ -618,7 +608,6 @@ class TestChatReadsAllScopes:
 
         mock_fm = MagicMock()
         mock_fm.snapshot_scopes.return_value = {}
-        mock_fm.enabled_tools = []
 
         chat_settings = {
             "memory_scope": "private",

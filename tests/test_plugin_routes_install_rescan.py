@@ -281,10 +281,12 @@ def test_uninstall_publishes_toolset_event_with_uninstall_action(
     mock_pl.uninstall_plugin = MagicMock()
     monkeypatch.setattr(pl, 'plugin_loader', mock_pl)
 
+    # the open chat's tools, as its next turn resolves them (core/brain.py)
     fm = MagicMock()
-    fm.current_toolset_name = 'default'
-    fm.get_current_toolset_info.return_value = {'name': 'default', 'function_count': 5}
+    fm.resolve_tools.return_value = [{'function': {'name': f't{i}'}} for i in range(5)]
+    fm.resolve_tool_names.return_value = ([], 'default', None)
     mock_system.llm_chat.function_manager = fm
+    mock_system.llm_chat.session_manager.get_chat_settings.return_value = {'toolset': 'default'}
 
     c, csrf = client
     r = c.request('DELETE', '/api/plugins/gone_plugin/uninstall',
@@ -296,7 +298,7 @@ def test_uninstall_publishes_toolset_event_with_uninstall_action(
     last = events[-1]
     assert last.get('action') == 'plugin_uninstall', \
         f"expected action=plugin_uninstall, got {last}"
-    assert last.get('function_count') == 5
+    assert last.get('function_count') == 5 and last.get('name') == 'default'
 
 
 # ─── 1.34 Rescan returns added + removed arrays ──────────────────────────────

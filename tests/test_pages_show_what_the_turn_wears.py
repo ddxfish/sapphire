@@ -85,12 +85,21 @@ def test_a_chat_stored_with_no_toolset_runs_and_shows_all(world):
     assert len(sent) > 2 and 'mind_save' in sent
 
 
-def test_tools_picked_by_hand_on_the_manager_are_not_shown_because_no_turn_wears_them(world):
-    c, _csrf, rig = world
+def test_there_is_no_list_on_the_manager_and_no_route_that_picks_tools_by_hand(world):
+    """POST /api/functions/enable picked tools into the manager's list: live
+    only, never saved, worn by no turn since the flip. Both are gone."""
+    c, csrf, rig = world
+    r = c.post('/api/functions/enable', headers={'X-CSRF-Token': csrf}, json={'functions': ['core_time']})
+    assert r.status_code in (404, 405)
+    for gone in ('_enabled_tools', 'enabled_tools', 'current_toolset_name', 'get_current_toolset_info',
+                 'has_network_tools_enabled', 'last_dangling_toolset'):
+        assert not hasattr(rig.fm, gone), gone
+    rig.open('aside')
+    rig.fm.update_enabled_functions(['all'])          # kept for old plugins: it changes nothing
+    assert _agree(c, rig, MOD + 'rig_core') == ['core_time', 'core_note']
+    assert rig.fm.get_enabled_function_names() == ['core_time', 'core_note']       # kept too: the open chat's tools
     rig.open('open')
-    rig.fm.update_enabled_functions(['core_time'])   # what POST /api/functions/enable does: live only, never saved
-    sent = _agree(c, rig, 'all')
-    assert len(sent) > 1
+    assert len(_agree(c, rig, 'all')) > 1
 
 
 def test_a_tool_a_plugin_put_on_one_chat_is_shown_there(world):
@@ -206,8 +215,8 @@ def test_switch_toolset_with_no_name_names_the_toolset_of_the_turns_chat(world, 
 def test_list_tools_in_a_typed_turn_lists_what_the_model_was_sent(world, monkeypatch):
     from functions import meta
     _c, _csrf, rig = world
+    rig.open('aside')                                 # two tools
     rig.open('bare')
-    rig.fm.update_enabled_functions([MOD + 'rig_core'])   # the list on the manager now says two tools; no turn wears it
     got = _inside_her_tool(rig, monkeypatch, lambda: meta._list_tools({})[0])
     rig.say({'tool': 'mind_save', 'args': {}}, 'done.')
     rig.web('typed')

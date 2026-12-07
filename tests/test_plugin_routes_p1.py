@@ -115,11 +115,8 @@ def test_toggle_publishes_toolset_changed_event(
         "enabled": ["foo"],
     })
 
-    # Ensure get_system has a function_manager attribute the route can poke
+    # the route tells the pages to read the open chat's tools again (api_fastapi.tools_changed)
     mock_sys = MagicMock()
-    mock_sys.llm_chat.function_manager.get_current_toolset_info.return_value = {
-        "name": "custom", "function_count": 5,
-    }
     monkeypatch.setattr(core.routes.plugins, 'get_system', lambda: mock_sys)
 
     r = c.put('/api/webui/plugins/toggle/foo', headers={'X-CSRF-Token': csrf})

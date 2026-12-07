@@ -24,294 +24,110 @@ from core.chat.function_manager import FunctionManager
 # Ability Resolution Tests
 # =============================================================================
 
+def _bare(tools=(), modules=None):
+    """A manager that is only its registry: no __init__, no plugins."""
+    with patch.object(FunctionManager, '__init__', lambda self: None):
+        mgr = FunctionManager()
+    mgr._tools_lock = threading.Lock()
+    mgr.function_modules = dict(modules or {})
+    mgr.all_possible_tools = [{'function': {'name': n}} for n in tools]
+    mgr._mode_filters = {}
+    mgr._settings_gates = {}
+    mgr._hidden_tools = set()
+    mgr._network_functions = set()
+    mgr._is_local_map = {}
+    mgr._function_module_map = {}
+    mgr._loop_warn_map = {}
+    mgr.execution_map = {}
+    return mgr
+
+
+def _resolved(mgr, toolset, extras=None, **kw):
+    return [t['function']['name'] for t in (mgr.resolve_tools(toolset, extras, **kw) or [])]
+
+
 class TestAbilityResolution:
-    """Test ability name to function list resolution."""
-    
+    """A toolset name to its tools. The manager keeps no "enabled" list (v3
+    rung 4-6d): a name is RESOLVED each time it is asked (resolve_tools,
+    resolve_tool_names), for whichever chat or task asks."""
+
     def test_ability_all_enables_everything(self):
-        """'all' ability should enable all possible tools."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {}
-            mgr.all_possible_tools = [
-                {'function': {'name': 'func1'}},
-                {'function': {'name': 'func2'}},
-                {'function': {'name': 'func3'}},
-            ]
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.current_toolset_name = "none"
+        mgr = _bare(['func1', 'func2', 'func3'])
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert mgr.resolve_tool_names(['all'])[1:] == ('all', None)
+            assert _resolved(mgr, 'all') == ['func1', 'func2', 'func3']
 
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions(['all'])
-            
-            assert mgr.current_toolset_name == "all"
-            assert len(mgr._enabled_tools) == 3
-    
     def test_ability_none_disables_everything(self):
-        """'none' ability should disable all tools."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.all_possible_tools = [{'function': {'name': 'func1'}}]
-            mgr._enabled_tools = mgr.all_possible_tools.copy()
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.function_modules = {}
-            mgr.current_toolset_name = "all"
-            
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions(['none'])
-            
-            assert mgr.current_toolset_name == "none"
-            assert len(mgr._enabled_tools) == 0
-    
+        mgr = _bare(['func1'])
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert mgr.resolve_tool_names(['none']) == ([], 'none', None)
+            assert mgr.resolve_tools('none') is None
+
     def test_ability_module_name_loads_module_functions(self):
-        """Module name ability should load that module's functions."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {
-                'web': {'available_functions': ['search', 'fetch']},
-                'meta': {'available_functions': ['view_prompt', 'reset_chat']},
-            }
-            mgr.all_possible_tools = [
-                {'function': {'name': 'search'}},
-                {'function': {'name': 'fetch'}},
-                {'function': {'name': 'view_prompt'}},
-                {'function': {'name': 'reset_chat'}},
-            ]
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.current_toolset_name = "none"
-            
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions(['web'])
-            
-            assert mgr.current_toolset_name == "web"
-            enabled_names = [t['function']['name'] for t in mgr._enabled_tools]
-            assert 'search' in enabled_names
-            assert 'fetch' in enabled_names
-            assert 'view_prompt' not in enabled_names
-    
+        mgr = _bare(['search', 'fetch', 'view_prompt', 'reset_chat'],
+                    {'web': {'available_functions': ['search', 'fetch']},
+                     'meta': {'available_functions': ['view_prompt', 'reset_chat']}})
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert mgr.resolve_tool_names(['web'])[1] == 'web'
+            assert _resolved(mgr, 'web') == ['search', 'fetch']
+
     def test_ability_toolset_name_loads_toolset_functions(self):
-        """Toolset name ability should load toolset's function list."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {}
-            mgr.all_possible_tools = [
-                {'function': {'name': 'test_func'}},
-                {'function': {'name': 'network_func'}},
-                {'function': {'name': 'other_func'}},
-            ]
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.current_toolset_name = "none"
-            
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = True
-                mock_ts.get_toolset_functions.return_value = ['test_func']
-                mgr.update_enabled_functions(['basic'])
-            
-            assert mgr.current_toolset_name == "basic"
-            enabled_names = [t['function']['name'] for t in mgr._enabled_tools]
-            assert 'test_func' in enabled_names
-            assert len(enabled_names) == 1
-    
-    def test_ability_custom_list(self):
-        """Custom function list should enable only those functions."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {}
-            mgr.all_possible_tools = [
-                {'function': {'name': 'func_a'}},
-                {'function': {'name': 'func_b'}},
-                {'function': {'name': 'func_c'}},
-            ]
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.current_toolset_name = "none"
-
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions(['func_a', 'func_c'])
-
-            assert mgr.current_toolset_name == "custom"
-            enabled_names = [t['function']['name'] for t in mgr._enabled_tools]
-            assert enabled_names == ['func_a', 'func_c']
-
-
-# =============================================================================
-# Toolset Re-Apply Regression Tests (2026-05-16)
-# =============================================================================
-# Bug #1: plugin toggle / reload code paths re-passed current_toolset_name
-# back into update_enabled_functions. When that value was "custom" (the
-# sentinel for ad-hoc selection), the filter step would intersect
-# all_possible_tools with the literal string "custom" → zero matches →
-# _enabled_tools silently emptied. User symptom: tools in toolset, AI
-# can't use them, swapping to "All" works.
-#
-# Bug #2: register_plugin_tools (and register_dynamic_tools) only auto-
-# added new tools to _enabled_tools when current_toolset_name was "all".
-# If the user had a SAVED toolset active that already listed the
-# newly-registering tool by name, the tool ended up in all_possible_tools
-# but NOT _enabled_tools — LLM never saw it.
-
-
-class TestCustomSentinelReApply:
-    """Re-passing 'custom' as a toolset name must not zero out the
-    currently-enabled tools. It should re-derive the function list from
-    the current _enabled_tools state."""
-
-    def _make_mgr_with_custom_selection(self):
-        """Build a FunctionManager mid-state: current=custom with 2 tools enabled."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {}
-            mgr.all_possible_tools = [
-                {'function': {'name': 'func_a'}},
-                {'function': {'name': 'func_b'}},
-                {'function': {'name': 'func_c'}},
-            ]
-            mgr._enabled_tools = [
-                {'function': {'name': 'func_a'}},
-                {'function': {'name': 'func_c'}},
-            ]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.current_toolset_name = "custom"
-            return mgr
-
-    def test_custom_sentinel_preserves_enabled_tools(self):
-        """Bug #1: update_enabled_functions(['custom']) must NOT empty enabled_tools."""
-        mgr = self._make_mgr_with_custom_selection()
-        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-            mock_ts.toolset_exists.return_value = False
-            mgr.update_enabled_functions(['custom'])
-        enabled_names = sorted(t['function']['name'] for t in mgr._enabled_tools)
-        assert enabled_names == ['func_a', 'func_c'], (
-            f"Expected ['func_a', 'func_c'] preserved, got {enabled_names}. "
-            f"This is the silent-wipe regression — passing 'custom' must re-derive "
-            f"from current _enabled_tools, not filter against the literal string."
-        )
-        assert mgr.current_toolset_name == "custom"
-
-    def test_custom_sentinel_with_empty_enabled_stays_empty(self):
-        """Edge case: passing 'custom' with nothing currently enabled should
-        produce empty _enabled_tools and not error."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {}
-            mgr.all_possible_tools = [{'function': {'name': 'func_a'}}]
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.current_toolset_name = "custom"
-            with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                mock_ts.toolset_exists.return_value = False
-                mgr.update_enabled_functions(['custom'])
-            assert mgr._enabled_tools == []
-            assert mgr.current_toolset_name == "custom"
-
-
-class TestNewToolAutoJoinsActiveSavedToolset:
-    """Registering new tools (plugin or dynamic) should auto-add them to
-    _enabled_tools when the active saved toolset references them by name —
-    not just when 'all' is the active toolset."""
-
-    def _make_mgr(self, current_toolset, toolset_funcs):
-        """Build a FunctionManager with a saved toolset active."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-            mgr._tools_lock = threading.Lock()
-            mgr.function_modules = {}
-            mgr.all_possible_tools = []
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._network_functions = set()
-            mgr._is_local_map = {}
-            mgr._function_module_map = {}
-            mgr.execution_map = {}
-            mgr.current_toolset_name = current_toolset
-            mgr._toolset_funcs = toolset_funcs  # used by mock below
-            return mgr
-
-    def test_dynamic_tools_auto_added_to_active_saved_toolset(self):
-        """Bug #2: when active toolset is a saved one whose function list
-        includes the newly-registered tool, the tool must land in _enabled_tools."""
-        mgr = self._make_mgr(current_toolset='evelyn',
-                             toolset_funcs=['body_speak', 'memory_save', 'body_see'])
-        new_tools = [
-            {'type': 'function', 'function': {'name': 'body_speak'}},
-            {'type': 'function', 'function': {'name': 'body_see'}},
-            {'type': 'function', 'function': {'name': 'unrelated_tool'}},
-        ]
+        mgr = _bare(['test_func', 'network_func', 'other_func'])
         with patch('core.chat.function_manager.toolset_manager') as mock_ts:
             mock_ts.toolset_exists.return_value = True
-            mock_ts.get_toolset_functions.return_value = mgr._toolset_funcs
-            mgr.register_dynamic_tools('test_module', new_tools, executor=lambda *a, **k: None)
+            mock_ts.get_toolset_functions.return_value = ['test_func']
+            assert mgr.resolve_tool_names(['basic'])[1] == 'basic'
+            assert _resolved(mgr, 'basic') == ['test_func']
 
-        enabled_names = sorted(t['function']['name'] for t in mgr._enabled_tools)
-        assert 'body_speak' in enabled_names, (
-            "body_speak is in the active toolset's function list — must be enabled"
-        )
-        assert 'body_see' in enabled_names, (
-            "body_see is in the active toolset's function list — must be enabled"
-        )
-        assert 'unrelated_tool' not in enabled_names, (
-            "unrelated_tool is NOT in the toolset — should not be auto-enabled"
-        )
-
-    def test_dynamic_tools_not_added_when_toolset_omits_them(self):
-        """If active saved toolset doesn't reference the new tools, they
-        register in all_possible_tools but stay out of _enabled_tools."""
-        mgr = self._make_mgr(current_toolset='minimal', toolset_funcs=['only_this_one'])
-        new_tools = [
-            {'type': 'function', 'function': {'name': 'something_new'}},
-        ]
-        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-            mock_ts.toolset_exists.return_value = True
-            mock_ts.get_toolset_functions.return_value = mgr._toolset_funcs
-            mgr.register_dynamic_tools('test_module', new_tools, executor=lambda *a, **k: None)
-
-        # Tool lands in all_possible_tools
-        assert any(t['function']['name'] == 'something_new' for t in mgr.all_possible_tools)
-        # But NOT in _enabled_tools (toolset didn't reference it)
-        assert not any(t['function']['name'] == 'something_new' for t in mgr._enabled_tools)
-
-    def test_dynamic_tools_skip_auto_add_when_current_is_custom(self):
-        """When current_toolset_name is 'custom' (ad-hoc selection), don't
-        try to consult toolset_manager — there is no saved toolset to query."""
-        mgr = self._make_mgr(current_toolset='custom', toolset_funcs=[])
-        new_tools = [{'type': 'function', 'function': {'name': 'fresh_tool'}}]
+    def test_a_name_that_is_nothing_resolves_to_none_and_is_named(self):
+        """A deleted toolset, a plugin that is gone: no tools, and the name
+        comes back so the turn can say so (core/brain.py Brain.dangling)."""
+        mgr = _bare(['func_a'])
         with patch('core.chat.function_manager.toolset_manager') as mock_ts:
             mock_ts.toolset_exists.return_value = False
-            mgr.register_dynamic_tools('test_module', new_tools, executor=lambda *a, **k: None)
-        # Should land in all_possible_tools but NOT _enabled_tools
-        assert any(t['function']['name'] == 'fresh_tool' for t in mgr.all_possible_tools)
-        assert not any(t['function']['name'] == 'fresh_tool' for t in mgr._enabled_tools)
-        # Confirm we never tried to look up a saved toolset named "custom"
-        mock_ts.toolset_exists.assert_not_called()
+            assert mgr.resolve_tool_names(['gone']) == ([], 'none', 'gone')
+            assert mgr.resolve_tools('gone', warn=False) is None
+
+    def test_extras_are_laid_over_the_toolset_in_the_one_order(self):
+        mgr = _bare(['a1', 'b1', 'b2'], {'mod_a': {'available_functions': ['a1']},
+                                         'mod_b': {'available_functions': ['b1', 'b2']}})
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert _resolved(mgr, 'mod_b', ['mod_a']) == ['b1', 'b2', 'a1']
+            assert _resolved(mgr, 'none', ['mod_a']) == ['a1'], "'none' + extras is the story default"
+
+
+class TestNewToolIsThereForTheToolsetThatNamesIt:
+    """A plugin's tools registered AFTER a chat chose its toolset. There used
+    to be an "enabled" copy that each registration had to be patched into (and
+    was not, when the toolset was a saved one: the model never saw the tool,
+    2026-05-16). Resolving at the turn needs no such step."""
+
+    def test_a_saved_toolset_that_names_new_tools_resolves_them(self):
+        mgr = _bare()
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = True
+            mock_ts.get_toolset_functions.return_value = ['body_speak', 'memory_save', 'body_see']
+            assert _resolved(mgr, 'evelyn') == []
+            mgr.register_dynamic_tools('test_module', [
+                {'type': 'function', 'function': {'name': 'body_speak'}},
+                {'type': 'function', 'function': {'name': 'body_see'}},
+                {'type': 'function', 'function': {'name': 'unrelated_tool'}},
+            ], executor=lambda *a, **k: None)
+            assert _resolved(mgr, 'evelyn') == ['body_speak', 'body_see']
+            mgr.unregister_dynamic_tools('test_module')
+            assert _resolved(mgr, 'evelyn') == []
+
+    def test_all_includes_a_tool_registered_later(self):
+        mgr = _bare(['old_tool'])
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            mgr.register_dynamic_tools('test_module', [{'type': 'function', 'function': {'name': 'fresh_tool'}}],
+                                       executor=lambda *a, **k: None)
+            assert _resolved(mgr, 'all') == ['old_tool', 'fresh_tool']
 
 
 # =============================================================================
@@ -379,120 +195,92 @@ class TestValidation:
 # =============================================================================
 
 class TestExecution:
-    """Test function execution dispatch."""
-    
+    """Test function execution dispatch. Every caller names the tools its turn
+    was given (`allowed_tools`); there is no process-wide list to fall back to."""
+
+    def _mgr(self, executors, local=()):
+        mgr = _bare()
+        mgr.execution_map = dict(executors)
+        mgr._is_local_map = {n: True for n in local}
+        mgr.tool_history = []
+        mgr.tool_history_file = '/tmp/test.json'
+        return mgr
+
+    def _run(self, mgr, name, **kw):
+        with patch('core.chat.function_manager.config') as mock_cfg:
+            mock_cfg.TOOL_HISTORY_MAX_ENTRIES = 0
+            return mgr.execute_function(name, {'arg': 'value'}, **kw)
+
     def test_execute_function_dispatches_correctly(self):
-        """execute_function should call the right executor."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
+        mock_executor = MagicMock(return_value=("result_data", True))
+        mgr = self._mgr({'test_func': mock_executor}, local=['test_func'])
+        assert self._run(mgr, 'test_func', allowed_tools={'test_func'}) == "result_data"
+        mock_executor.assert_called_once()
 
-            mock_executor = MagicMock(return_value=("result_data", True))
-
-            mgr._enabled_tools = [{'function': {'name': 'test_func'}}]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.execution_map = {'test_func': mock_executor}
-            mgr._is_local_map = {'test_func': True}
-            mgr._function_module_map = {}
-            mgr.tool_history = []
-            mgr.tool_history_file = '/tmp/test.json'
-
-            with patch('core.chat.function_manager.config') as mock_cfg:
-                mock_cfg.TOOL_HISTORY_MAX_ENTRIES = 0
-                result = mgr.execute_function('test_func', {'arg': 'value'})
-
-            assert result == "result_data"
-            mock_executor.assert_called_once()
-    
     def test_execute_function_rejects_disabled_function(self):
-        """Should reject execution of non-enabled functions."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
+        """Should reject execution of a function the turn was not given."""
+        disabled = MagicMock()
+        mgr = self._mgr({'disabled_func': disabled})
+        result = self._run(mgr, 'disabled_func', allowed_tools={'allowed_func'})
+        # Error message must be LLM-actionable — explicitly say the tool
+        # isn't in the toolset AND tell the LLM what to do next. The old
+        # terse "not currently available" caused models to bail to empty
+        # content, hitting the canned "I have completed the requested
+        # actions" fallback (the silent-conk-out symptom). 2026-05-16.
+        assert 'disabled_func' in result
+        assert 'not in the active toolset' in result
+        assert 'respond directly to the user' in result
+        disabled.assert_not_called()
 
-            mgr._enabled_tools = [{'function': {'name': 'allowed_func'}}]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.execution_map = {'disabled_func': MagicMock()}
-            mgr._is_local_map = {}
-            mgr._function_module_map = {}
-            mgr.tool_history = []
-            mgr.tool_history_file = '/tmp/test.json'
-            
-            with patch('core.chat.function_manager.config') as mock_cfg:
-                mock_cfg.TOOL_HISTORY_MAX_ENTRIES = 0
-                result = mgr.execute_function('disabled_func', {})
-
-            # Error message must be LLM-actionable — explicitly say the tool
-            # isn't in the toolset AND tell the LLM what to do next. The old
-            # terse "not currently available" caused models to bail to empty
-            # content, hitting the canned "I have completed the requested
-            # actions" fallback (the silent-conk-out symptom). 2026-05-16.
-            assert 'disabled_func' in result
-            assert 'not in the active toolset' in result
-            assert 'respond directly to the user' in result
-    
     def test_execute_function_handles_missing_executor(self):
-        """Should handle case where executor is not found."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
+        mgr = self._mgr({}, local=['orphan_func'])
+        assert "no execution logic" in self._run(mgr, 'orphan_func', allowed_tools={'orphan_func'}).lower()
 
-            mgr._enabled_tools = [{'function': {'name': 'orphan_func'}}]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.execution_map = {}
-            mgr._is_local_map = {'orphan_func': True}
-            mgr._function_module_map = {}
-            mgr.tool_history = []
-            mgr.tool_history_file = '/tmp/test.json'
-
-            with patch('core.chat.function_manager.config') as mock_cfg:
-                mock_cfg.TOOL_HISTORY_MAX_ENTRIES = 0
-                result = mgr.execute_function('orphan_func', {})
-            
-            assert "no execution logic" in result.lower()
-    
     def test_execute_function_handles_executor_exception(self):
-        """Should catch and report executor exceptions."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
+        def failing_executor(*args):
+            raise ValueError("Executor crashed!")
+        mgr = self._mgr({'crashy_func': failing_executor}, local=['crashy_func'])
+        assert "error" in self._run(mgr, 'crashy_func', allowed_tools={'crashy_func'}).lower()
 
-            def failing_executor(*args):
-                raise ValueError("Executor crashed!")
+    def test_a_call_that_names_no_tools_outside_any_turn_may_run_what_the_chat_on_screen_has(self, monkeypatch):
+        """A plugin's own code calling `execute_function(name, args)`. It was
+        checked against the process-wide "enabled" list; the same answer is
+        now read from the open chat's settings (tools_here)."""
+        executor = MagicMock(return_value=("ran", True))
+        mgr = self._mgr({'test_func': executor, 'other': executor}, local=['test_func', 'other'])
+        monkeypatch.setattr(mgr, 'tools_here', lambda: ['test_func'])
+        assert self._run(mgr, 'test_func') == "ran"
+        assert 'not in the active toolset' in self._run(mgr, 'other')
+        assert executor.call_count == 1
 
-            mgr._enabled_tools = [{'function': {'name': 'crashy_func'}}]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.execution_map = {'crashy_func': failing_executor}
-            mgr._is_local_map = {'crashy_func': True}
-            mgr._function_module_map = {}
-            mgr.tool_history = []
-            mgr.tool_history_file = '/tmp/test.json'
-            
-            with patch('core.chat.function_manager.config') as mock_cfg:
-                mock_cfg.TOOL_HISTORY_MAX_ENTRIES = 0
-                result = mgr.execute_function('crashy_func', {})
-            
-            assert "error" in result.lower()
+    def test_with_no_system_and_no_list_nothing_runs(self, monkeypatch):
+        import core.api_fastapi as api
+
+        def no_system():
+            raise RuntimeError('not up yet')
+        monkeypatch.setattr(api, 'get_system', no_system)
+        executor = MagicMock(return_value=("ran", True))
+        mgr = self._mgr({'test_func': executor}, local=['test_func'])
+        result = self._run(mgr, 'test_func')
+        assert 'not in the active toolset' in result and 'No tools are currently enabled' in result
+        executor.assert_not_called()
+
+    def test_a_tool_that_runs_another_tool_may_run_what_its_turn_was_given(self, monkeypatch):
+        import core.api_fastapi as api
+        from core.chat.function_manager import turn_tools
+        executor = MagicMock(return_value=("ran", True))
+        mgr = self._mgr({'inner': executor, 'other': executor}, local=['inner', 'other'])
+        system = MagicMock()
+        system.llm_chat.function_manager = mgr
+        monkeypatch.setattr(api, 'get_system', lambda: system)
+        mgr.all_possible_tools = [{'function': {'name': n}} for n in ('outer', 'inner', 'other')]
+        token = turn_tools.set(frozenset({'outer', 'inner'}))       # the turn's own, set by the outer call
+        try:
+            assert self._run(mgr, 'inner') == "ran"
+            assert 'not in the active toolset' in self._run(mgr, 'other')
+        finally:
+            turn_tools.reset(token)
+        assert executor.call_count == 1
 
 
 # =============================================================================
@@ -501,46 +289,6 @@ class TestExecution:
 
 class TestNetworkToolDetection:
     """Test network-requiring tool detection."""
-    
-    def test_has_network_tools_enabled_true(self):
-        """Should detect when network tools are enabled."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-
-            mgr._enabled_tools = [
-                {'function': {'name': 'local_func'}},
-                {'function': {'name': 'web_search'}},
-            ]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._network_functions = {'web_search', 'web_fetch'}
-
-            assert mgr.has_network_tools_enabled() is True
-
-    def test_has_network_tools_enabled_false(self):
-        """Should return False when no network tools enabled."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-
-            mgr._enabled_tools = [
-                {'function': {'name': 'local_func'}},
-                {'function': {'name': 'another_local'}},
-            ]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._network_functions = {'web_search', 'web_fetch'}
-
-            assert mgr.has_network_tools_enabled() is False
     
     def test_get_network_functions(self):
         """Should return list of network function names."""
@@ -558,184 +306,34 @@ class TestNetworkToolDetection:
 # =============================================================================
 
 class TestModeFiltering:
-    """Test prompt mode-based tool filtering."""
-    
+    """Test prompt mode-based tool filtering: the mode of the prompt the turn
+    wears, given by the caller (core/brain.py)."""
+
+    FILTERS = {'test_module': {'monolith': ['mono_only', 'both_modes'],
+                               'assembled': ['assembled_only', 'both_modes']}}
+    MODULES = {'test_module': {'available_functions': ['mono_only', 'assembled_only', 'both_modes']},
+               'other_module': {'available_functions': ['no_filter']}}
+
+    def _mgr(self):
+        mgr = _bare(['mono_only', 'assembled_only', 'both_modes', 'no_filter'], self.MODULES)
+        mgr._mode_filters = dict(self.FILTERS)
+        return mgr
+
     def test_mode_filter_monolith(self):
-        """Monolith mode should only show monolith-allowed tools."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert _resolved(self._mgr(), 'all', mode='monolith') == ['mono_only', 'both_modes', 'no_filter']
 
-            mgr._enabled_tools = [
-                {'function': {'name': 'mono_only'}},
-                {'function': {'name': 'assembled_only'}},
-                {'function': {'name': 'both_modes'}},
-                {'function': {'name': 'no_filter'}},
-            ]
-            mgr._mode_filters = {
-                'test_module': {
-                    'monolith': ['mono_only', 'both_modes'],
-                    'assembled': ['assembled_only', 'both_modes'],
-                }
-            }
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.function_modules = {
-                'test_module': {'available_functions': ['mono_only', 'assembled_only', 'both_modes']},
-                'other_module': {'available_functions': ['no_filter']},
-            }
-
-            with patch.object(mgr, '_get_current_prompt_mode', return_value='monolith'):
-                filtered = mgr.enabled_tools
-            
-            names = [t['function']['name'] for t in filtered]
-            assert 'mono_only' in names
-            assert 'both_modes' in names
-            assert 'no_filter' in names
-            assert 'assembled_only' not in names
-    
     def test_mode_filter_assembled(self):
-        """Assembled mode should only show assembled-allowed tools."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert _resolved(self._mgr(), 'all', mode='assembled') == ['assembled_only', 'both_modes', 'no_filter']
 
-            mgr._enabled_tools = [
-                {'function': {'name': 'mono_only'}},
-                {'function': {'name': 'assembled_only'}},
-                {'function': {'name': 'both_modes'}},
-            ]
-            mgr._mode_filters = {
-                'test_module': {
-                    'monolith': ['mono_only', 'both_modes'],
-                    'assembled': ['assembled_only', 'both_modes'],
-                }
-            }
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.function_modules = {
-                'test_module': {'available_functions': ['mono_only', 'assembled_only', 'both_modes']},
-            }
-
-            with patch.object(mgr, '_get_current_prompt_mode', return_value='assembled'):
-                filtered = mgr.enabled_tools
-            
-            names = [t['function']['name'] for t in filtered]
-            assert 'assembled_only' in names
-            assert 'both_modes' in names
-            assert 'mono_only' not in names
-    
     def test_no_mode_filters_returns_all(self):
-        """No mode filters should return all enabled tools."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-
-            mgr._enabled_tools = [
-                {'function': {'name': 'func_a'}},
-                {'function': {'name': 'func_b'}},
-            ]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.function_modules = {}
-
-            filtered = mgr.enabled_tools
-
-            assert len(filtered) == 2
-
-
-# =============================================================================
-# Enabled Function Names Tests
-# =============================================================================
-
-class TestEnabledFunctionNames:
-    """Test enabled function name retrieval."""
-    
-    def test_get_enabled_function_names(self):
-        """Should return list of enabled function names."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-
-            mgr._enabled_tools = [
-                {'function': {'name': 'func_a'}},
-                {'function': {'name': 'func_b'}},
-                {'function': {'name': 'func_c'}},
-            ]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-
-            names = mgr.get_enabled_function_names()
-
-            assert names == ['func_a', 'func_b', 'func_c']
-
-    def test_get_enabled_function_names_empty(self):
-        """Should return empty list when no tools enabled."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-
-            mgr._enabled_tools = []
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-
-            names = mgr.get_enabled_function_names()
-
-            assert names == []
-
-
-# =============================================================================
-# Current Ability Info Tests
-# =============================================================================
-
-class TestAbilityInfo:
-    """Test ability info reporting."""
-    
-    def test_get_current_toolset_info_basic(self):
-        """Should return structured info about current ability."""
-        with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = FunctionManager()
-
-            mgr.current_toolset_name = "web"
-            mgr._enabled_tools = [
-                {'function': {'name': 'search'}},
-                {'function': {'name': 'fetch'}},
-            ]
-            mgr._mode_filters = {}
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr._story_engine = None
-            mgr._story_engine_enabled = False
-            mgr._settings_gates = {}
-            mgr._hidden_tools = set()
-            mgr.function_modules = {
-                'web': {'available_functions': ['search', 'fetch']}
-            }
-            mgr.all_possible_tools = mgr._enabled_tools
-
-            with patch.object(mgr, '_get_current_prompt_mode', return_value='monolith'):
-                with patch('core.chat.function_manager.toolset_manager') as mock_ts:
-                    mock_ts.toolset_exists.return_value = False
-                    info = mgr.get_current_toolset_info()
-            
-            assert info['name'] == 'web'
-            assert info['function_count'] == 2
-            assert info['prompt_mode'] == 'monolith'
-            assert 'status' in info
+        mgr = _bare(['func_a', 'func_b'])
+        with patch('core.chat.function_manager.toolset_manager') as mock_ts:
+            mock_ts.toolset_exists.return_value = False
+            assert _resolved(mgr, 'all', mode='monolith') == ['func_a', 'func_b']
 
 
 # =============================================================================
@@ -752,25 +350,35 @@ class TestIntegration:
     def test_real_function_manager_has_expected_methods(self):
         """FunctionManager should have all expected public methods."""
         expected_methods = [
-            'update_enabled_functions',
+            'resolve_tools',
+            'resolve_tool_names',
             'is_valid_toolset',
             'get_available_toolsets',
             'execute_function',
-            'get_enabled_function_names',
-            'has_network_tools_enabled',
             'get_network_functions',
-            'get_current_toolset_info',
         ]
-        
+
         for method in expected_methods:
             assert hasattr(FunctionManager, method), f"Missing method: {method}"
-    
-    def test_enabled_tools_is_property(self):
-        """enabled_tools should be a property (for mode filtering)."""
-        assert isinstance(
-            getattr(FunctionManager, 'enabled_tools', None), 
-            property
-        ), "enabled_tools should be a property"
+
+    def test_the_manager_holds_no_enabled_list(self):
+        """The registry is what exists. What a turn is given is resolved from
+        its chat's settings (core/brain.py); nothing here says "enabled"."""
+        for gone in ('enabled_tools', 'has_network_tools_enabled', 'get_current_toolset_info'):
+            assert not hasattr(FunctionManager, gone), gone
+        mgr = _bare(['func_a'])
+        assert '_enabled_tools' not in vars(mgr) and 'current_toolset_name' not in vars(mgr)
+
+    def test_the_two_names_kept_for_plugins(self, monkeypatch, caplog):
+        """docs/plugin-author/hooks.md promised these to plugin authors."""
+        mgr = _bare(['func_a'])
+        monkeypatch.setattr(mgr, 'tools_here', lambda: ['func_a'])
+        assert mgr.get_enabled_function_names() == ['func_a']
+        before = dict(vars(mgr))
+        with caplog.at_level('WARNING'):
+            assert mgr.update_enabled_functions(['all']) is None
+        assert vars(mgr) == before, "it changes nothing"
+        assert any('does nothing since v3' in r.getMessage() for r in caplog.records)
 
 
 class TestPrivateUnflaggedToggle:
@@ -834,9 +442,8 @@ class TestExecuteWithSuccess:
     """execute_function(with_success=True) returns (result, success); the
     default return shape is unchanged."""
 
-    def _mgr(self, executor, enabled=('test_func',)):
+    def _mgr(self, executor):
         mgr = FunctionManager()
-        mgr._enabled_tools = [{'function': {'name': n}} for n in enabled]
         mgr._mode_filters = {}
         mgr._settings_gates = {}
         mgr._hidden_tools = set()
@@ -850,6 +457,7 @@ class TestExecuteWithSuccess:
         return mgr
 
     def _run(self, mgr, name='test_func', **kw):
+        kw.setdefault('allowed_tools', {'test_func'})        # what the turn was given
         with patch('core.chat.function_manager.config') as mock_cfg:
             mock_cfg.TOOL_HISTORY_MAX_ENTRIES = 0
             return mgr.execute_function(name, {}, **kw)
@@ -883,13 +491,12 @@ class TestExecuteWithSuccess:
 
     def test_allowed_tools_runs_a_tool_outside_the_toolset(self):
         with patch.object(FunctionManager, '__init__', lambda self: None):
-            mgr = self._mgr(MagicMock(return_value=("played", True)), enabled=())
+            mgr = self._mgr(MagicMock(return_value=("played", True)))
             assert self._run(mgr, allowed_tools={'test_func'},
                              with_success=True) == ("played", True)
 
     def test_empty_allowed_tools_means_no_tools(self):
-        """A turn that was given no tools (toolset 'none') must not fall back
-        to the operator's live toolset."""
+        """A turn that was given no tools (toolset 'none') runs none."""
         with patch.object(FunctionManager, '__init__', lambda self: None):
             fn = MagicMock(return_value=("ran", True))
             mgr = self._mgr(fn)

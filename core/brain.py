@@ -1,22 +1,20 @@
 # core/brain.py - what a turn wears, built for that turn (v3 rung 4, R4-4).
 #
-# A turn's brain is its prompt and its tools. For the chat on screen they are
-# the process-wide ones the chat switch left behind (core/api_fastapi.py
-# apply_on_switch). Every OTHER turn builds its own from the chat's stored
-# settings: a satellite or a phone call, her cadence tick, an MCP ask, a room's
-# seat, a guest Sapphire, the prompt preview. That build existed as four
-# copies, each a few lines, each a little different, and two of the bugs the
-# turn golden caught lived in the gaps between them (tests/test_turn_golden.py).
-# This is the one copy.
+# A turn's brain is its prompt and its tools. Every turn builds its own from
+# its chat's stored settings: the chat on screen, a satellite or a phone call,
+# her cadence tick, an MCP ask, a room's seat, a guest Sapphire, the prompt
+# preview. The pages that show a chat's tools read the same build. That build
+# existed as four copies beside a process-wide one the chat switch wrote, each
+# a little different, and two of the bugs the turn golden caught lived in the
+# gaps between them (tests/test_turn_golden.py). This is the one copy.
 #
 # build_brain is PURE: it reads the prompt store and the tool registry and
 # writes nothing. It never raises on content: a prompt that is gone falls back
 # to the default outfit and a toolset that cannot be resolved gives no tools,
 # because a raise here would drop a heartbeat or a wake-word turn.
 #
-# Rung 4 goes on from here: the open chat's own turns build one too, first in
-# shadow (compared with the live brain, nothing changed: see shadow()), then
-# for real, and the switch stops writing.
+# The switch stops writing leg by leg (R4-6d): scopes and tools are done; the
+# prompt, spice and voice legs follow, and shadow() goes with the prompt leg.
 import logging
 from typing import NamedTuple, Optional
 
@@ -218,16 +216,15 @@ def rebuild(function_manager, carrier, settings=None, **lane) -> bool:
     return True
 
 
-# ── The live brain against the built one ────────────────────────────────────
+# ── The live prompt against the built one ───────────────────────────────────
 # A turn in the chat on screen wears the brain it BUILDS (since R4-6b). The
-# process-wide brain the chat switch writes is still what the app's pages and
-# her status tools show, until each leg of the switch is taken away. So every
-# such turn compares the two. Nothing is changed and nothing is sent
+# process-wide PROMPT the chat switch writes is still what the app's pages and
+# her prompt tools show, until that leg of the switch is taken away (the tools
+# leg went in R4-6d: pages and turns read one build). So every such turn
+# compares the two prompts. Nothing is changed and nothing is sent
 # differently: a difference is logged, once per kind per chat, as a
-# `[BRAIN] drift` line. Those lines are the places where a page shows one
-# thing and a turn wears another (a chat with no toolset key, where the pages
-# still show the last chat's tools; tools picked by hand and never saved; a
-# tool a plugin put on this chat for a while).
+# `[BRAIN] drift` line: a place where a page shows one prompt and a turn
+# wears another.
 # The log never holds prompt text, and never a private chat's name.
 
 _drifts = {}                # (person, chat, kind, what) -> times seen; a diagnostic, cleared at restart
@@ -252,14 +249,7 @@ def shadow(llm_chat, built=None):
         if built_prompt != live_prompt:
             found.append(('prompt', f"live {len(live_prompt)} chars, built {len(built_prompt)} "
                                     f"(the chat's prompt setting: {built.prompt_name!r})"))
-        live, mine = _names(llm_chat.function_manager.enabled_tools), _names(built.tools)
-        if live != mine:
-            if sorted(live) == sorted(mine):
-                found.append(('tool order', f"the same {len(live)} tools in another order"))
-            else:
-                only_live, only_built = sorted(set(live) - set(mine)), sorted(set(mine) - set(live))
-                found.append(('tools', f"live only: {only_live[:12]}; built only: {only_built[:12]} "
-                                       f"(the chat's toolset setting: {settings.get('toolset')!r})"))
+        # (The tools have no live copy to compare with since R4-6d: the pages read this same build.)
         if found:
             private = bool(settings.get('private_chat'))
             chat = sm.get_active_chat_name()

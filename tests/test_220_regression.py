@@ -399,13 +399,14 @@ class TestScopeIsolation:
 
 # =============================================================================
 # Section 7 — Toolset switching under concurrent load
-# Bug class: update_enabled_functions touches shared mutable state. Without
-#            the _tools_lock, concurrent switches could leave enabled_tools
-#            in a half-updated state.
+# Bug class: a toolset setter wrote one shared "enabled" list; without the
+#            _tools_lock concurrent switches could leave it half-updated.
+#            The list is gone (v3 rung 4-6d): each lane resolves its own
+#            tools and writes nothing. Kept as a stress of that resolve.
 # =============================================================================
 
 class TestToolsetConcurrency:
-    """Stress test for FunctionManager.update_enabled_functions.
+    """Stress test for FunctionManager.resolve_tools from two lanes at once.
 
     Iteration count is intentionally modest (15 not 50). The original 220 test
     used 50 and was suspected as the source of suite freezes — kept low to keep
@@ -422,9 +423,8 @@ class TestToolsetConcurrency:
         def switch(target):
             for _ in range(iterations):
                 try:
-                    fm.update_enabled_functions([target])
-                    tools = fm.enabled_tools
-                    assert isinstance(tools, list)  # never None / corrupted
+                    tools = fm.resolve_tools(target, warn=False)       # each lane resolves its own; nothing shared is written
+                    assert tools is None or isinstance(tools, list)
                 except Exception as e:
                     errors.append(f"{target}: {e}")
                 time.sleep(0.001)
@@ -594,8 +594,8 @@ class TestPluginToggleSafety:
 
         fm = FunctionManager()
         for _ in range(10):  # was 20 in the old test
-            fm.update_enabled_functions(['full'])
-            fm.update_enabled_functions(['none'])
-            fm.update_enabled_functions(['full'])
+            fm.resolve_tools('all')
+            fm.resolve_tools('none')
+            fm.resolve_tools('all')
 
         assert len(fm.execution_map) > 0, "Execution map empty after rapid switching"

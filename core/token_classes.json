@@ -139,7 +139,6 @@
   "POST /api/fonts/download": "config",
   "GET /api/fonts/file/{family}": "read",
   "GET /api/functions": "read",
-  "POST /api/functions/enable": "shape",
   "GET /api/games": "read",
   "GET /api/gcal/accounts": "read",
   "DELETE /api/gcal/accounts/{scope}": "accounts",

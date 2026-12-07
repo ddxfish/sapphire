@@ -615,19 +615,16 @@ async def get_current_toolset(request: Request, _=Depends(require_login), system
 
 @router.post("/api/toolsets/{toolset_name}/activate")
 async def activate_toolset(toolset_name: str, request: Request, _=Depends(require_login), system=Depends(get_system)):
-    """Activate a toolset. The active chat's extra_toolsets ride along —
-    a by-name-only re-apply strips them from the enabled set (2026-08-03)."""
+    """Put a toolset on the open chat: saved to the chat, which is all there
+    is to it. Its next turn resolves its tools from that (core/brain.py)."""
     sm = system.llm_chat.session_manager
-    # R5 intent, persist FIRST: if a vault eviction retargets the active
-    # chat between this request and the write, refuse before touching the
-    # runtime palette — a refusal leaves nothing half-applied.
+    # R5 intent: if a vault eviction retargets the active chat between this
+    # request and the write, the store refuses.
     _active = sm.get_active_chat_name()
-    extras = (sm.get_chat_settings() or {}).get('extra_toolsets') or None
     if not sm.update_chat_settings({"toolset": toolset_name},
                                    expected_active=_active):
         raise HTTPException(status_code=409,
                             detail="Active chat changed — toolset not applied")
-    system.llm_chat.function_manager.update_enabled_functions([toolset_name], extra_toolsets=extras)
     publish(Events.TOOLSET_CHANGED, {"name": toolset_name})
     return {"status": "success", "toolset": toolset_name}
 
@@ -662,20 +659,6 @@ async def list_functions(request: Request, _=Depends(require_login), system=Depe
             slot["count"] += 1
             slot["emoji"] = slot["emoji"] or module_info.get('emoji', '')
     return {"modules": modules}
-
-
-@router.post("/api/functions/enable")
-async def enable_functions(request: Request, _=Depends(require_login), system=Depends(get_system)):
-    """Enable specific functions."""
-    data = await request.json()
-    functions = data.get('functions', [])
-    # Custom picks replace the base set, but the chat's extra_toolsets are a
-    # separate union primitive (their own checkbox) — they ride along here
-    # too, or the checkbox state lies mid-story (2026-08-05).
-    extras = (system.llm_chat.session_manager.get_chat_settings() or {}).get('extra_toolsets') or None
-    system.llm_chat.function_manager.update_enabled_functions(functions, extra_toolsets=extras)
-    publish(Events.TOOLSET_CHANGED, {"name": "custom", "functions": functions})
-    return {"status": "success", "enabled": functions}
 
 
 @router.post("/api/toolsets/custom")

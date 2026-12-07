@@ -958,16 +958,15 @@ def _apply_chat_settings_rest(system, settings: dict):
     except Exception as e:
         logger.error(f"Error applying spice set: {e}")
 
+    # NO TOOLS HERE (v3 rung 4-6d). Nothing is "enabled" in the process any
+    # more: a turn builds its tools from its chat's settings, and the pages read
+    # the same build (core/brain.py). The pages are only told to look again.
     try:
         toolset_key = "toolset" if "toolset" in settings else "ability" if "ability" in settings else None
         if toolset_key:
-            toolset_name = settings[toolset_key]
-            extras = settings.get("extra_toolsets") or None
-            system.llm_chat.function_manager.update_enabled_functions([toolset_name], extra_toolsets=extras)
-            logger.info(f"Applied toolset: {toolset_name}" + (f" + extras {extras}" if extras else ""))
-            publish(Events.TOOLSET_CHANGED, {"name": toolset_name})
+            publish(Events.TOOLSET_CHANGED, {"name": settings[toolset_key]})
     except Exception as e:
-        logger.error(f"Error applying toolset: {e}")
+        logger.error(f"Error announcing the toolset: {e}")
 
 
 def _persona_edited(system, name, changed):
@@ -1005,6 +1004,23 @@ def _persona_edited(system, name, changed):
     logger.info(f"Persona '{name}' edited: {sorted(fields)} written to the open chat wearing it")
 
 
+def tools_changed(system, action=None):
+    """Tell the pages that the tools of the chat on screen may have changed (a
+    plugin came or went, a toolset was saved, she switched). Nothing is
+    applied: the next turn builds its tools from the chat's settings, and the
+    pages read the same build (core/brain.py). Never raises."""
+    try:
+        from core import brain
+        shown = brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
+        data = {"name": brain.toolset_setting(system.llm_chat.session_manager.get_chat_settings() or {}),
+                "function_count": shown["function_count"]}
+        if action:
+            data["action"] = action
+        publish(Events.TOOLSET_CHANGED, data)
+    except Exception as e:
+        logger.debug(f"tools_changed not announced: {e}")
+
+
 def reapply_if_active(system, domain: str, name: str, changed=None):
     """Hot-reload a saveable thing into the active chat's runtime state.
 
@@ -1013,10 +1029,11 @@ def reapply_if_active(system, domain: str, name: str, changed=None):
     wearing it, saved (_persona_edited). The chat keeps everything the edit
     did not touch.
 
-    When a user edits a toolset/prompt/persona that the active chat is
-    currently using, saving the file alone does not refresh the in-memory
-    runtime — function_manager._enabled_tools, current_system_prompt, etc.
-    stay stale until re-activation. This helper closes that gap.
+    When a user edits a prompt that the active chat is currently using,
+    saving the file alone does not refresh the in-memory runtime
+    (current_system_prompt stays stale until re-activation). This helper
+    closes that gap. A toolset has no runtime copy to refresh (the next turn
+    resolves it from the saved file): the pages are told to look again.
 
     No-op when the active chat doesn't reference `name`. Wrapped in a broad
     try/except so a hot-reload failure never breaks the save response.
@@ -1031,8 +1048,6 @@ def reapply_if_active(system, domain: str, name: str, changed=None):
         if chat_settings.get(domain) != name:
             return
         if domain == 'toolset':
-            system.llm_chat.function_manager.update_enabled_functions(
-                [name], extra_toolsets=chat_settings.get('extra_toolsets') or None)
             publish(Events.TOOLSET_CHANGED, {"name": name})
         elif domain == 'prompt':
             # Rendered FOR the open chat (the vault's reader rule): the editor

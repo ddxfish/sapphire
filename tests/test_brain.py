@@ -144,24 +144,19 @@ def test_a_typed_turn_compares_the_brain_it_built_with_the_live_one(rig, monkeyp
 
 
 def test_drift_is_said_once_per_kind_and_never_holds_prompt_text_or_a_private_chats_name(rig, caplog, monkeypatch):
-    fm = rig.fm
-    # the live tools drift from the chat's stored toolset: what a partial apply or a plugin's stamp leaves behind
-    fm.update_enabled_functions([turn_rig_mod().MOD + 'rig_core'])
+    # the live prompt drifts from the chat's stored one: what a partial apply or a plugin's stamp leaves behind.
+    # (The tools have no live copy to drift from any more.) Lengths only, never the words.
+    monkeypatch.setattr(type(rig.chat), '_live_prompt_for_turn', lambda self: 'A SECRET LIVE PROMPT')
+    rig.sm.update_chat_settings({'private_chat': False})
     with caplog.at_level('WARNING', logger='core.brain'):
         first = brain.shadow(rig.chat)
         brain.shadow(rig.chat)
-    assert len(first) == 1 and first[0].startswith('tools: ') and 'built only' in first[0]
+    assert len(first) == 1 and first[0].startswith('prompt: ')
     lines = [r.getMessage() for r in caplog.records if '[BRAIN] drift' in r.getMessage()]
     assert len(lines) == 1 and "in 'open'" in lines[0] and 'the turn wore the built one' in lines[0]
     assert sum(brain.drifts().values()) == 2, "counted every time, said once"
-    # a prompt that differs: lengths only, never the words
-    monkeypatch.setattr(type(rig.chat), '_live_prompt_for_turn', lambda self: 'A SECRET LIVE PROMPT')
-    caplog.clear()
-    rig.sm.update_chat_settings({'private_chat': False})
-    with caplog.at_level('WARNING', logger='core.brain'):
-        found = brain.shadow(rig.chat)
     said = ' '.join(r.getMessage() for r in caplog.records)
-    assert any(f.startswith('prompt: ') for f in found) and 'SECRET' not in said and 'chars' in said
+    assert 'SECRET' not in said and 'chars' in said
     # a private chat: its name stays out of the log
     monkeypatch.setattr(rig.sm, 'get_chat_settings', lambda: {'prompt': 'rig_asm', 'toolset': 'all', 'private_chat': True})
     monkeypatch.setattr(brain, '_drifts', {})            # a fresh process: the same difference is said again
@@ -287,13 +282,12 @@ def _sent(call):
 
 
 def test_the_open_chats_turn_wears_its_stored_settings_not_the_live_brain(rig):
-    """The process-wide brain was the only thing a typed turn knew. Leave it
-    wrong on purpose (what a partial apply, a plugin's stamp, another person's
-    switch would do): the turn is sent what THIS chat's settings say."""
-    import turn_rig
+    """The process-wide brain was the only thing a typed turn knew. Leave its
+    prompt wrong on purpose (what a partial apply, a plugin's stamp, another
+    person's switch would do; the tools have no process-wide copy left to get
+    wrong): the turn is sent what THIS chat's settings say."""
     rig.web('before')
     right = _sent(rig.take()[0])
-    rig.fm.update_enabled_functions([turn_rig.MOD + 'rig_core'])            # the live palette: two tools
     rig.chat.set_system_prompt('THE LIVE CACHE, LEFT BEHIND BY SOMETHING ELSE.')
     rig.web('after')
     assert _sent(rig.take()[0]) == right

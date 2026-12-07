@@ -167,7 +167,7 @@ class StreamingChat:
         name carries it in the stream override (A1), the open chat's own turn
         in its own-brain carrier (R4-6b). tools=None means that chat's
         toolset is 'none' → no tools this turn. With neither (the open chat's
-        prompt store could not be read for the build), the live palette."""
+        brain could not be built at all), none: there is no other list."""
         try:
             from core.chat.stream_brain import get_override, get_own
             o = get_override()
@@ -177,14 +177,16 @@ class StreamingChat:
                 return o.get("tools") or []
         except Exception:
             pass
-        return self.main_chat.function_manager.enabled_tools
+        return []
 
     def _wear_own_brain(self):
         """Build the open chat's brain for this turn and put it on. Returns the
-        token to take it off with, or None when it was not put on: the prompt
-        store could not be read, and the turn then runs on the live brain, as
-        every such turn did before. A brain that is worn is compared with the
-        live one (core/brain.py shadow)."""
+        token to take it off with (None: it could not be built at all, and the
+        turn has no tools). When only the prompt store could not be read, the
+        built TOOLS are worn and the prompt is the live one (`system_prompt`
+        None: chat.py _get_system_prompt), as such a turn's prompt always was.
+        A prompt that is worn is compared with the live one (core/brain.py
+        shadow)."""
         try:
             from core.brain import build_brain, shadow
             from core.chat import stream_brain
@@ -192,14 +194,15 @@ class StreamingChat:
             built = build_brain(self.main_chat.function_manager, sm.get_chat_settings() or {},
                                 single_tools=True, timed=True)
             if built.prompt is None:
-                logger.warning("[BRAIN] the open chat's prompt could not be read: this turn runs on the live brain")
-                return None
+                logger.warning("[BRAIN] the open chat's prompt could not be read: this turn runs on the live prompt")
+                return stream_brain.set_own({"system_prompt": None, "tools": built.tools,
+                                             "dangling": built.dangling})
             token = stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools,
                                           "dangling": built.dangling})
             shadow(self.main_chat, built)
             return token
         except Exception as e:
-            logger.warning(f"[BRAIN] the open chat's brain was not built, this turn runs on the live one: {e}")
+            logger.warning(f"[BRAIN] the open chat's brain was not built, this turn has the live prompt and no tools: {e}")
             return None
 
     def _follow_her_edits(self, messages):

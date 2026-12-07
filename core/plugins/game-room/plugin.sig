@@ -16,7 +16,7 @@
     "gameroom_story/referee.py": "sha256:f28074452bcdcf5dbe2ef03cc7663ce06c8989831c1c3e07621c84ef19a965d4",
     "gameroom_story/render.py": "sha256:a8a141142561dde035d3d219fa302def007dc04bb999c29dbdaf3ee3bf752388",
     "gameroom_story/rooms.py": "sha256:0bb6c3f170ac5f141198f913edd684310c4dd0b88d8e7db67fc3bebaf47d0e4a",
-    "gameroom_story/session.py": "sha256:5de00f7b8656c847ad54734fabbbc16f531e8f63ef4c0599e41b408c8949f710",
+    "gameroom_story/session.py": "sha256:0f91b07ca3b3ef799cc8072de232ee50ab9577dee1a54cb8e5eb439a9fd2c84a",
     "gameroom_story/state.py": "sha256:589112028b62dd0806cefe9cd8750faea65a5946e3d68615b4b38325b61a3d4a",
     "hooks/boot.py": "sha256:5017aa79612604416874e5527ea0d5f3f2b3be4297fce224e9658a4f8c0292bd",
     "hooks/costume.py": "sha256:abc31221475d359e83b61ddcea05a00532731bd01d5f7211ce8214567598ce19",
@@ -28,7 +28,7 @@
     "plugin.json": "sha256:a63fbaec3123f89ad041fa84b09e5bfb75a72c9ed129bf66c476f06ce940b787",
     "prompts/monoliths.json": "sha256:22f0d857f0ac119f992cc3de6fe55d4a1bc2b98d6ff248df58205940272b0ef3",
     "prompts/pieces.json": "sha256:56bf07d6ec59c09a8816f061520bb48fc96d68ab7d9a82a7fa6f6fb58e2769f9",
-    "routes/play.py": "sha256:d5bb8c48e2ccd6202f4277b915097fc99ef65316472059bac137dcd048257855",
+    "routes/play.py": "sha256:7610810bb368959b55eccef8e3bf5c69b0e498523158815eaea89e7a0597f232",
     "routes/story_routes.py": "sha256:d4fe6d324d335cb20eabd5dabebb1095f1dcb6d3610e9142c3e9d1ddb5fb51f0",
     "tests/conftest.py": "sha256:32f9c70044d21c2529e3613c9992dc635b2605d0383925110a425e498c7af8f2",
     "tests/fixtures/stories/goblin-den/rooms/1-cave-mouth.json": "sha256:befb3fe7b4ccc87d62aad4c98ca703176a3279d626c5518ca74e7b5c86b489c9",
@@ -58,7 +58,7 @@
     "tests/test_show_fx.py": "sha256:65beb06d88e6d0980caec96bac7156b7fb2460ec061d682eb9d4cdfa6ee9b65b",
     "tests/test_start_items.py": "sha256:d1f82a067aef5c1c64f4a0d8990008a3fba51c1cd24cb17ad6d1a9e4259893e1",
     "tests/test_story_engine.py": "sha256:a6399f387dc26bfbb4a849f552c3b1dd7c1cb206b7fb2c6597524c816302b507",
-    "tests/test_story_lifecycle.py": "sha256:0f9fe6f7e88d184bc8d9c6a13fa518bace88e24f98ccb3eb266c1038712d0343",
+    "tests/test_story_lifecycle.py": "sha256:59fc25d720eb89fd6779eaa42a0a7902e51a5eb27d5e7cdb03240f8ab90c06e4",
     "tests/test_story_overrides.py": "sha256:8856a8770c90e1e102a91f8515d81e754b928db55837996470837988c7c36caf",
     "tests/test_story_vault_gate.py": "sha256:d52ffb3dc15fdd4581242847f0a354566ac071e2cf5a0896ac26c36cd6e1719f",
     "tests/test_tool_fence.py": "sha256:546729f75067b1cc302e4cfdac702d9a602d17bc8dda7b25ac40f26b1568f1cc",
@@ -67,5 +67,5 @@
     "tools/story_info.py": "sha256:a8a036ae2c3b309c1d646e545b49b4f2bd55451d342f261aec2de41db1cf3850",
     "tools/story_tools.py": "sha256:364e3e3cdb5f190485f7512424111031cceb4a2cf356477af150871609cbd0ed"
   },
-  "signature": "y0rFkyTGbjHrhAwnOyIod1Zy+gSl32ObksnbrMajgb7UCBHYeiuHUBRFxEYyqeIc8bNhCzBmW1tz87TmNk9nDA=="
+  "signature": "Lrtj/d5iBt8/PrZmEK9ERlZssSZcfU3I/uEh/EkFaPJyI7IhqTLVEH2FcBTQI+f1Al5PpEK2u5Qe2luiAJnuBQ=="
 }

@@ -8,7 +8,7 @@ that reaches the model is the same as before. This rig is how that is shown.
 It is the REAL engine, not a mock of it:
   - a real ChatSessionManager on a temp folder, with real chats and settings;
   - the real chat switch (core.api_fastapi.apply_on_switch) writing the
-    process-wide prompt, spice and tools;
+    process-wide prompt and spice;
   - the real prompt store, with prompts and pieces made here;
   - a real FunctionManager whose registry holds only the tool files made here
     (the shipped tools would make the picture differ per machine and per day);
@@ -372,12 +372,17 @@ class Rig:
         return out
 
     def live(self):
-        """The process-wide brain as the switch and the turns have left it."""
+        """The process-wide brain as the switch and the turns have left it.
+        The tools have no process-wide copy (v3 rung 4-6d): `toolset` and
+        `tools` are what a page shows for the open chat, built from its
+        settings. The pictures taken while there was a copy did not move."""
+        from core import brain
         state = dict(self.prompt_state._assembled_state)
+        shown = brain.tools_shown(self.fm, brain.open_brain(self.chat))
         return {'preset': self.prompts.get_active_preset_name(), 'spice': state.get('spice'),
                 'next_spice': state.get('next_spice'), 'prompt': _sha(self.chat.current_system_prompt),
-                'toolset': self.fm.current_toolset_name,
-                'tools': [t['function']['name'] for t in self.fm.enabled_tools],
+                'toolset': shown['name'],
+                'tools': shown['enabled_functions'],
                 'voice': self.system.tts.voice_name}
 
 

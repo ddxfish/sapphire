@@ -129,7 +129,6 @@ def test_register_and_unregister_loop_warn_map():
         fm._tools_lock = threading.Lock()
         fm.function_modules = {}
         fm.all_possible_tools = []
-        fm._enabled_tools = []
         fm.execution_map = {}
         fm._function_module_map = {}
         fm._network_functions = set()
@@ -138,7 +137,6 @@ def test_register_and_unregister_loop_warn_map():
         fm._loop_warn_map = {}
         fm._settings_gates = {}
         fm._hidden_tools = set()
-        fm.current_toolset_name = "none"
 
         tool = {"type": "function", "loop_warn_after": 2, "loop_warn_message": "stop",
                 "function": {"name": "gen", "parameters": {}}}
