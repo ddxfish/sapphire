@@ -36,6 +36,14 @@ def _norm(s):
     return re.sub(r"[^\w\s]", "", s.lower()).strip()
 
 
+def _is_room(chat) -> bool:
+    try:
+        from core import rooms
+        return isinstance(chat, str) and bool(chat) and bool(rooms.is_room(chat))
+    except Exception:
+        return False
+
+
 def match_start_word(text, phrases_csv, threshold=0.7):
     """STT-based start-word gate (no wakeword pause). `phrases_csv` = comma-separated start phrases
     (e.g. "hey sapphire, sapphire"). If `text` fuzzily begins with any phrase, return the remainder
@@ -222,6 +230,14 @@ class ConversationDriver:
         if self._voice_gone():
             return
         _spoken_in = getattr(self, '_heard_in', None)
+        # ONE chat for the whole turn: a call's own, else where the person's
+        # voice lands (a chat room open on the screen, else the open chat),
+        # as read when they began to speak. The gates judge it, the turn is
+        # queued on it and its events name it. Before, the gate and the queue
+        # used the Chat view's chat while a room was open: hands-free talked
+        # to a chat nobody was looking at (Krem's vote A, 2026-12-06).
+        _lands = self._chat_name or (_spoken_in[0] if _spoken_in else None)
+        _room = not self._chat_name and _is_room(_lands)
         # Voice privacy gate (vault v1.1): a private chat refuses cloud STT
         # (voice in) AND cloud TTS (speech out). Either leak kills the whole
         # turn — a half-voice call is a dead line, not privacy.
@@ -234,14 +250,15 @@ class ConversationDriver:
         # away where they start (manager.start_external).
         try:
             sm = self.system.llm_chat.session_manager
-            _settings = sm.get_settings_for(self._chat_name) if self._chat_name else sm.get_chat_settings()
+            _settings = sm.get_settings_for(_lands) if _lands else sm.get_chat_settings()
         except Exception:
             _settings = None
         if _settings is None:
             _settings = {'private_chat': True}
         try:
             from core.voice_privacy import stt_gate_reason, tts_gate_reason
-            _gate = stt_gate_reason(_settings) or tts_gate_reason(_settings)
+            # (a room: nothing is spoken at this door, the seats' own turns are gated where they speak)
+            _gate = stt_gate_reason(_settings) or ('' if _room else tts_gate_reason(_settings))
         except Exception:
             _gate = "voice privacy could not be checked"
         if _gate:
@@ -276,7 +293,7 @@ class ConversationDriver:
             utterance = None
             if not getattr(self, '_discord_pending_text', None):
                 from core.stt.utterance import heard
-                utterance = heard(pcm, rate=self.sample_rate, chat=self._chat_name,
+                utterance = heard(pcm, rate=self.sample_rate, chat=_lands,
                                   lane='call' if self._chat_name else 'conversation')
             text = self._transcribe_fn(pcm)
             if not (text and text.strip()):
@@ -327,14 +344,21 @@ class ConversationDriver:
                     return
             logger.info("[CONV] turn: transcribed user utterance -> streaming")
 
-            # ONE chat for the whole turn, read once: a call's own, else the
-            # open chat. It is where the turn is queued and what its events name.
             try:
                 _active = self.system.llm_chat.session_manager.get_active_chat_name()
             except Exception:
                 _active = None
-            _queue_chat = self._chat_name or _active or ''
+            _queue_chat = _lands or _active or ''
             _foreign = bool(_queue_chat and _queue_chat != _active)
+            if _room:
+                # A chat room is open: the words are the person's LINE there
+                # and the seats answer with their own turns and voices
+                # (core/rooms.py), as with the wake word and a satellite.
+                # No turn of hers runs at this door and nothing is spoken here.
+                from core.chat import inbox
+                inbox.turn(_queue_chat, lambda: None, source='conversation', lane='now', text=text)
+                logger.info("[CONV] turn: the words went to the open chat room as the person's line")
+                return
 
             sink = self._ensure_sink()
             self._turn_gen += 1

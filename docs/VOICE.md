@@ -304,7 +304,7 @@ WAKEWORD: openWakeWord. Built in: alexa, hey_mycroft, hey_jarvis, hey_rhasspy, t
 
 VOICE COMMANDS (plugin voice-commands; exact words, end punctuation ignored, no LLM): stop | halt | be quiet | shut up → stops her voice and the reply (a phone caller's stop ends only that call's); reset | reset chat | clear chat | clear history → clears history.
 
-CONVERSATION MODE: mic button flyout → Off | Local mic | Browser mic; tuning on the Settings tab "Conversation". Local needs the wake word on (it borrows that mic); browser does not. Echo: headphones, or CONVERSATION_DTLN 256/512 (models in user/models/dtln/). She can be interrupted once her first words are spoken, not while she thinks. The mode is remembered across restarts (CONVERSATION_LAST_MODE). Phone and Discord calls are sessions of their own (CONVERSATION_EXTERNAL_SLOTS, default 2), one live session per chat.
+CONVERSATION MODE: mic button flyout → Off | Local mic | Browser mic; tuning on the Settings tab "Conversation". Local needs the wake word on (it borrows that mic); browser does not. Echo: headphones, or CONVERSATION_DTLN 256/512 (models in user/models/dtln/). She can be interrupted once her first words are spoken, not while she thinks. With a chat room open on the screen, what is said lands in the room as the person's line and the bots answer there (as with the wake word); otherwise it is a turn in the open chat. The mode is remembered across restarts (CONVERSATION_LAST_MODE). Phone and Discord calls are sessions of their own (CONVERSATION_EXTERNAL_SLOTS, default 2), one live session per chat.
 
 PRIVATE CHATS: a cloud STT or TTS provider is refused there (a short notice in place of speech), no override. piper is local and allowed; gtts and elevenlabs are refused.
 

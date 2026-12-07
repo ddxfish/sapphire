@@ -265,13 +265,14 @@ def _hands_free(active='desk', landing=None, events=None):
     return d, system, sink
 
 
-def _run(d):
+def _run(d, rooms=()):
     queued, out = [], []
 
     def turn(chat, fn, **kw):
         queued.append((chat, kw.get('source'), kw.get('text')))
-        return fn()
+        return 'Posted to the room.' if chat in rooms else fn()       # a room takes the words as a line: fn never runs
     with patch('core.chat.inbox.turn', side_effect=turn), \
+         patch('core.rooms.is_room', side_effect=lambda chat: chat in rooms), \
          patch('core.conversation.driver.publish', side_effect=lambda et, data=None, **kw: out.append((et, data))), \
          patch('core.stt.utterance.heard', return_value=None), \
          patch('core.hooks.hook_runner.has_handlers', return_value=False), \
@@ -291,6 +292,40 @@ def test_a_hands_free_turn_queues_on_the_chat_it_was_heard_in_and_its_events_nam
     assert {data['chat'] for _, data in turn} == {'desk'} and not any(data['foreign'] for _, data in turn)
     sink.start.assert_called_once()
     sink.finish.assert_called_once()
+
+
+def test_hands_free_with_a_chat_room_open_puts_the_words_in_the_room():
+    """Krem's vote A (2026-12-06). The room on the screen is where voice
+    lands: the wake word and a satellite put their words there as the person's
+    line, and hands-free ran its turn in the Chat view's chat behind the room
+    instead, answered aloud by a chat nobody was looking at."""
+    d, system, sink = _hands_free(active='desk', landing='salon')
+    queued, out = _run(d, rooms={'salon'})
+    assert queued == [('salon', 'conversation', 'what is for dinner')]
+    system.llm_chat.begin_stream.assert_not_called()          # no turn of hers at this door
+    sink.start.assert_not_called()                            # and nothing spoken here: the seats answer
+    assert not [et for et, _ in out if str(et).startswith('voice_turn')]
+    assert d._active_sink is None
+
+
+def test_hands_free_is_judged_by_the_chat_the_words_land_in():
+    """One chat per turn: the privacy gate reads the landing chat's settings
+    (it read the Chat view's chat while the session's end was judged by the
+    room). In a room only the way IN is judged: nothing is spoken at this door."""
+    d, system, sink = _hands_free(active='desk', landing='salon')
+    asked = []
+    system.llm_chat.session_manager.get_settings_for.side_effect = lambda chat: asked.append(chat) or {'private_chat': True}
+    with patch('core.voice_privacy.stt_gate_reason', return_value=''), \
+         patch('core.voice_privacy.tts_gate_reason', return_value='cloud speech, private chat') as tts_gate:
+        queued, out = _run(d, rooms={'salon'})
+        assert queued and queued[0][0] == 'salon'             # local STT, private room: the line lands
+        tts_gate.assert_not_called()
+        d2, system2, sink2 = _hands_free(active='desk')       # no room: her reply would be spoken, so both ways count
+        system2.llm_chat.session_manager.get_settings_for.side_effect = lambda chat: asked.append(chat) or {'private_chat': True}
+        queued2, _ = _run(d2)
+        assert queued2 == [] and tts_gate.called
+    assert 'salon' in asked and 'desk' in asked
+    system2.llm_chat.session_manager.get_chat_settings.assert_not_called()
 
 
 def test_a_calls_turn_still_runs_in_its_own_chat_whatever_is_open():

@@ -57,7 +57,7 @@ A seat that answers `(pass)` sits the round out. A seat that takes longer than 5
 
 In the browser each seat speaks in her own voice, speed and pitch (the per-seat voice switch needs TTS on). Rounds wait for the reading to finish, so nobody talks over anyone.
 
-While the room is open it's the **landing chat**: wake word and satellite speech land in the room. When your last line came from a satellite, the bots' lines are read on that satellite, in order. Stop silences it there too.
+While the room is open it's the **landing chat**: wake word, hands-free conversation and satellite speech land in the room as your line. When your last line came from a satellite, the bots' lines are read on that satellite, in order. Stop silences it there too.
 
 ## Being the guest
 
