@@ -835,16 +835,18 @@ def apply_on_switch(system, name: str, settings: dict, gen: int):
 
 
 def _apply_chat_settings_unlocked(system, settings: dict):
+    # NO VOICE HERE (v3 rung 4-6d). This wrote the chat's voice, pitch and
+    # speed onto the one shared TTS client, and every door that named no chat
+    # (the open chat's own replies, the wake word, her speaking tools, the
+    # test button, a chatless task) spoke in whatever was written last. Speech
+    # reads the voice of the chat it belongs to now (core/tts: _own, the
+    # pump's _producing), and the house voice when it belongs to none. The
+    # engine is only told which voice is coming: Piper fetches one it lacks.
     try:
-        if "voice" in settings:
-            voice = _validate_tts_voice(settings["voice"])
-            system.tts.set_voice(voice)
-        if "pitch" in settings:
-            system.tts.set_pitch(settings["pitch"])
-        if "speed" in settings:
-            system.tts.set_speed(settings["speed"])
+        if settings.get("voice"):
+            system.tts.warm(_validate_tts_voice(settings["voice"]))
     except Exception as e:
-        logger.error(f"Error applying TTS settings: {e}")
+        logger.error(f"Error warming the chat's voice: {e}")
 
     try:
         _apply_prompt_setting(system, settings)

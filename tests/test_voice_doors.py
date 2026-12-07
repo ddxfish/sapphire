@@ -146,14 +146,16 @@ def _published(target):
 
 
 def test_a_wake_turns_events_name_the_chat_it_runs_in():
-    """No room open: the open chat, as it always was."""
+    """No room open: the open chat, as it always was. Its reply is spoken
+    after the turn, so the chat is named there too: its own voice speaks it
+    (the shared client holds none, v3 rung 4-6d)."""
     s = _wake_system(active='default')
     out, pub = _published('sapphire.publish')
     with pub:
         assert s.process_llm_query('hi', voice_turn=True) == 'Hello'
     assert [et for et, _ in out] == ['voice_turn_start', 'voice_turn_chunk', 'voice_turn_end']
     assert {d['chat'] for _, d in out} == {'default'} and not any(d['foreign'] for _, d in out)
-    s.tts.speak.assert_called_once_with('Hello')
+    s.tts.speak.assert_called_once_with('Hello', chat_settings={'chat': 'default'})
 
 
 def test_a_wake_line_that_lands_in_a_room_is_not_framed_as_her_turn():

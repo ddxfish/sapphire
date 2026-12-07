@@ -286,8 +286,6 @@ def _run_one(key, value, rid, persist, wake=False, keep=False):
     if ok:
         if persist or settings.get(key) != value:
             settings.set(key, value, persist=persist, _skip_callbacks=True)
-        if key == 'TTS_PROVIDER':
-            _reapply_chat(system)
         notify.finish(rid, title=_done_title(key, value))
         _publish(key, value, tier, True)
         logger.info(f"[SWITCH] {key} -> {value!r} ok")
@@ -573,17 +571,6 @@ notify.register_repair('switch', _retry)
 def _system():
     from core.api_fastapi import get_system
     return get_system()
-
-
-def _reapply_chat(system):
-    """Voice / pitch / speed re-validated for the new provider (once; the route used
-    to do it after switch_tts_provider's own partial reapply)."""
-    try:
-        from core.api_fastapi import _apply_chat_settings
-        chat_settings = system.llm_chat.session_manager.get_chat_settings()
-        _apply_chat_settings(system, chat_settings)
-    except Exception as e:
-        logger.warning(f"[SWITCH] re-applying chat settings after the TTS switch failed: {e}")
 
 
 def _publish(key, value, tier, ok, error=''):

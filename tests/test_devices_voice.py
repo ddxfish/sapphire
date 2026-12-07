@@ -582,7 +582,7 @@ def _tts(audio=b'OggS....', kind='audio/ogg'):
     t = TTSClient.__new__(TTSClient)
     t._provider = SimpleNamespace(generate=MagicMock(return_value=audio), audio_content_type=kind,
                                   supports_pitch=False)
-    t.voice_name, t.speed, t.pitch_shift, t.temp_dir = 'af_heart', 1.3, 1.0, None
+    t.house, t.temp_dir = (lambda: {'voice': 'af_heart', 'speed': 1.3, 'pitch': 1.0}), None
     return t
 
 

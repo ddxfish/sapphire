@@ -201,10 +201,12 @@ def test_an_unreadable_default_voice_leaves_the_chats_own(monkeypatch):
 def test_the_greeting_and_her_turns_read_the_voice_the_same_way():
     """She answered in one voice and went on in another: the greeting read the
     call chat's tts_voice only and fell to the global voice (the web chat on
-    screen), while her turns read tts_voice, else voice."""
+    screen), while her turns read tts_voice, else voice. Speed and pitch too:
+    the greeting asks the one reader for all three and hands them over."""
     src = _DAEMON.read_text(encoding="utf-8")
-    greeting = src.split("greeting_audio = None")[1].split("greeting_audio = system.tts.generate_audio_data")[0]
-    assert '_cs.get("tts_voice") or _cs.get("voice")' in greeting
+    greeting = src.split("greeting_audio = None")[1].split("except Exception as e:")[0]
+    assert "voice_of(system.llm_chat.session_manager.read_chat_settings(chat)" in greeting
+    assert greeting.count("speed=_own.get('speed'), pitch=_own.get('pitch')") == 2   # the line, and its no-voice retry
     # her turns: the pump asks the one reader of a chat's voice (core/tts/utils.py voice_of)
     pump = (_DAEMON.parents[3] / "core" / "tts" / "stream_pump.py").read_text(encoding="utf-8")
     assert 'voice_of(self._producing())["voice"]' in pump

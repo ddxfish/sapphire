@@ -539,11 +539,14 @@ class TestChatHistoryIntegrity:
 # =============================================================================
 
 class TestProviderSwitchSafety:
-    def test_tts_speed_persists_across_provider_check(self):
+    def test_tts_speed_is_a_number_whatever_was_set(self):
+        """The client keeps no speed (v3 rung 4-6d): set_speed sets nothing,
+        and what it answers with is the house voice's, always a number."""
         from core.tts import tts_client
         client = tts_client.TTSClient()
-        client.set_speed(1.8)
-        assert client.speed == 1.8
+        house = client.house()['speed']
+        assert client.set_speed(1.8) is False
+        assert client.speed == house
         assert isinstance(client.speed, (int, float))
 
     def test_unknown_embedding_provider_raises_and_keeps_old(self):

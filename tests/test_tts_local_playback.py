@@ -54,7 +54,7 @@ def _client(audio=b'OggS....'):
     t = tc.TTSClient.__new__(tc.TTSClient)
     t._provider = SimpleNamespace(generate=MagicMock(return_value=audio), audio_content_type='audio/ogg',
                                   supports_pitch=False, supports_streaming=False)
-    t.voice_name, t.speed, t.pitch_shift, t.temp_dir = 'af_heart', 1.0, 1.0, None
+    t.house, t.temp_dir = (lambda: {'voice': 'af_heart', 'speed': 1.0, 'pitch': 1.0}), None
     t._generation = 0
     t.audio_available = True
     t.should_stop = MagicMock()

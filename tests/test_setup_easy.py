@@ -213,7 +213,6 @@ def test_a_switch_wakes_only_when_asked(monkeypatch, wake):
     monkeypatch.setattr(provider_switch, '_wake', lambda key, value, rid=None: seen.append(key) or (True, ''))
     monkeypatch.setattr(provider_switch, '_apply', lambda system, key, value, rid=None: (True, ''))
     monkeypatch.setattr(provider_switch, '_system', lambda: object())
-    monkeypatch.setattr(provider_switch, '_reapply_chat', lambda system: None)
     monkeypatch.setattr(provider_switch, '_publish', lambda *a, **k: None)
     monkeypatch.setattr(provider_switch.notify, 'finish', lambda *a, **k: None)
     from core.settings_manager import settings

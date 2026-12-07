@@ -694,22 +694,26 @@ def _on_call(scope, caller, session):
     if greeting:
         try:
             _voice = ((task or {}).get("trigger_config", {}).get("tts_voice") or "").strip() or None
-            if not _voice:
-                # The call chat's voice, by the SAME rule her turns use
-                # (core/tts/stream_pump: tts_voice, else voice). Reading only
-                # tts_voice left a default-voice rule's greeting to the global
-                # voice - whatever the web chat on screen last set - so she
-                # answered in one voice and went on in another (2026-11-13).
-                try:
-                    _cs = system.llm_chat.session_manager.read_chat_settings(chat) or {}
-                    _voice = _cs.get("tts_voice") or _cs.get("voice") or None
-                except Exception:
-                    _voice = None
-            greeting_audio = system.tts.generate_audio_data(greeting, voice=_voice)
+            # The call chat's voice, speed and pitch, by the SAME rule her
+            # turns use (core/tts/utils.py voice_of: tts_voice, else voice).
+            # Reading only tts_voice left a default-voice rule's greeting to
+            # the global voice - whatever the web chat on screen last set - so
+            # she answered in one voice and went on in another (2026-11-13);
+            # speed and pitch were left to it until v3 rung 4-6d.
+            try:
+                from core.tts.utils import voice_of
+                _own = voice_of(system.llm_chat.session_manager.read_chat_settings(chat) or {},
+                                getattr(system.tts, '_provider', None))
+            except Exception:
+                _own = {}
+            _voice = _voice or _own.get('voice')
+            greeting_audio = system.tts.generate_audio_data(
+                greeting, voice=_voice, speed=_own.get('speed'), pitch=_own.get('pitch'))
             if not greeting_audio and _voice:
                 # Bad/missing voice must degrade to the default voice, not silence.
                 logger.warning(f"[TWILIO] greeting voice '{_voice}' produced no audio — falling back to default voice")
-                greeting_audio = system.tts.generate_audio_data(greeting)
+                greeting_audio = system.tts.generate_audio_data(
+                    greeting, speed=_own.get('speed'), pitch=_own.get('pitch'))
         except Exception as e:
             logger.warning(f"[TWILIO] greeting synthesis failed: {e}")
 

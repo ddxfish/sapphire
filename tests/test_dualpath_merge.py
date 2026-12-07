@@ -232,7 +232,10 @@ class TestVoiceTurnEvents:
         assert "".join(d["text"] for et, d in published
                        if et == "voice_turn_chunk") == "Hello"
         assert published[-1][1]["cancelled"] is False
-        sys_obj.tts.speak.assert_called_once_with("Hello")
+        # after the turn, so the chat is named: its privacy gates the words and its voice speaks them
+        sm = sys_obj.llm_chat.session_manager
+        sm.get_settings_for.assert_called_with("default")
+        sys_obj.tts.speak.assert_called_once_with("Hello", chat_settings=sm.get_settings_for.return_value)
 
     def test_cancelled_voice_turn_does_not_speak(self):
         def fake_chat(query, on_event=None):
@@ -283,7 +286,9 @@ class TestVoiceTurnEvents:
         sys_obj = _bare_system(lambda query, on_event=None: "hello")
         sys_obj.llm_chat.get_active_chat.side_effect = ["default", "default"]
         assert sys_obj.process_llm_query("hi") == "hello"
-        sys_obj.tts.speak.assert_called_once_with("hello")
+        sm = sys_obj.llm_chat.session_manager
+        sm.get_settings_for.assert_called_with("default")
+        sys_obj.tts.speak.assert_called_once_with("hello", chat_settings=sm.get_settings_for.return_value)
 
     def test_end_event_fires_even_when_chat_raises(self):
         def fake_chat(query, on_event=None):

@@ -42,7 +42,6 @@ def harness(monkeypatch):
     monkeypatch.setattr(ps.notify, 'tick', rows.tick)
     events = []
     monkeypatch.setattr(ps, '_publish', lambda key, value, tier, ok, error='': events.append((key, value, ok, error)))
-    monkeypatch.setattr(ps, '_reapply_chat', lambda system: None)
     monkeypatch.setattr(ps, '_warm_vad', lambda: None)
     monkeypatch.setattr(ps, '_embedding_ready', lambda system, value: (True, ''))
     monkeypatch.setattr(ps, 'TTS_READY_POLL_S', 0.001)

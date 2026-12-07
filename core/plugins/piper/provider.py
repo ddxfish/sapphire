@@ -266,8 +266,9 @@ class PiperTTSProvider(BaseTTSProvider):
         acting.house(target=self._warm_download, args=(name,), daemon=True).start()
 
     def on_voice_selected(self, voice: str):
-        """Called by TTSClient.set_voice() whenever the active voice changes — the
-        real chokepoint (chat voice dropdown, chat load). This is the primary
+        """Called by TTSClient.warm() when a chat's voice is coming — the real
+        chokepoint (chat voice dropdown, chat load, her set_voice tool). Nothing
+        is set on the client: the chat keeps its own voice. This is the primary
         pre-download trigger; pre-fetches so the first utterance isn't stalled."""
         self._ensure_voice_async(self._resolve_voice(voice))
 

@@ -319,13 +319,16 @@ def test_delete_active_chat_reapplies_fallback_settings(chat_client):
     c, csrf, mock_system, fm, captured = chat_client
     mock_system.llm_chat.get_active_chat.return_value = 'trinity'
     sm = mock_system.llm_chat.session_manager
-    sm.get_chat_settings.return_value = {'memory_scope': 'fallback_mem', 'pitch': 1.07}
+    sm.get_chat_settings.return_value = {'memory_scope': 'fallback_mem', 'voice': 'af_sky', 'pitch': 1.07}
     sm.get_active_chat_name.return_value = 'fallback'
 
     r = c.delete('/api/chats/trinity', headers={'X-CSRF-Token': csrf})
     assert r.status_code == 200
-    # _apply_chat_settings ran with the fallback's settings (and wrote no scope)
-    mock_system.tts.set_pitch.assert_called_with(1.07)
+    # _apply_chat_settings ran with the fallback's settings: the engine heard
+    # which voice is coming. It wrote no scope, and no voice onto the client.
+    mock_system.tts.warm.assert_called_with('af_sky')
+    mock_system.tts.set_voice.assert_not_called()
+    mock_system.tts.set_pitch.assert_not_called()
     assert captured == {}
 
 
@@ -334,12 +337,12 @@ def test_delete_inactive_chat_does_not_reapply(chat_client):
     c, csrf, mock_system, fm, captured = chat_client
     mock_system.llm_chat.get_active_chat.return_value = 'other_chat'
     sm = mock_system.llm_chat.session_manager
-    sm.get_chat_settings.return_value = {'memory_scope': 'should_not_leak', 'pitch': 1.07}
+    sm.get_chat_settings.return_value = {'memory_scope': 'should_not_leak', 'voice': 'af_sky', 'pitch': 1.07}
 
     r = c.delete('/api/chats/trinity', headers={'X-CSRF-Token': csrf})
     assert r.status_code == 200
     # _apply_chat_settings was NOT called
-    mock_system.tts.set_pitch.assert_not_called()
+    mock_system.tts.warm.assert_not_called()
     assert captured == {}
 
 

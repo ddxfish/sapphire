@@ -46,10 +46,8 @@ class TTSClient:
 
     def __init__(self, provider=None):
         """Initialize TTS client with an audio generation provider."""
-        # Hardcoded fallbacks - chat settings override these on chat load
-        self.pitch_shift = 0.98
-        self.speed = 1.3
-        self.voice_name = "af_heart"
+        # No voice is kept here (v3 rung 4-6d). Speech is in the voice of the
+        # chat it belongs to (_own); with no chat, the house voice (house()).
         # One call's own voice (speak_sync voice=): a task speaks as itself
         # without retuning the client every other lane reads (hunt 21).
         self._call = threading.local()
@@ -75,7 +73,6 @@ class TTSClient:
         self._init_output_device()
         
         logger.info(f"TTS client initialized: {self._provider.__class__.__name__}")
-        logger.info(f"Voice: {self.voice_name}, Speed: {self.speed}, Pitch: {self.pitch_shift}")
         logger.info(f"Temp directory: {self.temp_dir}")
         
         if self.audio_available:
@@ -190,49 +187,56 @@ class TTSClient:
         
         return resampled.astype(audio_data.dtype)
 
-    def set_voice(self, voice_name):
-        """Set the voice for TTS"""
-        if not voice_name:
-            return True  # Keep current voice (default af_heart)
-        self.voice_name = voice_name
-        logger.info(f"Voice set to: {self.voice_name}")
-        # Notify the provider so it can react to a voice change — e.g. pre-fetch a
-        # model for a newly-selected voice off the hot path (Piper). Opt-in +
-        # isolated: only providers that define on_voice_selected react. 2026-06-16.
-        prov = self._provider
-        if prov is not None and hasattr(prov, "on_voice_selected"):
-            try:
-                prov.on_voice_selected(voice_name)
-            except Exception as e:
-                logger.warning(f"provider on_voice_selected failed: {e}")
-        return True
-    
-    def set_speed(self, speed):
-        """Set the speech speed, clamped to provider's valid range."""
-        speed = float(speed)
-        lo, hi = self._provider.SPEED_MIN, self._provider.SPEED_MAX
-        if speed < lo or speed > hi:
-            clamped = max(lo, min(hi, speed))
-            logger.warning(f"Speed {speed} outside range [{lo}-{hi}], clamped to {clamped}")
-            speed = clamped
-        self.speed = speed
-        logger.info(f"Speed set to: {self.speed}")
-        return True
-    
-    def set_pitch(self, pitch):
-        """Set the pitch shift, clamped to a sane range.
+    def house(self):
+        """{voice, speed, pitch} for speech that belongs to no chat
+        (core/tts/utils.py house_voice): what a new chat would speak in."""
+        from core.tts.utils import house_voice
+        return house_voice(getattr(self, '_provider', None))
 
-        No provider declares pitch bounds (unlike SPEED_MIN/MAX) — UI
-        sliders span 0.5-1.5 (trigger editor 2.0), so [0.5, 2.0] covers
-        every surface while blocking unclamped legacy-path values."""
-        pitch = float(pitch)
-        if pitch < 0.5 or pitch > 2.0:
-            clamped = max(0.5, min(2.0, pitch))
-            logger.warning(f"Pitch {pitch} outside range [0.5-2.0], clamped to {clamped}")
-            pitch = clamped
-        self.pitch_shift = pitch
-        logger.info(f"Pitch set to: {self.pitch_shift}")
-        return True
+    # What these three names held was "the voice of the chat on screen", written
+    # by the chat switch. They read the house voice now, and nothing sets them.
+    @property
+    def voice_name(self):
+        return self.house()['voice']
+
+    @property
+    def speed(self):
+        return self.house()['speed']
+
+    @property
+    def pitch_shift(self):
+        return self.house()['pitch']
+
+    def warm(self, voice_name):
+        """A chat is about to speak in this voice (it was opened, or the voice
+        was chosen in it): the engine may get it ready off the hot path (Piper
+        fetches a voice it does not have). Nothing is set."""
+        prov = getattr(self, '_provider', None)
+        if not voice_name or prov is None or not hasattr(prov, "on_voice_selected"):
+            return
+        try:
+            prov.on_voice_selected(voice_name)
+        except Exception as e:
+            logger.warning(f"provider on_voice_selected failed: {e}")
+
+    def _no_voice_to_set(self, what):
+        logger.warning(
+            f"tts.{what}() sets nothing: the client holds no voice (v3). A chat's "
+            f"voice is its saved setting (voice / speed / pitch); one line in a "
+            f"voice of its own is speak(text, voice={{...}}).")
+        return False
+
+    def set_voice(self, voice_name):
+        """Kept for plugins that call it. Sets nothing (see _no_voice_to_set)."""
+        return self._no_voice_to_set('set_voice')
+
+    def set_speed(self, speed):
+        """Kept for plugins that call it. Sets nothing (see _no_voice_to_set)."""
+        return self._no_voice_to_set('set_speed')
+
+    def set_pitch(self, pitch):
+        """Kept for plugins that call it. Sets nothing (see _no_voice_to_set)."""
+        return self._no_voice_to_set('set_pitch')
 
     @property
     def provider(self):
@@ -294,7 +298,7 @@ class TTSClient:
         processed_text = re.sub(r'\s+', ' ', processed_text).strip()
         return processed_text
 
-    def speak(self, text, chat_settings=None):
+    def speak(self, text, chat_settings=None, voice=None):
         """Send text to TTS server and play audio (non-blocking).
 
         chat_settings: the settings of the chat that PRODUCED the text. Pass
@@ -303,8 +307,10 @@ class TTSClient:
         the self-gate below would read the operator's ACTIVE chat instead
         (broadsword H3: a private game session's reply reached a cloud TTS
         provider because the operator sat on a public chat). None = resolve
-        the effective chat (the wake door, mid-stream callers).
-        The words are spoken in that chat's voice (_own)."""
+        the effective chat (mid-stream callers).
+        The words are spoken in that chat's voice (_own).
+        voice: {voice, speed, pitch} for this line only; a field it leaves
+        out is the chat's."""
         # Voice privacy gate (vault v1.1): private chat + cloud TTS = the
         # response text leaves the machine as a synthesis request.
         from core.voice_privacy import tts_gate_reason
@@ -347,9 +353,7 @@ class TTSClient:
         # TTS_STREAMING_ENABLED is on (the default since 2026-10-17). Falls back to
         # the existing blob path transparently otherwise. 2026-05-17.
         target = self._select_play_target()
-        own = self._own(chat_settings)
-        if own:
-            target = self._voiced(target, own)
+        target = self._voiced(target, self._own(chat_settings, voice))
         acting.spawn(
             target=target,
             args=(processed_text, gen),
@@ -359,24 +363,23 @@ class TTSClient:
         return True
 
     def _own(self, chat_settings, given=None):
-        """{voice, speed, pitch} for ONE call, only the fields that are set:
-        what the caller gave, else the voice of the chat that PRODUCED the
-        words (chat_settings; with none given, the chat of the turn this is
-        called in), else nothing, which is the client's own. So her words in
-        another chat than the open one are spoken in that chat's voice, and
-        the client's fields are never touched for it."""
+        """{voice, speed, pitch} for ONE call, all three: what the caller
+        gave, else the voice of the chat the words belong to (chat_settings;
+        with none given, the chat of the turn this is called in, the open
+        chat's own turn included), else the house voice (no chat at all, or a
+        chat that sets no such field). Nothing is read from the chat on
+        screen unless the words are its own."""
+        from core.tts.utils import voice_of, turn_settings
         if chat_settings is None:
-            try:
-                from core.chat.stream_brain import get_override
-                chat_settings = (get_override() or {}).get('settings')
-            except Exception:
-                chat_settings = None
-        from core.tts.utils import voice_of
+            chat_settings = turn_settings()
         own = voice_of(chat_settings, getattr(self, '_provider', None))
         for field, value in (given or {}).items():
             if field in own and value not in (None, ''):
                 own[field] = value
-        return {field: value for field, value in own.items() if value is not None}
+        if any(value is None for value in own.values()):
+            house = self.house()
+            own = {field: house[field] if value is None else value for field, value in own.items()}
+        return own
 
     def _voiced(self, play, own):
         """play, run with this call's own voice on whichever thread runs it
@@ -416,18 +419,18 @@ class TTSClient:
         return self._generate_and_play_audio_stream
 
     def _cur(self, field):
-        """This call's voice/speed/pitch when speak_sync was given one, else the client's."""
+        """This call's voice/speed/pitch (_own, put on the playing thread by
+        speak and speak_sync); the house voice for a play with none."""
         v = (getattr(getattr(self, '_call', None), 'voice', None) or {}).get(field)
         if v is not None and v != '':
             return v
-        return {'voice': self.voice_name, 'speed': self.speed, 'pitch': self.pitch_shift}[field]
+        return self.house()[field]
 
     def speak_sync(self, text, chat_settings=None, voice=None):
         """Send text to TTS server, play audio, and block until playback finishes.
         chat_settings: see speak() — the producing chat's settings for the gate.
         voice: {voice, speed, pitch} for this call only (a task's own), played
-        on this thread; the client's settings are never touched. A field it
-        leaves out is the producing chat's (_own)."""
+        on this thread. A field it leaves out is the producing chat's (_own)."""
         from core.voice_privacy import tts_gate_reason
         _gate = tts_gate_reason(chat_settings)
         if _gate:
@@ -464,7 +467,7 @@ class TTSClient:
         # Run synchronously on calling thread — no daemon, no race.
         # Same streaming-vs-blob dispatch as speak().
         target = self._select_play_target()
-        self._call.voice = self._own(chat_settings, voice) or None
+        self._call.voice = self._own(chat_settings, voice)
         try:
             target(processed_text)
         finally:
@@ -864,7 +867,7 @@ class TTSClient:
         resolves the effective chat (see speak()).
         voice, speed, pitch: another speaker's own (a persona at the MCP
         door), used for this render only; None is the producing chat's, and
-        the client's when that chat sets none (_own).
+        the house voice when that chat sets none (_own).
         plays_here: the bytes will play on this computer or in its browser,
         so Settings > Voice > Play speech here governs them (after pre_tts,
         so text consumers still hear it). False = elsewhere, never muted.
@@ -901,11 +904,13 @@ class TTSClient:
     def generate_audio_data(self, text, voice=None, speed=None, pitch=None):
         """Generate audio and return raw bytes for file download.
 
-        Optional voice/speed/pitch override without mutating shared state (used by preview).
+        voice, speed, pitch: the caller's own; one left out is the house voice
+        (this door knows no chat: render() is the one that does).
         """
-        use_voice = voice or self.voice_name
-        use_speed = speed if speed is not None else self.speed
-        use_pitch = pitch if pitch is not None else self.pitch_shift
+        house = self.house() if (not voice or speed is None or pitch is None) else {}
+        use_voice = voice or house['voice']
+        use_speed = speed if speed is not None else house['speed']
+        use_pitch = pitch if pitch is not None else house['pitch']
         temp_path = None
         try:
             provider_pitch = getattr(self._provider, "supports_pitch", False)

@@ -115,8 +115,9 @@ def test_put_chat_settings_saves_every_scope_setting_and_writes_no_scope(chat_cl
 
 def test_activate_chat_applies_stored_settings_and_writes_no_scope(chat_client):
     """[REGRESSION_GUARD] POST /api/chats/{name}/activate must apply the
-    chat's stored settings (here: its voice pitch) and write no scope: the
-    documents and memory room of a chat are set by its turns.
+    chat's stored settings (here: the voice engine hears which voice is
+    coming) and write no scope, and no voice onto the shared client: the
+    documents, memory room and voice of a chat are read by its turns.
 
     Since 2026-08-22 the apply rides the store's on_switched hook inside
     switch_chat (SWITCH MEANS APPLY — the route no longer applies itself).
@@ -127,7 +128,7 @@ def test_activate_chat_applies_stored_settings_and_writes_no_scope(chat_client):
     from core import api_fastapi
     c, csrf, mock_system, fm, captured = chat_client
 
-    stored = {'memory_scope': 'alpha_mem', 'knowledge_scope': 'alpha_know', 'pitch': 1.07}
+    stored = {'memory_scope': 'alpha_mem', 'knowledge_scope': 'alpha_know', 'voice': 'af_sky', 'pitch': 1.07}
     sm = mock_system.llm_chat.session_manager
     sm.get_chat_settings.return_value = stored
     sm.get_active_chat_name.return_value = 'alpha'
@@ -140,7 +141,9 @@ def test_activate_chat_applies_stored_settings_and_writes_no_scope(chat_client):
     assert r.status_code == 200, r.text
     assert r.json()['active_chat'] == 'alpha'
 
-    mock_system.tts.set_pitch.assert_called_with(1.07)
+    mock_system.tts.warm.assert_called_with('af_sky')
+    mock_system.tts.set_voice.assert_not_called()
+    mock_system.tts.set_pitch.assert_not_called()
     assert captured == {}
 
 

@@ -605,22 +605,19 @@ class VoiceChatSystem:
             # process-wide prompt and call it 'fallback'.
 
     def _apply_initial_chat_settings(self):
-        """Apply chat settings for the active chat via the SAME path the
-        runtime chat-switch uses (_apply_chat_settings): per-section failure
-        isolation, scopes+RAG alignment, spice set. Before 2026-08-17 this
-        was a hand-rolled one-try subset — no spice leg meant the active
-        chat ran on the previous session's last-saved spice state until the
-        first chat switch (cross-restart leak), and any section failure
-        aborted all later sections.
+        """Run the open chat's settings through the SAME apply the chat
+        switch uses (_apply_chat_settings), at boot and after a voice engine
+        swap. What that apply still does (v3 rung 4-6d left it nothing
+        process-wide to write): an ordinary chat takes vault pieces off the
+        person's outfit, and the voice engine hears which voice is coming.
 
         Prompt is deliberately stripped: _prime_default_prompt owns boot
         prompt (plugin costume prompts may not be registered yet at this
-        point — Sapph-not-Rose class; the runtime prompt leg would flap to
-        'default' and publish a spurious fallback event).
+        point — Sapph-not-Rose class).
 
         Toolset is stripped too: there is no toolset leg any more (a turn
-        builds its tools, v3 rung 4-6d), only its event for the pages, and
-        no page is open yet."""
+        builds its tools), only its event for the pages, and no page is open
+        yet."""
         try:
             settings = self.llm_chat.session_manager.get_chat_settings()
             from core.api_fastapi import _apply_chat_settings
@@ -1256,11 +1253,10 @@ class VoiceChatSystem:
     def switch_tts_provider(self, provider_name):
         """Hot-swap TTS provider at runtime.
 
-        After the new TTSClient is wired, re-apply the active chat's voice /
-        pitch / speed. Without this, `_init_tts_provider` leaves the fresh
-        client on its hardcoded defaults (af_heart / 1.3 / 0.98) and the
-        persona's voice gets silently clobbered on every provider swap —
-        Wolf's-Claude finding 2026-04-21.
+        The client holds no voice (v3 rung 4-6d): the next words are spoken in
+        their chat's saved voice, checked against the new engine when they are
+        read. The open chat's settings are run through the apply once more
+        only so the new engine hears which voice is coming (Piper fetches it).
         """
         logger.info(f"Switching TTS provider to: {provider_name}")
         base_dir = Path(__file__).parent.resolve()
@@ -1320,7 +1316,16 @@ class VoiceChatSystem:
             'no_speech_captured': "I didn't hear anything.",
             'save_failed': "Could not save audio file.",
         }
-        self.tts.speak(error_messages.get(error_type, "Error"))
+        # In the voice of the chat the wake word lands in, as its reply is.
+        # One that cannot be read names no chat: the house voice.
+        lands = None
+        try:
+            from core.chat.history import landing_chat
+            sm = self.llm_chat.session_manager
+            lands = sm.get_settings_for(landing_chat(sm))
+        except Exception:
+            pass
+        self.tts.speak(error_messages.get(error_type, "Error"), chat_settings=lands)
 
     def _landed_in_room(self):
         """Whether a wake turn's words went to an open chat room (the landing
@@ -1433,12 +1438,11 @@ class VoiceChatSystem:
                         # the answer is the room's note ("Posted to the room..."),
                         # never speech. The seats speak their own turns (hunt 21).
                         logger.info("[VOICE] wake line landed in a room — the seats answer, nothing spoken here")
-                    elif _foreign:
-                        # it ran in another chat than the open one: THAT chat's
-                        # privacy decides whether its words may be spoken
-                        self.tts.speak(response_text, chat_settings=self._settings_of(_chat_name))
                     else:
-                        self.tts.speak(response_text)
+                        # After the turn, so the chat is named: ITS privacy
+                        # decides whether its words may be spoken, and its
+                        # voice speaks them (the open chat or another).
+                        self.tts.speak(response_text, chat_settings=self._settings_of(_chat_name))
                 return response_text
             else:
                 logger.warning("Empty response from processing")

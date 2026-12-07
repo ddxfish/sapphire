@@ -1041,31 +1041,15 @@ def _set_voice(args):
 
     if not sm.update_chat_settings(updates, expected_active=_intended):
         return "Failed to update chat settings.", False
-    # Apply ONLY the keys we changed. _apply_chat_settings(full dict) would
-    # also re-apply prompt/scopes/spice/toolset — snapping a live toolset
-    # back to the persisted one mid-conversation. Not under a stream override
-    # (a task, a satellite): the live voice is the operator's chat's, and the
-    # turn's own voice comes from its chat settings (hunt 21).
-    _ov = None
-    try:
-        from core.chat.stream_brain import get_override
-        _ov = get_override()
-    except Exception:
-        pass
-    if _ov:
-        publish(Events.CHAT_SETTINGS_CHANGED, {"chat": sm._effective_chat_name(), "settings": updates, "origin": None})
-        changed = ', '.join(f"{k}={v}" for k, v in updates.items())
-        return f"Voice settings updated for this chat: {changed}.", True
-    try:
-        if 'voice' in updates:
-            system.tts.set_voice(updates['voice'])
-        if 'speed' in updates:
-            system.tts.set_speed(updates['speed'])
-        if 'pitch' in updates:
-            system.tts.set_pitch(updates['pitch'])
-    except Exception as e:
-        logger.error(f"Error applying TTS settings live: {e}")
-        return f"Saved, but failed to apply live: {e}", False
+    # Saved is all there is to do: every door that speaks reads the voice of
+    # the chat the words belong to (core/tts: _own, the pump's _producing),
+    # this turn's remaining speech included. Nothing process-wide is retuned.
+    # The engine is told the voice is coming (Piper fetches a missing one).
+    if 'voice' in updates:
+        try:
+            system.tts.warm(updates['voice'])
+        except Exception as e:
+            logger.debug(f"voice warm-up skipped: {e}")
     publish(Events.CHAT_SETTINGS_CHANGED, {"chat": sm._effective_chat_name(), "settings": updates, "origin": None})
 
     changed = ', '.join(f"{k}={v}" for k, v in updates.items())

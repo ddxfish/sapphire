@@ -162,7 +162,7 @@ class StreamingTTSPump:
         self._chat_settings = chat_settings
         self.provider = getattr(self.tts, "_provider", None) if self.tts else None
         # Explicit per-pump voice (e.g. /api/tts/stream `voice` param). Beats
-        # the brain-override ContextVar and the global voice. None = unchanged
+        # the producing chat's voice and the house voice. None = unchanged
         # legacy chain — chat streaming never passes this.
         self.voice_override = (voice_override or "").strip() or None
         # Decide ONCE whether to use the streaming Kokoro endpoint
@@ -194,6 +194,8 @@ class StreamingTTSPump:
         # continuity task's set→restore, or a second concurrent stream retuned
         # the remaining chunks of THIS stream mid-speech (2026-08-08).
         # ...or the caller's own (a chat-room seat's voice, /api/tts/stream speed/pitch).
+        # Here: the house voice (tts.house), which is all the client answers
+        # with; the producing chat's own goes on at the first chunk (_bind_own).
         self._speed = speed_override or getattr(self.tts, "speed", None) or 1.0
         self._pitch = pitch_override or getattr(self.tts, "pitch_shift", None) or 1.0
         self._default_voice = getattr(self.tts, "voice_name", None) or "af_heart"
@@ -623,14 +625,11 @@ class StreamingTTSPump:
 
     def _producing(self):
         """Settings of the chat whose words these are: the chat of the turn
-        this pump speaks for (the turn's own carrier, so a voice she sets
-        mid-reply is in it), else the one the owner named (a route's `chat`).
-        None = neither: the client's own voice."""
-        try:
-            from core.chat.stream_brain import get_override
-            own = (get_override() or {}).get("settings")
-        except Exception:
-            own = None
+        this pump speaks for (a chat by name, or the open chat's own turn;
+        read live, so a voice she sets mid-reply is in it), else the one the
+        owner named (a route's `chat`). None = neither: the house voice."""
+        from core.tts.utils import turn_settings
+        own = turn_settings()
         if isinstance(own, dict):
             return own
         return self._chat_settings if isinstance(self._chat_settings, dict) else None
@@ -638,17 +637,17 @@ class StreamingTTSPump:
     def _voice_now(self):
         """The voice for the next chunk: the caller's own, else the producing
         chat's (read per chunk, so a voice she sets mid-reply is heard in it),
-        else the client's. Checked against the engine in use (voice_of)."""
+        else the house voice. Checked against the engine in use (voice_of)."""
         from core.tts.utils import voice_of
         return self.voice_override or voice_of(self._producing())["voice"] or self._default_voice
 
     def _bind_own(self):
-        """A turn in its own chat (a satellite, a room seat, a tab on another
-        chat than the open one, Replay with its chat named) speaks with THAT
-        chat's speed and pitch, bound once at the stream's start, inside the
-        turn (the override is set after this pump is built). The client holds
-        the open chat's. `_default_voice` stays the client's: it is what a
-        chat's own voice degrades to when the engine makes nothing with it."""
+        """A turn speaks with ITS chat's speed and pitch (the open chat's own
+        turn, a satellite, a room seat, a tab on another chat, Replay with
+        its chat named), bound once at the stream's start, inside the turn
+        (the turn's carrier is put on after this pump is built).
+        `_default_voice` stays the house voice: it is what a chat's own voice
+        degrades to when the engine makes nothing with it."""
         self._own_bound = True
         from core.tts.utils import voice_of
         own = voice_of(self._producing(), self.provider)

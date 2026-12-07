@@ -1319,7 +1319,7 @@ class ContinuityExecutor:
     def _task_voice(self, task: Dict[str, Any], chat_settings=None) -> Dict[str, Any]:
         """{voice, speed, pitch} the task speaks with. A field the task doesn't
         set is the voice of the chat it ran in (chat_settings), and None when
-        it ran in none: the client's own."""
+        it ran in none: the house voice (core/tts/utils.py house_voice)."""
         from core.tts.utils import voice_of
         own = voice_of(chat_settings, getattr(getattr(self.system, 'tts', None), '_provider', None))
         voice = task.get("voice") or None

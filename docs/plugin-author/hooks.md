@@ -139,12 +139,12 @@ Through `system = event.metadata.get("system")`, plugins can control:
 
 | Subsystem | Access | What You Can Do |
 |-----------|--------|----------------|
-| **TTS** | `system.tts` | `set_voice(name)`, `set_speed(float)`, `set_pitch(float)`, `speak(text)`, `speak_sync(text)`, `stop()`, `generate_audio_data(text)` |
+| **TTS** | `system.tts` | `speak(text)`, `speak_sync(text)`, `stop()`, `generate_audio_data(text, voice=, speed=, pitch=)`. Speech is in the voice of the chat it belongs to: the chat you name (`speak(text, chat_settings=...)`), else the chat of the turn you are called in. Outside any turn, with no chat named, it is the house voice (what a new chat would speak in), never the chat on screen. One line in a voice of its own: `speak(text, voice={"voice": "af_sky", "speed": 0.9})` (same on `speak_sync`). To change how a chat sounds, save it on the chat: `system.llm_chat.session_manager.update_chat_settings({"voice": "af_sky", "speed": 0.9, "pitch": 1.0})` for the chat a turn runs in, `set_named_chat_settings(chat, {...})` for any other. There is no process-wide voice to set: `set_voice()`, `set_speed()` and `set_pitch()` still exist and do nothing |
 | **STT** | `system.toggle_stt(bool)` | Enable/disable speech-to-text at runtime |
 | **Wakeword** | `system.toggle_wakeword(bool)` | Enable/disable wakeword detection |
 | **LLM** | `system.llm_chat` | `chat(query)` runs a **full turn** in the active chat (saved to history). For a side question — a summary, a classification — use `core.chat.llm_providers.resolve.resolve(primary, model, private=...)` then `.provider.chat_completion(messages)`; see the summarizer example below |
 | **System Prompt** | `system.llm_chat` / `core.prompts` | `llm_chat.get_system_prompt_template()` = the prompt text of the chat on screen, as its next turn builds it (in a turn by name: that turn's chat). To change a chat's prompt, put one on it: `core.prompts.activate_prompt(name, system)` (saved to the chat). There is no process-wide prompt to set: `set_system_prompt()` still exists and does nothing |
-| **Chat History** | `system.llm_chat` / `.session_manager` | `llm_chat.list_chats()`, `llm_chat.create_chat(name)`, `llm_chat.delete_chat(name)`; `session_manager.get_messages()`, `session_manager.read_chat_settings(name)` (any chat, no switch), `session_manager.set_active_chat(name)` (also applies that chat's prompt/toolset/voice to the live runtime) |
+| **Chat History** | `system.llm_chat` / `.session_manager` | `llm_chat.list_chats()`, `llm_chat.create_chat(name)`, `llm_chat.delete_chat(name)`; `session_manager.get_messages()`, `session_manager.read_chat_settings(name)` (any chat, no switch), `session_manager.set_active_chat(name)` (opens that chat on screen; there is no live runtime to copy its prompt, toolset or voice onto, each turn reads its own chat's saved settings) |
 | **Tool Manager** | `system.llm_chat.function_manager` | `execute_function(name, args, allowed_tools={name})` runs one tool by name (without `allowed_tools` it runs only if the turn it is called in, or the chat on screen, has that tool); `tools_here()` = the tool names of the current turn, or of the chat on screen; `resolve_tools(toolset, extra_toolsets)` = the tool schemas a toolset name gives. There is no "enabled tools" list to set: a chat's tools follow its saved `toolset` and `extra_toolsets` settings (`session_manager.update_chat_settings({'toolset': name})` for the chat a turn runs in, `set_named_chat_settings(chat, {...})` for any other). `update_enabled_functions()` still exists and does nothing; `get_enabled_function_names()` is `tools_here()` |
 | **Scopes** | `system.llm_chat.function_manager` | `set_rag_scope(s)`, `set_private_chat(bool)` — the only core scope setters. Plugin scopes (memory/people/email/etc.) apply from chat settings via `apply_scopes_from_settings()`; there are no per-scope setter methods |
 | **Generation** | `system` | `cancel_generation()` — cancel in-progress LLM streaming |
@@ -158,7 +158,7 @@ def pre_chat(event):
     if not system:
         return
     if hasattr(system, "tts") and system.tts:
-        system.tts.set_voice("af_sky")
+        system.tts.stop()
 ```
 
 ---
@@ -466,18 +466,18 @@ def pre_tts(event):
     event.tts_text = event.tts_text.replace("API", "A.P.I.")
 ```
 
-**Dynamic voice switcher (post_chat):**
+**Dynamic voice switcher (post_chat):** a chat's voice is its saved setting, so the switch is a save; her next words in that chat use it.
 ```python
 def post_chat(event):
     system = event.metadata.get("system")
-    if not system or not system.tts:
+    if not system:
         return
+    chat = system.llm_chat.session_manager
     text = event.response or ""
     if any(w in text.lower() for w in ["sorry", "understand", "feel"]):
-        system.tts.set_speed(0.9)
-        system.tts.set_voice("af_heart")
+        chat.update_chat_settings({"speed": 0.9, "voice": "af_heart"})
     elif "!" in text:
-        system.tts.set_speed(1.3)
+        chat.update_chat_settings({"speed": 1.3})
 ```
 
 **Ambient context injection (prompt_inject):**
@@ -506,9 +506,9 @@ import requests
 
 def pre_chat(event):
     system = event.metadata.get("system")
-    if system and system.tts:
-        system.tts.set_voice("af_heart")
-        system.tts.set_speed(0.8)
+    if system:
+        # a soft, slow voice for this chat from here on (a chat's voice is its saved setting)
+        system.llm_chat.session_manager.update_chat_settings({"voice": "af_heart", "speed": 0.8})
 
     try:
         requests.post("http://ha:8123/api/services/scene/turn_on",

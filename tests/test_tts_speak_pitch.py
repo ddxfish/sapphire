@@ -25,9 +25,7 @@ def _bare_client(provider, pitch=0.78):
     obj.lock = threading.Lock()
     obj._is_playing = False
     obj._provider = provider
-    obj.voice_name = "af_heart"
-    obj.speed = 1.3
-    obj.pitch_shift = pitch
+    obj.house = lambda: {"voice": "af_heart", "speed": 1.3, "pitch": pitch}
     obj.output_rate = 48000
     obj.output_device = None
     return obj

@@ -164,3 +164,43 @@ def voice_of(settings, provider=None) -> dict:
     plain = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     lo, hi = (lo if plain(lo) else 0.1), (hi if plain(hi) else 10.0)
     return {'voice': voice or None, 'speed': num(s.get('speed'), lo, hi), 'pitch': num(s.get('pitch'), 0.5, 2.0)}
+
+
+def turn_settings():
+    """Settings of the chat of the turn this is called in: a turn in a chat
+    by name carries them (its stream-brain override, so a voice she sets
+    mid-reply is in it); the open chat's own turn reads the store's live ones.
+    None outside any turn."""
+    try:
+        from core.chat import stream_brain
+        named = (stream_brain.get_override() or {}).get('settings')
+        if isinstance(named, dict):
+            return named
+        if stream_brain.get_own() is not None:
+            from core.api_fastapi import get_system
+            return get_system().llm_chat.session_manager.get_chat_settings()
+    except Exception:
+        pass
+    return None
+
+
+_HOUSE = {'voice': 'af_heart', 'speed': 1.3, 'pitch': 0.98}
+
+
+def house_voice(provider=None) -> dict:
+    """{voice, speed, pitch} for speech that belongs to NO chat (the TTS test
+    button, a setup line, a task with no chat and no voice of its own): what
+    a new chat of the person acting would speak in (their new-chat defaults,
+    the default persona included), held to the engine in use. Read when it is
+    asked, kept nowhere, and never the voice of the chat on screen: the chat
+    switch used to write that one onto the shared client, and everything that
+    named no chat spoke in it (v3 rung 4-6d)."""
+    try:
+        from core.chat.history import get_user_defaults
+        mine = get_user_defaults() or {}
+    except Exception:
+        mine = {}
+    asked = dict(_HOUSE)
+    asked.update({k: mine[k] for k in _HOUSE if mine.get(k) not in (None, '')})
+    own = voice_of(asked, provider)
+    return {k: own[k] if own[k] is not None else _HOUSE[k] for k in _HOUSE}

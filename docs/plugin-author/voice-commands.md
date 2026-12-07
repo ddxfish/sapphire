@@ -106,9 +106,9 @@ import requests
 
 def pre_chat(event):
     system = event.metadata.get("system")
-    if system and system.tts:
-        system.tts.set_voice("af_heart")
-        system.tts.set_speed(0.8)
+    if system:
+        # a soft, slow voice for this chat from here on (a chat's voice is its saved setting)
+        system.llm_chat.session_manager.update_chat_settings({"voice": "af_heart", "speed": 0.8})
 
     try:
         requests.post("http://ha:8123/api/services/scene/turn_on",
@@ -169,6 +169,6 @@ VOICE COMMANDS:
 - Manifest: `capabilities.voice_commands` = [{triggers: [phrases], match: "exact"|"starts_with"|"contains"|"regex" (default exact, case-insensitive), bypass_llm: bool, handler: path, description?}]. Multiple entries per plugin fine.
 - Registered as pre_chat hooks with trigger pre-filtering; bypass_llm promotes to the top of the plugin's priority band (priority min(base, 19) bundled; min(base, 119) user-installed). Exact match = input lowercased + stripped, end punctuation ignored ("Stop." == "stop").
 - Handler: `def pre_chat(event)` (or `def handle(event)` fallback — never `run`). Pattern to fully handle without the AI: `event.skip_llm = True` (don't send to LLM), `event.ephemeral = True` (don't save to history), `event.response = "..."` (shown/spoken), `event.stop_propagation = True` (skip lower-priority hooks).
-- System access: `event.metadata.get("system")` -> VoiceChatSystem (tts.stop(), set_voice, set_speed, cancel_generation, toggle_wakeword...). Guard with hasattr — components may be None. Cancel scoped, never bare: cancel_generation(chat_name=call) for a phone caller, cancel_generation(exclude_chats=live calls) otherwise (core/plugins/voice-commands/hooks/stop.py).
+- System access: `event.metadata.get("system")` -> VoiceChatSystem (tts.stop(), tts.speak, cancel_generation, toggle_wakeword...). Guard with hasattr — components may be None. Cancel scoped, never bare: cancel_generation(chat_name=call) for a phone caller, cancel_generation(exclude_chats=live calls) otherwise (core/plugins/voice-commands/hooks/stop.py).
 - Plugin state across commands: `plugin_loader.get_plugin_state(name)` .get/.save.
 - Matching fires before the LLM ever sees the input — voice commands always win over the AI.

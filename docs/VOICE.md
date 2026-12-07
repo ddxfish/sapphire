@@ -290,7 +290,7 @@ ElevenLabs has no page of its own under Plugins: turn its plugin on, pick Eleven
 
 ## Reference for AI
 
-YOUR TOOL: set_voice(name?, speed?, pitch?) — no arguments = the voice list and what is set now. Voice, pitch and speed are PER CHAT (sidebar "TTS (Voice)"); defaults af_heart / 0.98 / 1.3; pitch 0.5–2.0; loading a persona overwrites them. Whatever you say aloud is spoken in the voice of the chat the turn ran in, on every door (speakers, a satellite, a voice note, a task), not in the voice of the chat open on screen.
+YOUR TOOL: set_voice(name?, speed?, pitch?) — no arguments = the voice list and what is set now. Voice, pitch and speed are PER CHAT (sidebar "TTS (Voice)"); defaults af_heart / 0.98 / 1.3; pitch 0.5–2.0; loading a persona overwrites them. Whatever you say aloud is spoken in the voice of the chat the turn ran in, on every door (speakers, a satellite, a voice note, a task), not in the voice of the chat open on screen. A change you make mid-reply is heard in the rest of that reply. Speech that belongs to no chat (the TTS test button, a setup line, a task with no chat and no voice of its own) uses the house voice: what a new chat would speak in.
 
 STT (Settings > STT, provider cards): faster_whisper local · fireworks_whisper cloud · sapphire_router managed · none. Silero VAD with a Classic percentile fallback (RECORDER_* keys). A hallucination filter runs on every lane. STT_ENABLED / TTS_ENABLED are derived from provider != 'none': set the provider, never those.
 

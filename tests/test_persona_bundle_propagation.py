@@ -55,8 +55,10 @@ def _toolsets_announced(monkeypatch, prompts_said=None):
 
 
 def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
-    """[REGRESSION_GUARD] One persona-style settings dict must propagate to
-    TTS (voice/pitch/speed), prompt, AND the toolset's event.
+    """[REGRESSION_GUARD] One persona-style settings dict must reach the voice
+    engine's warm-up, the prompt's event AND the toolset's event. Nothing of
+    it is written onto a process-wide holder: not the voice either (v3 rung
+    4-6d), which every speaking door reads from the chat's saved settings.
 
     Voice mode amplifier: persona switches fire 100x/session. A silent
     skip in any of the 5 try blocks at api_fastapi.py:504-614 would be
@@ -105,10 +107,12 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     announced = _toolsets_announced(monkeypatch, prompts_said)
     api_fastapi._apply_chat_settings(system, settings)
 
-    # 1. TTS subsystem received voice + pitch + speed
-    system.tts.set_voice.assert_called_with('af_heart')
-    system.tts.set_pitch.assert_called_with(1.1)
-    system.tts.set_speed.assert_called_with(0.95)
+    # 1. The voice engine heard which voice is coming (Piper fetches a missing
+    #    one), and nothing was written onto the shared client
+    system.tts.warm.assert_called_once_with('af_heart')
+    system.tts.set_voice.assert_not_called()
+    system.tts.set_pitch.assert_not_called()
+    system.tts.set_speed.assert_not_called()
 
     # 2. The pages are told the prompt (no text is pushed anywhere and no
     #    name is kept beside the chat: its turn builds it from the setting)
@@ -122,7 +126,7 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
 
 
 def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):
-    """[REGRESSION_GUARD] If the TTS block raises, the prompt+toolset+spice
+    """[REGRESSION_GUARD] If the voice warm-up raises, the prompt and toolset
     blocks MUST still run. Catches the regression where a refactor accidentally
     coalesces the try blocks into one (skip-everything-on-first-failure)."""
     from core import api_fastapi
@@ -134,7 +138,7 @@ def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):
     sm.get_active_chat_name.return_value = 'trinity'
 
     # TTS blows up
-    system.tts.set_voice.side_effect = RuntimeError("TTS provider down")
+    system.tts.warm.side_effect = RuntimeError("TTS provider down")
 
     fake_prompt = {'name': 'p', 'content': 'You are P.'}
     monkeypatch.setattr(

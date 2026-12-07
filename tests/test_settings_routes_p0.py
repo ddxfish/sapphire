@@ -254,18 +254,19 @@ def test_batch_locked_keys_silently_filtered_in_managed_mode(settings_client, mo
     assert settings.get('SOME_REGULAR_KEY') == 'wrote-ok'
 
 
-# ─── 2.7 TTS provider switch re-applies chat settings ────────────────────────
+# ─── 2.7 a TTS provider switch re-seats no voice ─────────────────────────────
 
-def test_batch_tts_provider_switch_reapplies_chat_settings(settings_client):
-    """[REGRESSION_GUARD] After TTS_PROVIDER switch, voice/pitch/speed need to
-    be re-validated for the new provider — _apply_chat_settings is invoked on
-    the active chat. Guards that the re-apply path isn't silently dropped."""
-    from core import provider_switch
+def test_batch_tts_provider_switch_runs_no_chat_apply_of_its_own(settings_client, monkeypatch):
+    """The switch job used to run the WHOLE chat apply after the engine came
+    up, to put the open chat's voice / pitch / speed back on the new client
+    (and with it re-put the chat's outfit on the person). The client holds no
+    voice now (v3 rung 4-6d): the next words read their chat's saved voice,
+    checked against the new engine as they are read. switch_tts_provider tells
+    the new engine which voice is coming; the job adds nothing."""
+    from core import provider_switch, api_fastapi
     c, csrf, settings, cred, sys_mock = settings_client
-
-    called = {'count': 0}
-    sys_mock.llm_chat.session_manager.get_chat_settings.side_effect = \
-        lambda: (called.__setitem__('count', called['count'] + 1) or {'voice': 'test'})
+    applied = []
+    monkeypatch.setattr(api_fastapi, '_apply_chat_settings', lambda system, s: applied.append(s))
 
     r = c.put(
         '/api/settings/batch',
@@ -274,9 +275,9 @@ def test_batch_tts_provider_switch_reapplies_chat_settings(settings_client):
     )
     assert r.status_code == 200
     provider_switch.wait(timeout=10)
-    # Chat settings re-read at least once for the TTS re-apply
-    assert called['count'] >= 1, "re-apply of chat settings didn't fire on TTS switch"
     assert sys_mock.switch_tts_provider.call_count == 1
+    assert applied == []
+    assert not hasattr(provider_switch, '_reapply_chat')
 
 
 # ─── Batch 400 on missing 'settings' key ─────────────────────────────────────
