@@ -1044,6 +1044,7 @@ class StreamingChat:
                 
                 tool_calls = []
                 tool_pending_sent = set()  # Track which tool indices got early UI hint
+                _spoke_before_tools = False     # this round's words before its tool calls were handed to the voice
                 final_response = None
                 first_chunk_time = None  # Track when generation actually starts
                 chunk_count = 0  # init BEFORE the try — the except reads it, and creation can raise
@@ -1117,6 +1118,14 @@ class StreamingChat:
                                 tool_calls[idx]["function"]["arguments"] = event["arguments"]
                             if event.get("extra_content"):   # Gemini thought_signature — rides into history
                                 tool_calls[idx]["extra_content"] = event["extra_content"]
+
+                            # She is about to use a tool: the words before it are
+                            # asked of the voice engine now (tts pump pause), made
+                            # while the tool's arguments arrive.
+                            if not _spoke_before_tools:
+                                _spoke_before_tools = True
+                                for tts_ev in tts_pump.pause():
+                                    yield tts_ev
 
                             # Early UI hint: show accordion as soon as we know the tool name
                             # Only for indices within MAX_PARALLEL_TOOLS — excess tools won't execute
@@ -1280,6 +1289,15 @@ class StreamingChat:
                     )
                     
                     iteration_tool_images = []
+
+                    # What she said before the tools is heard before they run:
+                    # this thread yields the pump's audio and is about to be
+                    # busy in the tool. ("Let me check" used to be spoken after
+                    # the check, with her answer.)
+                    for tts_ev in tts_pump.pause():
+                        yield tts_ev
+                    for tts_ev in tts_pump.wait_spoken():
+                        yield tts_ev
 
                     for tool_call in tool_calls_to_execute:
                         if self.cancel_flag:

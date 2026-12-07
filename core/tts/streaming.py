@@ -108,6 +108,7 @@ class SpeechChunker:
         self._clean_buf = ""
         self._chunk_index = 0
         self._first_len = self._sum_len = 0     # chunk lengths so far: the ramp's cap
+        self._fresh = True                      # nothing spoken yet since the start, or since a pause()
         # Set by the pump: the engine's measured speed (x realtime, None =
         # unknown, taken as 2) and whether to ramp at all (off when a plugin
         # plays the audio itself: its player may not start at the first chunk).
@@ -166,6 +167,26 @@ class SpeechChunker:
             self._raw_buf = self._raw_buf[safe_len:]
             self._clean_buf += self._clean(piece)
         return self._drain()
+
+    def pause(self) -> list:
+        """Her words stop for a while and then go on (a tool call begins):
+        emit what is held, as flush() does, but the stream is not over. A
+        sentence's end is only known once the next words arrive, so the last
+        one before a tool call sat here until the tool was done: "let me
+        check" was spoken after the check. A half-arrived tag stays in the
+        raw buffer for its closer, and a tag with no words after it rides the
+        next words. What follows starts as a reply does: its first sentence
+        alone (the audio ahead of it has long played out)."""
+        out = self._drain(final=True)
+        text = _finish_chunk(self._clean_buf)
+        self._clean_buf = ""
+        if text:
+            chunk = self._emit(text, "paragraph")
+            if chunk:
+                out.append(chunk)
+        self._first_len = self._sum_len = 0
+        self._fresh = True
+        return out
 
     def flush(self) -> list:
         """End-of-stream — emit any remaining chunks (with relaxed min_chars
@@ -227,7 +248,7 @@ class SpeechChunker:
             r = self.speed or 2.0
             if self.ramp:
                 cap = int(self._first_len + (r - 1) * self._sum_len + self._chunk_index)
-                if self._chunk_index == 0:
+                if self._fresh:
                     early = _sentence_cut(self._clean_buf, self.min_chars)
                 elif cap < self.max_chars and (cut is None or len(cut[0]) > cap):
                     early = _sentence_cut(self._clean_buf, self.min_chars, cap,
@@ -241,6 +262,7 @@ class SpeechChunker:
             self._clean_buf = remainder
             chunk = self._emit(chunk_text, boundary) if chunk_text else None
             if chunk:
+                self._fresh = False
                 self._first_len = self._first_len or len(chunk["text"])
                 self._sum_len += len(chunk["text"])
                 out.append(chunk)

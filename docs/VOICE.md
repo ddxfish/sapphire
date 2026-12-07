@@ -75,6 +75,8 @@ On by default. With **Streaming** on (Settings → TTS → **Streaming** section
 
 Tuning lives in the same section: split mode (`auto`, the default, starts with the first sentence and then grows the pieces as fast as the voice engine keeps ahead; `whole_paragraph` makes each paragraph whole for the smoothest voice and the slowest start; `sentence` cuts at every sentence), min/max chunk sizes, pauses after paragraph/sentence boundaries, and how `*stage directions*` and `(parentheticals)` are rendered as pauses.
 
+What she says before she uses a tool is spoken before the tool runs: "let me check" is heard while she checks, and the answer follows when the tool is done. (The tool starts a moment later, by however long her voice engine needs for those words.) With **Stream speech** off the reply is made whole, so all of it comes after the tools. The wake word on this computer's speakers also speaks the whole reply once the turn is over.
+
 **Streaming TTS is also what gives Conversation mode its voice** — see below.
 
 ### The mic button and flyout

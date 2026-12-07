@@ -97,6 +97,8 @@ class Recorder(BaseProvider):
         reply = self._record('stream', messages, tools, generation_params)
         usage = {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}
         if isinstance(reply, dict):
+            if reply.get('say'):                 # her words before the tool call
+                yield {'type': 'content', 'text': reply['say']}
             yield {'type': 'tool_call', 'index': 0, 'id': 'call_1', 'name': reply['tool'],
                    'arguments': json.dumps(reply.get('args') or {})}
             yield {'type': 'done', 'response': LLMResponse(content='', finish_reason='tool_calls', usage=usage)}
@@ -106,18 +108,14 @@ class Recorder(BaseProvider):
 
 
 class _Voice:
-    """The speakers' client, as far as the switch writes it."""
+    """The speakers' client, as far as a turn and the switch touch it: the
+    house voice to read, and the engine's warm-up (it keeps no voice)."""
     def __init__(self):
         self.voice_name, self.pitch_shift, self.speed = 'af_heart', 0.98, 1.3
+        self.warmed = []
 
-    def set_voice(self, v):
-        self.voice_name = v
-
-    def set_pitch(self, p):
-        self.pitch_shift = p
-
-    def set_speed(self, s):
-        self.speed = s
+    def warm(self, v):
+        self.warmed.append(v)
 
 
 def _frozen_datetime():
@@ -304,7 +302,8 @@ class Rig:
         assert self.sm.set_active_chat(chat), chat
 
     def say(self, *replies):
-        """What the model answers next, in order: text, or {'tool': name, 'args': {...}}."""
+        """What the model answers next, in order: text, or {'tool': name, 'args': {...}}
+        (with 'say': her words before that tool call)."""
         Recorder.script.extend(replies)
 
     def _acting(self):

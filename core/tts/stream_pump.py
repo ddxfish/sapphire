@@ -375,32 +375,33 @@ class StreamingTTSPump:
         out.extend(self._drain_ready())
         return out
 
-    def flush_and_close(self):
-        """Flush + block-drain remaining synth + emit `tts_stream_end`.
-
-        Yields events incrementally as segments complete — on slow CPUs,
-        this lets the browser start playing sentence 2 while sentence 3 is
-        still synthesizing, instead of hoarding all events until every
-        chunk finishes. 2026-05-20.
-
-        Polls `cancel_check` (if provided) between futures so a Stop
-        pressed during the drain (LLM done, synth still finishing) bails
-        cleanly — the pending in-flight thread will still complete its
-        HTTP call but we discard the result and fire the end hook with
-        interrupted=True. No more thread leaks than `cancel()` alone."""
-        if not self._stream_started or self._closed:
-            self._close()
-            return
-        # Stopped already (the ⏹ while the LLM wrote): nothing more is asked of
-        # the engine, and the end says interrupted (a held whole reply was made
-        # anyway, a billed blob provider included).
-        stopped = self._is_cancelled()
-        for chunk in ([] if stopped else self._held + self.chunker.flush()):
+    def pause(self) -> list:
+        """Her words stop for a while (a tool call begins to arrive): what
+        the chunker still holds is asked of the engine now, so it is made
+        while the model writes the tool's arguments. Returns the events
+        ready so far. A reply made whole (streaming off) is left whole."""
+        if (not self.enabled or self._closed or self._skip_turn or not self._stream_started
+                or self._whole or self._is_cancelled()):
+            return []
+        for chunk in self.chunker.pause():
             self._submit(chunk)
-        self._held = []
-        if self._whole and not stopped:
-            self._wait_whole()
-        interrupted = stopped
+        return self._drain_ready()
+
+    def wait_spoken(self):
+        """Before the turn's thread runs a tool: hand over everything asked
+        of the engine so far, waiting for it. That thread is the only one
+        that yields this pump's audio, and it is about to be busy until the
+        tool returns: what she said before the tool would be heard after it.
+        The tool starts later by what is left to make of those words (the
+        same stall rule and Stop as the end of a reply)."""
+        if not self.enabled or self._closed or self._skip_turn or not self._stream_started or self._whole:
+            return
+        yield from self._wait_pending()
+
+    def _wait_pending(self):
+        """Hand over everything asked of the engine so far, waiting for it,
+        in order. Yields the events; returns True when a Stop cut it short."""
+        interrupted = False
         # Drain pump-chunks in order. For each, fully drain its segment
         # queue (waiting on the worker if needed), polling cancel between
         # checks so a user Stop bails within ~100ms.
@@ -481,6 +482,34 @@ class StreamingTTSPump:
                     f"[TTS-STREAM] chunk {chunk_idx} emitted {total} segment(s)"
                 )
             self.pending.popleft()
+        return interrupted
+
+    def flush_and_close(self):
+        """Flush + block-drain remaining synth + emit `tts_stream_end`.
+
+        Yields events incrementally as segments complete — on slow CPUs,
+        this lets the browser start playing sentence 2 while sentence 3 is
+        still synthesizing, instead of hoarding all events until every
+        chunk finishes. 2026-05-20.
+
+        Polls `cancel_check` (if provided) between futures so a Stop
+        pressed during the drain (LLM done, synth still finishing) bails
+        cleanly — the pending in-flight thread will still complete its
+        HTTP call but we discard the result and fire the end hook with
+        interrupted=True. No more thread leaks than `cancel()` alone."""
+        if not self._stream_started or self._closed:
+            self._close()
+            return
+        # Stopped already (the ⏹ while the LLM wrote): nothing more is asked of
+        # the engine, and the end says interrupted (a held whole reply was made
+        # anyway, a billed blob provider included).
+        stopped = self._is_cancelled()
+        for chunk in ([] if stopped else self._held + self.chunker.flush()):
+            self._submit(chunk)
+        self._held = []
+        if self._whole and not stopped:
+            self._wait_whole()
+        interrupted = (yield from self._wait_pending()) or stopped
         # Cancel remaining workers on interrupt
         if interrupted:
             for _seg_queue, _done_evt, fut, _meta in self.pending:
