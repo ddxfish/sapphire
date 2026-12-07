@@ -52,27 +52,101 @@ def test_prompt_save_hot_reloads_active_chat():
     system.llm_chat.set_system_prompt.assert_called_once_with("you are sapphire v2")
 
 
-def test_persona_save_hot_reloads_active_chat():
-    """Active chat uses persona 'anita'. User edits 'anita'. Re-apply
-    calls _apply_chat_settings with the full persona bundle."""
+def _wearing(persona="anita", **chat):
+    """A system whose open chat `desk` wears a persona; update_chat_settings
+    merges into it, as the store does."""
+    saved = {"persona": persona, "voice": "af_heart", "memory_scope": "mine", "toolset": "hand-picked", **chat}
+    system = _make_system(saved)
+    sm = system.llm_chat.session_manager
+    sm.get_active_chat_name.return_value = "desk"
+    sm.update_chat_settings.side_effect = lambda fields, expected_active=None: saved.update(fields) or True
+    return system, saved
+
+
+def test_a_persona_edit_writes_only_the_changed_fields_to_the_open_chat_wearing_it():
+    """Krem's ruling (2026-12-06). It applied the persona's WHOLE bundle to the
+    live state and saved nothing: the chat showed the edit until the next chat
+    switch. A whole-bundle SAVE would be worse: every scope the persona does
+    not name stamped off, and the chat's hand-tuned fields overwritten."""
     from core.api_fastapi import reapply_if_active
-    system = _make_system({"persona": "anita"})
-    mock_persona = {
-        "settings": {"prompt": "anita-prompt", "toolset": "anita-tools", "voice": "en_US-amy-medium"}
-    }
-    with patch("core.personas.persona_manager") as mock_pm, \
-         patch("core.api_fastapi._apply_chat_settings") as mock_apply, \
-         patch("core.api_fastapi.publish"):
-        mock_pm.get.return_value = mock_persona
-        reapply_if_active(system, "persona", "anita")
-    # _apply_chat_settings called once with the persona's settings
-    # (plus the stamped persona name)
-    mock_apply.assert_called_once()
-    called_system, called_settings = mock_apply.call_args.args
-    assert called_system is system
-    assert called_settings["persona"] == "anita"
-    assert called_settings["prompt"] == "anita-prompt"
-    assert called_settings["toolset"] == "anita-tools"
+    system, saved = _wearing()
+    with patch("core.api_fastapi._apply_chat_settings") as mock_apply, \
+         patch("core.api_fastapi.publish") as mock_publish:
+        reapply_if_active(system, "persona", "anita", changed={"voice": "bf_emma"})
+    sm = system.llm_chat.session_manager
+    sm.update_chat_settings.assert_called_once_with({"voice": "bf_emma"}, expected_active="desk")
+    assert saved == {"persona": "anita", "voice": "bf_emma", "memory_scope": "mine", "toolset": "hand-picked"}
+    mock_apply.assert_called_once_with(system, saved)            # applied as any saved chat setting is
+    event, payload = mock_publish.call_args.args
+    assert payload == {"chat": "desk", "settings": {"voice": "bf_emma"}, "origin": None}
+
+
+def test_a_persona_edit_that_changed_no_setting_touches_no_chat():
+    """A tagline, an avatar, a rename; or a save that changed nothing."""
+    from core.api_fastapi import reapply_if_active
+    for changed in (None, {}):
+        system, saved = _wearing()
+        with patch("core.api_fastapi._apply_chat_settings") as mock_apply, patch("core.api_fastapi.publish"):
+            reapply_if_active(system, "persona", "anita", changed=changed)
+        system.llm_chat.session_manager.update_chat_settings.assert_not_called()
+        mock_apply.assert_not_called()
+
+
+def test_a_persona_edit_never_reaches_a_chat_that_does_not_wear_it():
+    from core.api_fastapi import reapply_if_active
+    system, saved = _wearing(persona="cobalt")
+    with patch("core.api_fastapi._apply_chat_settings") as mock_apply, patch("core.api_fastapi.publish"):
+        reapply_if_active(system, "persona", "anita", changed={"voice": "bf_emma"})
+    system.llm_chat.session_manager.update_chat_settings.assert_not_called()
+    assert saved["voice"] == "af_heart"
+
+
+def test_a_persona_edit_never_writes_the_chats_privacy_its_name_or_a_code_only_key():
+    from core.api_fastapi import reapply_if_active
+    from core.chat.request_keys import CODE_ONLY
+    system, saved = _wearing()
+    code_only = sorted(CODE_ONLY)[0]
+    with patch("core.api_fastapi._apply_chat_settings"), patch("core.api_fastapi.publish"):
+        reapply_if_active(system, "persona", "anita",
+                          changed={"private_chat": True, "persona": "someone-else", code_only: "x", "speed": 1.1})
+    system.llm_chat.session_manager.update_chat_settings.assert_called_once_with({"speed": 1.1}, expected_active="desk")
+
+
+def test_a_persona_edit_to_a_prompt_asleep_in_the_vault_is_not_put_on_the_chat():
+    from core.api_fastapi import reapply_if_active
+    system, saved = _wearing()
+    with patch("core.api_fastapi._apply_chat_settings"), patch("core.api_fastapi.publish"), \
+         patch("core.chat.history.sealed_prompt_name", lambda name: name == "sleeping"):
+        reapply_if_active(system, "persona", "anita", changed={"prompt": "sleeping", "pitch": 1.0})
+    system.llm_chat.session_manager.update_chat_settings.assert_called_once_with({"pitch": 1.0}, expected_active="desk")
+
+
+def test_a_cosmetic_persona_edit_is_saved_without_the_full_reapply():
+    from core.api_fastapi import reapply_if_active
+    system, saved = _wearing()
+    with patch("core.api_fastapi._apply_chat_settings") as mock_apply, patch("core.api_fastapi.publish"):
+        reapply_if_active(system, "persona", "anita", changed={"background": "forest"})
+    assert saved["background"] == "forest"
+    mock_apply.assert_not_called()
+
+
+def test_a_chat_that_moved_meanwhile_gets_nothing():
+    from core.api_fastapi import reapply_if_active
+    system, saved = _wearing()
+    system.llm_chat.session_manager.update_chat_settings.side_effect = None
+    system.llm_chat.session_manager.update_chat_settings.return_value = False     # the store refused (expected_active)
+    with patch("core.api_fastapi._apply_chat_settings") as mock_apply, patch("core.api_fastapi.publish") as mock_publish:
+        reapply_if_active(system, "persona", "anita", changed={"voice": "bf_emma"})
+    mock_apply.assert_not_called()
+    mock_publish.assert_not_called()
+
+
+def test_the_persona_route_hands_over_what_the_edit_changed():
+    import inspect
+    from core.routes import content
+    src = inspect.getsource(content)
+    assert "changed = {k: v for k, v in after.items() if before.get(k) != v}" in src
+    assert "reapply_if_active(system, 'persona', final_name, changed=changed)" in src
 
 
 def test_save_does_not_reapply_when_not_active():
@@ -145,13 +219,10 @@ def test_prompt_with_none_get_result_is_silent_noop():
     system.llm_chat.set_system_prompt.assert_not_called()
 
 
-def test_persona_not_found_is_silent_noop():
-    """If persona_manager.get returns None (renamed, deleted race),
-    skip _apply_chat_settings rather than crashing."""
+def test_a_persona_edit_with_nothing_said_about_what_changed_is_a_silent_noop():
+    """An old caller, or a persona that vanished mid-edit: nothing to write."""
     from core.api_fastapi import reapply_if_active
     system = _make_system({"persona": "ghost"})
-    with patch("core.personas.persona_manager") as mock_pm, \
-         patch("core.api_fastapi._apply_chat_settings") as mock_apply:
-        mock_pm.get.return_value = None
+    with patch("core.api_fastapi._apply_chat_settings") as mock_apply:
         reapply_if_active(system, "persona", "ghost")
     mock_apply.assert_not_called()

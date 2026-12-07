@@ -58,7 +58,7 @@ The strip shows your **favorites**. In the Personas view, every persona in the r
 Click the **Personas** nav item (in the Persona group, alongside Prompts, Toolsets, and Spices). Here you can:
 
 - **Browse** all personas with avatars and taglines
-- **Edit** any persona — fields auto-save as you change them
+- **Edit** any persona — fields auto-save as you change them. If the chat open on screen wears that persona, the fields you changed are written to that chat too and saved (only those fields: whatever else you tuned by hand in the chat stays). Other chats wearing it change when you load the persona on them again
 - **Activate** a persona on your current chat
 - **Set as Default** for all new chats (or clear it)
 - **Favorite** a persona (corner star) to put it on the chat sidebar strip
@@ -223,6 +223,7 @@ FAVORITES:
 
 ACTIVATION:
 - Loading a persona stamps its settings into the active chat
+- Editing a persona writes ONLY the changed fields into the open chat wearing it (saved, then applied); no other chat is touched, the chat's privacy is never written, and a prompt asleep in the locked vault is not put on
 - Every scope key is stamped; one the persona doesn't name is stamped "none" (off), the same answer every reader of a persona gets
 - background and motion are always stamped (persona's value, or cleared) — nothing inherits from the previous persona
 - The chat's private flag is never changed by persona activation

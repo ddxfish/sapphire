@@ -1035,6 +1035,7 @@ async def update_persona(name: str, request: Request, _=Depends(require_login), 
         problem = persona_manager.rename_problem(name, data["name"])
         if problem:
             raise _refuse(problem)
+    before = (persona_manager.get(name) or {}).get("settings") or {}
     if not persona_manager.update(name, data):
         raise HTTPException(status_code=500, detail="Failed to update persona")
     # On rename, reapply must target the NEW name -- update() moved the
@@ -1042,7 +1043,11 @@ async def update_persona(name: str, request: Request, _=Depends(require_login), 
     # no-op'd (S3 #1, hunt 2026-08-30).
     final_name = name if persona_manager.exists(name) \
         else persona_manager._sanitize_name(data.get("name", name))
-    reapply_if_active(system, 'persona', final_name)
+    # What THIS edit changed, and only that, goes to the open chat wearing the
+    # persona (a tagline, an avatar or a rename changes nothing in a chat).
+    after = (persona_manager.get(final_name) or {}).get("settings") or {}
+    changed = {k: v for k, v in after.items() if before.get(k) != v}
+    reapply_if_active(system, 'persona', final_name, changed=changed)
     # The server owns the name: the client adopts this, never its own guess.
     return {"status": "success", "name": final_name}
 

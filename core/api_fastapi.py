@@ -983,8 +983,48 @@ def _apply_chat_settings_rest(system, settings: dict):
         logger.error(f"Error applying toolset: {e}")
 
 
-def reapply_if_active(system, domain: str, name: str):
+def _persona_edited(system, name, changed):
+    """A persona was edited while the open chat wears it: the fields the edit
+    CHANGED are written to that chat and saved, then applied as any saved chat
+    setting is. Nothing else of the persona is written: a field the person
+    tuned by hand in the chat stays theirs, and a scope the edit did not touch
+    is never restamped (a whole-persona stamp would turn off every scope the
+    persona does not name).
+
+    This applied the persona's WHOLE bundle to the process-wide state and
+    saved nothing: the chat showed the edit until the next chat switch, then
+    fell back to its saved copy. A turn builds from the chat's saved settings
+    now (core/brain.py), so "shown, not saved" would be shown and not worn."""
+    from core.chat.request_keys import from_a_request
+    from core.chat.history import sealed_prompt_name
+    # Privacy belongs to the chat and the name is already there: never from an edit.
+    fields = {k: v for k, v in (from_a_request(dict(changed or {})) or {}).items()
+              if k not in ('private_chat', 'persona')}
+    if 'prompt' in fields and sealed_prompt_name(fields['prompt']):
+        logger.info("Persona edit: its new prompt is asleep in the locked vault, not put on the open chat")
+        fields.pop('prompt')
+    if not fields:
+        return
+    sm = system.llm_chat.session_manager
+    active = sm.get_active_chat_name()
+    # expected_active: a vault eviction between the edit and this write must
+    # refuse, never merge the fields into the landing chat (R5).
+    if not sm.update_chat_settings(fields, expected_active=active):
+        logger.warning(f"Persona '{name}' edited: the open chat changed meanwhile, nothing was written to it")
+        return
+    if not set(fields) <= {"motion", "background", "rag_context"}:      # the cosmetic keys need no re-apply
+        _apply_chat_settings(system, sm.get_chat_settings())
+    publish(Events.CHAT_SETTINGS_CHANGED, {"chat": active, "settings": fields, "origin": None})
+    logger.info(f"Persona '{name}' edited: {sorted(fields)} written to the open chat wearing it")
+
+
+def reapply_if_active(system, domain: str, name: str, changed=None):
     """Hot-reload a saveable thing into the active chat's runtime state.
+
+    A persona is different (Krem's ruling, 2026-12-06): `changed` is the
+    settings the edit CHANGED, and those fields are written into the open chat
+    wearing it, saved (_persona_edited). The chat keeps everything the edit
+    did not touch.
 
     When a user edits a toolset/prompt/persona that the active chat is
     currently using, saving the file alone does not refresh the in-memory
@@ -1032,14 +1072,8 @@ def reapply_if_active(system, domain: str, name: str):
                     system.llm_chat.set_system_prompt(data.get('content', '') or '')
                     publish(Events.PROMPT_CHANGED, {"name": name, "action": "reapplied"})
         elif domain == 'persona':
-            # Persona is a bundle; rerun the full apply so prompt/toolset/
-            # voice/scopes all sync to the edited persona's settings.
-            from core.personas import persona_manager
-            persona = persona_manager.get(name)
-            if persona:
-                settings = persona.get("settings", {}).copy()
-                settings["persona"] = name
-                _apply_chat_settings(system, settings)
+            _persona_edited(system, name, changed)
+            return
         logger.info(f"Hot-reload: re-applied {domain} '{name}' to active chat")
     except Exception as e:
         logger.warning(f"Hot-reload {domain}='{name}' failed: {e}")
