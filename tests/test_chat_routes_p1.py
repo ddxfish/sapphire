@@ -41,9 +41,8 @@ def _make_fm():
 def chat_client(client, mock_system, scope_snapshot, monkeypatch):
     """TestClient + mock_system with spy on scope state.
 
-    Same pattern as P0: FastAPI's route-async-context ContextVars don't leak
-    back to the test thread; spy `apply_scopes_from_settings` + `set_rag_scope`
-    to capture post-apply state.
+    Same pattern as P0: `captured` stays EMPTY unless a route applies scopes,
+    and none does (a turn sets its own: tests/test_turn_sets_its_own_scopes.py).
     """
     from core.chat import function_manager as fm_mod
     c, csrf = client
@@ -135,7 +134,9 @@ def test_put_settings_idempotent(chat_client):
     r1 = c.put('/api/chats/trinity/settings', headers={'X-CSRF-Token': csrf}, json=payload)
     r2 = c.put('/api/chats/trinity/settings', headers={'X-CSRF-Token': csrf}, json=payload)
     assert r1.status_code == 200 and r2.status_code == 200
-    assert captured.get('memory') == 'idempotent_test'
+    sm = mock_system.llm_chat.session_manager
+    assert [c_.args[0] for c_ in sm.update_chat_settings.call_args_list] == [settings, settings]
+    assert captured == {}
 
 
 # ─── 2.19 Private toggle blocked in managed mode ─────────────────────────────
@@ -156,10 +157,11 @@ def test_private_toggle_blocked_in_managed_mode(chat_client, monkeypatch):
 
 # ─── 2.20/2.21 Private toggle round-trip via settings (the eyeball flow) ─────
 
-def test_private_toggle_roundtrip_applies_scope(chat_client, monkeypatch):
-    """[PROACTIVE] private_chat=True through PUT settings must land in
-    scope_private (network tools refuse); False must clear it. This is the
-    whole eyeball contract — the flag toggles both ways, live."""
+def test_private_toggle_roundtrip_is_saved_both_ways(chat_client, monkeypatch):
+    """[PROACTIVE] private_chat=True through PUT settings is saved to the chat
+    and False clears it: the flag toggles both ways. The chat's next turn reads
+    the saved flag into scope_private (network tools refuse); that half is
+    tests/test_turn_sets_its_own_scopes.py."""
     from core import settings_manager as sm_mod
     c, csrf, mock_system, fm, captured = chat_client
     monkeypatch.setattr(sm_mod.settings, 'is_managed', lambda: False)
@@ -171,14 +173,14 @@ def test_private_toggle_roundtrip_applies_scope(chat_client, monkeypatch):
               json={'settings': on})
     assert r.status_code == 200
     assert sm.update_chat_settings.call_args_list[-1].args[0].get('private_chat') is True
-    assert captured.get('private') is True
 
     off = {'private_chat': False}
     sm.get_chat_settings.return_value = off
     r = c.put('/api/chats/trinity/settings', headers={'X-CSRF-Token': csrf},
               json={'settings': off})
     assert r.status_code == 200
-    assert captured.get('private') is False
+    assert sm.update_chat_settings.call_args_list[-1].args[0].get('private_chat') is False
+    assert captured == {}
 
 
 def test_managed_mode_allows_toggling_private_off(chat_client, monkeypatch):
@@ -308,17 +310,18 @@ def test_persona_load_preserves_private_chat(chat_client, monkeypatch):
 def test_delete_active_chat_reapplies_fallback_settings(chat_client):
     """[REGRESSION_GUARD] Deleting the active chat must apply the fallback
     chat's settings — otherwise the UI keeps showing the dead chat's
-    toolset/scopes until another activate."""
+    toolset and voice until another activate."""
     c, csrf, mock_system, fm, captured = chat_client
     mock_system.llm_chat.get_active_chat.return_value = 'trinity'
     sm = mock_system.llm_chat.session_manager
-    sm.get_chat_settings.return_value = {'memory_scope': 'fallback_mem'}
+    sm.get_chat_settings.return_value = {'memory_scope': 'fallback_mem', 'pitch': 1.07}
     sm.get_active_chat_name.return_value = 'fallback'
 
     r = c.delete('/api/chats/trinity', headers={'X-CSRF-Token': csrf})
     assert r.status_code == 200
-    # _apply_chat_settings ran → captured has the fallback's memory scope
-    assert captured.get('memory') == 'fallback_mem'
+    # _apply_chat_settings ran with the fallback's settings (and wrote no scope)
+    mock_system.tts.set_pitch.assert_called_with(1.07)
+    assert captured == {}
 
 
 def test_delete_inactive_chat_does_not_reapply(chat_client):
@@ -326,12 +329,13 @@ def test_delete_inactive_chat_does_not_reapply(chat_client):
     c, csrf, mock_system, fm, captured = chat_client
     mock_system.llm_chat.get_active_chat.return_value = 'other_chat'
     sm = mock_system.llm_chat.session_manager
-    sm.get_chat_settings.return_value = {'memory_scope': 'should_not_leak'}
+    sm.get_chat_settings.return_value = {'memory_scope': 'should_not_leak', 'pitch': 1.07}
 
     r = c.delete('/api/chats/trinity', headers={'X-CSRF-Token': csrf})
     assert r.status_code == 200
-    # _apply_chat_settings was NOT called → captured stays empty
-    assert 'memory' not in captured
+    # _apply_chat_settings was NOT called
+    mock_system.tts.set_pitch.assert_not_called()
+    assert captured == {}
 
 
 # ─── 2.23 Delete chat cleans up RAG scope ────────────────────────────────────

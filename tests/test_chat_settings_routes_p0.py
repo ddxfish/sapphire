@@ -4,9 +4,10 @@ HTTP-level coverage for `core/routes/chat.py`:
   - PUT /api/chats/{name}/settings
   - POST /api/chats/{name}/activate
 
-R5/R6 already cover `_apply_chat_settings` directly; these assert the HTTP
-surface does the wiring: PUT/activate → apply path → scopes propagate,
-events fire, response shape is right.
+These assert the HTTP surface does the wiring: PUT/activate → the write
+lands, the apply path runs, events fire, response shape is right. No route
+writes a scope: a turn sets its own (tests/test_turn_sets_its_own_scopes.py),
+and the spy below is how every test here can say so.
 
 See tmp/coverage-test-plan.md Surface 2.
 """
@@ -20,7 +21,7 @@ import pytest
 
 def _make_fm():
     """Real FunctionManager with just the attributes _apply_chat_settings
-    touches. Same pattern as test_regression_guards_scopes._make_mock_system."""
+    touches."""
     from core.chat.function_manager import FunctionManager
     fm = FunctionManager.__new__(FunctionManager)
     fm._tools_lock = threading.Lock()
@@ -40,13 +41,12 @@ def chat_client(client, mock_system, scope_snapshot, monkeypatch):
     """TestClient + mock_system wired for chat settings/activate tests.
 
     Puts a real FunctionManager on mock_system so _apply_chat_settings
-    actually runs apply_scopes_from_settings.
+    really runs.
 
-    Captures post-apply scope state into a dict the test can inspect.
-    FastAPI routes run in an async task whose ContextVars don't leak back
-    to the test thread — observing SCOPE_REGISTRY directly after the call
-    would see the test-thread snapshot, not the route's. The spy wraps
-    apply_scopes_from_settings inside the route's context and captures.
+    `captured` stays EMPTY unless a route applies scopes. FastAPI routes run
+    in an async task whose ContextVars don't leak back to the test thread, so
+    the spy wraps apply_scopes_from_settings and set_rag_scope inside the
+    route's own context. Since v3 rung 4-6d no route writes a scope.
     """
     from core.chat import function_manager as fm_mod
     c, csrf = client
@@ -71,7 +71,7 @@ def chat_client(client, mock_system, scope_snapshot, monkeypatch):
 
     monkeypatch.setattr(fm_mod, 'apply_scopes_from_settings', spy_apply)
 
-    # Spy set_rag_scope on the FM (called by _apply_chat_settings after apply)
+    # Spy set_rag_scope on the FM
     def spy_set_rag(val):
         captured['rag'] = val
     fm.set_rag_scope = spy_set_rag
@@ -79,31 +79,28 @@ def chat_client(client, mock_system, scope_snapshot, monkeypatch):
     return c, csrf, mock_system, fm, captured
 
 
-# ─── 2.2 All scopes propagate through PUT /api/chats/{name}/settings ─────────
+# ─── 2.2 Every scope setting is SAVED by PUT /api/chats/{name}/settings ──────
 
-def test_put_chat_settings_propagates_every_scope_setting(chat_client):
-    """[REGRESSION_GUARD] PUT with every `<key>_scope` in SCOPE_REGISTRY must
-    update the corresponding ContextVar. Guards against a setting key being
-    added without being registered, or registry-iteration breaking."""
+def test_put_chat_settings_saves_every_scope_setting_and_writes_no_scope(chat_client):
+    """[REGRESSION_GUARD] PUT with every `<key>_scope` in SCOPE_REGISTRY saves
+    each one to the chat, where its next turn reads it. The route itself writes
+    no scope variable (it used to, into a request context nothing read)."""
     from core.chat.function_manager import SCOPE_REGISTRY
     c, csrf, mock_system, fm, captured = chat_client
 
     # Build settings payload with a unique value per known scope
     payload_settings = {}
-    expected = {}
     for name, reg in list(SCOPE_REGISTRY.items()):
         setting_key = reg.get('setting')
         if not setting_key:
             continue
         if reg['default'] is False or reg['default'] is True:
             payload_settings[setting_key] = True
-            expected[name] = True
         else:
-            val = f"scope_test_{name}"
-            payload_settings[setting_key] = val
-            expected[name] = val
+            payload_settings[setting_key] = f"scope_test_{name}"
 
-    mock_system.llm_chat.session_manager.get_chat_settings.return_value = payload_settings
+    sm = mock_system.llm_chat.session_manager
+    sm.get_chat_settings.return_value = payload_settings
 
     r = c.put(
         '/api/chats/trinity/settings',
@@ -112,18 +109,18 @@ def test_put_chat_settings_propagates_every_scope_setting(chat_client):
     )
     assert r.status_code == 200, r.text
 
-    for name, want in expected.items():
-        got = captured.get(name)
-        assert got == want, f"scope '{name}' not propagated: want {want!r} got {got!r}"
+    saved = sm.update_chat_settings.call_args_list[-1].args[0]
+    for key, want in payload_settings.items():
+        assert saved.get(key) == want, f"scope setting '{key}' not saved: want {want!r} got {saved.get(key)!r}"
+    assert captured == {}
 
 
-# ─── 2.4 / 2.5 Activate loads chat settings + aligns rag scope ───────────────
+# ─── 2.4 / 2.5 Activate applies the chat's stored settings ───────────────────
 
-def test_activate_chat_applies_stored_settings_and_aligns_rag(chat_client):
+def test_activate_chat_applies_stored_settings_and_writes_no_scope(chat_client):
     """[REGRESSION_GUARD] POST /api/chats/{name}/activate must apply the
-    chat's stored settings AND set scope_rag to `__rag__:{chat_name}`.
-    Before the 2026-04-18 fix, activation without sending a message left
-    scope_rag pointing at the previous chat's docs.
+    chat's stored settings (here: its voice pitch) and write no scope: the
+    documents and memory room of a chat are set by its turns.
 
     Since 2026-08-22 the apply rides the store's on_switched hook inside
     switch_chat (SWITCH MEANS APPLY — the route no longer applies itself).
@@ -134,7 +131,7 @@ def test_activate_chat_applies_stored_settings_and_aligns_rag(chat_client):
     from core import api_fastapi
     c, csrf, mock_system, fm, captured = chat_client
 
-    stored = {'memory_scope': 'alpha_mem', 'knowledge_scope': 'alpha_know'}
+    stored = {'memory_scope': 'alpha_mem', 'knowledge_scope': 'alpha_know', 'pitch': 1.07}
     sm = mock_system.llm_chat.session_manager
     sm.get_chat_settings.return_value = stored
     sm.get_active_chat_name.return_value = 'alpha'
@@ -147,9 +144,8 @@ def test_activate_chat_applies_stored_settings_and_aligns_rag(chat_client):
     assert r.status_code == 200, r.text
     assert r.json()['active_chat'] == 'alpha'
 
-    assert captured.get('memory') == 'alpha_mem'
-    assert captured.get('knowledge') == 'alpha_know'
-    assert captured.get('rag') == '__rag__:alpha'
+    mock_system.tts.set_pitch.assert_called_with(1.07)
+    assert captured == {}
 
 
 def test_activate_unknown_chat_returns_400(chat_client):
@@ -212,7 +208,7 @@ def test_put_chat_settings_on_inactive_chat_writes_by_name_without_live_apply(ch
     # 2. The live legs did NOT fire.
     sm.update_chat_settings.assert_not_called()
     fm.update_enabled_functions.assert_not_called()
-    assert captured == {}       # apply_scopes_from_settings / set_rag_scope never ran
+    assert captured == {}       # no scope written (none is, by any route)
     # 3. Response shape tells the UI not to repaint tool pills from a write
     #    that never touched the live runtime.
     assert body['toolset'] is None
@@ -300,38 +296,3 @@ def test_put_chat_settings_publishes_event_with_origin(chat_client, event_bus_ca
     assert events, f"no chat_settings_changed event fired; saw: {[ev for ev,_ in event_bus_capture.events]}"
     assert events[-1]['origin'] == 'sess-42'
     assert events[-1]['chat'] == 'trinity'
-
-
-# ─── 2.3 Unmentioned scopes reset to default via HTTP ────────────────────────
-
-def test_put_chat_settings_resets_unmentioned_scopes(chat_client):
-    """[REGRESSION_GUARD] Settings payload with only ONE scope key must not
-    leak prior values for the OTHER scopes — _apply_chat_settings calls
-    reset_scopes() before apply. This guards that behavior through the HTTP
-    layer (R6 guards it at the function level).
-
-    We can't pre-seed ContextVars from the test thread (they don't leak into
-    the route's async context). Instead we verify the captured post-apply
-    snapshot: only 'memory' should have the new value; everything else
-    (except rag, which aligns to chat name) should equal its default.
-    """
-    from core.chat.function_manager import SCOPE_REGISTRY
-    c, csrf, mock_system, fm, captured = chat_client
-
-    new_settings = {'memory_scope': 'clean_value'}
-    mock_system.llm_chat.session_manager.get_chat_settings.return_value = new_settings
-
-    r = c.put(
-        '/api/chats/trinity/settings',
-        headers={'X-CSRF-Token': csrf},
-        json={'settings': new_settings},
-    )
-    assert r.status_code == 200
-
-    assert captured.get('memory') == 'clean_value'
-    for name, reg in list(SCOPE_REGISTRY.items()):
-        if name in ('memory', 'rag'):
-            continue
-        got = captured.get(name)
-        assert got == reg['default'], \
-            f"scope '{name}' leaked across PUT: want default {reg['default']!r} got {got!r}"

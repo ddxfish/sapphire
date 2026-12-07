@@ -143,7 +143,8 @@ def unregister_plugin_scope(key: str, plugin_name: str = None):
 
 def apply_scopes_from_settings(fm, settings: dict):
     """Apply scope values from a chat_settings dict to ContextVars.
-    Converts 'none' string to None (disabled). Used by chat.py, chat_streaming.py, api_fastapi.py.
+    Converts 'none' string to None (disabled). Called by a turn at its start, for its own chat: chat_streaming.py,
+    continuity/execution_context.py. Nothing outside a turn applies scopes.
 
     Uses list() snapshot over SCOPE_REGISTRY to protect against concurrent modification
     during plugin hot-reload (would otherwise raise RuntimeError: dict changed size during iteration).

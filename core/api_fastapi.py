@@ -931,26 +931,13 @@ def _apply_prompt_setting(system, settings: dict):
 
 
 def _apply_chat_settings_rest(system, settings: dict):
-    try:
-        # Reset before apply so scopes not present in this chat's settings fall
-        # back to defaults instead of inheriting the previous chat's values.
-        # Matches the pattern used in chat.py, chat_streaming.py, and
-        # continuity/execution_context.py.
-        from core.chat.function_manager import apply_scopes_from_settings, reset_scopes
-        reset_scopes()
-        apply_scopes_from_settings(system.llm_chat.function_manager, settings)
-        # Align RAG scope with the active chat — chat.py/chat_streaming.py set this
-        # per-request, but routes that only activate a chat (no message sent) left
-        # scope_rag pointing at the previous chat's documents.
-        try:
-            chat_name = system.llm_chat.session_manager.get_active_chat_name()
-            if chat_name:
-                system.llm_chat.function_manager.set_rag_scope(f"__rag__:{chat_name}")
-        except Exception:
-            pass
-    except Exception as e:
-        logger.error(f"Error applying scope settings: {e}")
-
+    # NO SCOPES HERE (v3 rung 4-6d). A scope is a context variable: one written
+    # from a route, a timer or boot is gone with that request or thread, and no
+    # turn ever read it. Each turn resets and applies its own chat's scopes at
+    # its start (chat_streaming.py, continuity/execution_context.py). Written
+    # here inside a turn (a plugin reload re-running the voice apply) it also
+    # pointed a by-name turn's documents at the OPEN chat.
+    # tests/test_turn_sets_its_own_scopes.py
     try:
         if "spice_set" in settings:
             from core.spice_sets import spice_set_manager

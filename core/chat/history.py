@@ -5785,14 +5785,14 @@ class ChatSessionManager:
 
         Called when a scope is permanently deleted (memory/goal/knowledge/people)
         so chats don't silently keep pointing at a dead scope name. Without this,
-        apply_scopes_from_settings on next activation sets the ContextVar to the
+        apply_scopes_from_settings on its next turn sets the ContextVar to the
         ghost string and the AI writes into a room nobody sees in the UI — the
         same bug class as the mind.js hardcoded-scope one.
 
         Returns list of chat names that were updated. Publishes
         CHAT_SETTINGS_CHANGED per affected chat. If the ACTIVE chat was affected,
-        the caller is responsible for re-applying scopes (we avoid importing
-        api_fastapi here to keep the dep graph clean).
+        its settings in memory are reloaded; its next turn applies them (a turn
+        sets its own scopes, nothing here writes one).
         """
         from datetime import datetime
         affected = []
@@ -5829,21 +5829,13 @@ class ChatSessionManager:
             return [name for name, _ in affected]
 
         affected_names = [name for name, _ in affected]
-        # If the active chat was touched, reload its in-memory settings AND
-        # re-apply to ContextVars. Without the re-apply, the ContextVar keeps
-        # the pre-sweep value (the now-deleted scope name), so the AI writes
-        # into a ghost scope even though the chat file is correct. Found this
-        # herring in my own fix — the in-memory current_settings dict and the
-        # ContextVar were a two-source-of-truth problem.
+        # If the active chat was touched, reload its in-memory settings: the
+        # next turn there reads them and applies its own scopes.
         if self.active_chat_name in affected_names:
             try:
                 self._load_chat(self.active_chat_name)
-                from core.chat.function_manager import apply_scopes_from_settings
-                # `fm` arg is legacy/unused (the function reads SCOPE_REGISTRY
-                # directly), so None is safe here
-                apply_scopes_from_settings(None, self.current_settings)
             except Exception as e:
-                logger.warning(f"reload+apply after scope sweep failed: {e}")
+                logger.warning(f"reload after scope sweep failed: {e}")
 
         for name in affected_names:
             try:

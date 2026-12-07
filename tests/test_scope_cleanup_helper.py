@@ -131,32 +131,33 @@ def test_reset_chat_scope_ref_reloads_active_chat(session_manager_with_chats):
     assert sm.get_chat_settings()['memory_scope'] == 'default'
 
 
-def test_reset_chat_scope_ref_reapplies_contextvars_for_active_chat(
+def test_reset_chat_scope_ref_writes_no_scope_variable_the_next_turn_reads_the_settings(
     session_manager_with_chats, scope_snapshot, monkeypatch,
 ):
-    """[REGRESSION_GUARD] The active chat's ContextVars must ALSO re-apply
-    after a sweep, not just the in-memory dict. Found a herring in my own
-    fix — without the re-apply, the AI keeps writing into the dead scope
-    even though the chat file is correct. Two-source-of-truth trap.
+    """[REGRESSION_GUARD] The sweep rewrites the chat's SETTINGS and reloads
+    them in memory. It writes no scope variable: the sweep runs in a route,
+    whose context no turn shares, and the chat's next turn applies its scopes
+    from the settings (v3 rung 4-6d; tests/test_turn_sets_its_own_scopes.py).
+    What a turn would apply after the sweep is the swept value.
     """
     from core.chat.function_manager import (
-        SCOPE_REGISTRY, register_plugin_scope, apply_scopes_from_settings,
+        SCOPE_REGISTRY, register_plugin_scope, apply_scopes_from_settings, reset_scopes,
     )
     sm = session_manager_with_chats
     sm.set_active_chat('chat_work')
 
-    # Seed the memory ContextVar to the soon-to-be-deleted scope, as
-    # apply_scopes_from_settings would during normal chat activation
+    # the context this sweep happens to run in holds some scope already
     apply_scopes_from_settings(None, sm.get_chat_settings())
     assert SCOPE_REGISTRY['memory']['var'].get() == 'work'
 
-    # Sweep — should reload dict AND re-apply ContextVar
     sm.reset_chat_scope_ref('memory_scope', 'work')
 
     assert sm.get_chat_settings()['memory_scope'] == 'default'
-    # This is the real guard: ContextVar follows disk state
-    assert SCOPE_REGISTRY['memory']['var'].get() == 'default', \
-        "ContextVar not re-applied after sweep — AI would keep writing to dead scope"
+    assert SCOPE_REGISTRY['memory']['var'].get() == 'work', "the sweep wrote a scope variable"
+    # the next turn, as chat_stream starts it
+    reset_scopes()
+    apply_scopes_from_settings(None, sm.get_chat_settings())
+    assert SCOPE_REGISTRY['memory']['var'].get() == 'default'
 
 
 # ─── Helper fires from each delete_scope call site ───────────────────────────

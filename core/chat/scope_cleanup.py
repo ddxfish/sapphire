@@ -2,7 +2,7 @@
 
 When a user deletes a scope (memory/goal/knowledge/people), any chat whose
 settings reference that scope by name would otherwise silently keep pointing
-at a dead scope — apply_scopes_from_settings on next activation sets the
+at a dead scope — apply_scopes_from_settings on its next turn sets the
 ContextVar to the ghost string, and the AI writes into a room nobody sees
 in the UI. Scout 2's HIGH-severity finding from the 2026-04-18 scouting
 party, paired with the Mind-view hardcoded-scope bug we fixed the same day.
