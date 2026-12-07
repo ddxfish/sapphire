@@ -22,7 +22,7 @@ import core.chat.history as hist
 import core.prompt_vault as pv
 from test_vault_isolation_hunt import store, _idle_seal_done   # noqa: F401
 from test_vault_seal_storm import (   # noqa: F401
-    rig, Turn, CANARY, TYPED, SAID, _at_rest, _rows, _replay_ring, _unlocked_rows, assert_sealed_and_clean,
+    rig, Turn, CANARY, TYPED, SAID, _at_rest, _rows, _unlocked_rows, assert_sealed_and_clean,
     _log_lines, the_log_holds_no_private_words)
 
 

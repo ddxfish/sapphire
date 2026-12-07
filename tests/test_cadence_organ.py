@@ -656,8 +656,6 @@ def test_run_turn_publishes_its_tool_calls_so_the_tab_paints_them_live():
     assert start == {'message_id': published[0][1]['message_id'], 'chat': 'c', 'foreign': True, 'phase': 'start',
                      'id': 'c1', 'name': 'agent_peek', 'args': {'agent': 'Delta'}}
     assert end['phase'] == 'end' and end['result'] == 'done' and end['error'] is False and end['chat'] == 'c'
-    from core.event_bus import EventBus
-    assert 'voice_turn_tool' in EventBus._EPHEMERAL_TYPES, 'tool args/results are chat content: never replayed'
     from pathlib import Path
     js = (Path(__file__).resolve().parent.parent / 'interfaces' / 'web' / 'static' / 'main.js').read_text(encoding='utf-8')
     handler = js.split("eventBus.on('voice_turn_tool'")[1].split("eventBus.on('voice_turn_end'")[0]

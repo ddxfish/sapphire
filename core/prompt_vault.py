@@ -690,15 +690,6 @@ def lock(reason="", wait=False) -> bool:
                     _v().defer_timer.cancel()
                     _v().defer_timer = None
     logger.info(f"[VAULT] locked{f' ({reason})' if reason else ''}")
-    # Vault hunt R6: the replay ring outlives the seal — pre-lock
-    # chat_switched / settings events carry names that just became secrets.
-    # BEFORE the handoffs so what late subscribers replay is only post-seal
-    # events (the eviction's switch to a public landing chat is safe).
-    try:
-        from core.event_bus import clear_replay as _clear_replay
-        _clear_replay()
-    except Exception:
-        pass
     _handoff_active(gone)      # outside _lock — calls into the prompt system
     _handoff_active_chat()     # vaulted chats: evict a private active chat
     # Transient TTL prompt pieces are process-GLOBAL and survive the seal —
@@ -1494,8 +1485,8 @@ def piece_vault_referenced(ctype, key):
 # ── events ──
 
 def _publish(action):
-    """Name-free payload on purpose: SSE replays recent events to every new
-    tab — vault names must never ride the bus."""
+    """Name-free payload on purpose: every open tab receives it, and vault
+    names must never ride the bus."""
     try:
         from core.event_bus import publish, Events
         publish(Events.PROMPT_CHANGED, {"name": "", "action": action})

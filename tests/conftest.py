@@ -497,8 +497,8 @@ def event_bus_capture(monkeypatch):
     It wraps EventBus.publish itself, where every publish ends whichever way a
     module got hold of it. (It used to replace the module-level function and the
     name `publish` in ten modules listed here: an event from any other module was
-    never seen, and a publish with `ephemeral=` raised TypeError.) v3 rung 4 moves
-    the tests that read the replay ring onto this, and then the ring goes.
+    never seen, and a publish with `ephemeral=` raised TypeError.) The tests that
+    read the bus's replay ring read this now; the ring is gone (v3 rung 4-7).
 
     Usage:
         def test_something(event_bus_capture):
@@ -508,10 +508,6 @@ def event_bus_capture(monkeypatch):
     import copy
     from core import event_bus
     from types import SimpleNamespace
-
-    # This test's publishes must not stay in the ring for the next test.
-    _bus = event_bus.get_event_bus()
-    _buffer_snapshot = list(_bus._replay_buffer)
 
     captured, full = [], []
     real = event_bus.EventBus.publish
@@ -529,9 +525,6 @@ def event_bus_capture(monkeypatch):
     monkeypatch.setattr(event_bus.EventBus, 'publish', _capturing_publish)
 
     yield SimpleNamespace(events=captured, full=full, types=lambda: [t for t, _ in captured])
-
-    _bus._replay_buffer.clear()
-    _bus._replay_buffer.extend(_buffer_snapshot)
 
 
 @pytest.fixture

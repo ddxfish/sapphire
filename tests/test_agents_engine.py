@@ -515,9 +515,11 @@ def test_rows_and_live_agents_follow_a_chat_rename_and_die_with_a_delete(agent_w
     assert not [r for r in w.store['rows'] if r['id'] == live['id']]
 
 
-def test_agent_events_are_not_replayed_to_a_later_tab(agent_world):
-    """agent_spawned/agent_completed carry the chat's name (and error text): a
-    tab opened after a vault lock must not get them from the replay ring."""
+def test_agent_events_still_say_ephemeral(agent_world):
+    """agent_spawned/agent_completed carry the chat's name (and error text).
+    `ephemeral` kept them out of the replay ring, so a tab opened after a
+    vault lock did not get them. The ring is gone (nothing is kept for a
+    later tab at all); the flag is still passed and means nothing."""
     w = agent_world
     r = w.mgr.spawn('probe', 'm', chat='desk')
     w.mgr._agents[r['id']].finish_with_result('ok')

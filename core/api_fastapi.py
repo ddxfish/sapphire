@@ -885,8 +885,8 @@ def _apply_prompt_setting(system, settings: dict):
             logger.info(f"Outfit put on: {prompt_name}")
         else:
             logger.error(f"Preset '{prompt_name}' failed to apply — the outfit worn is kept")
-    # Vault names and names a locked vault may hold stay off the bus (it
-    # replays to new tabs): the pages only need to know to look again.
+    # Vault names and names a locked vault may hold stay off the bus (every
+    # open tab receives it): the pages only need to know to look again.
     from core.brain import may_name
     said = '' if (prompts.is_vault_prompt(prompt_name) or not may_name(prompt_name)) else prompt_name
     publish(Events.PROMPT_CHANGED, {"name": said, "action": "loaded"})

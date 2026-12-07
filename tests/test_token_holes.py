@@ -216,7 +216,7 @@ def test_a_keys_event_stream_ends_when_the_key_is_revoked(monkeypatch):
     import core.api_tokens as tokens_mod
 
     class _Bus:
-        async def async_subscribe(self, replay=True):
+        async def async_subscribe(self):
             for e in ({'type': 'a'}, {'type': 'b'}, {'type': 'c'}):
                 yield e
     monkeypatch.setattr(eb, 'get_event_bus', lambda: _Bus())
@@ -227,7 +227,7 @@ def test_a_keys_event_stream_ends_when_the_key_is_revoked(monkeypatch):
 
     def stream(revoke_after_first):
         req = types.SimpleNamespace(session={}, headers=BEARER, state=types.SimpleNamespace(token={'id': 'k1'}))
-        resp = asyncio.run(rc.event_stream(req, replay='false', _=True))
+        resp = asyncio.run(rc.event_stream(req, _=True))
 
         async def drain():
             out = []

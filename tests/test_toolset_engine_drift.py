@@ -22,7 +22,7 @@ MAIN_PERSONALITY = ['prompt_view', 'get_time', 'save_memory', 'search_memory', '
 def n(tmp_path, monkeypatch):
     import core.event_bus as eb
     from core import notify
-    monkeypatch.setattr(eb, '_bus', eb.EventBus(replay_size=10))
+    monkeypatch.setattr(eb, '_bus', eb.EventBus())
     monkeypatch.setattr(notify, 'STORE', tmp_path / 'notifications.json')
     for k, v in (('_rows', {}), ('_once', []), ('_last_tick', {}), ('_repairs', {}), ('_repairing', set())):
         monkeypatch.setattr(notify, k, v)

@@ -407,7 +407,7 @@ Real-time UI updates via Server-Sent Events.
 - Backend: `core/event_bus.py` — thread-safe pub/sub with sync and async subscribers
 - Frontend: `core/event-bus.js` — EventSource client with auto-reconnect
 - Boot version tracking: detects server restarts without clearing browser state
-- 50-event replay buffer for late subscribers
+- Nothing is kept: a stream carries what is published while it is open (a tab that reconnects re-reads state from the API)
 - 15-second keepalive pings
 
 **Event types:** AI typing, messages, TTS/STT state, chat switches, settings/prompt/toolset changes, continuity tasks, wakeword detection, errors, notifications.

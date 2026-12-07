@@ -700,11 +700,12 @@ async def handle_cancel(request: Request, _=Depends(require_login), system=Depen
 
 
 @router.get("/api/events")
-async def event_stream(request: Request, replay: str = 'false', _=Depends(require_login)):
-    """SSE endpoint for real-time event streaming (async — no threadpool thread consumed)."""
+async def event_stream(request: Request, _=Depends(require_login)):
+    """SSE endpoint for real-time event streaming (async — no threadpool thread consumed).
+    A stream carries what is published while it is open; nothing earlier is
+    kept to replay (a `?replay=` on the address is ignored)."""
     from core.event_bus import get_event_bus
 
-    do_replay = replay.lower() == 'true'
     # The login check runs once, when the stream opens. A session left open on
     # another device kept receiving every event (chat text, tool results) for as
     # long as its connection lived, after a password change that was meant to
@@ -721,7 +722,7 @@ async def event_stream(request: Request, replay: str = 'false', _=Depends(requir
         from core.setup import get_password_hash
         bus = get_event_bus()
         checked = time.monotonic()
-        async for event in bus.async_subscribe(replay=do_replay):
+        async for event in bus.async_subscribe():
             if stamp and time.monotonic() - checked >= 5:
                 checked = time.monotonic()
                 if (get_password_hash() or '')[:29] != stamp:
@@ -735,8 +736,7 @@ async def event_stream(request: Request, replay: str = 'false', _=Depends(requir
             if token and not token_may_see(event):
                 continue
             # default=str: one publisher passing a datetime/Path/set must
-            # not tear down the SSE channel (and re-kill every replay
-            # subscriber from the ring) — hunt 2026-09-04 S2-03.
+            # not tear down the SSE channel — hunt 2026-09-04 S2-03.
             yield f"data: {json.dumps(event, default=str)}\n\n"
 
     return StreamingResponse(

@@ -661,8 +661,8 @@ class VoiceChatSystem:
                 })
                 # Also land it in the boot-errors lane (/api/init -> toast):
                 # the SSE publish above fires before any tab is connected and
-                # the replay ring is never read in production, so it was
-                # guaranteed-invisible (negspace N7, 2026-08-31).
+                # nothing is kept for a later one, so it was guaranteed-
+                # invisible (negspace N7, 2026-08-31).
                 from core.plugin_loader import plugin_loader as _pl_boot
                 _pl_boot.report_load_error({
                     "plugin": "wakeword", "title": "Wake word did not start",

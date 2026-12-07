@@ -12,16 +12,16 @@ const BASE_RECONNECT_DELAY = 1000;
 const handlers = new Map();
 
 /**
- * Connect to the event bus SSE endpoint
- * @param {boolean} replay - Whether to replay recent events on connect
+ * Connect to the event bus SSE endpoint. The stream carries what is
+ * published while it is open: the server keeps nothing to replay.
  */
-export function connect(replay = false) {
+export function connect() {
     if (eventSource && eventSource.readyState !== EventSource.CLOSED) {
         console.log('[EventBus] Already connected');
         return;
     }
     
-    const url = `/api/events?replay=${replay}`;
+    const url = '/api/events';
     console.log(`[EventBus] Connecting to ${url}`);
     
     eventSource = new EventSource(url);
@@ -124,7 +124,7 @@ function scheduleReconnect() {
     reconnectTimeout = setTimeout(() => {
         reconnectTimeout = null;
         reconnectAttempts++;
-        connect(false); // Don't replay on reconnect
+        connect();
     }, delay);
 }
 

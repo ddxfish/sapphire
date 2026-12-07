@@ -89,19 +89,6 @@ def test_settings_put_passes_a_copy_not_the_live_dict(client, mock_system, monke
         "provider mutation leaked into the response — hook must pass a copy"
 
 
-def test_plugin_notice_not_replayed_to_late_subscribers():
-    """#6 regression: toasts are ephemeral — plugin_notice must NOT enter the
-    replay buffer (a freshly-opened tab shouldn't surface a stale 'done' toast).
-    Normal events still replay."""
-    from core.event_bus import EventBus
-    bus = EventBus()
-    bus.publish("plugin_notice", {"message": "ephemeral"})
-    bus.publish("plugin_reloaded", {"plugin": "x"})
-    buffered = [e["type"] for e in bus._replay_buffer]
-    assert "plugin_notice" not in buffered, "ephemeral toast must not be replayed"
-    assert "plugin_reloaded" in buffered, "normal events must still replay"
-
-
 def test_settings_delete_removes_file_and_propagates(client, mock_system, monkeypatch, tmp_path):
     """DELETE (reset) must remove the stored file AND run the same propagation
     as a save — otherwise settings-aware tool schemas / provider state keep

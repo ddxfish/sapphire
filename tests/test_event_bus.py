@@ -4,8 +4,10 @@ Event Bus Tests - Pub/sub system for real-time UI updates via SSE.
 Tests the EventBus class for:
 - Event publishing and delivery
 - Subscriber management
-- Replay buffer functionality
 - Thread safety basics
+
+There is no replay ring (v3 rung 4-7): an event reaches whoever is listening
+when it is published, and nobody after. No page ever asked for the replay.
 
 Run with: pytest tests/test_event_bus.py -v
 """
@@ -26,12 +28,13 @@ class TestEventBusPublish:
         """Published events should have type, data, timestamp."""
         from core.event_bus import EventBus
 
-        bus = EventBus(replay_size=10)
+        bus = EventBus()
+        heard = []
+        bus.on("test_event", heard.append)
         bus.publish("test_event", {"key": "value"})
 
-        # Check replay buffer contains the event
-        assert len(bus._replay_buffer) == 1
-        event = bus._replay_buffer[0]
+        assert len(heard) == 1
+        event = heard[0]
         assert event["type"] == "test_event"
         assert event["data"] == {"key": "value"}
         assert "timestamp" in event
@@ -40,18 +43,19 @@ class TestEventBusPublish:
         """Publishing with no data should use empty dict."""
         from core.event_bus import EventBus
 
-        bus = EventBus(replay_size=10)
+        bus = EventBus()
+        heard = []
+        bus.on("empty_event", heard.append)
         bus.publish("empty_event")
 
-        event = bus._replay_buffer[0]
-        assert event["data"] == {}
+        assert heard[0]["data"] == {}
 
     def test_publish_delivers_to_subscribers(self):
         """Published events should be delivered to all subscribers."""
         from core.event_bus import EventBus
         import queue
 
-        bus = EventBus(replay_size=10)
+        bus = EventBus()
 
         # Manually add a subscriber queue
         q = queue.Queue()
@@ -66,51 +70,37 @@ class TestEventBusPublish:
         assert received["data"]["foo"] == "bar"
 
 
-class TestEventBusReplayBuffer:
-    """Test replay buffer functionality."""
+class TestNothingIsKept:
+    """The bus holds no event after it is delivered."""
 
-    def test_replay_buffer_limits_size(self):
-        """Replay buffer should not exceed max size."""
+    def test_a_late_subscriber_gets_only_what_is_published_after_it_joined(self):
+        """It used to be handed the last 50 events when it asked for replay.
+        Names that had just become secrets (a vault lock) sat in that ring, so
+        the lock had to empty it, twice. Nothing is kept now."""
+        from core.event_bus import EventBus
+        import queue
+
+        bus = EventBus()
+        bus.publish("before", {"n": 1})
+        q = queue.Queue()
+        with bus._lock:
+            bus._subscribers["late"] = q
+        bus.publish("after", {"n": 2})
+
+        assert [q.get_nowait()["type"]] == ["after"] and q.empty()
+        assert not hasattr(bus, '_replay_buffer')
+
+    def test_ephemeral_is_still_accepted_and_changes_nothing(self):
+        """`ephemeral=True` meant "do not keep this in the ring". Callers
+        (plugins too) still pass it; it is delivered like any other event."""
         from core.event_bus import EventBus
 
-        bus = EventBus(replay_size=5)
-
-        for i in range(10):
-            bus.publish(f"event_{i}")
-
-        assert len(bus._replay_buffer) == 5
-        # Should have the most recent 5
-        types = [e["type"] for e in bus._replay_buffer]
-        assert types == ["event_5", "event_6", "event_7", "event_8", "event_9"]
-
-    def test_replay_buffer_preserves_order(self):
-        """Replay buffer should maintain event order."""
-        from core.event_bus import EventBus
-
-        bus = EventBus(replay_size=10)
-
-        bus.publish("first")
-        bus.publish("second")
-        bus.publish("third")
-
-        types = [e["type"] for e in bus._replay_buffer]
-        assert types == ["first", "second", "third"]
-
-    def test_voice_turn_events_not_replayed(self):
-        """voice_turn_* are transient paint events whose durable copy is chat
-        history — and the ring must not hold a private chat's spoken
-        transcript for late-connecting tabs, even past a vault lock
-        (vaulted-chats Phase 0, 2026-08-13). Live delivery is unaffected."""
-        from core.event_bus import EventBus
-
-        bus = EventBus(replay_size=10)
-        bus.publish("voice_turn_start", {"user_text": "secret question"})
-        bus.publish("voice_turn_chunk", {"text": "secret answer"})
-        bus.publish("voice_turn_end", {"message_id": "m1"})
-        bus.publish("message_added", {})
-
-        types = [e["type"] for e in bus._replay_buffer]
-        assert types == ["message_added"]
+        bus = EventBus()
+        heard = []
+        bus.on(("a", "b"), heard.append)
+        bus.publish("a", {"n": 1}, ephemeral=True)
+        bus.publish("b", {"n": 2})
+        assert [e["type"] for e in heard] == ["a", "b"]
 
 
 class TestEventBusSubscribers:
@@ -132,7 +122,7 @@ class TestEventBusSubscribers:
         bus = EventBus()
 
         # Generator code only runs when iterated
-        gen = bus.subscribe(replay=False)
+        gen = bus.subscribe()
         # Not registered yet (generator not started)
         assert bus.subscriber_count() == 0
 
@@ -153,65 +143,6 @@ class TestEventBusSubscribers:
         # Clean up - publish an event so the thread can exit
         bus.publish("done")
         t.join(timeout=1)
-
-
-class TestEventBusSubscribeReplay:
-    """Test replay functionality for late subscribers."""
-
-    def test_replay_buffer_contains_recent_events(self):
-        """Replay buffer should contain published events."""
-        from core.event_bus import EventBus
-
-        bus = EventBus(replay_size=10)
-
-        # Publish some events
-        bus.publish("event_1", {"n": 1})
-        bus.publish("event_2", {"n": 2})
-
-        # Check replay buffer directly
-        assert len(bus._replay_buffer) == 2
-        assert bus._replay_buffer[0]["type"] == "event_1"
-        assert bus._replay_buffer[1]["type"] == "event_2"
-
-    def test_replay_flag_affects_initial_queue(self):
-        """Test that replay parameter controls initial event delivery."""
-        from core.event_bus import EventBus
-        import threading
-        import time
-
-        bus = EventBus(replay_size=10)
-
-        # Publish events before any subscribers
-        bus.publish("pre_event_1")
-        bus.publish("pre_event_2")
-
-        received_events = []
-
-        def collector(gen):
-            for event in gen:
-                received_events.append(event)
-                # connected + 2 replayed + 1 live = 4
-                if len(received_events) >= 4:
-                    break
-
-        # Subscribe with replay=True in a thread
-        gen = bus.subscribe(replay=True)
-        t = threading.Thread(target=collector, args=(gen,))
-        t.start()
-
-        # Give thread time to process replayed events
-        time.sleep(0.1)
-
-        # Publish one more event
-        bus.publish("live_event")
-        t.join(timeout=1)
-
-        # Should have received connected + 2 replayed + 1 live event
-        event_types = [e["type"] for e in received_events]
-        assert "connected" in event_types
-        assert "pre_event_1" in event_types
-        assert "pre_event_2" in event_types
-        assert "live_event" in event_types
 
 
 class TestEventConstants:
@@ -259,21 +190,19 @@ class TestGlobalEventBus:
         assert bus1 is bus2
 
     def test_publish_convenience_function(self):
-        """publish() should publish to global bus.
-
-        Verified by inspecting the replay buffer's most recent entry, not by
-        counting length — the buffer is a bounded deque (replay_size=50) and
-        other tests may have filled it already, so `len == initial + 1` is
-        unreliable under a full buffer (oldest gets evicted on append).
-        """
+        """publish() should publish to global bus."""
         from core.event_bus import publish, get_event_bus
 
         bus = get_event_bus()
-        publish("test_convenience", {"value": 123})
+        heard = []
+        hear = heard.append
+        bus.on("test_convenience", hear)
+        try:
+            publish("test_convenience", {"value": 123})
+        finally:
+            bus.off("test_convenience", hear)
 
-        last = bus._replay_buffer[-1]
-        assert last["type"] == "test_convenience"
-        assert last["data"] == {"value": 123}
+        assert [e["data"] for e in heard] == [{"value": 123}]
 
 
 class TestEventBusThreadSafety:
@@ -283,8 +212,11 @@ class TestEventBusThreadSafety:
         """Multiple threads publishing should not crash."""
         from core.event_bus import EventBus
 
-        bus = EventBus(replay_size=100)
+        bus = EventBus()
         errors = []
+        heard = []
+        for i in range(5):
+            bus.on(f"thread_{i}", heard.append)
 
         def publisher(thread_id):
             try:
@@ -301,4 +233,4 @@ class TestEventBusThreadSafety:
 
         assert len(errors) == 0
         # Should have 100 events (5 threads * 20 each)
-        assert len(bus._replay_buffer) == 100
+        assert len(heard) == 100

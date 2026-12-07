@@ -396,24 +396,6 @@ class TestScheduleMask:
         assert out is t and out["chat_target"] == "open"
 
 
-# ── T15: replay-ring ephemerality ───────────────────────────────────────────
-
-class TestEventBusEphemeral:
-    def test_ephemeral_flag_skips_replay(self):
-        from core.event_bus import EventBus
-        bus = EventBus(replay_size=10)
-        bus.publish("plugin_custom", {"text": "secret words"}, ephemeral=True)
-        assert len(bus._replay_buffer) == 0
-        bus.publish("plugin_custom", {"text": "public words"})
-        assert len(bus._replay_buffer) == 1
-
-    def test_tts_speak_never_replayed(self):
-        from core.event_bus import EventBus
-        bus = EventBus(replay_size=10)
-        bus.publish("tts_speak", {"text": "task response"})
-        assert len(bus._replay_buffer) == 0
-
-
 # ── T2/F4: the agent lane carries privacy ───────────────────────────────────
 
 class _FakeAgentMgr:

@@ -598,7 +598,7 @@ def _one_tests_stores_are_not_the_next_ones():
     is gone when the test is: its object is not.
     - A vault a test left unlocked kept its key and its idle timer (60 s at
       least). When that fired, minutes into some other test, it ran the real
-      lock(): the chat flush, the cleared replay ring, the hooks. While the
+      lock(): the chat flush, the hand-offs, the hooks. While the
       vault was one set of module globals, the stale timer found the key
       already cleared by a later test and did nothing.
     - A value a test gave an old module name before naming its file is the

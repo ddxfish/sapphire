@@ -423,8 +423,7 @@ class AgentManager:
                 self._save_rows()
             self._content_put(chat, agent.id, mission=mission, options=dict(options or {}))
             agent.start()
-            # ephemeral: live tabs hear it; a tab opened after a vault lock must
-            # not get a private chat's name replayed (privacy scout, 2026-10-07)
+            # (ephemeral kept it out of the replay ring, which is gone: it means nothing now)
             publish(Events.AGENT_SPAWNED, {'id': agent.id, 'name': agent.name, 'chat_name': chat,
                                            'agent_type': spec['kind']}, ephemeral=True)
             logger.info(f"Agent {agent.name} ({agent.id}) spawned: kind={spec['kind']} "

@@ -852,8 +852,8 @@ function initEventBus() {
     // rows in the notification center now, routed server-side in core/notify.py.
 
     // Re-fetch conversation-mode state and route it through the same event the
-    // toggle buttons already listen on (chat.js). SSE reconnects use replay=false,
-    // so a conversation_mode_changed fired during a gap is otherwise lost forever —
+    // toggle buttons already listen on (chat.js). Nothing is replayed on an SSE
+    // reconnect, so a conversation_mode_changed fired during a gap is otherwise lost forever —
     // the toggle wedges dark while the mode is ON, and a dark button can never
     // send stop (2026-07-06 herring hunt: the phone one-way-trap reproducer).
     // Server restart detection — full state resync
@@ -897,7 +897,7 @@ function initEventBus() {
     });
 
     // Connect to server
-    eventBus.connect(false);
+    eventBus.connect();
     window.eventBus = eventBus;
 }
 

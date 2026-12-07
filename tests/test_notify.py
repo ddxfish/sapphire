@@ -8,10 +8,9 @@ import pytest
 
 @pytest.fixture
 def bus(monkeypatch):
-    """A fresh singleton bus; notify's events are ephemeral, so they are read
-    back through a hook, not the replay ring."""
+    """A fresh singleton bus; notify's events are read back through a hook."""
     import core.event_bus as eb
-    fresh = eb.EventBus(replay_size=10)
+    fresh = eb.EventBus()
     monkeypatch.setattr(eb, '_bus', fresh)
     return fresh
 

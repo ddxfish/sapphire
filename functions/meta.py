@@ -703,7 +703,7 @@ def _prompt_edit(args):
                                   reason=_reason(args))
     if not ok:
         return f"Failed to save: {msg}", False
-    # Vault-resolved names stay off the event bus (SSE replays to new tabs).
+    # Vault-resolved names stay off the event bus (every open tab receives it).
     if prompts.is_vault_prompt(current):
         publish(Events.PROMPT_CHANGED, {"name": "", "action": "vault_changed"})
     else:

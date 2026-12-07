@@ -367,8 +367,8 @@ async def save_prompt(name: str, request: Request, _=Depends(require_login), sys
                                        reason=reason, origin=origin)
     if success:
         if prompts.is_vault_prompt(name):
-            # Name-free on purpose: SSE replays recent events to every new
-            # tab — across a later vault lock.
+            # Name-free on purpose: every open tab receives it, and a vault
+            # name must never ride the bus.
             publish(Events.PROMPT_CHANGED, {"name": "", "action": "vault_changed"})
         else:
             publish(Events.PROMPT_CHANGED, {"name": name, "action": "saved"})

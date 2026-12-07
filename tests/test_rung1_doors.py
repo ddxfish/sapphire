@@ -118,7 +118,7 @@ def test_the_event_stream_ends_when_the_password_changes(monkeypatch):
     events = [{'type': 'a'}, {'type': 'b'}, {'type': 'c'}]
 
     class _Bus:
-        async def async_subscribe(self, replay=True):
+        async def async_subscribe(self):
             for e in events:
                 yield e
     monkeypatch.setattr(eb, 'get_event_bus', lambda: _Bus())
@@ -129,7 +129,7 @@ def test_the_event_stream_ends_when_the_password_changes(monkeypatch):
 
     def stream(session, headers=None):
         req = types.SimpleNamespace(session=session, headers=headers or {})
-        resp = asyncio.run(chatr.event_stream(req, replay='false', _=True))
+        resp = asyncio.run(chatr.event_stream(req, _=True))
 
         async def drain():
             out = []

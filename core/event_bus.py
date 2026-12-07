@@ -6,47 +6,35 @@ import time
 import json
 import logging
 from typing import AsyncGenerator, Generator, Optional, Dict, Any
-from collections import deque
 
 logger = logging.getLogger(__name__)
 
 class EventBus:
-    """Thread-safe pub/sub event bus with replay buffer for late subscribers."""
-    
-    def __init__(self, replay_size: int = 50):
+    """Thread-safe pub/sub event bus. An event reaches whoever is listening
+    when it is published, and nobody after: nothing is kept.
+
+    (It kept the last 50 events in a ring for a tab that asked for `replay`.
+    No page ever asked. The ring outlived a vault lock, so the lock had to
+    empty it at the seal and again at a late eviction, and every publish of
+    chat content had to remember to say `ephemeral`. Gone in v3 rung 4-7.)"""
+
+    def __init__(self):
         self._lock = threading.Lock()
         self._subscribers: Dict[str, queue.Queue] = {}
         self._async_subscribers: Dict[str, tuple] = {}  # sub_id -> (asyncio.Queue, loop)
-        self._replay_buffer: deque = deque(maxlen=replay_size)
         self._subscriber_counter = 0
         self._hooks = {}                 # event type -> (fn, ...): server-side listeners, see on()
         # sub_ids whose asyncio queue overflowed (marked from the loop thread
         # in _async_put; set ops are GIL-atomic). Publish reaps them (N30).
         self._async_overflow = set()
-        logger.info(f"EventBus initialized (replay_size={replay_size})")
-    
-    # Ephemeral events aren't replayed to late subscribers. plugin_notice:
-    # a freshly-opened tab shouldn't surface a stale "done" toast. The
-    # voice_turn_* trio: transient paint events whose durable copy is chat
-    # history — replaying them re-paints fragments of a finished turn, and
-    # the ring would hold a private chat's spoken transcript in memory for
-    # any later tab, even past a vault lock (vaulted-chats Phase 0).
-    # tts_speak: replaying makes a late tab SPEAK stale text, and the ring
-    # would hold a private task response past a lock (Phase 3).
-    _EPHEMERAL_TYPES = frozenset({
-        "plugin_notice", "voice_turn_start", "voice_turn_chunk",
-        "voice_turn_tool", "voice_turn_end", "tts_speak",
-    })
+        logger.info("EventBus initialized")
 
     def publish(self, event_type: str, data: Optional[Dict[str, Any]] = None,
                 ephemeral: bool = False):
         """Publish an event to all subscribers (sync and async).
 
-        ephemeral=True keeps the event out of the replay ring — REQUIRED for
-        any event whose payload carries chat content (vaulted chats Phase 3:
-        the ring outlives a vault lock and replays to any later tab). Plugin
-        publishers can't reach the core name list above, so they must pass
-        the flag themselves."""
+        ephemeral: accepted and ignored. It kept an event out of the replay
+        ring; there is no ring. Core and plugin publishers still pass it."""
         if _names_hidden_chat(data):
             logger.debug(f"event '{event_type}' dropped — it names a chat sealed in the locked vault")
             return
@@ -57,8 +45,6 @@ class EventBus:
         }
 
         with self._lock:
-            if not ephemeral and event_type not in self._EPHEMERAL_TYPES:
-                self._replay_buffer.append(event)
             dead_subscribers = []
 
             # Sync subscribers
@@ -113,7 +99,9 @@ class EventBus:
         """Call fn(event) whenever one of these event types is published, on
         the publisher's thread: fn must return at once (set a flag, wake a
         worker). For code inside the server that follows events; a browser
-        uses subscribe()."""
+        uses subscribe(). event_types: a name, or several."""
+        if isinstance(event_types, str):
+            event_types = (event_types,)        # a bare name used to be listened for letter by letter
         with self._lock:
             hooks = dict(self._hooks)
             for t in event_types:
@@ -123,6 +111,8 @@ class EventBus:
     def off(self, event_types, fn):
         """Undo on(): a stopped daemon must not leave its listener behind
         (a plugin reload would otherwise stack a second copy)."""
+        if isinstance(event_types, str):
+            event_types = (event_types,)
         with self._lock:
             hooks = dict(self._hooks)
             for t in event_types:
@@ -142,12 +132,8 @@ class EventBus:
         except asyncio.QueueFull:
             self._async_overflow.add(sub_id)
 
-    def subscribe(self, replay: bool = True) -> Generator[Dict[str, Any], None, None]:
-        """Subscribe to events. Yields events as they arrive.
-        
-        Args:
-            replay: If True, replay recent events before live stream
-        """
+    def subscribe(self) -> Generator[Dict[str, Any], None, None]:
+        """Subscribe to events. Yields events as they arrive."""
         sub_id = None
         q = queue.Queue(maxsize=100)
         
@@ -155,15 +141,8 @@ class EventBus:
             self._subscriber_counter += 1
             sub_id = f"sub_{self._subscriber_counter}"
             self._subscribers[sub_id] = q
-            
-            if replay:
-                for event in self._replay_buffer:
-                    try:
-                        q.put_nowait(event)
-                    except queue.Full:
-                        break
-        
-        logger.debug(f"New subscriber: {sub_id} (replay={replay}) — total subscribers: {len(self._subscribers)}")
+
+        logger.debug(f"New subscriber: {sub_id} — total subscribers: {len(self._subscribers)}")
 
         # Immediate connection event - wakes up client instantly
         # Include boot_version so frontend can detect server restarts
@@ -194,7 +173,7 @@ class EventBus:
                     del self._subscribers[sub_id]
             logger.debug(f"Subscriber disconnected: {sub_id}")
     
-    async def async_subscribe(self, replay: bool = True) -> AsyncGenerator[Dict[str, Any], None]:
+    async def async_subscribe(self) -> AsyncGenerator[Dict[str, Any], None]:
         """Async subscribe to events. No threadpool thread consumed."""
         sub_id = None
         aq = asyncio.Queue(maxsize=100)
@@ -205,14 +184,7 @@ class EventBus:
             sub_id = f"async_sub_{self._subscriber_counter}"
             self._async_subscribers[sub_id] = (aq, loop)
 
-            if replay:
-                for event in self._replay_buffer:
-                    try:
-                        aq.put_nowait(event)
-                    except asyncio.QueueFull:
-                        break
-
-        logger.debug(f"New async subscriber: {sub_id} (replay={replay}) — total: {len(self._subscribers) + len(self._async_subscribers)}")
+        logger.debug(f"New async subscriber: {sub_id} — total: {len(self._subscribers) + len(self._async_subscribers)}")
 
         boot_version = None
         try:
@@ -249,16 +221,6 @@ class EventBus:
         """Return current number of subscribers."""
         with self._lock:
             return len(self._subscribers) + len(self._async_subscribers)
-
-    def clear_replay(self):
-        """Empty the replay ring. Vault hunt R6 (2026-08-15): the ring
-        outlives a vault lock — chat_switched / chat_settings_changed events
-        deposited while unlocked carry private chat names (and settings text)
-        to any later replay=true subscriber. lock() calls this so nothing
-        pre-seal survives into the sealed world. Live subscribers are
-        unaffected; only late-joiner replay is trimmed."""
-        with self._lock:
-            self._replay_buffer.clear()
 
 
 # A sealed chat does not exist, and that holds on the bus too: no event may
@@ -333,12 +295,6 @@ def publish(event_type: str, data: Optional[Dict[str, Any]] = None,
     get_event_bus().publish(event_type, data, ephemeral=ephemeral)
 
 
-def clear_replay():
-    """Convenience: empty the global bus's replay ring (see EventBus.clear_replay)."""
-    get_event_bus().clear_replay()
-
-
-# Event type constants
 class Events:
     # AI/Chat events
     AI_TYPING_START = "ai_typing_start"

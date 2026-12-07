@@ -4127,16 +4127,6 @@ class ChatSessionManager:
                 return None
             logger.warning(f"[VAULT] active chat was private — evicted to '{target}'")
             try:
-                # The ring again, here: lock() emptied it at the seal, but an
-                # eviction that had to wait for a turn that would not stop
-                # comes after that turn's own events, and those name the
-                # private chat (the active chat is never "hidden", so the
-                # bus let them through). Leak hunt, 2026-11-26.
-                from core.event_bus import clear_replay as _clear_replay
-                _clear_replay()
-            except Exception:
-                pass
-            try:
                 # Server-initiated switch: origin None → every tab follows
                 # (transcript refresh + dropdown adopt). The activate route
                 # owns this publish on user-driven switches.

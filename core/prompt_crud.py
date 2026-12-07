@@ -623,8 +623,8 @@ def save_component(comp_type: str, key: str, value: str,
     existing vault piece stays vault, pack-shadow edits stay regular, NEW
     pieces follow the lock state (unlocked → vault). origin='vault' while
     locked is refused with VAULT_LOCKED_MSG (stale-editor guard, finding 6).
-    Vault-routed events are NAME-FREE — SSE replays recent events to every
-    new tab, across a later lock.
+    Vault-routed events are NAME-FREE — every open tab receives them, and a
+    vault name must never ride the bus.
     """
     if not isinstance(value, str):
         return False, "Component value must be a string"

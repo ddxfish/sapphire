@@ -166,7 +166,6 @@
   "core/event_bus.py::EventBus._async_overflow": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/event_bus.py::EventBus._async_subscribers": "PERSON each browser subscriber has to learn who it is (rung 4)",
   "core/event_bus.py::EventBus._hooks": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
-  "core/event_bus.py::EventBus._replay_buffer": "PERSON events that name chats, replayed to whoever asks (rung 4: goes)",
   "core/event_bus.py::EventBus._subscribers": "PERSON each browser subscriber has to learn who it is (rung 4)",
   "core/event_bus.py::_bus": "HOUSE the process event bus (scout-read 2026-12-05)",
   "core/event_bus.py::_hidden_chat_probes": "HOUSE one weak entry per chat store: every store is asked whether a chat is hidden (v3 rung 3F)",

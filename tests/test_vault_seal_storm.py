@@ -167,8 +167,13 @@ class Turn:
                        if isinstance(e, dict) and e.get('type') == 'content')
 
 
+# The test's event capture, and where in it the count starts: the vault's last
+# seal, or the pointer's last eviction from a private chat when that came later.
+_SENT = {'cap': None, 'mark': 0}
+
+
 @pytest.fixture
-def rig(store, monkeypatch):
+def rig(store, monkeypatch, event_bus_capture):
     """store: private chat 'secret', public chat 'desk' (the pointer is on
     it), vault open. Plaintext prompt store swapped for an empty one."""
     monkeypatch.setattr(pv, 'STOP_WAIT_S', 0.4)
@@ -177,11 +182,24 @@ def rig(store, monkeypatch):
     monkeypatch.setattr(pm, '_scenario_presets', {})
     monkeypatch.setattr(pm, 'save_components', lambda **kw: True)
     monkeypatch.setattr(pm, 'save_monoliths', lambda **kw: True)
-    from core.event_bus import get_event_bus
-    bus = get_event_bus()
-    bus.clear_replay()
+    _SENT.update(cap=event_bus_capture, mark=0)
+    real_handoff = pv._handoff_active      # lock()'s first step once the key is gone
+
+    def handoff(*a, **kw):
+        _SENT['mark'] = len(event_bus_capture.full)
+        return real_handoff(*a, **kw)
+    monkeypatch.setattr(pv, '_handoff_active', handoff)
+    from core.chat.history import ChatSessionManager
+    real_evict = ChatSessionManager.evict_private_active
+
+    def evict(self):
+        landed = real_evict(self)
+        if landed:      # its last event is the switch every tab follows: the count starts there
+            switches = [i for i, e in enumerate(event_bus_capture.full) if e['type'] == 'chat_switched']
+            _SENT['mark'] = max(_SENT['mark'], switches[-1] if switches else 0)
+        return landed
+    monkeypatch.setattr(ChatSessionManager, 'evict_private_active', evict)
     yield _rig(store)
-    bus.clear_replay()
 
 
 # ── the scan ──
@@ -203,9 +221,17 @@ def _rows(sm, name):
             "SELECT message_json FROM chat_messages WHERE chat_name = ? ORDER BY seq", (name,))]
 
 
-def _replay_ring():
-    from core.event_bus import get_event_bus
-    return json.dumps(list(get_event_bus()._replay_buffer), default=str)
+def _sent_since_the_seal():
+    """Every event the bus delivered since the vault's key was last dropped,
+    or since the pointer was moved off a private chat when that came later
+    (a turn that would not stop holds the pointer there until it ends, and
+    its own last events name the chat to the tab that still shows it). What
+    an open tab and every server listener were handed: one the bus dropped
+    for naming a sealed chat was handed to nobody. This read the replay ring,
+    which was emptied at those same two points and kept no event marked
+    ephemeral: this sees those too."""
+    sent = [e for e in _SENT['cap'].full[_SENT['mark']:] if not e['hidden']]
+    return json.dumps(sent, default=str)
 
 
 def assert_sealed_and_clean(sm, private=("secret",)):
@@ -220,10 +246,10 @@ def assert_sealed_and_clean(sm, private=("secret",)):
         "private words in the pointer's in-memory buffer"
     assert CANARY not in json.dumps(sm.current_settings, default=str)
     assert CANARY not in json.dumps([pm._components, pm._monoliths, pm._scenario_presets])
-    ring = _replay_ring()
-    assert CANARY not in ring, "private words in the event replay ring"
+    sent = _sent_since_the_seal()
+    assert CANARY not in sent, "private words in an event sent after the seal"
     for name in private:
-        assert f'"{name}"' not in ring, "a private chat's name in the event replay ring"
+        assert f'"{name}"' not in sent, "a private chat's name in an event sent after the seal"
 
 
 def _unlocked_rows(sm, name):
@@ -460,7 +486,7 @@ def test_delete_vault_under_a_turn_on_a_private_default(rig):
     assert not pv.vault_exists()
     assert CANARY.encode() not in _at_rest(sm)
     assert _rows(sm, "default") == [], "the new public default starts empty and stays that way"
-    assert CANARY not in _replay_ring()
+    assert CANARY not in _sent_since_the_seal()
 
 
 # ── while typing ──
