@@ -1368,7 +1368,7 @@ class FunctionManager:
         return out
 
     def resolve_tools(self, toolset_name, extra_toolsets=None, add_tools=None, drop_tools=None,
-                      closed_scopes=None, mode=None):
+                      closed_scopes=None, mode=None, warn=True):
         """READ-ONLY tool schemas for a toolset setting + extras: the same
         names as the live setter would enable, then the mode filter and the
         settings gate. None when nothing resolves. Used by every lane that
@@ -1385,11 +1385,13 @@ class FunctionManager:
         prompt's `type`). Every caller gives it: left out, the filter read the
         mode of whatever chat was OPEN, so a task or a satellite turn on a
         monolith was offered the piece tool while an assembled prompt was on
-        screen (v3 rung 4; tests/test_turn_golden.py)."""
+        screen (v3 rung 4; tests/test_turn_golden.py).
+        warn: log a toolset name that does not exist. False from core/brain.py,
+        whose build is also what the pages read; the turn itself says it there."""
         if (not toolset_name or toolset_name == "none") and not extra_toolsets and not add_tools:
             return None
         names, _label, dangling = self.resolve_tool_names([toolset_name] if toolset_name else ["none"])
-        if dangling:
+        if dangling and warn:
             logger.warning(f"resolve_tools: toolset '{dangling}' does not exist — no tools")
         base = set(names)
         extra = self._extra_names(extra_toolsets, base)

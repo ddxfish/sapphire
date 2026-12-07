@@ -194,7 +194,8 @@ class StreamingChat:
             if built.prompt is None:
                 logger.warning("[BRAIN] the open chat's prompt could not be read: this turn runs on the live brain")
                 return None
-            token = stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools})
+            token = stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools,
+                                          "dangling": built.dangling})
             shadow(self.main_chat, built)
             return token
         except Exception as e:
@@ -561,6 +562,7 @@ class StreamingChat:
                         from core.brain import build_brain
                         _b = build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True)
                         sess["system_prompt"], sess["tools"] = _b.system_prompt, _b.tools
+                        sess["dangling"] = _b.dangling
                         # built here from the chat's stored settings, so it FOLLOWS them:
                         # built again after every tool call (_follow_her_edits)
                         sess["follows"] = True
@@ -867,13 +869,22 @@ class StreamingChat:
             _allowed_tool_names = {t["function"]["name"] for t in enabled_tools if "function" in t}
             _executor_snapshot = self.main_chat.function_manager.snapshot_executors()
 
-            # Drain dangling-toolset state and surface as SSE notice (parallel
-            # to non-streaming chat.py logic). Cleared after consume so it
-            # only fires once per detection. getattr is defensive — some tests
-            # mock function_manager without this attribute.
-            bad_ts = getattr(self.main_chat.function_manager, 'last_dangling_toolset', None)
+            # THIS turn's chat names a toolset that does not exist: say so. Read
+            # from the brain the turn built for itself (core/brain.py), so it is
+            # about the chat the turn runs in, on every lane, for as long as the
+            # setting is broken. (It was a flag the chat switch left on the
+            # manager, drained by whichever turn came next, in any chat.)
+            bad_ts = None
+            try:
+                from core.chat import stream_brain as _sb
+                _worn = _sb.get_override()
+                if _worn is None:
+                    _worn = _sb.get_own()
+                bad_ts = (_worn or {}).get("dangling")
+            except Exception:
+                pass
             if bad_ts:
-                self.main_chat.function_manager.last_dangling_toolset = None
+                logger.warning(f"[BRAIN] toolset '{bad_ts}' does not exist: this turn runs with no tools from it")
                 yield {
                     "type": "notice",
                     "message": f"Toolset '{bad_ts}' is missing — tools disabled for this chat. Fix in chat settings.",

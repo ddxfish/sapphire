@@ -379,7 +379,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/toolsets` | List toolsets (?filter=sidebar to exclude module-level) |
-| GET | `/api/toolsets/current` | Get active toolset |
+| GET | `/api/toolsets/current` | The open chat's toolset and the tools its next turn is given, built from the chat's saved settings: `name`, `function_count`, `enabled_functions`, `prompt_mode`, `has_network_tools` |
 | POST | `/api/toolsets/{name}/activate` | Activate toolset |
 | POST | `/api/toolsets/custom` | Save custom toolset |
 | DELETE | `/api/toolsets/{name}` | Delete toolset |

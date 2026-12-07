@@ -161,21 +161,25 @@ def test_activate_unknown_chat_returns_400(chat_client):
 
 def test_put_chat_settings_response_includes_toolset_state(chat_client):
     """[PROACTIVE] Response must include toolset + functions + state_tools so
-    the frontend can update the sidebar sync without a second round-trip."""
+    the frontend can update the sidebar sync without a second round-trip.
+    They are built from the settings just saved (core/brain.py), never read
+    from a list on the manager: the manager's own answers are poisoned here.
+    The values, on the real engine: tests/test_pages_show_what_the_turn_wears.py."""
     c, csrf, mock_system, fm, captured = chat_client
-    fm.get_current_toolset_info.return_value = {'name': 'coder', 'id': 'coder'}
+    fm.get_current_toolset_info.return_value = {'name': 'the-list-on-the-manager'}
     fm.get_enabled_function_names.return_value = ['read_file', 'write_file']
+    mock_system.llm_chat.session_manager.get_chat_settings.return_value = {'toolset': 'none'}
 
     r = c.put(
         '/api/chats/trinity/settings',
         headers={'X-CSRF-Token': csrf},
-        json={'settings': {}},
+        json={'settings': {'toolset': 'none'}},
     )
     assert r.status_code == 200
     body = r.json()
     assert body['status'] == 'success'
-    assert body['toolset'] == {'name': 'coder', 'id': 'coder'}
-    assert body['functions'] == ['read_file', 'write_file']
+    assert body['toolset']['name'] == 'none' and body['toolset']['function_count'] == 0
+    assert body['toolset']['enabled_functions'] == body['functions'] == []
     assert 'state_tools' in body
 
 

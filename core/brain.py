@@ -29,6 +29,8 @@ class Brain(NamedTuple):
     system_prompt: str          # its text, before the per-turn additions and the name template
     mode: Optional[str]         # 'monolith' | 'assembled': the mode of THAT prompt, which filters the tools
     tools: Optional[list]       # tool schemas in the one order, or None
+    toolset: str = 'none'       # the toolset it was built for, by name: what a page shows as the chat's toolset
+    dangling: Optional[str] = None   # a toolset the chat names that does not exist (it then runs with none)
 
 
 def build_brain(function_manager, settings, *, missing_toolset='all', single_tools=False,
@@ -67,23 +69,100 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
         prompt = None
     mode = prompt.get('type') if prompt else None
 
-    if missing_toolset == 'all':
-        # `ability` is the toolset key of chats from before it was renamed: the
-        # switch has always read it, and a turn by name ran such a chat with `all`.
-        toolset = settings.get('toolset', settings.get('ability', 'all'))
-    else:
-        toolset = settings.get('toolset') or 'none'
+    toolset = toolset_setting(settings, missing_toolset)
+    label, dangling = toolset_name(function_manager, toolset)
     add = list(add_tools or ())
     if single_tools and isinstance(settings.get('extra_tools'), (list, tuple)):
         add += [n for n in settings['extra_tools'] if isinstance(n, str)]
     tools = None
     try:
+        # warn=False: a build is also what a page reads, many times a minute. The
+        # lane that RUNS a turn says a toolset is gone (chat_streaming's notice).
         tools = function_manager.resolve_tools(toolset, settings.get('extra_toolsets'), add_tools=add or None,
-                                               drop_tools=drop_tools, mode=mode)
+                                               drop_tools=drop_tools, mode=mode, warn=False)
     except Exception as e:
         logger.warning(f"[BRAIN] tools for toolset '{toolset}' could not be resolved, none this turn: {e}")
     return Brain(name, prompt, (prompt.get('content') if prompt else '') or '', mode,
-                 tools if isinstance(tools, list) else None)
+                 tools if isinstance(tools, list) else None, label, dangling)
+
+
+def toolset_setting(settings, missing_toolset='all'):
+    """The toolset a chat with these settings asks for."""
+    settings = settings if isinstance(settings, dict) else {}
+    if missing_toolset == 'all':
+        # `ability` is the toolset key of chats from before it was renamed: the
+        # switch has always read it, and a turn by name ran such a chat with `all`.
+        return settings.get('toolset', settings.get('ability', 'all'))
+    return settings.get('toolset') or 'none'
+
+
+def toolset_name(function_manager, toolset) -> tuple:
+    """(name, dangling) for a toolset setting, by the manager's one name rule
+    (resolve_tool_names): the name a page shows ('all', 'none', a module, a
+    saved set, a category), and the name asked for when it does not exist
+    (the chat then runs with 'none')."""
+    try:
+        _names, label, dangling = function_manager.resolve_tool_names([toolset] if toolset else ['none'])
+        return str(label), dangling
+    except Exception:
+        return (toolset if isinstance(toolset, str) and toolset else 'none'), None
+
+
+def open_brain(llm_chat) -> Brain:
+    """The brain of the chat on screen, as its next turn builds it (the same
+    call, chat_streaming._wear_own_brain). What the app's pages show as
+    "current" is read from this, never from anything a chat switch left in
+    the process: a page and a turn cannot then disagree."""
+    return build_brain(llm_chat.function_manager, llm_chat.session_manager.get_chat_settings() or {},
+                       single_tools=True, timed=True)
+
+
+def _names(tools) -> list:
+    return [t['function']['name'] for t in (tools or []) if isinstance(t, dict) and 'function' in t]
+
+
+def tools_shown(function_manager, built) -> dict:
+    """A built brain's tools as a page or one of her status tools shows them."""
+    names = _names(built.tools)
+    try:
+        cloud = bool(set(names) & set(function_manager.get_network_functions()))
+    except Exception:
+        cloud = False
+    return {"name": built.toolset, "function_count": len(names), "enabled_functions": names,
+            "prompt_mode": built.mode or 'monolith', "has_network_tools": cloud}
+
+
+def turn_tools_shown(llm_chat) -> dict:
+    """The same picture for the turn running in THIS context, for her own
+    tools (list_tools, switch_toolset, get_self_info): the tools the model was
+    given this turn and the toolset of the chat the turn runs in. Outside any
+    turn, the chat on screen."""
+    from core.chat import stream_brain
+    from core.chat.function_manager import tool_context, turn_tools
+    fm, sm = llm_chat.function_manager, llm_chat.session_manager
+    given, carrier = turn_tools.get(), stream_brain.get_override()
+    if carrier is None:
+        carrier = stream_brain.get_own()
+    if given is None and carrier is None:
+        return tools_shown(fm, open_brain(llm_chat))
+    if given is not None:
+        # what execute_function was told the model has (the document fence and
+        # the plugins' tools_filter applied), in the registry's order
+        names = [n for n in _names(getattr(fm, 'all_possible_tools', ())) if n in given]
+        names += sorted(set(given) - set(names))
+    else:
+        names = _names(carrier.get('tools'))
+    task = tool_context.get() or {}
+    if task.get('channel') == 'continuity' and task.get('toolset'):
+        label = str(task['toolset'])                 # a task's own toolset, not its target chat's
+    else:
+        label, _gone = toolset_name(fm, toolset_setting(sm.get_chat_settings() or {}))
+    try:
+        cloud = bool(set(names) & set(fm.get_network_functions()))
+    except Exception:
+        cloud = False
+    return {"name": label, "function_count": len(names), "enabled_functions": names,
+            "prompt_mode": None, "has_network_tools": cloud}
 
 
 def _in_her_mood(prompt: dict) -> dict:
@@ -173,8 +252,7 @@ def shadow(llm_chat, built=None):
         if built_prompt != live_prompt:
             found.append(('prompt', f"live {len(live_prompt)} chars, built {len(built_prompt)} "
                                     f"(the chat's prompt setting: {built.prompt_name!r})"))
-        names = lambda tools: [t['function']['name'] for t in (tools or []) if isinstance(t, dict) and 'function' in t]
-        live, mine = names(llm_chat.function_manager.enabled_tools), names(built.tools)
+        live, mine = _names(llm_chat.function_manager.enabled_tools), _names(built.tools)
         if live != mine:
             if sorted(live) == sorted(mine):
                 found.append(('tool order', f"the same {len(live)} tools in another order"))

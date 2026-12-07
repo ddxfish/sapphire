@@ -1104,13 +1104,18 @@ def _change_username(args):
 
 def _list_tools(args):
     scope = (args.get('scope') or 'enabled').lower().strip()
-    fm = _system().llm_chat.function_manager
+    system = _system()
+    fm = system.llm_chat.function_manager
+    # THIS turn's tools and its chat's toolset (core/brain.py): a turn in a
+    # chat by name was told the tools of the chat on screen.
+    from core.brain import turn_tools_shown
+    mine = turn_tools_shown(system.llm_chat)
 
     def short(desc):
         return desc[:60] + ('...' if len(desc) > 60 else '')
 
     if scope == 'all':
-        enabled = set(fm.get_enabled_function_names())
+        enabled = set(mine["enabled_functions"])
         lines = []
         total = 0
         for module_name, module_info in sorted(fm.function_modules.items()):
@@ -1121,10 +1126,10 @@ def _list_tools(args):
                 lines.append(f"  [{status}] {func_name}: {short(tool['function'].get('description', ''))}")
         return '\n'.join([f"All tools ({total} total):"] + lines + ["\n✓ = enabled, ✗ = inactive"]), True
 
-    enabled = list(fm.get_enabled_function_names())
+    enabled = list(mine["enabled_functions"])
     desc_map = {t['function']['name']: t['function'].get('description', '')
                 for mi in fm.function_modules.values() for t in mi.get('tools', [])}
-    lines = [f"Enabled tools ({len(enabled)}) - Toolset: {fm.current_toolset_name}"]
+    lines = [f"Enabled tools ({len(enabled)}) - Toolset: {mine['name']}"]
     for n in enabled:
         lines.append(f"  {n}: {short(desc_map.get(n, ''))}")
     if not enabled:
@@ -1215,7 +1220,8 @@ def _switch_toolset(args):
 
     name = (args.get('name') or '').strip()
     if not name:
-        current = fm.current_toolset_name
+        from core.brain import turn_tools_shown
+        current = turn_tools_shown(system.llm_chat)["name"]      # of the chat this turn runs in
         lines = [f"Current toolset: {current}", "Available:"]
         lines += [f"  {n}{'  <- current' if n == current else ''}" for n in available]
         return '\n'.join(lines), True
@@ -1274,11 +1280,14 @@ def _switch_toolset(args):
     publish(Events.TOOLSET_CHANGED, {"name": match})
     logger.info(f"AI switched toolset to: {match}")
 
+    # what the chat's turns are given now, built from the settings just saved
+    from core import brain
+    now = brain.tools_shown(fm, brain.open_brain(system.llm_chat))["enabled_functions"]
     note = ""
-    if 'switch_toolset' not in fm.get_enabled_function_names():
+    if 'switch_toolset' not in now:
         note = (" Note: this toolset doesn't include switch_toolset — one-way door. "
                 "The user switches back in the sidebar, or add switch_toolset to that set.")
-    return f"Switched to toolset '{match}' ({len(fm.get_enabled_function_names())} tools).{note}", True
+    return f"Switched to toolset '{match}' ({len(now)} tools).{note}", True
 
 
 def _set_motion(args):

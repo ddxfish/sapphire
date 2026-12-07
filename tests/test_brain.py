@@ -17,7 +17,7 @@ class FM:
     def __init__(self, raises=False):
         self.asked, self.raises = [], raises
 
-    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None, mode=None):
+    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None, mode=None, warn=True):
         self.asked.append({'toolset': toolset, 'extras': extra_toolsets, 'add': add_tools, 'drop': drop_tools, 'mode': mode})
         if self.raises:
             raise RuntimeError('the registry is mid-reload')

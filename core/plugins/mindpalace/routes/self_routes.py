@@ -294,18 +294,20 @@ def _wake_clamp_chars(v):
 
 
 def _known_tools():
-    """{name: description} of globally-enabled tools, or None when the system
-    isn't up (tests / early boot) — then name validation is skipped; the
-    exec path re-validates through execute_function anyway."""
+    """{name: description} of the tools the chat on screen is given, or None
+    when the system isn't up (tests / early boot) — then name validation is
+    skipped; the exec path re-validates through execute_function anyway."""
     try:
         from core.api_fastapi import get_system
-        fm = get_system().llm_chat.function_manager
+        from core import brain
+        llm = get_system().llm_chat
+        fm = llm.function_manager
         out = {}
         for info in fm.function_modules.values():
             for tool in info['tools']:
                 fn = tool['function']
                 out[fn['name']] = fn
-        enabled = set(fm.get_enabled_function_names())
+        enabled = set(brain.tools_shown(fm, brain.open_brain(llm))["enabled_functions"])
         return {k: v for k, v in out.items() if k in enabled}
     except Exception:
         return None

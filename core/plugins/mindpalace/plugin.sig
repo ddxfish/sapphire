@@ -12,7 +12,7 @@
     "routes/import_routes.py": "sha256:46a3766ade9843c30ad2569b29a9b795753f21cce16b1643ee515de39fc4a9b9",
     "routes/library_routes.py": "sha256:806cffdb049505f658bf80c089f9bee02384c4f72b7e76218b6749b4e3963309",
     "routes/scopes.py": "sha256:f77a46d88c3bc9deca311067903ddd0b15477f7e7ba9f7f2cc7a0df8cb986e32",
-    "routes/self_routes.py": "sha256:a46288baf7d103c1dfcbace051193e68f92a2d06c2fcd6f0b2bdecf852562d83",
+    "routes/self_routes.py": "sha256:8944a833148d4c4d28ac2f3d3c4f35fc95f7879510076eabb739eb88848633e9",
     "routes/transfer.py": "sha256:8f31c0d0760892e2a2d8cdd0deebf456d1fcbdaee9c49bcee83d54939f779e75",
     "routes/trash_routes.py": "sha256:352511cc93a5d64e4e14a73b42e2792b8d77b88e4398a21a1268d6a384aad084",
     "schedule/nightly.py": "sha256:fd0440127f74193f8f7bfca34f1d6482d2df5462ac10b9d668278f9d28ce7c25",
@@ -88,5 +88,5 @@
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "GGp2QiW0Or4FBzFXNpd91qxW1ujS5BzgA7QmVsvZ9ewCdUph+yOUxqrZsh9AojTqVLy8vH/QITikm90vLkV0Cg=="
+  "signature": "OJMv446ny/50LZlTBFErY0yrt7OOADUVrBshJUTEV7O3EtMfgY7KmXWi5YLOZZ8npCk/Ko/W6hDbCcZSWDHdCQ=="
 }

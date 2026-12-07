@@ -773,9 +773,11 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
         from core import prompt_vault
         vault_state = prompt_vault.vault_status()
 
-        function_names = system.llm_chat.function_manager.get_enabled_function_names()
-        toolset_info = system.llm_chat.function_manager.get_current_toolset_info()
-        has_cloud_tools = system.llm_chat.function_manager.has_network_tools_enabled()
+        # the tools this chat's next turn is given (core/brain.py), not a list left in the process
+        from core import brain
+        toolset_info = brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
+        function_names = toolset_info["enabled_functions"]
+        has_cloud_tools = toolset_info["has_network_tools"]
 
         spice_enabled = chat_settings.get('spice_enabled', True)
         current_spice = prompts.get_current_spice()
@@ -892,16 +894,17 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
                 "has_network_tools": bool(set(func_list) & network_functions)
             })
 
-        toolset_info = function_manager.get_current_toolset_info()
+        from core import brain
+        toolset_info = brain.tools_shown(function_manager, brain.open_brain(system.llm_chat))
         current_toolset = {
-            "name": toolset_info.get("name", "custom"),
-            "function_count": toolset_info.get("function_count", 0),
-            "enabled_functions": function_manager.get_enabled_function_names(),
-            "has_network_tools": function_manager.has_network_tools_enabled()
+            "name": toolset_info["name"],
+            "function_count": toolset_info["function_count"],
+            "enabled_functions": toolset_info["enabled_functions"],
+            "has_network_tools": toolset_info["has_network_tools"]
         }
 
         # Functions data
-        enabled = set(function_manager.get_enabled_function_names())
+        enabled = set(toolset_info["enabled_functions"])
         modules = {}
         for module_name, module_info in function_manager.function_modules.items():
             for tool in module_info['tools']:
@@ -2091,13 +2094,8 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
         settings = sm.get_chat_settings()
         prompt, _user, _ = llm._get_system_prompt()
         ghost = ghost_messages.build_ghost_message(system, settings, "", chat_name=sm._effective_chat_name())
-        if worn is not None:
-            names = sorted(t["function"]["name"] for t in (worn["tools"] or []))
-        else:
-            try:                                      # its prompt could not be read: the live brain, as its turn would run
-                names = sorted(llm.function_manager.get_enabled_function_names() or [])
-            except Exception:
-                names = []
+        # (the open chat's prompt could not be read: its tools are built all the same)
+        names = sorted(t["function"]["name"] for t in ((worn["tools"] if worn is not None else b.tools) or []))
         from core.hooks import surface_for as _surface_for
         return {"chat": chat_name, "system_prompt": prompt, "ghost": ghost or "",
                 "tools": names, "surface": _surface_for(settings)}
@@ -2294,10 +2292,11 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
         origin = request.headers.get('X-Session-ID')
         publish(Events.CHAT_SETTINGS_CHANGED, {"chat": chat_name, "settings": new_settings, "origin": origin})
 
-        # Return updated tool state so frontend can sync pills immediately
-        fm = system.llm_chat.function_manager
-        toolset_info = fm.get_current_toolset_info()
-        function_names = fm.get_enabled_function_names()
+        # Return updated tool state so frontend can sync pills immediately:
+        # what this chat's next turn is given, built from the settings just saved
+        from core import brain
+        toolset_info = brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
+        function_names = toolset_info["enabled_functions"]
 
         return {
             "status": "success",

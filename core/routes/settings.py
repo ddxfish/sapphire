@@ -41,9 +41,10 @@ async def get_system_status(request: Request, _=Depends(require_login), system=D
     """Get system status."""
     try:
         prompt_state = prompts.get_current_state()
-        function_names = system.llm_chat.function_manager.get_enabled_function_names()
-        toolset_info = system.llm_chat.function_manager.get_current_toolset_info()
-        has_cloud_tools = system.llm_chat.function_manager.has_network_tools_enabled()
+        from core import brain
+        toolset_info = brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
+        function_names = toolset_info["enabled_functions"]
+        has_cloud_tools = toolset_info["has_network_tools"]
 
         chat_settings = system.llm_chat.session_manager.get_chat_settings()
         spice_enabled = chat_settings.get('spice_enabled', True)

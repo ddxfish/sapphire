@@ -608,9 +608,9 @@ async def list_toolsets(request: Request, _=Depends(require_login), system=Depen
 
 @router.get("/api/toolsets/current")
 async def get_current_toolset(request: Request, _=Depends(require_login), system=Depends(get_system)):
-    """Get current toolset."""
-    info = system.llm_chat.function_manager.get_current_toolset_info()
-    return info
+    """The toolset of the chat on screen and the tools its next turn is given."""
+    from core import brain
+    return brain.tools_shown(system.llm_chat.function_manager, brain.open_brain(system.llm_chat))
 
 
 @router.post("/api/toolsets/{toolset_name}/activate")
@@ -636,7 +636,8 @@ async def activate_toolset(toolset_name: str, request: Request, _=Depends(requir
 async def list_functions(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """List all available functions."""
     function_manager = system.llm_chat.function_manager
-    enabled = set(function_manager.get_enabled_function_names())
+    from core import brain
+    enabled = set(brain.tools_shown(function_manager, brain.open_brain(system.llm_chat))["enabled_functions"])
     network = set(function_manager.get_network_functions())
     hidden = function_manager.get_hidden_functions()
     modules = {}

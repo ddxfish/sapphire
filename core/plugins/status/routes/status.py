@@ -529,7 +529,11 @@ def get_full_status_sync(scope=_FROM_CHAT):
             _names = None
         if _names is None and _o and _o.get("tools"):
             _names = {t['function']['name'] for t in _o["tools"] if isinstance(t, dict) and 'function' in t}
-        tool_names = sorted(_names) if _names is not None else sorted(t['function']['name'] for t in fm._enabled_tools)
+        from core import brain
+        if _names is None:
+            # asked outside any turn (a page, a door): the chat on screen, as its turn builds it
+            _names = brain.tools_shown(fm, brain.open_brain(system.llm_chat))["enabled_functions"]
+        tool_names = sorted(_names)
         memory_plugin = _memory_plugin()
         if scope is _FROM_CHAT:
             scope = _norm_scope(chat_settings.get("memory_scope", "default"))
@@ -546,7 +550,8 @@ def get_full_status_sync(scope=_FROM_CHAT):
             # override printed as "()".
             **_llm_display(_tc.get("provider") or chat_settings.get("llm_primary", "auto"),
                            _tc.get("model") or chat_settings.get("llm_model", "")),
-            "toolset": _tc.get("toolset") or fm.current_toolset_name,
+            # the toolset of the chat THIS turn runs in (chat_settings follows the turn)
+            "toolset": _tc.get("toolset") or brain.toolset_name(fm, brain.toolset_setting(chat_settings))[0],
             "function_count": len(tool_names),
             "tool_names": tool_names,
             "channel": _tc.get("channel") or ("chat" if not _o else "voice/device" if _o.get("chat") else "background"),

@@ -91,7 +91,7 @@ class FakeFM:
     def tools_in_category(self, cat, writes=None):
         return [n for n, (c, w) in self.META.items() if c == cat and (writes is None or w is writes)]
 
-    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None, mode=None):
+    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None, closed_scopes=None, mode=None, warn=True):
         if not toolset or toolset == 'none':
             return None
         return [{'type': 'function', 'function': {'name': n}} for n in self.META if n not in (drop_tools or set())]

@@ -1124,8 +1124,11 @@ def _start(system, slug, character, mode, local, session, slots=None):
     title = story["meta"].get("title", slug)
     warn = ""
     try:
-        enabled = (set(system.llm_chat.function_manager.get_enabled_function_names())
-                   if _is_live(system, chat) else {"story_act"})
+        # the tools THIS chat's turns are given, built from the settings stamped
+        # above (core/brain.py): true for the chat on screen and for any other
+        from core.brain import build_brain
+        _built = build_brain(system.llm_chat.function_manager, _settings_for(system, chat), single_tools=True)
+        enabled = {t["function"]["name"] for t in (_built.tools or [])}
         if "story_act" not in enabled:
             warn = (" ⚠ story_act is NOT in this chat's toolset — the narrator "
                     "cannot referee until the Story Engine tools are enabled.")

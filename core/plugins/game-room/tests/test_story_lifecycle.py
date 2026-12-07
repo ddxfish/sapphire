@@ -17,14 +17,23 @@ from gameroom_story import rooms, session as sess, state as st  # noqa: E402
 
 
 class FakeFunctionManager:
+    """`loaded`: the tool modules that exist. A chat's tools are resolved from
+    ITS settings (core/brain.py), as the real manager resolves them."""
+
     def __init__(self):
         self.calls = []
+        self.loaded = {sess.STORY_TOOLS_MODULE: ["story_act"]}
 
     def update_enabled_functions(self, names, extra_toolsets=None):
         self.calls.append((list(names), list(extra_toolsets or [])))
 
-    def get_enabled_function_names(self):
-        return ["story_act"]
+    def resolve_tool_names(self, names):
+        return [], names[0], None
+
+    def resolve_tools(self, toolset, extra_toolsets=None, add_tools=None, drop_tools=None,
+                      closed_scopes=None, mode=None, warn=True):
+        names = [n for m in [toolset] + list(extra_toolsets or []) for n in self.loaded.get(m, [])]
+        return [{"type": "function", "function": {"name": n}} for n in names] or None
 
 
 class FakeSessionManager:
@@ -108,6 +117,22 @@ def test_start_on_live_chat_applies_runtime(system, engine):
     # Live chat → the enabled-tools runtime leg fires too.
     assert system.llm_chat.function_manager.calls == [
         (["none"], [sess.STORY_TOOLS_MODULE])]
+
+
+def test_start_warns_when_the_chat_it_starts_in_has_no_referee_tool(system, engine):
+    """The warning reads the tools of the chat the story starts in, built from
+    the settings the start just stamped: on screen or not. It read the tools of
+    the chat on screen, and assumed the referee for every other chat."""
+    msg, ok = sess.start(system, "goblin-den", session="story-chat")
+    assert ok and "story_act is NOT" not in msg
+    msg, ok = sess.start(system, "goblin-den", session="main")
+    assert ok and "story_act is NOT" not in msg
+
+
+def test_start_in_a_chat_off_screen_warns_too_when_the_story_tools_are_not_loaded(system, engine):
+    system.llm_chat.function_manager.loaded = {}
+    msg, ok = sess.start(system, "goblin-den", session="story-chat")
+    assert ok and "story_act is NOT in this chat's toolset" in msg
 
 
 def test_start_refuses_unknown_session(system, engine):

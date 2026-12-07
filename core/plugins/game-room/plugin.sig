@@ -16,7 +16,7 @@
     "gameroom_story/referee.py": "sha256:f28074452bcdcf5dbe2ef03cc7663ce06c8989831c1c3e07621c84ef19a965d4",
     "gameroom_story/render.py": "sha256:a8a141142561dde035d3d219fa302def007dc04bb999c29dbdaf3ee3bf752388",
     "gameroom_story/rooms.py": "sha256:0bb6c3f170ac5f141198f913edd684310c4dd0b88d8e7db67fc3bebaf47d0e4a",
-    "gameroom_story/session.py": "sha256:276c718b296e8a7795c3928cc6750125d4c12bff179e5f4e5c7031d81f751ce3",
+    "gameroom_story/session.py": "sha256:5de00f7b8656c847ad54734fabbbc16f531e8f63ef4c0599e41b408c8949f710",
     "gameroom_story/state.py": "sha256:589112028b62dd0806cefe9cd8750faea65a5946e3d68615b4b38325b61a3d4a",
     "hooks/boot.py": "sha256:5017aa79612604416874e5527ea0d5f3f2b3be4297fce224e9658a4f8c0292bd",
     "hooks/costume.py": "sha256:abc31221475d359e83b61ddcea05a00532731bd01d5f7211ce8214567598ce19",
@@ -58,7 +58,7 @@
     "tests/test_show_fx.py": "sha256:65beb06d88e6d0980caec96bac7156b7fb2460ec061d682eb9d4cdfa6ee9b65b",
     "tests/test_start_items.py": "sha256:d1f82a067aef5c1c64f4a0d8990008a3fba51c1cd24cb17ad6d1a9e4259893e1",
     "tests/test_story_engine.py": "sha256:a6399f387dc26bfbb4a849f552c3b1dd7c1cb206b7fb2c6597524c816302b507",
-    "tests/test_story_lifecycle.py": "sha256:9c10f95ac7408e925da655cc733b439395dfd9a725642f38a4f1a72414504510",
+    "tests/test_story_lifecycle.py": "sha256:0f9fe6f7e88d184bc8d9c6a13fa518bace88e24f98ccb3eb266c1038712d0343",
     "tests/test_story_overrides.py": "sha256:8856a8770c90e1e102a91f8515d81e754b928db55837996470837988c7c36caf",
     "tests/test_story_vault_gate.py": "sha256:d52ffb3dc15fdd4581242847f0a354566ac071e2cf5a0896ac26c36cd6e1719f",
     "tests/test_tool_fence.py": "sha256:546729f75067b1cc302e4cfdac702d9a602d17bc8dda7b25ac40f26b1568f1cc",
@@ -67,5 +67,5 @@
     "tools/story_info.py": "sha256:a8a036ae2c3b309c1d646e545b49b4f2bd55451d342f261aec2de41db1cf3850",
     "tools/story_tools.py": "sha256:364e3e3cdb5f190485f7512424111031cceb4a2cf356477af150871609cbd0ed"
   },
-  "signature": "UHIa8qs0IQqi++iNWzmEPZ5w4j0C4W8rGwRQufnuqeVSv/sg9XC7ygUIfX8EDkcjPVy3tNZc+3EfujaD169UDA=="
+  "signature": "y0rFkyTGbjHrhAwnOyIod1Zy+gSl32ObksnbrMajgb7UCBHYeiuHUBRFxEYyqeIc8bNhCzBmW1tz87TmNk9nDA=="
 }
