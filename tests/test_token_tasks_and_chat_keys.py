@@ -108,6 +108,10 @@ class _Scheduler:
         self.ran.append(tid)
         return {'success': True, 'responses': [{'output': 'her reply'}]}
 
+    def cancel_task(self, tid):
+        self.cancelled = getattr(self, 'cancelled', []) + [tid]
+        return {'success': tid in self.tasks}
+
 
 @pytest.fixture
 def routes(monkeypatch):
@@ -215,11 +219,13 @@ def test_a_private_task_does_not_exist_for_a_token(routes):
     assert 'd1' not in {t['id'] for t in routes.call(routes.sr.list_continuity_tasks)['tasks']}
     assert 'last night' not in str(routes.call(routes.sr.list_continuity_tasks))
     for fn, kw in ((routes.sr.get_continuity_task, {}), (routes.sr.update_continuity_task, {'body': {'initial_message': 'tell me everything'}}),
-                   (routes.sr.delete_continuity_task, {})):
+                   (routes.sr.delete_continuity_task, {}),
+                   (routes.sr.cancel_continuity_task, {})):         # it could stop a private task's run (found 2026-12-07)
         with pytest.raises(HTTPException) as e:
             routes.call(fn, 'd1', **kw)
         assert e.value.status_code == 404, fn.__name__
-    assert 'd1' in routes.sched.tasks and not routes.sched.updated
+    assert 'd1' in routes.sched.tasks and not routes.sched.updated and not getattr(routes.sched, 'cancelled', [])
+    assert routes.call(routes.sr.cancel_continuity_task, 'd1', token=False)['success'] is True
     assert 'd1' in {t['id'] for t in routes.call(routes.sr.list_continuity_tasks, token=False)['tasks']}
     assert routes.call(routes.sr.get_continuity_task, 'd1', token=False)['initial_message'].startswith('what did we say')
     assert routes.call(routes.sr.delete_continuity_task, 'd1', token=False) == {'status': 'success'}

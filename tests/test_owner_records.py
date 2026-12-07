@@ -16,7 +16,13 @@ refuses to be written on purpose) does not crash: `_save_tasks` logs the
 failure and carries on, and every later change to any task is lost at the
 next restart. tests/fixtures/v3r4/ holds the files; they were made by the
 real `create_task` and the real token save on 2026-12-05, then given fixed
-ids and times. No secret in them is real.
+ids and times (devices.json: written by hand on 2026-12-07 in the shape
+`engine.add` and the plugin-state saver write). No secret in them is real.
+
+R4-8: the owner is ONE key, `person`, holding a plain person id, and NO KEY
+MEANS THIS INSTALL'S ONE PERSON (core/acting.py: owner_of, stamp). A token, a
+task and a device row are read by it; a one-person install writes none, so
+every byte check here still holds after the step that reads owners.
 """
 import json
 import shutil
@@ -127,26 +133,227 @@ def test_every_token_of_today_is_the_one_persons(tokens):
 
 # ── device rows ──
 
-ROW = {"id": "kitchen-pocket", "label": "Kitchen Pocket", "location": "kitchen", "enabled": True,
-       "created": "2026-11-12T18:03:44", "locked": ["camera"],
-       "parts": [{"driver": "satellite", "plugin": "", "config": {"chat": "default", "wake": True}, "has": ["mic", "speaker"]}]}
+@pytest.fixture
+def devices(tmp_path, monkeypatch):
+    """The device engine over a copy of the fixture, through the real plugin-state saver."""
+    from core import plugin_loader as pl
+    from core.devices import engine
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', tmp_path)
+    path = tmp_path / 'devices.json'
+    shutil.copyfile(FIXTURES / 'devices.json', path)
+    store = pl.PluginState('devices')
+    monkeypatch.setattr(engine, '_store', lambda: store)
+    return engine, path
 
 
-def test_a_device_row_of_today_is_the_one_persons_and_the_helper_adds_nothing_to_it():
-    row = json.loads(json.dumps(ROW))
-    assert acting.device_owner(row) is acting.ONE
-    assert acting.device_owner() is acting.ONE, "this computer's mic has no row"
-    assert row == ROW, "asking whose it is must not write to the row"
+def test_todays_device_rows_load_and_save_back_byte_for_byte(devices):
+    engine, path = devices
+    before = (FIXTURES / 'devices.json').read_bytes()
+    assert sorted(engine.rows()) == ['computer', 'from-a-newer-install', 'kitchen-pocket']
+    assert path.read_bytes() == before, "loading rewrote the file"
+    engine._write(lambda table: None)                    # a write that changes nothing
+    assert path.read_bytes() == before
 
 
-# ── the owner helpers, all of them, as they stand ──
+def test_a_field_on_a_device_row_that_this_version_does_not_know_survives_a_change(devices):
+    """Every writer but `add()` keeps the whole row: an owner written by a
+    later version (or a second person's install) rides through this one's saves."""
+    engine, path = devices
 
-def test_every_owner_helper_answers_the_one_person_for_any_record_or_none():
-    """The whole of 'who owns this' today. Rung 4 makes these read real owners
-    one at a time; each that changes leaves this list in the same commit."""
-    for helper in (acting.session_owner, acting.token_owner, acting.device_owner, acting.task_owner,
-                   acting.room_owner, acting.chat_owner):
+    def learn(table):
+        table['from-a-newer-install']['enabled'] = True
+        table['kitchen-pocket'][acting.PERSON_KEY] = 'b' * 32
+    engine._write(learn)
+    saved = json.loads(path.read_text(encoding='utf-8'))['devices']
+    assert saved['from-a-newer-install']['a_field_this_version_does_not_know'] == {'kept': True}
+    assert saved['from-a-newer-install']['parts'][0]['a_part_field_this_version_does_not_know'] == 3
+    assert saved['kitchen-pocket'][acting.PERSON_KEY] == 'b' * 32
+    engine._write(lambda table: table['kitchen-pocket'].__setitem__('location', 'pantry'))
+    assert json.loads(path.read_text(encoding='utf-8'))['devices']['kitchen-pocket'][acting.PERSON_KEY] == 'b' * 32
+
+
+def test_a_device_row_that_cannot_be_saved_fails_loudly_and_is_why_the_owner_is_a_plain_id(devices):
+    """The other saver's failure: it raises (the task file's only logs), and
+    the bad value is already in memory, so every later save raises too."""
+    engine, path = devices
+    before = path.read_bytes()
+    with pytest.raises(TypeError):
+        engine._write(lambda table: table['computer'].__setitem__('person', acting.ONE))
+    assert path.read_bytes() == before
+    with pytest.raises(TypeError):
+        engine._write(lambda table: None)
+
+
+def test_every_device_row_of_today_is_the_one_persons_and_asking_writes_nothing(devices):
+    engine, path = devices
+    before = path.read_bytes()
+    for row in engine.rows().values():
+        assert acting.device_owner(row) is acting.ONE
+        assert acting.device_owner(row['id']) is acting.ONE
+        assert acting.device_owner({'id': row['id'], 'label': row['label'], 'location': row['location']}) is acting.ONE
+    assert acting.device_owner() is acting.ONE and acting.device_owner('no-such-device') is acting.ONE
+    assert acting.mic_owner() is acting.ONE, "this computer's mic has no row"
+    assert path.read_bytes() == before
+
+
+# ── the owner that is written down: `person` ──
+
+@pytest.fixture
+def people(monkeypatch):
+    """An install with two people (rung 6 will fill this from the people it knows)."""
+    known = {'a' * 32: 'alice', 'b' * 32: 'bob'}
+    monkeypatch.setattr(acting, '_people', known)
+    monkeypatch.setattr(acting, '_strangers', set())
+    return known
+
+
+def test_no_owner_written_is_the_one_person_and_so_is_anything_that_is_not_an_id():
+    for stored in (None, '', 0, [], {}, 'a' * 32, 'global', 'some-other-installs-id'):
+        assert acting.owner_of(stored) is acting.ONE, stored
+
+
+def test_a_known_id_is_that_person_and_an_unknown_one_is_read_leniently_and_said_once(people, caplog):
+    import logging
+    assert acting.owner_of('a' * 32) == 'alice' and acting.owner_of('b' * 32) == 'bob'
+    with caplog.at_level(logging.WARNING, logger='core.acting'):
+        assert acting.owner_of('c' * 32) is acting.ONE
+        assert acting.owner_of('c' * 32) is acting.ONE
+    assert caplog.text.count('does not know') == 1
+
+
+@pytest.mark.nobody_acting
+def test_what_is_written_for_an_owner_is_a_plain_id_or_nothing_never_the_one_person(people):
+    assert acting.stamp() is None, "nobody acting: no key"
+    with acting.as_(acting.ONE, 'test'):
+        assert acting.stamp() is None, "the one person: no key (an absent key reads back as them)"
+        assert acting.stamped({'id': 'x'}) == {'id': 'x'}
+    assert acting.stamp(acting.EVERYONE) is None
+    with acting.as_('bob', 'test'):
+        assert acting.stamp() == 'b' * 32
+        record = acting.stamped({'id': 'x'})
+        assert record == {'id': 'x', 'person': 'b' * 32} and json.dumps(record)
+    with acting.as_('carol', 'test'):
+        assert acting.stamp() is None, "a person this install has no id for: nothing rather than a guess"
+    for value in (acting.stamp(), acting.stamp('alice'), acting.stamp(acting.ONE)):
+        assert value is None or isinstance(value, str)
+
+
+def test_a_token_a_task_and_a_device_row_are_read_by_their_person_key(people, devices):
+    engine, _ = devices
+    for helper in (acting.token_owner, acting.task_owner, acting.device_owner):
+        assert helper({'person': 'b' * 32, 'parts': []}) == 'bob', helper.__name__
+        assert helper({'name': 'old record', 'parts': []}) is acting.ONE, "no key: the first person's"
+        assert helper({'person': 'c' * 32, 'parts': []}) is acting.ONE, "an id nobody here has: lenient"
+        assert helper({'owner': 'b' * 32, 'parts': []}) is acting.ONE, "the key is `person`"
+        assert helper() is acting.ONE
+
+
+def test_a_device_known_only_by_its_id_or_its_short_form_is_answered_from_its_row(people, devices):
+    """Two doors prove a device by its key and hold only its id; a driver is
+    handed {id, label, location}. Neither can carry an owner, and neither may
+    read as the first person by accident."""
+    engine, _ = devices
+    engine._write(lambda table: table['kitchen-pocket'].__setitem__('person', 'b' * 32))
+    assert acting.device_owner('kitchen-pocket') == 'bob'
+    assert acting.device_owner({'id': 'kitchen-pocket', 'label': 'Kitchen Pocket', 'location': 'kitchen'}) == 'bob'
+    assert acting.device_owner(engine.rows()['kitchen-pocket']) == 'bob'
+    assert acting.device_owner('computer') is acting.ONE and acting.device_owner('gone') is acting.ONE
+
+
+def test_the_owners_that_are_not_written_down_still_answer_the_one_person(people):
+    """A session, a room, a chat and an account: their owner is their FILE
+    (a person's own folder), or comes later (accounts wait for credentials)."""
+    for helper in (acting.session_owner, acting.room_owner, acting.chat_owner, acting.store_owner):
         assert helper() is acting.ONE, helper.__name__
-        assert helper({'owner': 'bob'}) is acting.ONE, f"{helper.__name__} reads no owner field yet"
+        assert helper({'person': 'b' * 32}) is acting.ONE, helper.__name__
     assert acting.account_owner() is acting.ONE
     assert acting.account_owner('twilio-voice', 'default') is acting.ONE
+
+
+# ── R4-8b: the owner is written where a record is BUILT, and only there ──
+
+def test_a_token_minted_by_the_one_person_carries_no_owner_and_a_second_persons_carries_their_id(tokens, people):
+    manager, path = tokens
+    with acting.as_(acting.ONE, 'browser'):
+        manager.create('mine', None, [])
+    with acting.as_('bob', 'browser'):
+        manager.create('bobs', None, [])
+    saved = {t['name']: t for t in json.loads(path.read_text(encoding='utf-8'))['tokens']}
+    assert 'person' not in saved['mine'], "nothing written for the one person: the file of a one-person install does not change shape"
+    assert saved['bobs']['person'] == 'b' * 32
+    fresh = type(manager)()
+    by_name = {t['name']: t for t in fresh._tokens}
+    assert acting.token_owner(by_name['bobs']) == 'bob' and acting.token_owner(by_name['mine']) is acting.ONE
+    assert acting.token_owner(by_name['home-script']) is acting.ONE, "a token from before owners"
+
+
+def test_the_source_stamps_an_owner_at_the_three_places_that_build_a_record_and_nowhere_else():
+    """`api_tokens.create`, `create_task` and `engine.add` build a record from
+    a list of keys. Every other writer keeps the whole record. A fourth
+    stamping place would be a place that can put the wrong person on a record."""
+    root = Path(__file__).resolve().parent.parent
+    found = {}
+    for path in [root / 'sapphire.py', *(root / 'core').rglob('*.py'), *(root / 'functions').rglob('*.py')]:
+        rel = path.relative_to(root).as_posix()
+        if '/tests/' in rel or rel == 'core/acting.py':
+            continue
+        n = path.read_text(encoding='utf-8', errors='replace').count('acting.stamped(')
+        if n:
+            found[rel] = n
+    assert found == {'core/api_tokens.py': 1, 'core/continuity/scheduler.py': 1, 'core/devices/engine.py': 1}
+
+
+def test_a_request_cannot_say_whose_task_it_is():
+    """`create_task` builds the task from named fields and stamps the creator;
+    `person` is an internal field (dropped from a request body or an imported
+    file) and is not among the fields an edit may change."""
+    import inspect
+    from core.continuity.scheduler import ContinuityScheduler
+    assert 'person' in ContinuityScheduler.INTERNAL_FIELDS
+    edit = inspect.getsource(ContinuityScheduler.update_task)
+    allowed = edit.split('allowed = {')[1].split('}')[0]
+    assert '"person"' not in allowed and "'person'" not in allowed
+    create = inspect.getsource(ContinuityScheduler.create_task)
+    assert create.count('acting.stamped(task)') == 1 and 'data.get("person")' not in create and "data.get('person')" not in create
+
+
+@pytest.mark.nobody_acting
+def test_a_phones_ping_reads_its_chat_as_the_devices_owner(monkeypatch, people):
+    """KDE Connect hands her a text or a picture on the plugin's own reader
+    thread: nobody is acting there. The device's chat was looked up, and made
+    if missing, before the turn put the owner on."""
+    from types import SimpleNamespace
+    from core.devices import voice
+    row = {'id': 'phone', 'enabled': True, 'person': 'b' * 32, 'parts': [{'driver': 'kdeconnect', 'config': {'chat': 'phone'}}]}
+    monkeypatch.setattr(voice, '_engine', lambda: SimpleNamespace(refusal=lambda: '', rows=lambda: {'phone': row}))
+    seen = []
+    monkeypatch.setattr(voice, 'chat_for', lambda config, device_id: seen.append(('chat_for', acting.who())) or ('phone', {}, ''))
+    monkeypatch.setattr(voice, '_take_slot', lambda device_id: True)
+    monkeypatch.setattr(voice, '_spawn', lambda *a, **k: seen.append(('spawn', acting.who())))
+    out = voice.said('phone', 'A text from the phone.', 'hello')
+    assert out == {'ok': True, 'accepted': True, 'chat': 'phone'}
+    assert seen == [('chat_for', acting.Who('bob', 'device')), ('spawn', acting.Who('bob', 'device'))]
+    assert acting.person() is None, "put back once the ping is handed over"
+    del row['person']
+    del seen[:]
+    voice.said('phone', 'A text from the phone.', 'hello')
+    assert seen[0] == ('chat_for', acting.Who(acting.ONE, 'device')), "a device of today: the one person's"
+
+
+def test_a_task_made_by_the_one_person_carries_no_owner_and_a_second_persons_carries_their_id(scheduler, people):
+    """Through the real create_task and the real save. A posted `person` is
+    not taken: the creator is whoever is acting."""
+    scheduler._vault_ref_sync = lambda *a, **k: None
+    for name in ('_task_pending', '_task_running', '_task_cancel', '_task_last_run', '_task_last_matched',
+                 '_task_progress'):
+        setattr(scheduler, name, {})
+    with acting.as_(acting.ONE, 'browser'):
+        mine = scheduler.create_task({'name': 'mine', 'schedule': '0 9 * * *', 'person': 'b' * 32})
+    with acting.as_('bob', 'browser'):
+        bobs = scheduler.create_task({'name': 'bobs', 'schedule': '0 9 * * *', 'person': 'a' * 32})
+    saved = {t['name']: t for t in json.loads(scheduler._tasks_path.read_text(encoding='utf-8'))['tasks']}
+    assert 'person' not in saved['mine'] and 'person' not in mine
+    assert saved['bobs']['person'] == 'b' * 32 == bobs['person'], "the creator, not what the request said"
+    assert acting.task_owner(saved['bobs']) == 'bob' and acting.task_owner(saved['mine']) is acting.ONE
+    edited = scheduler.update_task(bobs['id'], {'name': 'bobs renamed', 'person': 'a' * 32})
+    assert edited['person'] == 'b' * 32, "an edit cannot hand a task to someone else"

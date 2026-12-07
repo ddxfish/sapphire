@@ -140,20 +140,104 @@ def arrive(person, door: str):
     _acting.set(_who(person, door))
 
 
-# ── Owners. Each door asks the one for its kind. Today they all answer ONE;
-# when a task, a device, a token, a room seat and an account each carry an
-# owner, these read it, and no door has to change.
+# ── Owners that are written down (v3 rung 4-8) ──
+# A device row, an API token and a scheduled task live in files every person's
+# doors read. Whose each is is ONE key on the record:
+#
+#     "person": "<a person's id>"        (core/person.py mints the id)
+#
+# and NO KEY MEANS THIS INSTALL'S ONE PERSON. That is every record written
+# before rung 4, and every record a one-person install writes: stamp() gives
+# nothing to write for the one person, so no file changes until a second
+# person exists (tests/test_owner_records.py holds the files byte for byte).
+#
+# What is written is always a plain id, never ONE: ONE refuses to be saved on
+# purpose, and the files' savers do not all fail loudly (the task file's logs
+# and carries on, losing every later change; the device file's raises from
+# then on, for every device).
+#
+# Reading is LENIENT. An id this install does not know is still the one
+# person's while there is one: the token file is shared by every Sapphire
+# under one OS user, another install's id is unknown here, and a strict reader
+# would lock that install's tokens out.
+PERSON_KEY = 'person'
+
+_people = {}                 # a person's id -> the person, on an install with more than one (rung 6 fills it)
+_strangers = set()           # ids read that this install does not know: said once each
+
+
+def owner_of(stored):
+    """The person a stored id names: see above. Absent, empty or unknown is
+    the one person; nothing here refuses."""
+    if not stored or not isinstance(stored, str):
+        return ONE
+    known = _people.get(stored)
+    if known is not None:
+        return known
+    if _people and stored not in _strangers:
+        _strangers.add(stored)
+        logger.warning("[ACTING] a record is owned by a person id this install does not know "
+                       f"({stored[:8]}...): read as the first person's")
+    return ONE
+
+
+def stamp(who=None):
+    """What to WRITE on a record as its owner, for `who` (default: whoever is
+    acting): a plain person id, or None = write no key. None for the one
+    person, for the house and for nobody acting: an absent key reads back as
+    this install's one person. Never ONE."""
+    who = person() if who is None else who
+    if who is None or who is ONE or who is EVERYONE:
+        return None
+    for pid, known in _people.items():
+        if known == who:
+            return pid
+    return None
+
+
+def stamped(record: dict) -> dict:
+    """`record`, with its owner written in when there is one to write (stamp).
+    For the places that BUILD a record from a list of keys; every other writer
+    keeps the whole record, the owner with it."""
+    pid = stamp()
+    if pid is not None:
+        record[PERSON_KEY] = pid
+    return record
+
+
+def _recorded(record):
+    return owner_of(record.get(PERSON_KEY)) if isinstance(record, dict) else ONE
+
+
+# ── Owners. Each door asks the one for its kind. A token, a task and a device
+# row read the owner written on them (above); a session, a room, a chat and an
+# account still answer the one person. No door has to change when they do not.
 
 def session_owner(request=None):
     return ONE
 
 
 def token_owner(record=None):
-    return ONE
+    """Whose API token it is: the record `api_tokens.verify` gave. A plugin's
+    own key has no record and is the one person's."""
+    return _recorded(record)
 
 
 def device_owner(row=None):
-    return ONE
+    """Whose device it is. `row`: the stored row. A caller that holds only the
+    device's id, or the short form a driver is handed (id, label, location),
+    is answered from the stored row, so none of them reads as the one person
+    by accident; a device that is not there is the one person's."""
+    if isinstance(row, dict) and (PERSON_KEY in row or 'parts' in row or 'id' not in row):
+        return _recorded(row)
+    device_id = row.get('id') if isinstance(row, dict) else row
+    if not device_id or not isinstance(device_id, str) or not _people:
+        return ONE                       # one person: nothing to look up
+    try:
+        from core.devices import engine
+        return _recorded(engine.rows().get(device_id))
+    except Exception:
+        return ONE
 
 
 def mic_owner():
@@ -164,7 +248,8 @@ def mic_owner():
 
 
 def task_owner(task=None):
-    return ONE
+    """Whose scheduled task it is: the task as the scheduler holds it."""
+    return _recorded(task)
 
 
 def room_owner(room=None):

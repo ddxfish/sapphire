@@ -1,0 +1,78 @@
+{
+  "devices": {
+    "kitchen-pocket": {
+      "id": "kitchen-pocket",
+      "label": "Kitchen Pocket",
+      "location": "kitchen",
+      "enabled": true,
+      "created": 1794345824,
+      "parts": [
+        {
+          "driver": "satellite",
+          "plugin": "",
+          "config": {
+            "chat": "default",
+            "wake": true
+          },
+          "has": [
+            "mic",
+            "speaker",
+            "camera"
+          ],
+          "allow": [
+            "speaker"
+          ]
+        }
+      ],
+      "locked": [
+        "camera"
+      ],
+      "fingerprint": "aa:bb:cc:00:11:22"
+    },
+    "computer": {
+      "id": "computer",
+      "label": "This computer",
+      "location": "",
+      "enabled": true,
+      "created": 1794345901,
+      "parts": [
+        {
+          "driver": "computer",
+          "plugin": "",
+          "config": {},
+          "has": [
+            "sound",
+            "screen",
+            "power",
+            "storage"
+          ]
+        }
+      ],
+      "locked": []
+    },
+    "from-a-newer-install": {
+      "id": "from-a-newer-install",
+      "label": "Porch",
+      "location": "porch",
+      "enabled": false,
+      "created": 1794346000,
+      "parts": [
+        {
+          "driver": "satellite",
+          "plugin": "",
+          "config": {
+            "chat": "porch"
+          },
+          "has": [
+            "mic"
+          ],
+          "a_part_field_this_version_does_not_know": 3
+        }
+      ],
+      "locked": [],
+      "a_field_this_version_does_not_know": {
+        "kept": true
+      }
+    }
+  }
+}

@@ -535,3 +535,54 @@ def test_every_message_removed_names_its_chat():
     sites = re.findall(r'publish\(Events\.MESSAGE_REMOVED, \{[^}]*\}', src)
     assert len(sites) >= 6
     assert all('"chat_name"' in site for site in sites), [s for s in sites if '"chat_name"' not in s]
+
+
+# ── 7e: `foreign`, one definition, against the owner's own open chat ──
+
+def test_foreign_means_another_chat_than_the_one_open_in_its_owners_chat_view():
+    from core.chat.history import foreign_to_open
+    assert foreign_to_open('den', 'den') is False
+    assert foreign_to_open('den', 'desk') is True
+    assert foreign_to_open('den', None) is True, "the open chat could not be read: not known to be it"
+    assert foreign_to_open('', 'desk') is False and foreign_to_open(None, None) is False, "no chat named: the open chat's own turn"
+
+
+def test_every_door_that_publishes_foreign_asks_the_one_definition():
+    """Eight places worked it out by hand, three ways (`bool(a) and a != b`,
+    `bool(a != b)`, `a != b`). They agreed; nothing held them to it."""
+    doors = {'core/chat/chat_streaming.py': 1, 'core/cadence.py': 1, 'core/conversation/driver.py': 1,
+             'sapphire.py': 1, 'core/rooms.py': 4}
+    for rel, n in doors.items():
+        src = (ROOT / rel).read_text(encoding='utf-8')
+        calls = len(re.findall(r'(?<!def )(?<!import )foreign_to_open\(', src))
+        assert calls == n, (rel, calls)
+    by_hand = re.compile(r"""['"]?_?foreign['"]?\s*[:=]\s*(bool\(|[\w.]+\s*!=)""")
+    for path in [ROOT / 'sapphire.py', *(ROOT / 'core').rglob('*.py'), *(ROOT / 'functions').rglob('*.py')]:
+        rel = path.relative_to(ROOT).as_posix()
+        if '/tests/' in rel or '/mindpalace/' in rel:       # the palace's `foreign` is an instance id, not this flag
+            continue
+        for n, line in enumerate(path.read_text(encoding='utf-8', errors='replace').splitlines(), 1):
+            assert not by_hand.search(line), f"{rel}:{n}: {line.strip()}"
+
+
+@nobody
+def test_a_turns_foreign_is_read_against_its_own_persons_open_chat():
+    """Alice has `default` open; Bob has `den` open. A turn pinned to
+    `default` is the open chat's for Alice and a turn elsewhere for Bob: each
+    turn asks the store of whoever it is for."""
+    from core.chat.chat_streaming import StreamingChat
+    open_chat = {'alice': 'default', 'bob': 'den'}
+
+    class _Chat:
+        @property
+        def session_manager(self):
+            return SimpleNamespace(get_active_chat_name=lambda: open_chat[acting.person()])
+    turn = StreamingChat.__new__(StreamingChat)
+    turn.main_chat, turn.target_chat = _Chat(), 'default'
+    with acting.as_('alice', 'test'):
+        assert turn._typing_payload() == {'foreign': False, 'chat': 'default'}
+    with acting.as_('bob', 'test'):
+        assert turn._typing_payload() == {'foreign': True, 'chat': 'default'}
+    turn.target_chat = None                              # the open chat's own typed turn
+    with acting.as_('bob', 'test'):
+        assert turn._typing_payload() == {'foreign': False, 'chat': 'den'}

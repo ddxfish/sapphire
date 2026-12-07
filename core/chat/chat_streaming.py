@@ -342,8 +342,9 @@ class StreamingChat:
         this any target-chat stream was foreign even when the operator was
         watching that very chat. `chat` = the turn's chat, so a rail bound
         by name can filter on it."""
+        from core.chat.history import foreign_to_open
         tgt, active = self._whose_turn()
-        return {"foreign": bool(tgt) and tgt != active, "chat": tgt or active}
+        return {"foreign": foreign_to_open(tgt, active), "chat": tgt or active}
 
     def _whose_turn(self):
         """(the chat this turn is pinned to or None, the open chat's name)."""

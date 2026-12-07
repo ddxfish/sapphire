@@ -788,6 +788,8 @@ async def cancel_continuity_task(task_id: str, request: Request, _=Depends(requi
     stays enabled. Toggle-off does the same cancel implicitly."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Continuity scheduler not available")
+    if _kept_task(system, system.continuity_scheduler.get_task(task_id), request):
+        raise HTTPException(status_code=404, detail="Task not found")      # a private task does not exist for a token: it could stop one's run
     result = system.continuity_scheduler.cancel_task(task_id)
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error", "Task not found"))

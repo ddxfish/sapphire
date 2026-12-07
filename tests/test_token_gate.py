@@ -210,6 +210,44 @@ def test_a_tokens_event_stream_carries_nothing_of_a_private_chat(sm, monkeypatch
     assert ok({'type': 'voice_turn_chunk', 'data': {'chat': 'desk'}}) is False
 
 
+def test_the_gate_asks_the_store_of_whose_token_it_is(monkeypatch):
+    """The gate runs BEFORE the login check, so nobody is acting in it. It
+    asked "the chat store", which answered with the one store by fallback (and
+    noted the place). It reads the token's own record now, and asks the store
+    of whoever that token belongs to (v3 rung 4-8b)."""
+    from core import acting
+    from core.api_tokens import api_tokens
+    record = {'name': 't', 'person': 'b' * 32}
+    monkeypatch.setattr(api_tokens, 'known', lambda c: record if c == 'test-token' else None)
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    stores = {'alice': _SM(), 'bob': _SM()}
+    stores['alice'].chats = {'diary': {'private_chat': False}}
+    stores['bob'].chats = {'diary': {'private_chat': True}}
+    asked = []
+
+    class _Chat:
+        def manager_for(self, person):
+            asked.append(person)
+            return stores[person]
+
+        @property
+        def session_manager(self):
+            raise AssertionError("the gate asked 'the chat store' with nobody acting")
+    monkeypatch.setattr(af, 'get_system', lambda: types.SimpleNamespace(llm_chat=_Chat()))
+    with pytest.raises(HTTPException) as e:
+        _gate(_request('/api/chats/diary/settings', headers=BEARER, params={'chat_name': 'diary'}))
+    assert e.value.status_code == 404 and asked == ['bob'], "Bob's token, Bob's private chat"
+    record['person'] = 'a' * 32
+    _gate(_request('/api/chats/diary/settings', headers=BEARER, params={'chat_name': 'diary'}))      # Alice's `diary` is ordinary
+    assert asked == ['bob', 'alice']
+    del record['person']
+    monkeypatch.setattr(acting, '_people', {})
+    stores[acting.ONE] = stores['bob']
+    with pytest.raises(HTTPException):
+        _gate(_request('/api/chats/diary/settings', headers=BEARER, params={'chat_name': 'diary'}))
+    assert asked[-1] is acting.ONE, "a token of today: the one person's store"
+
+
 def test_a_tokens_stream_carries_no_private_chat_named_under_another_key(sm):
     """A private chat created, switched to, deleted or renamed names itself
     under `name` / `old` / `new`. The wall read `chat`, `chat_name` and `scope`

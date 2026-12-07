@@ -787,9 +787,14 @@ def add(device_id, label, driver_id, config=None, location=''):
     if len(table) >= MAX_DEVICES:
         raise DeviceError(f"The limit is {MAX_DEVICES} devices.")
     part, ops, spec = _build_part(device_id, _slug(driver_id), config)
-    row = {'id': device_id, 'label': str(label or '').strip()[:80] or device_id,
-           'location': _place(location),
-           'enabled': True, 'created': int(time.time()), 'parts': [part]}
+    # Whose device it is: whoever adds it (the page; a board's own provision).
+    # Nothing is written for the one person, nor at boot with nobody acting
+    # (acting.stamp). This is the one writer that builds a row from a key
+    # list: every other one keeps the whole row, the owner with it. (Not
+    # `owner`: that word is this engine's "the privileged caller".)
+    row = acting.stamped({'id': device_id, 'label': str(label or '').strip()[:80] or device_id,
+                          'location': _place(location),
+                          'enabled': True, 'created': int(time.time()), 'parts': [part]})
     row['locked'] = locked(row)
     # A name that was used before must not inherit the old device's secrets.
     _secrets().delete(device_id)

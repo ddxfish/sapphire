@@ -1196,3 +1196,25 @@ def test_removing_a_connection_forgets_its_secrets_and_the_last_one_stays(host):
         core.disconnect('desktop', 'fake2')
     with pytest.raises(core.DeviceError, match="no 'fake'"):
         core.disconnect('desktop', 'fake')
+
+
+# ── whose device it is (v3 rung 4-8b) ──
+
+def test_a_device_added_by_the_one_person_carries_no_owner_and_a_second_persons_carries_their_id(host, monkeypatch):
+    """`add()` is the one writer that builds a row from a list of keys, so it
+    is where the owner is written. Nothing for the one person (no file of a
+    one-person install changes shape); a plain id for anyone else. A rename
+    and a settings change keep it."""
+    from core import acting
+    assert host.reg.register_driver('fake', DRIVER, 'fakeplug')
+    with acting.as_(acting.ONE, 'browser'):
+        mine, _ = core.add('mine', 'Mine', 'fake', {'host': 'a'})
+    assert 'person' not in mine and 'person' not in core.get('mine')
+    monkeypatch.setattr(acting, '_people', {'b' * 32: 'bob'})
+    with acting.as_('bob', 'browser'):
+        bobs, _ = core.add('bobs', 'Bobs', 'fake', {'host': 'b'})
+    assert bobs['person'] == 'b' * 32 and acting.device_owner(core.get('bobs')) == 'bob'
+    assert acting.device_owner('bobs') == 'bob' and acting.device_owner('mine') is acting.ONE
+    with acting.as_(acting.ONE, 'browser'):
+        core.update('bobs', label='Renamed', new_id='bobs-lamp')
+    assert core.get('bobs-lamp')['person'] == 'b' * 32, "another person's edit does not take the device"

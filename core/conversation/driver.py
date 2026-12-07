@@ -349,7 +349,8 @@ class ConversationDriver:
             except Exception:
                 _active = None
             _queue_chat = _lands or _active or ''
-            _foreign = bool(_queue_chat and _queue_chat != _active)
+            from core.chat.history import foreign_to_open
+            _foreign = foreign_to_open(_queue_chat, _active)
             if _room:
                 # A chat room is open: the words are the person's LINE there
                 # and the seats answer with their own turns and voices

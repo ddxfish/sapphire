@@ -1398,7 +1398,8 @@ class VoiceChatSystem:
                 _chat_name, _in_room = _lands, bool(rooms.is_room(_lands))
         except Exception:
             pass
-        _foreign = _chat_name != _turn_chat
+        from core.chat.history import foreign_to_open
+        _foreign = foreign_to_open(_chat_name, _turn_chat)      # the words land in another chat than the open one (a room)
         voice_turn = voice_turn and not _in_room
         if voice_turn:
             import uuid as _uuid

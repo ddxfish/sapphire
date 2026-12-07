@@ -6244,6 +6244,18 @@ class ChatSessionManager:
         return self.history_dir / f"{safe_name}.json"
 
 
+def foreign_to_open(chat, open_chat) -> bool:
+    """`foreign` on a turn's events (ai_typing_*, voice_turn_*): the turn runs
+    in ANOTHER chat than the one open in its owner's Chat view. ONE definition
+    for every door that publishes it (typed and pinned turns, the wake word,
+    hands-free, her unprompted turns, a room's seats). `open_chat` is the
+    active chat of the store of whoever the turn is for, read where the turn
+    starts: the flag is that person's, and another person's tab is never sent
+    the event at all (core/event_bus.is_for). A tab with no bound chat uses it
+    to tell "my open chat's turn" from "a turn elsewhere in my chats"."""
+    return bool(chat) and chat != open_chat
+
+
 def landing_chat(sm) -> str:
     """Where the person's VOICE lands - the wake word, a satellite's words, the
     browser conversation: the landing chat a surface set while it has the

@@ -185,16 +185,21 @@ def token_caller(request) -> bool:
     return (request.headers.get('Authorization') or '').startswith('Bearer ')
 
 
-def _real_token(request) -> bool:
-    """Does the Bearer header carry a token this install issued? (Off /mcp a
-    persona key is not one, the same as in require_login.)"""
+def _token_record(request):
+    """The record of the token in the Bearer header when this install issued
+    it, else None. (Off /mcp a persona key is not one, the same as in
+    require_login.)"""
     try:
         from core.api_tokens import api_tokens
         candidate = (request.headers.get('Authorization') or '').split(' ', 1)[1].strip()
         record = api_tokens.known(candidate)
-        return record is not None and not record.get('persona')
+        return record if record is not None and not record.get('persona') else None
     except Exception:
-        return False
+        return None
+
+
+def _real_token(request) -> bool:
+    return _token_record(request) is not None
 
 
 async def require_browser(request: Request, _=Depends(require_login)):
@@ -344,12 +349,18 @@ async def token_gate(request: HTTPConnection):
     # token gets nothing said here: it used to be told 404 for a private chat's
     # name and 403 while a private chat was open, where anyone else gets 401,
     # so a made-up "Bearer x" could ask which private chats exist.
-    if not _real_token(request):
+    record = _token_record(request)
+    if record is None:
         return
     request.state.api_token = True
     try:
         from core.api_fastapi import get_system
-        sm = get_system().llm_chat.session_manager
+        chat = get_system().llm_chat
+        # The private chats to guard are the TOKEN OWNER's. Nobody is acting
+        # yet (the login check comes after this), and asking "the chat store"
+        # there answered with the one store by fallback.
+        of = getattr(chat, 'manager_for', None)
+        sm = of(acting.token_owner(record)) if callable(of) else chat.session_manager
     except Exception:
         return                                # no chat store yet (setup, boot): nothing private to reach
     named = set()

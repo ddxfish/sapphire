@@ -194,7 +194,10 @@ class ApiTokensManager:
                 raise ValueError(f"Token name '{name}' already in use")
 
             from core import token_perms
-            entry = {
+            from core import acting
+            # Whose token it is: whoever mints it (the route is browser-only).
+            # Nothing is written for the one person (acting.stamp).
+            entry = acting.stamped({
                 "id": str(uuid.uuid4()),
                 "name": name,
                 "key": _generate_token(),               # not `token`: see secret_of
@@ -202,7 +205,7 @@ class ApiTokensManager:
                 "permissions": token_perms.clean(permissions),
                 "created_at": _now_iso(),
                 "last_used_at": None,
-            }
+            })
             self._tokens.append(entry)
             if not self._save():
                 # Roll back in-memory state to keep parity with disk

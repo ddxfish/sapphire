@@ -1530,22 +1530,26 @@ def said(device_id, line, text, images=None):
         images = [i for i in (images or []) if isinstance(i, dict) and i.get('data')][:4]
         if not text and not images:
             return {'ok': False, 'error': 'Nothing was said.'}
-        part = _chat_part(row)
-        chat, settings, why = chat_for((part or {}).get('config'), row['id'])
-        if settings is None:
-            return {'ok': False, 'error': why}
-        logger.info(f"[DEVICES] {row['id']} said {len(text)} chars"
-                    + (f" and {len(images)} picture(s)" if images else '') + f" for chat '{chat}'")
-        if not _take_slot(row['id']):
-            return {'ok': False, 'busy': True, 'chat': chat,
-                    'error': f"'{row['id']}' already has {MAX_WAITING} questions waiting."}
-        try:
-            _spawn(_turn, row, chat, text or 'A picture.', None, str(line or '').strip() or origin_line(row),
-                   True, images)
-        except Exception:
-            _free_slot(row['id'])
-            raise
-        return {'ok': True, 'accepted': True, 'chat': chat}
+        # The device's owner acts from here: a phone's ping arrives on the
+        # plugin's own reader thread with nobody acting, and the device's chat
+        # was looked up (and made) before the turn put its owner on.
+        with acting.unless_someone(acting.device_owner(row), 'device'):
+            part = _chat_part(row)
+            chat, settings, why = chat_for((part or {}).get('config'), row['id'])
+            if settings is None:
+                return {'ok': False, 'error': why}
+            logger.info(f"[DEVICES] {row['id']} said {len(text)} chars"
+                        + (f" and {len(images)} picture(s)" if images else '') + f" for chat '{chat}'")
+            if not _take_slot(row['id']):
+                return {'ok': False, 'busy': True, 'chat': chat,
+                        'error': f"'{row['id']}' already has {MAX_WAITING} questions waiting."}
+            try:
+                _spawn(_turn, row, chat, text or 'A picture.', None, str(line or '').strip() or origin_line(row),
+                       True, images)
+            except Exception:
+                _free_slot(row['id'])
+                raise
+            return {'ok': True, 'accepted': True, 'chat': chat}
     except Exception as e:
         logger.error(f"[DEVICES] said({device_id}) failed: {e}", exc_info=True)
         return {'ok': False, 'error': f"Something went wrong ({type(e).__name__})."}

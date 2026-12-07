@@ -60,6 +60,7 @@ import time
 import uuid
 
 from core.event_bus import publish, Events
+from core.chat.history import foreign_to_open
 
 logger = logging.getLogger(__name__)
 
@@ -1229,7 +1230,7 @@ def _door_line(chat, seat, text, images=None):
         active = _sm().get_active_chat_name()
     except Exception:
         active = None
-    tag = {'chat': chat, 'foreign': bool(chat != active), 'source': SOURCE,
+    tag = {'chat': chat, 'foreign': foreign_to_open(chat, active), 'source': SOURCE,
            'speaker': seat['id'], 'name': seat.get('name'), 'persona': seat.get('persona'), 'kind': DOOR}
     publish(Events.VOICE_TURN_START, {'message_id': mid, **tag})
     append_line(chat, 'assistant', text, seat['id'], seat.get('name'), persona=seat.get('persona'), kind=DOOR,
@@ -1703,7 +1704,7 @@ def _seat_turn(chat, seat, rt, prep=None):
         active = _sm().get_active_chat_name()
     except Exception:
         active = None
-    tag = {'chat': chat, 'foreign': bool(chat != active), 'source': SOURCE,
+    tag = {'chat': chat, 'foreign': foreign_to_open(chat, active), 'source': SOURCE,
            'speaker': seat['id'], 'name': seat.get('name'), 'persona': seat.get('persona')}
     cut, report, timer, started = [], {}, [], []
 
@@ -1826,7 +1827,7 @@ def _guest_turn(chat, seat, rt, prep=None):
         active = _sm().get_active_chat_name()
     except Exception:
         active = None
-    tag = {'chat': chat, 'foreign': bool(chat != active), 'source': SOURCE,
+    tag = {'chat': chat, 'foreign': foreign_to_open(chat, active), 'source': SOURCE,
            'speaker': seat['id'], 'name': name, 'persona': '', 'kind': GUEST}
     box = {}
 
@@ -2106,7 +2107,7 @@ def _door_turn(chat, seat, rt, prep=None):
         active = _sm().get_active_chat_name()
     except Exception:
         active = None
-    tag = {'chat': chat, 'foreign': bool(chat != active), 'source': SOURCE,
+    tag = {'chat': chat, 'foreign': foreign_to_open(chat, active), 'source': SOURCE,
            'speaker': seat['id'], 'name': name, 'persona': seat.get('persona'), 'kind': DOOR}
     d.park(mid, prep['cue'], prep['images'])
     publish(Events.VOICE_TURN_START, {'message_id': mid, **tag})

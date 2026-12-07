@@ -523,7 +523,8 @@ class ContinuityScheduler:
     # the executor runs - from a REST post or a task import that was a way to
     # run any file on disk (DRY scout, 2026-10-27).
     INTERNAL_FIELDS = ('id', 'handler', 'plugin_dir', 'run_count', 'last_run', 'last_response', 'created',
-                       'runtime', 'idle_stretch', 'idle_fires')
+                       'runtime', 'idle_stretch', 'idle_fires',
+                       'person')        # whose task it is: stamped below from whoever creates it, never posted
 
     def create_task(self, data: Dict, trusted: bool = False) -> Dict:
         """Create new task, returns the created task. trusted=True: an
@@ -611,6 +612,13 @@ class ContinuityScheduler:
             "last_response": None,
             "created": _user_now().isoformat()
         }
+        # Whose task it is: whoever creates it (a page, her tool inside a turn,
+        # a plugin's route). Nothing is written for the one person, nor for a
+        # manifest schedule registered at boot with nobody acting: an absent
+        # key reads back as this install's one person (acting.stamp). A plain
+        # id, never the person object: _save_tasks only LOGS a value it cannot
+        # write, and every later change to any task would be lost at restart.
+        acting.stamped(task)
 
         # Privacy carrier (2026-08-09, vault phase 0c): privacy is part of the
         # task's CONTRACT, not a lookup side-effect. Stamped here from the

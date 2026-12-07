@@ -449,7 +449,8 @@ def run_turn(chat, text, images=None, speak=None, source='cadence', on_event=Non
             active = sm.get_active_chat_name()
         except Exception:
             active = None
-        foreign = bool(chat and chat != active)
+        from core.chat.history import foreign_to_open
+        foreign = foreign_to_open(chat, active)
         _pub(Events.VOICE_TURN_START, {"message_id": mid, "user_text": text,
                                           "chat": chat, "foreign": foreign, "source": source})
         rows_before = _live_row_count(sm, chat)
