@@ -62,6 +62,10 @@ You can run bot and client accounts simultaneously. Each account appears by its 
 
 Each account can have its own daemon task with different filters and prompts. Use the bot for public interactions and the client for private power-user workflows.
 
+### Account names
+
+Every account has its own name, and a name already in use is refused. To replace an account (a new bot token, or signing a phone account in again after its session expired), **Remove** it first, then add it again.
+
 ## Tools
 
 All tools work identically for both account types:

@@ -18,12 +18,11 @@ import logging
 import os
 import re
 import sys
-import threading
 from datetime import datetime
 
 from core.setup import CONFIG_DIR
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps
 from core.credentials_manager import DecryptionError
 
 logger = logging.getLogger(__name__)
@@ -32,8 +31,79 @@ SECRETS_FILE = CONFIG_DIR / 'device_secrets.json'
 _ID_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,32}$')
 _FIELD_RE = re.compile(r'[a-z0-9][a-z0-9_.-]{0,80}$')   # 'driver.field'
 
-_lock = threading.RLock()
 _data = None
+_seen = None            # the file as it was last read or written here (core.fs_utils.file_sig)
+broken_error = None     # why the file can't be read; while set, every save is refused
+
+
+def _keep_aside(sig):
+    """A copy of the unreadable file beside it, named by the file's own time:
+    one copy per version of it, however often it is met. The path, or ''."""
+    try:
+        import shutil
+        stamp = datetime.fromtimestamp(sig[0] / 1e9).strftime('%Y%m%d_%H%M%S')
+        kept = SECRETS_FILE.with_suffix(f'.json.corrupt.{stamp}')
+        shutil.copy2(SECRETS_FILE, kept)
+        return str(kept)
+    except Exception as keep_err:
+        logger.error(f"[DEVICE-SECRETS] could not keep a copy: {keep_err}")
+        return ''
+
+
+def _refresh():
+    """With the lock just taken: read the file when it is not the one last
+    read or written here. That is the first use, and every time another
+    Sapphire under this OS user saved a device's secret since: this store
+    used to read the file once and write its whole copy back, which removed
+    theirs. Each version of the file is looked at once.
+
+    A file that cannot be read is NEVER WRITTEN OVER (it used to be, at the
+    next save: every device's stored secret gone). It is copied aside, what
+    was already loaded is kept (or nothing, at boot), and every change is
+    refused until the file reads again, is taken away, or start_fresh()."""
+    global _data, _seen, broken_error
+    sig = file_sig(SECRETS_FILE)
+    if _data is not None and sig == _seen:
+        return
+    first = _data is None
+    if first:
+        _data = {'devices': {}}
+        sweep_temps(SECRETS_FILE)
+    if sig is None:
+        # Not there. At boot: no secrets yet. Later: gone for the moment an
+        # editor takes to replace it (the next look finds what replaced it),
+        # or taken away by hand, which also ends "unreadable".
+        if broken_error:
+            logger.info("[DEVICE-SECRETS] the unreadable file is gone: changes are allowed again")
+        _seen, broken_error = None, None
+        return
+    _seen = sig
+    try:
+        loaded = json.loads(SECRETS_FILE.read_text(encoding='utf-8-sig'))
+        if not isinstance(loaded, dict) or not isinstance(loaded.get('devices'), dict):
+            raise ValueError("no 'devices' table")
+    except FileNotFoundError:
+        _seen = None
+        return
+    except Exception as e:
+        logger.critical(f"[DEVICE-SECRETS] {SECRETS_FILE} is unreadable: {e}")
+        kept = _keep_aside(sig)
+        if kept:
+            logger.critical(f"[DEVICE-SECRETS] unreadable file kept as {kept}")
+        broken_error = (
+            f"The stored secrets of your devices ({SECRETS_FILE}) can't be read ({e}). Sapphire is "
+            + ("running without them" if first else "keeping the ones she already had")
+            + " and won't save over the file. Fix the file (she reads it again by herself), or start fresh"
+            + (f" (a copy is kept at {kept})." if kept else "."))
+        return
+    if broken_error:
+        logger.info("[DEVICE-SECRETS] the file can be read again: changes are allowed again")
+    _data, broken_error = loaded, None
+
+
+# Every read and change is made under this lock. Taking it follows the file
+# (above) and holds an OS lock for the block (core.fs_utils.FreshLock).
+_lock = FreshLock(_refresh, lambda: SECRETS_FILE.with_suffix('.lock'))
 
 
 class Secrets:
@@ -72,44 +142,77 @@ def _crypto():
 
 
 def _load():
-    global _data
-    if _data is not None:
-        return _data
-    _data = {'devices': {}}
-    if SECRETS_FILE.exists():
-        try:
-            loaded = json.loads(SECRETS_FILE.read_text(encoding='utf-8'))
-            if not isinstance(loaded.get('devices'), dict):
-                raise ValueError("no 'devices' table")
-            _data = loaded
-        except Exception as e:
-            logger.critical(f"[DEVICE-SECRETS] {SECRETS_FILE} is unreadable: {e}")
-            try:
-                import shutil
-                stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                kept = SECRETS_FILE.with_suffix(f'.json.corrupt.{stamp}')
-                shutil.copy2(SECRETS_FILE, kept)
-                logger.critical(f"[DEVICE-SECRETS] unreadable file kept as {kept}")
-            except Exception as keep_err:
-                logger.error(f"[DEVICE-SECRETS] could not keep a copy: {keep_err}")
+    """The table. Callers hold _lock, which has just brought it up to date."""
+    if _data is None:
+        _refresh()
     return _data
 
 
 def _save():
+    global _seen
+    if broken_error:
+        logger.error("[DEVICE-SECRETS] save refused: the file is unreadable - fix it or start fresh")
+        return False
+    tmp = None
     try:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = SECRETS_FILE.with_suffix('.tmp')
-        with open(tmp, 'w', encoding='utf-8') as f:
+        tmp, f = private_temp(SECRETS_FILE)          # this save's own, 0600 from the first byte
+        with f:
             json.dump(_data, f, indent=2)
             _fsync_file(f)
         if sys.platform != 'win32':
             os.chmod(tmp, 0o600)
+        wrote = file_sig(tmp)                         # what THIS save wrote (a rename keeps time, size and inode)
         replace_with_retry(tmp, SECRETS_FILE)
+        _seen = wrote
         _fsync_dir(SECRETS_FILE.parent)
         return True
     except Exception as e:
         logger.error(f"[DEVICE-SECRETS] save failed: {e}")
+        try:
+            if tmp is not None:
+                tmp.unlink()
+        except Exception:
+            pass
         return False
+
+
+def unreadable():
+    """Why the file can't be read (the words for the person), or None. Looks
+    at the file."""
+    with _lock:
+        return broken_error
+
+
+def start_fresh() -> str:
+    """The repair for an unreadable file: begin again with no device secrets.
+    Only while the file IS unreadable: the button that calls this stays on its
+    notification after the file was fixed by hand, and a late click must not
+    empty a file that reads. And only with a copy of the unreadable file kept."""
+    global _data, broken_error
+    with _lock:
+        if not broken_error:
+            return "The file can be read again. Nothing was changed."
+        kept = _keep_aside(_seen) if _seen else ''
+        if not kept:
+            raise RuntimeError("could not keep a copy of the unreadable file, so it was left as it is")
+        was, broken_error = broken_error, None
+        before, _data = _data, {'devices': {}}
+        if not _save():
+            _data, broken_error = before, was
+            raise RuntimeError("could not write a fresh device secrets file")
+    return (f"Started fresh. Your old file is kept as {kept}. "
+            "Enter each device's password or key again in Settings > Devices.")
+
+
+def _refused(what):
+    """True while the file is unreadable (callers hold _lock): what is held
+    then is not what is stored, so nothing is changed, and nothing is called
+    done that would come back when the file is fixed."""
+    if broken_error:
+        logger.error(f"[DEVICE-SECRETS] {what} refused: the file is unreadable - fix it or start fresh")
+        return True
+    return False
 
 
 def _ok(device_id, field=None):
@@ -135,6 +238,8 @@ def put(device_id, field, value):
         logger.error(f"[DEVICE-SECRETS] refusing to store {device_id}.{field} unscrambled")
         return False
     with _lock:
+        if _refused(f"storing {device_id}.{field}"):
+            return False
         devices = _load()['devices']
         before = devices.get(device_id, {}).get(field)
         devices.setdefault(device_id, {})[field] = scrambled
@@ -142,16 +247,21 @@ def put(device_id, field, value):
             return True
         if before is None:      # the save failed: memory must match the disk
             devices[device_id].pop(field, None)
+            if not devices[device_id]:
+                devices.pop(device_id, None)        # and no empty row left for a later save to write
         else:
             devices[device_id][field] = before
         return False
 
 
 def clear(device_id, field):
-    """Forget one secret. True when it is gone (also when it never existed)."""
+    """Forget one secret. True when it is gone (also when it never existed).
+    False while the file is unreadable, as put, delete and rename are."""
     if not _ok(device_id, field):
         return False
     with _lock:
+        if _refused(f"clearing {device_id}.{field}"):
+            return False
         devices = _load()['devices']
         row = devices.get(device_id)
         if not row or field not in row:
@@ -170,6 +280,8 @@ def delete(device_id):
     if not _ok(device_id):
         return False
     with _lock:
+        if _refused(f"forgetting {device_id}"):
+            return False
         devices = _load()['devices']
         before = devices.pop(device_id, None)
         if before is None or _save():
@@ -183,6 +295,8 @@ def rename(old_id, new_id):
     if not _ok(old_id) or not _ok(new_id):
         return False
     with _lock:
+        if _refused(f"renaming {old_id}"):
+            return False
         devices = _load()['devices']
         if old_id == new_id or old_id not in devices:
             return True
@@ -232,6 +346,6 @@ def resolve(device_id):
 
 def reload():
     """Drop the in-memory copy; the next call reads the file again."""
-    global _data
+    global _data, _seen, broken_error
     with _lock:
-        _data = None
+        _data, _seen, broken_error = None, None, None

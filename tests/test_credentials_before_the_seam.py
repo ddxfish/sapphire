@@ -5,9 +5,9 @@ pins what that one does not reach, so each leg of 4-9 has a tripwire:
 
   1. Asking for accounts through a ROUTE writes nothing: the file is the same
      file (not only the same bytes) after every GET.
-  2. Four things that are wrong today with one person, each written as the
-     RIGHT behaviour and marked as expected to fail. The leg that fixes one
-     removes its mark; a mark left on a fixed thing fails loudly (strict).
+  2. Four things that were wrong with one person on 2026-12-07, each written
+     as the RIGHT behaviour. They were marked as expected to fail until the
+     leg that fixed them (4-9b the ssh list, 4-9c the rest).
 
 One GET is known to write and is not on the list as a clean one: the Google
 Calendar account list copies old plugin settings into the file when the list
@@ -108,7 +108,7 @@ def test_the_phone_account_list_writes_nothing(filled):
     assert file_sig(path) == same_file and path.read_bytes() == before
 
 
-# ── 2. wrong today, with one person ──
+# ── 2. wrong on 2026-12-07 with one person, fixed in rung 4-9b and 4-9c ──
 
 def test_the_ssh_server_list_handed_out_is_a_copy(files):
     """Fixed in rung 4-9b. It was the live list: a caller that changed what
@@ -124,12 +124,11 @@ def test_the_ssh_server_list_handed_out_is_a_copy(files):
     assert m.get_ssh_servers() == [{'name': 'box', 'host': 'box.example', 'user': 'me', 'port': 22, 'key_path': ''}]
 
 
-@pytest.mark.xfail(strict=True, reason="known 2026-12-07: the phone account's save page writes '' over a REST "
-                                       "secret it could not read; rung 4-9c")
 def test_saving_a_phone_account_never_blanks_a_secret_it_could_not_read(files):
     """The page sends an empty secret to mean "keep the one you have". The
-    route reads the one it has with the lenient reader, which answers '' for
-    a value that will not decrypt, and saves that."""
+    route used to read the one it had with the lenient reader, which answers
+    '' for a value that will not decrypt, and saved that. Now the store keeps
+    a secret it is not given, as it is stored."""
     m = _manager()
     assert m.set_twilio_account('default', 'sip.example.com', 'sipuser', 'sip-pass-not-real',
                                 account_sid='AC-not-real', auth_token='rest-secret-not-real')
@@ -139,10 +138,38 @@ def test_saving_a_phone_account_never_blanks_a_secret_it_could_not_read(files):
     path.write_text(json.dumps(data, indent=2), encoding='utf-8')
 
     routes = _by_path('core/plugins/twilio-voice/routes/accounts.py', '_seam_twilio_accounts')
-    routes.save_account(body={'scope': 'default', 'sip_domain': 'sip.example.com', 'sip_user': 'sipuser',
-                              'greeting': 'hello'}, credentials=m)
+    kept_pass = data['twilio_accounts']['default']['sip_pass']
+    assert routes.save_account(body={'scope': 'default', 'sip_domain': 'sip.example.com', 'sip_user': 'sipuser',
+                                     'greeting': 'hello'}, credentials=m) == {'ok': True}
     after = json.loads(path.read_text(encoding='utf-8'))['twilio_accounts']['default']
     assert after['auth_token'] == 'enc:this-will-not-decrypt', "the stored secret was written over"
+    assert after['sip_pass'] == kept_pass and after['greeting'] == 'hello'
+    assert m.get_twilio_account('default')['sip_pass'] == 'sip-pass-not-real'
+
+
+def test_the_phone_account_page_keeps_replaces_and_asks_as_it_did(files):
+    m = _manager()
+    routes = _by_path('core/plugins/twilio-voice/routes/accounts.py', '_seam_twilio_accounts')
+    base = {'scope': 'line', 'sip_domain': 'sip.example.com', 'sip_user': 'sipuser'}
+    assert routes.save_account(body=base, credentials=m) == {'ok': False, 'error': 'sip_pass required for a new account'}
+    assert m.list_twilio_accounts() == []
+    assert routes.save_account(body={**base, 'sip_pass': 'pass-one-not-real', 'account_sid': 'AC-not-real',
+                                     'auth_token': 'rest-one-not-real'}, credentials=m) == {'ok': True}
+    # blank secrets: kept, and still readable
+    assert routes.save_account(body={**base, 'account_sid': 'AC-not-real', 'number': '+15550100'}, credentials=m) == {'ok': True}
+    got = m.get_twilio_account('line')
+    assert (got['sip_pass'], got['auth_token'], got['number']) == ('pass-one-not-real', 'rest-one-not-real', '+15550100')
+    # typed secrets: replaced
+    assert routes.save_account(body={**base, 'sip_pass': 'pass-two-not-real', 'auth_token': 'rest-two-not-real'},
+                               credentials=m) == {'ok': True}
+    got = m.get_twilio_account('line')
+    assert (got['sip_pass'], got['auth_token']) == ('pass-two-not-real', 'rest-two-not-real')
+    # the store itself: '' clears, None keeps, a new account given None has none
+    assert m.set_twilio_account('line', 'sip.example.com', 'sipuser', None, auth_token='')
+    got = m.get_twilio_account('line')
+    assert (got['sip_pass'], got['auth_token']) == ('pass-two-not-real', '')
+    assert m.set_twilio_account('other', 'sip.example.com', 'sipuser', None, auth_token=None)
+    assert (m.get_twilio_account('other')['sip_pass'], m.get_twilio_account('other')['auth_token']) == ('', '')
 
 
 # the device secret store: core/devices/secret_store.py
@@ -159,19 +186,137 @@ def ds(files):
         mod.reload()
 
 
-@pytest.mark.xfail(strict=True, reason="known 2026-12-07: after an unreadable load the device secret store "
-                                       "saves over the file; rung 4-9c")
 def test_a_device_secret_file_that_cannot_be_read_is_never_written_over(ds):
     mod, path, _mgr = ds
     broken = '{"devices": {"desk": {"ssh.password": "enc:keep-me",}}}'
     path.write_text(broken, encoding='utf-8')
     mod.reload()
+    # Every change is refused, not only a save: what she holds (nothing) is
+    # not what is stored, and a clear or a delete called "done" here would
+    # come back when the file is fixed.
     assert mod.put('desk', 'ssh.password', 'a-new-one-not-real') is False
+    assert mod.clear('desk', 'ssh.password') is False and mod.delete('desk') is False
+    assert mod.rename('desk', 'tower') is False
+    assert mod.status('desk') == {}, "a refused save left its value in memory"
     assert path.read_text(encoding='utf-8') == broken
+    assert 'device_secrets.json' in mod.unreadable() and 'start fresh' in mod.unreadable()
+    assert len(list(path.parent.glob('device_secrets.json.corrupt.*'))) == 1, "one copy per broken file, however often it is met"
 
 
-@pytest.mark.xfail(strict=True, reason="known 2026-12-07: the device secret store reads its file once; another "
-                                       "Sapphire's saved secret is wiped by the next save here; rung 4-9c")
+def test_a_device_secret_file_that_breaks_later_keeps_what_was_loaded(ds):
+    mod, path, _mgr = ds
+    assert mod.put('desk', 'ssh.password', 'one-not-real')
+    path.write_text('{"devices": ', encoding='utf-8')
+    assert mod.resolve('desk').get('ssh.password') == 'one-not-real', "she keeps what she had"
+    assert mod.put('desk', 'ssh.key', 'two-not-real') is False and mod.status('desk') == {'ssh.password': 'set'}
+    assert path.read_text(encoding='utf-8') == '{"devices": '
+    # fixed by hand: read again by herself, saves allowed again
+    path.write_text(json.dumps({'devices': {'desk': {'ssh.password': _mgr.scramble('fixed-not-real')}}}), encoding='utf-8')
+    assert mod.unreadable() is None and mod.resolve('desk').get('ssh.password') == 'fixed-not-real'
+    assert mod.put('desk', 'ssh.key', 'two-not-real') is True
+
+
+def test_start_fresh_on_a_device_secret_file_that_reads_again_changes_nothing(ds):
+    """The button stays on its notification after the file was fixed by hand
+    (the notice itself says to fix it). A late click emptied the fixed file,
+    with only the BROKEN version kept aside (scout hunt 2026-12-07)."""
+    mod, path, mgr = ds
+    path.write_text('{"devices": ', encoding='utf-8')
+    mod.reload()
+    assert mod.unreadable()
+    fixed = json.dumps({'devices': {'desk': {'ssh.password': mgr.scramble('fixed-not-real')}}})
+    path.write_text(fixed, encoding='utf-8')
+    assert 'Nothing was changed' in mod.start_fresh()
+    assert path.read_text(encoding='utf-8') == fixed and mod.resolve('desk').get('ssh.password') == 'fixed-not-real'
+    assert 'Nothing was changed' in mod.start_fresh(), "and on a file that never was unreadable"
+
+
+def test_the_same_for_the_credentials_file(files):
+    m = _manager()
+    assert m.set_llm_api_key('claude', 'keep-me-not-real')
+    path = files / 'credentials.json'
+    good = path.read_text(encoding='utf-8')
+    assert 'Nothing was changed' in m.start_fresh() and path.read_text(encoding='utf-8') == good
+    path.write_text('{"llm": ', encoding='utf-8')
+    assert m.get_llm_api_key('claude') == 'keep-me-not-real' and m.corrupt_error
+    path.write_text(good + ' ', encoding='utf-8')                # fixed by hand
+    assert 'Nothing was changed' in m.start_fresh()
+    assert m.corrupt_error is None and m.get_llm_api_key('claude') == 'keep-me-not-real'
+    assert json.loads(path.read_text(encoding='utf-8'))['llm']['claude']['api_key'] == 'keep-me-not-real'
+
+
+def test_start_fresh_never_replaces_an_unreadable_file_it_could_not_copy(ds):
+    mod, path, _mgr = ds
+    path.write_text('not json at all', encoding='utf-8')
+    mod.reload()
+    assert mod.unreadable()
+    with patch('shutil.copy2', side_effect=OSError('disk full')):
+        with pytest.raises(RuntimeError):
+            mod.start_fresh()
+    assert path.read_text(encoding='utf-8') == 'not json at all' and mod.unreadable()
+
+
+def test_taking_the_unreadable_file_away_ends_it_too(ds):
+    mod, path, _mgr = ds
+    path.write_text('not json at all', encoding='utf-8')
+    mod.reload()
+    assert mod.unreadable() and mod.put('desk', 'ssh.password', 'x-not-real') is False
+    path.unlink()
+    assert mod.unreadable() is None and mod.put('desk', 'ssh.password', 'x-not-real') is True
+
+
+def test_no_device_is_added_while_its_name_could_inherit_an_old_secret(ds, tmp_path, monkeypatch):
+    """The engine forgets a name's old secrets before it adds a device under
+    it. With the file unreadable it cannot: the device is not added, or the
+    file, fixed later, would hand it the last owner's password."""
+    from core.devices import engine
+    mod, path, _mgr = ds
+    path.write_text('{"devices": {"nas": {"ssh.password": "enc:the-old-one",}}}', encoding='utf-8')
+    mod.reload()
+    monkeypatch.setattr(engine, '_secrets', lambda: mod)
+    monkeypatch.setattr(engine, 'rows', lambda: {})
+    monkeypatch.setattr(engine, '_build_part', lambda *a, **kw: ({'driver': 'ssh'}, {}, {}))
+    monkeypatch.setattr(engine, 'locked', lambda row: False)
+    wrote = []
+    monkeypatch.setattr(engine, '_write', lambda step: wrote.append(step))
+    with pytest.raises(engine.DeviceError) as e:
+        engine.add('nas', 'NAS', 'ssh')
+    assert "can't be added" in str(e.value) and wrote == []
+
+
+def test_start_fresh_is_the_way_out_of_an_unreadable_device_secret_file(ds):
+    mod, path, _mgr = ds
+    path.write_text('not json at all', encoding='utf-8')
+    mod.reload()
+    assert mod.unreadable()
+    assert 'Settings > Devices' in mod.start_fresh()
+    assert mod.unreadable() is None and json.loads(path.read_text(encoding='utf-8')) == {'devices': {}}
+    kept = list(path.parent.glob('device_secrets.json.corrupt.*'))
+    assert len(kept) == 1 and kept[0].read_text(encoding='utf-8') == 'not json at all'
+    assert mod.put('desk', 'ssh.password', 'new-not-real') is True
+    assert 'Nothing was changed' in mod.start_fresh() and mod.status('desk') == {'ssh.password': 'set'}
+
+
+def test_a_device_secret_save_is_private_and_leaves_no_temp(ds):
+    """Its own temp name, 0600 from the first byte (it was one shared
+    `device_secrets.tmp`, made at the umask and tightened afterwards)."""
+    import os
+    import stat
+    mod, path, _mgr = ds
+    made, real = [], mod.private_temp
+
+    def watched(p):
+        tmp, f = real(p)
+        made.append((tmp.name, stat.S_IMODE(os.stat(tmp).st_mode)))
+        return tmp, f
+    with patch.object(mod, 'private_temp', watched):
+        assert mod.put('desk', 'ssh.password', 'one-not-real') and mod.put('desk', 'ssh.key', 'two-not-real')
+    assert len({name for name, _mode in made}) == 2 and all(name != 'device_secrets.tmp' for name, _mode in made)
+    if sys.platform != 'win32':
+        assert all(mode == 0o600 for _name, mode in made) and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not list(path.parent.glob('device_secrets.*.tmp'))
+
+
 def test_a_device_secret_saved_by_another_sapphire_survives_a_save_here(ds):
     mod, path, mgr = ds
     assert mod.put('desk', 'ssh.password', 'one-not-real')
@@ -181,6 +326,12 @@ def test_a_device_secret_saved_by_another_sapphire_survives_a_save_here(ds):
     assert mod.put('desk', 'ssh.key', 'three-not-real')
     assert 'porch' in json.loads(path.read_text(encoding='utf-8'))['devices']
     assert mod.resolve('porch').get('ipcam.password') == 'two-not-real'
+    # and a delete the other one made is not undone by a save here
+    data = json.loads(path.read_text(encoding='utf-8'))
+    del data['devices']['porch']
+    path.write_text(json.dumps(data), encoding='utf-8')
+    assert mod.put('desk', 'ssh.port', 'four-not-real')
+    assert 'porch' not in json.loads(path.read_text(encoding='utf-8'))['devices'] and mod.status('porch') == {}
 
 
 # Telegram: adding a bot under a name that is taken
@@ -196,7 +347,7 @@ class _State:
         self.data[key] = fn(self.data.get(key, default))
 
 
-def _telegram(tmp_path, monkeypatch, token_is_good):
+def _telegram(tmp_path, monkeypatch, token_is_good, name='Helper', phone=None):
     """The bot-token route with a stand-in for Telethon: start() writes the
     session file as Telethon does, or refuses the token."""
     auth = _by_path('core/plugins/telegram/routes/auth.py', '_seam_telegram_auth')
@@ -209,6 +360,9 @@ def _telegram(tmp_path, monkeypatch, token_is_good):
     class _Client:
         def __init__(self, session_path, api_id, api_hash):
             self.path = Path(session_path + '.session')
+
+        async def connect(self):
+            started.append('connect')
 
         async def start(self, bot_token=None):
             started.append(bot_token)
@@ -228,12 +382,13 @@ def _telegram(tmp_path, monkeypatch, token_is_good):
     monkeypatch.setattr('telethon.TelegramClient', _Client)
     monkeypatch.setitem(sys.modules, 'plugins.telegram.daemon',
                         types.SimpleNamespace(_loop=None, _connect_single=None, list_connected=lambda: []))
-    result = asyncio.run(auth.start_bot_auth(body={'bot_token': 'second-token-not-real', 'account_name': 'Helper'}))
+    if phone:
+        result = asyncio.run(auth.start_auth(body={'phone': phone, 'account_name': name}))
+    else:
+        result = asyncio.run(auth.start_bot_auth(body={'bot_token': 'second-token-not-real', 'account_name': name}))
     return result, state, sessions / 'helper.session', started
 
 
-@pytest.mark.xfail(strict=True, reason="known 2026-12-07: a second Telegram bot under a taken name replaces the "
-                                       "first one's token and session; rung 4-9c")
 def test_a_telegram_bot_under_a_taken_name_is_refused(tmp_path, monkeypatch):
     result, state, session, started = _telegram(tmp_path, monkeypatch, token_is_good=True)
     assert result.get('error') and not started, "the new token was tried against the first bot's session"
@@ -241,10 +396,101 @@ def test_a_telegram_bot_under_a_taken_name_is_refused(tmp_path, monkeypatch):
     assert session.read_bytes() == b'the first bot'
 
 
-@pytest.mark.xfail(strict=True, reason="known 2026-12-07: a refused token under a taken name deletes the first "
-                                       "bot's session file; rung 4-9c")
 def test_a_refused_telegram_token_leaves_the_first_bots_session(tmp_path, monkeypatch):
     result, state, session, _started = _telegram(tmp_path, monkeypatch, token_is_good=False)
     assert result.get('error')
     assert session.exists() and session.read_bytes() == b'the first bot'
     assert state.data['accounts']['helper']['bot_token'] == 'first-token-not-real'
+
+
+def test_a_telegram_phone_account_under_a_taken_name_is_refused_before_a_code_is_sent(tmp_path, monkeypatch):
+    """The same for the phone flow: its login would be moved over the first
+    account's session when the code was confirmed. Replacing is Remove, then Add."""
+    result, state, session, started = _telegram(tmp_path, monkeypatch, token_is_good=True, phone='+15550100')
+    assert 'already exists' in result.get('error', '') and not started
+    assert state.data['accounts']['helper']['bot_token'] == 'first-token-not-real'
+    assert session.read_bytes() == b'the first bot'
+
+
+def test_a_session_file_alone_takes_the_name(tmp_path, monkeypatch):
+    """A client account can be a session file with no saved row (the list
+    shows those too): its name is taken all the same."""
+    auth = _by_path('core/plugins/telegram/routes/auth.py', '_seam_telegram_auth')
+    sessions = tmp_path / 'telegram_sessions'
+    sessions.mkdir()
+    (sessions / 'phone.session').write_bytes(b'a client')
+    monkeypatch.setattr(auth, 'SESSION_DIR', sessions)
+    monkeypatch.setattr(auth, '_get_state', lambda: _State({}))
+    assert 'already exists' in auth._taken('phone') and auth._taken('other') == ''
+
+
+def test_a_telegram_bot_under_a_free_name_is_added_as_before(tmp_path, monkeypatch):
+    result, state, first_session, started = _telegram(tmp_path, monkeypatch, token_is_good=True, name='Second')
+    assert result.get('status') == 'authenticated' and started == ['second-token-not-real']
+    assert state.data['accounts']['second']['bot_token'] == 'second-token-not-real'
+    assert state.data['accounts']['helper']['bot_token'] == 'first-token-not-real'
+    assert first_session.read_bytes() == b'the first bot'
+    assert (first_session.parent / 'second.session').read_bytes() == b'the second bot'
+
+
+def test_a_refused_token_under_a_free_name_cleans_up_only_its_own_session(tmp_path, monkeypatch):
+    result, state, first_session, _started = _telegram(tmp_path, monkeypatch, token_is_good=False, name='Second')
+    assert result.get('error') and 'second' not in state.data['accounts']
+    assert first_session.read_bytes() == b'the first bot'
+
+
+def test_boot_says_an_unreadable_device_secret_file_and_offers_the_way_out(ds):
+    """The boot block itself, run as it stands in sapphire.py: a refusal to
+    save with no notice and no button would leave a person stuck."""
+    import textwrap
+    mod, path, _mgr = ds
+    src = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
+    start = src.index("    # And for the stored secrets of her devices")
+    end = src.index('logger.debug(f"device-secrets-corrupt notice skipped: {e}")', start)
+    block = textwrap.dedent(src[start:src.index('\n', end) + 1])
+    said, repairs = [], {}
+
+    def run():
+        from core import notify
+        with patch.object(notify, 'notify', lambda *a, **kw: said.append((a, kw))), \
+             patch.object(notify, 'register_repair', lambda name, fn: repairs.__setitem__(name, fn)):
+            exec(compile(block, 'sapphire.py (device secrets notice)', 'exec'), {'logger': __import__('logging').getLogger('t')})
+    run()
+    assert repairs == {'device-secrets-fresh': mod.start_fresh} and said == [], "a readable (or absent) file says nothing"
+    path.write_text('{"devices": ', encoding='utf-8')
+    mod.reload()
+    run()
+    (title, level, body), kw = said[0]
+    assert level == 'error' and 'device_secrets.json' in body
+    assert kw['action'] == {'repair': 'device-secrets-fresh', 'label': 'Start fresh'}
+    assert 'fresh' in repairs['device-secrets-fresh']().lower() and mod.unreadable() is None
+    # readable again at the next boot: the notice, and with it the button, is taken down
+    forgot = []
+    from core import notify
+    with patch.object(notify, 'forget', forgot.append):
+        run()
+    assert forgot == ['device-secrets-corrupt'] and len(said) == 1
+
+
+def test_a_phone_login_finished_after_its_name_was_taken_is_refused(tmp_path, monkeypatch):
+    """The code takes minutes to arrive. If another tab adds an account under
+    the name meanwhile, confirming the code must not move the new login over it."""
+    auth = _by_path('core/plugins/telegram/routes/auth.py', '_seam_telegram_auth')
+    sessions = tmp_path / 'telegram_sessions'
+    sessions.mkdir()
+    (sessions / 'helper.session').write_bytes(b'the first bot')
+    (sessions / '_helper.session').write_bytes(b'the login in progress')
+    state = _State({'helper': {'type': 'bot', 'bot_token': 'first-token-not-real'}})
+    monkeypatch.setattr(auth, 'SESSION_DIR', sessions)
+    monkeypatch.setattr(auth, '_get_state', lambda: state)
+
+    class _Client:
+        async def get_me(self):
+            raise AssertionError("the login went on")
+
+        async def disconnect(self):
+            pass
+    result = asyncio.run(auth._finalize_auth('helper', _Client(), '+15550100'))
+    assert 'already exists' in result.get('error', '')
+    assert (sessions / 'helper.session').read_bytes() == b'the first bot' and not (sessions / '_helper.session').exists()
+    assert state.data['accounts']['helper'] == {'type': 'bot', 'bot_token': 'first-token-not-real'}

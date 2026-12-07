@@ -797,7 +797,12 @@ def add(device_id, label, driver_id, config=None, location=''):
                           'enabled': True, 'created': int(time.time()), 'parts': [part]})
     row['locked'] = locked(row)
     # A name that was used before must not inherit the old device's secrets.
-    _secrets().delete(device_id)
+    # When they cannot be forgotten (the secrets file is unreadable) the
+    # device is not added: fixed later, the file would hand this device the
+    # password of whatever had the name before.
+    if not _secrets().delete(device_id):
+        raise DeviceError("A device can't be added right now: the stored secrets of your devices can't be "
+                          "read or saved. See the notification about it (fix the file, or start fresh).")
     _write(lambda t: t.__setitem__(device_id, row))
     failed = _apply_secrets(device_id, part['driver'], ops)
     _health().forget(device_id)          # a reused name inherits no belief: offline until it answers

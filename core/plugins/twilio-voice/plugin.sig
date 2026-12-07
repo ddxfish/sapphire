@@ -9,7 +9,7 @@
     "hooks/hangup_sentinel.py": "sha256:7cc72f92ee1a45ff71b937e413464298ee19eb2d809d5c4872dd3d7e20e6f0c9",
     "hooks/phone_context.py": "sha256:483c127ac50dd6db7962d2a19a89bbd8607d6f1911084daee4f7b51462ff311d",
     "plugin.json": "sha256:fef47f67c5e4d4078335e0bfa85b66b99e7a86dec84246c76a6a870ecd41132e",
-    "routes/accounts.py": "sha256:237fbc3328642e35ec99f695554dddef1924a1c0c7708d64b3d6fa499de711a8",
+    "routes/accounts.py": "sha256:83c6d4a137fdcf32e36a9a1d0c71146dc03687f300bc97ee22412b6aaf05a7c6",
     "sip_endpoint.py": "sha256:089320f1acdc7514f5dd8edfad1b659d853541fc14c63a34e82b20b7ec49902c",
     "tests/conftest.py": "sha256:f8ed516b8df922ab32ea901437920e901ff3d61917ff8287f9217893da2bebf0",
     "tests/test_codec.py": "sha256:1b04054d68a51ee3fa3d4281423972a50617c923942d61ee987a4001726d874f",
@@ -22,5 +22,5 @@
     "twilio_source.py": "sha256:14150e3d1ac9acff08bc9d834723ecf79d08f5a6f041b9f137b3785c28fee89c",
     "web/index.js": "sha256:1d18a283e31e3e186fb8b734f2b61979338c8ed71341f894d75dce1379eef12b"
   },
-  "signature": "qJY6y3O40ZsvVUzKGaHZx1MqK3gOYVMO7NzEh0zf0VQU4al1a/wTXn6oPdQKKVEQxMfzO/zQQoH6Uh/WaNwPCQ=="
+  "signature": "mhZ3w1SILao90zMdAHSQwVrpBAL9aWQRcmp+HF1rrgOVvLkDIFNgyqmTd3FGAMEm5s8m6N9WF050RXgrbKhNCw=="
 }

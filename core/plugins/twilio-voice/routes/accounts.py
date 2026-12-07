@@ -18,7 +18,9 @@ def list_accounts(credentials=None, **_):
 def save_account(body=None, credentials=None, **_):
     """POST — create/update an account.
     Body: {scope, sip_domain, sip_user, sip_pass, number?, chat?, greeting?, transport?}.
-    Empty sip_pass on update keeps the stored one (don't clobber with blank)."""
+    An empty sip_pass or auth_token on update keeps the stored one. The stored
+    one is never read here to be handed back: the store keeps it as it is, so
+    one that cannot be decrypted is not saved as blank."""
     body = body or {}
     scope = (body.get("scope") or "").strip()
     sip_domain = (body.get("sip_domain") or "").strip()
@@ -26,22 +28,21 @@ def save_account(body=None, credentials=None, **_):
     sip_pass = (body.get("sip_pass") or "").strip()
     if not (scope and sip_domain and sip_user):
         return {"ok": False, "error": "scope, sip_domain, sip_user are required"}
-    existing = credentials.get_twilio_account(scope)
-    if not sip_pass:                                        # keep existing on blank
-        sip_pass = existing.get("sip_pass", "")
-        if not sip_pass:
+    if not sip_pass:                                        # keep the stored one: there has to be one
+        row = next((a for a in credentials.list_twilio_accounts() if a.get("scope") == scope), None)
+        if not (row and row.get("configured")):
             return {"ok": False, "error": "sip_pass required for a new account"}
     # REST creds (outbound calling) are optional; blank auth_token keeps stored.
-    auth_token = (body.get("auth_token") or "").strip() or existing.get("auth_token", "")
+    auth_token = (body.get("auth_token") or "").strip()
     # (Elevation moved to the Realtime rule 2026-07-16 — the key lives in the
     # rule's trigger_config now, one config surface. Stored account keys are inert.)
     ok = credentials.set_twilio_account(
-        scope, sip_domain=sip_domain, sip_user=sip_user, sip_pass=sip_pass,
+        scope, sip_domain=sip_domain, sip_user=sip_user, sip_pass=sip_pass or None,
         number=(body.get("number") or "").strip(),
         chat=(body.get("chat") or "default").strip(),
         greeting=(body.get("greeting") or "").strip(),
         account_sid=(body.get("account_sid") or "").strip(),
-        auth_token=auth_token,
+        auth_token=auth_token or None,
         transport=(body.get("transport") or "tls").strip(),
         call_provider=(body.get("call_provider") or "").strip(),
         call_model=(body.get("call_model") or "").strip())

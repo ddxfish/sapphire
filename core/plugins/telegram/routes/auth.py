@@ -31,6 +31,18 @@ def _get_state():
     return plugin_loader.get_plugin_state("telegram")
 
 
+def _taken(account_name):
+    """A message when the name already belongs to an account (a saved bot or
+    client, or a session file), else ''. Adding under a taken name used to go
+    ahead: the new login replaced the first account's token or session, and a
+    bot token Telegram refused DELETED the first account's session file on
+    the way out. Replacing an account is Remove, then Add."""
+    if account_name in (_get_state().get("accounts", {}) or {}) or (SESSION_DIR / f"{account_name}.session").exists():
+        return (f"An account named '{account_name}' already exists. "
+                "Remove it first, or pick another name.")
+    return ""
+
+
 async def list_accounts(**kwargs):
     """GET /api/plugin/telegram/accounts — list all accounts."""
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
@@ -88,7 +100,11 @@ async def start_bot_auth(**kwargs):
         return {"error": "API ID and API Hash must be configured in plugin settings first"}
 
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    taken = _taken(account_name)
+    if taken:
+        return {"error": taken}
 
+    client = None
     try:
         from telethon import TelegramClient
 
@@ -136,7 +152,17 @@ async def start_bot_auth(**kwargs):
 
     except Exception as e:
         logger.error(f"[TELEGRAM] Bot auth failed: {e}")
-        # Clean up session if created
+        # Clean up the session this attempt made (the name was free: see _taken).
+        # Closed first: on Windows an open session file cannot be removed, and
+        # the file left behind would hold the name against the next try.
+        if client is not None:
+            for close in (client.disconnect, lambda: client.session.close()):
+                try:
+                    done = close()
+                    if asyncio.iscoroutine(done):
+                        await done
+                except Exception:
+                    pass
         session_file = SESSION_DIR / f"{account_name}.session"
         if session_file.exists():
             try:
@@ -169,6 +195,9 @@ async def start_auth(**kwargs):
         return {"error": "API ID and API Hash must be configured in plugin settings first"}
 
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    taken = _taken(account_name)
+    if taken:
+        return {"error": taken}
 
     try:
         from telethon import TelegramClient
@@ -301,6 +330,10 @@ async def _finalize_auth(account_name, client, phone):
     """Move temp session to permanent, save metadata, clean up."""
     import shutil
 
+    taken = _taken(account_name)        # taken while the code was on its way (another tab added it)
+    if taken:
+        _cleanup_pending(account_name)
+        return {"error": taken}
     me = await client.get_me()
     await client.disconnect()
     # Close the SQLite session file before moving it — a live handle makes

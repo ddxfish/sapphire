@@ -173,6 +173,10 @@ You'll need to re-run setup and reconfigure settings.
 - `credentials.json` in the config folder is damaged. Sapphire refuses to save over it, so nothing more is lost.
 - Repair the file by hand, or choose to start fresh from that notification: the old file is kept beside it as `credentials.json.corrupt.<date>` and you enter your keys again.
 
+**"The stored secrets of your devices … can't be read"**
+- `device_secrets.json` in the config folder is damaged. Sapphire refuses to save over it, so nothing more is lost. Until it is fixed, a device that needs a password or key can't connect, and a new password or key can't be saved.
+- Repair the file by hand (she reads it again by herself, no restart), or choose **Start fresh** on that notification: the old file is kept beside it as `device_secrets.json.corrupt.<date>` and you enter each device's password or key again in Settings > Devices.
+
 **"Connection refused", "No LLM that's turned on answered", or "No LLM is turned on, so Auto has nothing to use"**
 - LLM server not running. Start LM Studio/llama-server first.
 - Wrong port in settings. Default expects `http://127.0.0.1:1234/v1`

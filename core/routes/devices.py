@@ -53,7 +53,10 @@ def _saved(row, failed, problems=()):
     out = {"device": _view(row)}
     notes = []
     if failed:
-        notes.append("these could not be stored: " + ", ".join(failed) + ". Enter them again")
+        from core.devices import secret_store
+        notes.append("these could not be stored: " + ", ".join(failed)
+                     + (" (the device secrets file can't be read: see the notification about it)"
+                        if secret_store.unreadable() else ". Enter them again"))
     notes += [f"the device did not take its settings ({p})" for p in problems]
     if notes:
         out["warning"] = "Saved, but " + "; ".join(notes) + "."

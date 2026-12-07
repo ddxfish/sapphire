@@ -177,6 +177,10 @@ async def _connect_accounts(plugin_loader, api_id: int, api_hash: str):
                 if not await client.is_user_authorized():
                     logger.warning(f"[TELEGRAM] Account '{account_name}' session expired — skipping")
                     await client.disconnect()
+                    try:
+                        client.session.close()      # or Windows cannot remove the file when the account is removed
+                    except Exception:
+                        pass
                     # Surface the silent-dead-daemon state to the UI. Mirrors
                     # the wakeword pattern (sapphire.py:280) so the user sees
                     # "Telegram account X needs re-auth" instead of the UI
@@ -188,8 +192,8 @@ async def _connect_accounts(plugin_loader, api_id: int, api_hash: str):
                         publish(Events.CONTINUITY_TASK_ERROR, owner=acting.account_owner('telegram', account_name), data={
                             "task": "Telegram",
                             "error": f"Telegram account '{account_name}' session expired. "
-                                     f"Daemon skipped this account — re-authenticate via "
-                                     f"Settings → Plugins → Telegram to restore messaging.",
+                                     f"Daemon skipped this account — re-authenticate (Remove it, then "
+                                     f"add it again) in Settings → Plugins → Telegram to restore messaging.",
                         })
                     except Exception:
                         pass

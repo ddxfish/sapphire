@@ -1645,8 +1645,23 @@ def run():
         if _creds_boot.corrupt_error:
             notify.notify("Saved keys can't be read", 'error', _creds_boot.corrupt_error, source='settings',
                           key='credentials-corrupt', action={'repair': 'credentials-fresh', 'label': 'Start fresh'})
+        else:
+            notify.forget('credentials-corrupt')        # it reads again: the notice and its button go
     except Exception as e:
         logger.debug(f"credentials-corrupt notice skipped: {e}")
+    # And for the stored secrets of her devices (their own file beside it).
+    try:
+        from core.devices import secret_store as _dev_secrets
+        from core import notify
+        notify.register_repair('device-secrets-fresh', _dev_secrets.start_fresh)
+        _dev_broken = _dev_secrets.unreadable()
+        if _dev_broken:
+            notify.notify("Device secrets can't be read", 'error', _dev_broken, source='devices',
+                          key='device-secrets-corrupt', action={'repair': 'device-secrets-fresh', 'label': 'Start fresh'})
+        else:
+            notify.forget('device-secrets-corrupt')     # it reads again: the notice and its button go
+    except Exception as e:
+        logger.debug(f"device-secrets-corrupt notice skipped: {e}")
     
     # Auto-detect timezone if unset (upgrades skip setup wizard)
     # 'UTC' is also the DEFAULT, so it only means "unset" when the person

@@ -149,6 +149,8 @@
   "core/devices/registry.py::_drivers": "HOUSE (scout-read 2026-12-04, not re-read by Claude: every devices table is keyed by a device, driver, port or key id)",
   "core/devices/registry.py::_generation": "HOUSE counter bumped on every driver registry change (scout-read 2026-12-05)",
   "core/devices/secret_store.py::_data": "HOUSE decrypted cache of device_secrets.json, keyed by device id (scout-read 2026-12-05)",
+  "core/devices/secret_store.py::_seen": "HOUSE the device secrets file as last read or written here (file_sig): how a change by another Sapphire is noticed (v3 rung 4-9c)",
+  "core/devices/secret_store.py::broken_error": "HOUSE why the device secrets file cannot be read; while set every save is refused (v3 rung 4-9c)",
   "core/devices/storage.py::_inflight": "HOUSE (scout-read 2026-12-04, not re-read by Claude: every devices table is keyed by a device, driver, port or key id)",
   "core/devices/storage.py::_last": "HOUSE (scout-read 2026-12-04, not re-read by Claude: every devices table is keyed by a device, driver, port or key id)",
   "core/devices/voice.py::_announcing": "HOUSE (scout-read 2026-12-04, not re-read by Claude: every devices table is keyed by a device, driver, port or key id)",

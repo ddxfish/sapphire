@@ -353,8 +353,13 @@ class CredentialsManager:
 
     def start_fresh(self) -> str:
         """The repair for an unreadable file: begin again with no saved keys.
-        The unreadable file was already copied aside by _load()."""
+        The unreadable file was already copied aside by _load(). Only while
+        the file IS unreadable: the button that calls this stays on its
+        notification after the file was fixed by hand, and a late click must
+        not empty a file that reads (taking the lock has just re-read it)."""
         with self._lock:
+            if not self.corrupt_error:
+                return "Your saved keys can be read again. Nothing was changed."
             self.corrupt_error = None
             self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)
             if not self._save():
@@ -1104,30 +1109,41 @@ class CredentialsManager:
         }
 
     def set_twilio_account(self, scope: str, sip_domain: str, sip_user: str,
-                           sip_pass: str, number: str = '', chat: str = 'default',
+                           sip_pass: Optional[str], number: str = '', chat: str = 'default',
                            greeting: str = '', account_sid: str = '',
-                           auth_token: str = '', transport: str = 'tls',
+                           auth_token: Optional[str] = '', transport: str = 'tls',
                            call_provider: str = '', call_model: str = '',
-                           elevate_key: str = '', elevate_toolset: str = '') -> bool:
+                           elevate_key: Optional[str] = '', elevate_toolset: str = '') -> bool:
         """Create/update a Twilio account. sip_pass and auth_token (the REST
-        API secret for outbound calls) are scrambled before save."""
+        API secret for outbound calls) are scrambled before save.
+
+        A secret given as None is KEPT as it is stored, without being read:
+        that is how a page says "I did not retype this one". ('' clears it.)
+        The page's route used to read the stored one and hand it back, and a
+        secret that would not decrypt read as '' and was saved as ''."""
         with self._lock:
             try:
                 if 'twilio_accounts' not in self._credentials:
                     self._credentials['twilio_accounts'] = {}
+                stored = self._credentials['twilio_accounts'].get(scope, {})
+
+                def secret(name, value):
+                    if value is None:
+                        return stored.get(name, '')
+                    return self._scramble(value) if value else ''
                 self._credentials['twilio_accounts'][scope] = {
                     'sip_domain': sip_domain,
                     'sip_user': sip_user,
-                    'sip_pass': self._scramble(sip_pass) if sip_pass else '',
+                    'sip_pass': secret('sip_pass', sip_pass),
                     'number': number,
                     'chat': chat,
                     'greeting': greeting,
                     'account_sid': account_sid,
-                    'auth_token': self._scramble(auth_token) if auth_token else '',
+                    'auth_token': secret('auth_token', auth_token),
                     'transport': transport if transport in ('tls', 'udp') else 'tls',
                     'call_provider': call_provider,
                     'call_model': call_model,
-                    'elevate_key': self._scramble(elevate_key) if elevate_key else '',
+                    'elevate_key': secret('elevate_key', elevate_key),
                     'elevate_toolset': elevate_toolset,
                 }
                 if not self._save():
