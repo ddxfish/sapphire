@@ -920,7 +920,7 @@ class TestMetaSaveFirst:
         try:
             with patch('core.prompts.save_prompt', return_value=(False, 'refused')), \
                  patch('core.prompts.get_prompt', return_value=None), \
-                 patch('core.prompts.get_active_preset_name', return_value='p'):
+                 patch('functions.meta._my_prompt', return_value=('p', {'type': 'assembled', 'components': {}})):
                 with pytest.raises(MetaError):
                     _save_and_activate_assembled(MagicMock(), candidate)
             assert prompt_state._assembled_state.get('character') == saved.get('character')
@@ -986,7 +986,7 @@ class TestAuditResilience:
         """Wearing pieces while on the 'default' sentinel saves under the
         character's name — never under the (reserved) sentinel itself."""
         from functions.meta import _get_current_preset_name
-        with patch('core.prompts.get_active_preset_name', return_value='default'):
+        with patch('functions.meta._my_prompt', return_value=('default', {})):      # the chat names no prompt
             assert _get_current_preset_name({'character': 'marcus'}) == 'marcus'
-        with patch('core.prompts.get_active_preset_name', return_value='heist'):
+        with patch('functions.meta._my_prompt', return_value=('heist', {})):        # the chat's own prompt
             assert _get_current_preset_name({'character': 'marcus'}) == 'heist'

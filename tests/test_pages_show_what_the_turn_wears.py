@@ -541,3 +541,160 @@ def test_a_name_a_locked_vault_may_hold_is_never_printed(world, monkeypatch):
         monkeypatch.setattr(prompt_vault, 'sealed_prompt', lambda name, a=answer: a)
         said = [n for n in rig.web('hello')['notices'] if GONE in n]
         assert len(said) == 1 and ('her-private-name' in said[0]) is printed, (answer, said)
+
+
+# ── her prompt tools act on the prompt of the chat their turn is in (v3 rung 4-6d, leg 4c) ──
+# prompt_view, prompt_switch, prompt_edit and prompt_pieces read "the active
+# prompt" from a per-person mirror: a name, and the pieces last put on. A
+# permanent piece change copied THOSE pieces and saved them under THAT name.
+# Both are read from the chat now, together: its `prompt` setting, and the
+# pieces saved under it.
+
+def _her_tool(rig, monkeypatch, fn, chat=None):
+    """Run `fn` as one of her tools runs: inside a tool call of a turn (typed
+    in the open chat, or by name in `chat`)."""
+    real = rig.fm._execute_function
+    got = _inside_her_tool(rig, monkeypatch, fn)
+    try:
+        rig.say({'tool': 'mind_save', 'args': {}}, 'done.')
+        (rig.pinned(chat, 'go') if chat else rig.web('go'))
+    finally:
+        monkeypatch.setattr(rig.fm, '_execute_function', real)      # one tool call, one run of `fn`
+    rig.take()
+    assert len(got) == 1
+    return got[0]
+
+
+def _mirror_says(rig, preset):
+    """Leave the per-person mirror on ANOTHER prompt: its name and its pieces,
+    as a switch that was missed, or another person's, would."""
+    with rig._acting():
+        assert rig.prompt_state.apply_scenario(preset)
+        rig.prompts.set_active_preset_name(preset)
+
+
+def _saved(rig, name):
+    return dict(rig.prompts.prompt_manager._scenario_presets[name])
+
+
+def test_a_piece_change_is_saved_into_the_chats_own_prompt_from_its_own_pieces(world, monkeypatch):
+    """The hazard this leg closes: the name from one place and the pieces from
+    another. With the mirror on `rig_asm2`, adding a piece in a chat that wears
+    `rig_asm` used to save rig_asm2's outfit plus the piece under `rig_asm2`
+    and stamp THAT onto the chat."""
+    from functions import meta
+    _c, _csrf, rig = world
+    rig.open('open')                                   # wears rig_asm: extras ['short']
+    before_mine, before_other = _saved(rig, 'rig_asm'), _saved(rig, 'rig_asm2')
+    _mirror_says(rig, 'rig_asm2')
+    msg, ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_pieces(
+        {'action': 'set', 'component': 'extras', 'key': 'cite'}))
+    assert ok, msg
+    assert _saved(rig, 'rig_asm2') == before_other, "another prompt was rewritten"
+    after = _saved(rig, 'rig_asm')
+    assert after['extras'] == ['short', 'cite']
+    rest = lambda outfit: {k: v for k, v in outfit.items() if k != 'extras' and not k.startswith('_')}
+    assert rest(after) == rest(before_mine), "every other piece is the chat's own, as it was"
+    assert rig.sm.get_chat_settings()['prompt'] == 'rig_asm'
+    assert msg.startswith("Added extras='cite'. rig_asm(")
+    sent = _prompt_sent(rig)
+    assert 'Say where you read it.' in sent and 'Keep it short.' in sent, "and the next turn wears it"
+    # and taking it off again starts from the chat's own pieces too
+    _mirror_says(rig, 'rig_asm2')
+    msg, ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_pieces(
+        {'action': 'remove', 'component': 'extras', 'key': 'cite'}))
+    assert ok and _saved(rig, 'rig_asm')['extras'] == ['short'] and _saved(rig, 'rig_asm2') == before_other
+
+
+def test_her_view_switch_and_list_name_the_chats_own_prompt(world, monkeypatch):
+    from functions import meta
+    _c, _csrf, rig = world
+    rig.open('open')
+    _mirror_says(rig, 'rig_asm2')
+    view, _ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_view({}))
+    assert view.startswith('[Active: rig_asm (assembled, ')
+    assert '[Pieces: rigchar, check, bench, calm, short]' in view
+    assert '{user_name}' in view, "the saved text, as prompt_edit matches it: names not filled in"
+    switch, _ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_switch({}))
+    assert switch.splitlines()[0] == 'Current: rig_asm'
+    listing, _ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_pieces({'action': 'list'}))
+    assert '  location (3 available) — active: bench' in listing, "its own preset's piece, not the mirror's"
+    assert '  extras (2 available) — active: short' in listing
+
+
+def test_her_edit_rewrites_the_chats_own_prompt(world, monkeypatch):
+    from functions import meta
+    _c, _csrf, rig = world
+    rig.open('side')                                   # wears the monolith rig_mono
+    _mirror_says(rig, 'rig_asm')
+    msg, ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_edit(
+        {'old_text': 'one block of text', 'new_text': 'a single block of text'}))
+    assert ok and msg.startswith("Updated prompt 'rig_mono'"), msg
+    assert 'a single block of text' in rig.prompts.prompt_manager._monoliths['rig_mono']['content']
+    assert rig.sm.get_chat_settings()['prompt'] == 'rig_mono'
+    assert 'a single block of text' in _prompt_sent(rig)
+    # pieces are not for a prompt that is one block of text: said, nothing saved
+    presets = {k: dict(v) for k, v in rig.prompts.prompt_manager._scenario_presets.items()}
+    msg = _her_tool(rig, monkeypatch, lambda: _refusal(lambda: meta._prompt_pieces(
+        {'action': 'set', 'component': 'extras', 'key': 'cite'})))
+    assert 'one block of text' in msg and 'prompt_edit' in msg
+    assert {k: dict(v) for k, v in rig.prompts.prompt_manager._scenario_presets.items()} == presets
+    assert rig.sm.get_chat_settings()['prompt'] == 'rig_mono'
+
+
+def _refusal(call):
+    from functions.meta import MetaError
+    try:
+        out = call()
+        return out[0] if isinstance(out, tuple) else str(out)
+    except MetaError as e:
+        return str(e)
+
+
+def test_a_piece_change_in_a_chat_on_default_forks_what_the_person_wears(world, monkeypatch):
+    """`default` is the outfit the person has on (core/prompt_state.py). A
+    permanent piece change there saves it as a new preset, named after its
+    character, and puts THAT on the chat: never under a name another prompt has."""
+    from functions import meta
+    _c, _csrf, rig = world
+    assert rig.sm.create_chat('plainly', {**BARE, 'prompt': 'default', 'toolset': 'all'})
+    rig.open('open')                                   # the person puts rig_asm on (character rigchar)
+    rig.open('plainly')
+    msg, ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_pieces(
+        {'action': 'set', 'component': 'extras', 'key': 'cite'}))
+    assert ok, msg
+    assert rig.sm.get_chat_settings()['prompt'] == 'rigchar'
+    assert _saved(rig, 'rigchar')['extras'] == ['short', 'cite']
+    assert _saved(rig, 'rig_asm')['extras'] == ['short'], "the prompt it was copied from is as it was"
+
+
+def test_her_switch_on_a_voice_turn_in_the_open_chat_is_the_whole_activation(world, monkeypatch):
+    """A turn pinned to the open chat (voice) IS the open chat. Her prompt_switch
+    there stamped the chat and skipped the rest: the person's outfit and the
+    timed moods stayed the old prompt's."""
+    from functions import meta
+    _c, _csrf, rig = world
+    rig.open('open')
+    with rig._acting():
+        assert rig.prompt_state.set_transient_piece('location', 'default', 5) is not False
+    msg, ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_switch({'name': 'rig_asm2'}), chat='open')
+    assert ok and msg == "Switched to 'rig_asm2' (assembled).", msg
+    assert rig.sm.get_chat_settings()['prompt'] == 'rig_asm2'
+    with rig._acting():
+        assert rig.prompt_state._assembled_state['relationship'] == 'friend', "the outfit went on the person"
+        assert rig.prompt_state.get_transients() == {}, "a mood doesn't survive becoming someone else"
+    # in ANOTHER chat's turn it is still only that chat's stamp
+    msg, ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_switch({'name': 'rig_asm'}), chat='side')
+    assert ok and msg.startswith("Switched to 'rig_asm' for this chat")
+    assert rig.sm.read_chat_settings('side')['prompt'] == 'rig_asm' and rig.sm.get_chat_settings()['prompt'] == 'rig_asm2'
+    with rig._acting():
+        assert rig.prompt_state._assembled_state['relationship'] == 'friend', "the open chat's person keeps their outfit"
+
+
+def test_her_prompt_tools_read_no_mirror():
+    import inspect
+    from functions import meta
+    src = "\n".join(line.split("#", 1)[0] for line in inspect.getsource(meta).splitlines())
+    for name in ('get_active_preset_name', 'get_current_prompt', 'get_prompt_mode', 'is_assembled_mode'):
+        assert name not in src, f'functions/meta.py reads the mirror again: {name}'
+    assert src.count('_assembled_state') == 1, "the worn outfit is read in ONE place: the piece-delete guard"

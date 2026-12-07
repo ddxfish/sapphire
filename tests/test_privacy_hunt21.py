@@ -52,7 +52,7 @@ def lanes(monkeypatch):
     from types import SimpleNamespace
     from functions import meta
     calls = []
-    sm = SimpleNamespace(get_active_chat_name=lambda: 'main')
+    sm = SimpleNamespace(get_active_chat_name=lambda: 'main', get_chat_settings=lambda: {'prompt': 'sapphire'})
     monkeypatch.setattr(meta, '_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm)))
     monkeypatch.setattr(meta, '_save_and_activate_assembled', lambda system, state=None: calls.append(('save', state)) or 'p')
     monkeypatch.setattr(meta, '_audit_emit', lambda e: None)
@@ -60,7 +60,7 @@ def lanes(monkeypatch):
     monkeypatch.setattr('core.prompts.visible_components', lambda: {'emotions': {'happy': 'x'}, 'character': {'sapphire': 'x'}})
     monkeypatch.setattr('core.prompts.set_transient_piece', lambda *a: calls.append(('transient', a)))
     monkeypatch.setattr('core.prompts.remove_transient_piece', lambda *a: calls.append(('untransient', a)) or False)
-    monkeypatch.setattr('core.prompts.get_active_preset_name', lambda: 'sapphire')
+    monkeypatch.setattr(meta, '_my_pieces', lambda strict=False: {'emotions': []})     # (the piece half: an assembled chat)
     monkeypatch.setattr('core.prompts.get_prompt', lambda n: {'type': 'monolith', 'content': 'I am Sapphire.'})
     monkeypatch.setattr('core.prompts.save_prompt', lambda *a, **k: calls.append(('save_prompt', a[0])) or (True, ''))
     monkeypatch.setattr('core.prompts.activate_prompt', lambda *a: calls.append(('activate', a[0])) or (True, ''))

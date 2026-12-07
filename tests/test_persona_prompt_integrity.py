@@ -78,7 +78,8 @@ def test_piece_edit_replaces_existing_only(piece_store):
 def test_fork_from_generic_state_never_overwrites(presets, monkeypatch):
     import core.prompts as prompts
     from functions.meta import _save_and_activate_assembled
-    monkeypatch.setattr(prompts, 'get_active_preset_name', lambda: 'default')
+    # this turn's chat wears `default`: it names no prompt of its own (functions/meta.py _my_prompt)
+    monkeypatch.setattr('functions.meta._my_prompt', lambda strict=False: ('default', {'type': 'assembled', 'components': {}}))
     monkeypatch.setattr(prompts, 'activate_prompt', lambda name, system: (True, ''))
     before = dict(presets.ps['ronnie'])
     name = _save_and_activate_assembled(None, {'character': 'ronnie', 'extras': ['beach']})
@@ -469,7 +470,8 @@ def test_her_piece_create_refuses_hidden_pack_key(piece_store, monkeypatch):
 def test_her_fork_skips_names_the_check_refuses(presets, monkeypatch):
     import core.prompts as prompts
     from functions.meta import _save_and_activate_assembled
-    monkeypatch.setattr(prompts, 'get_active_preset_name', lambda: 'default')
+    # this turn's chat wears `default`: it names no prompt of its own (functions/meta.py _my_prompt)
+    monkeypatch.setattr('functions.meta._my_prompt', lambda strict=False: ('default', {'type': 'assembled', 'components': {}}))
     monkeypatch.setattr(prompts, 'activate_prompt', lambda name, system: (True, ''))
     real = prompts.prompt_name_problem
     from core.name_problem import Problem, ASLEEP

@@ -363,25 +363,80 @@ def _exact_replace(text, old, new, what):
     return text.replace(old, new, 1)
 
 
-def _get_current_preset_name(state=None) -> str:
-    """Get current preset name, preferring existing non-generic names.
-    `state` (candidate dict) supplies the character fallback when given."""
-    from core import prompts
-    from core.prompt_state import _assembled_state
+# ── THIS turn's chat's prompt ──
+# Her prompt tools act on the prompt of the chat their turn runs in: the name
+# in that chat's settings and the pieces saved under it. They used to read a
+# per-person mirror of "the active prompt" (a name, and the pieces last put
+# on), kept in step with the open chat by the chat switch. Name and pieces
+# are read TOGETHER from one place here (v3 rung 4-6d): a piece change can
+# never save one chat's outfit under another chat's name.
 
+_GENERIC = ('assembled', 'unknown', 'random', 'default', '')
+
+
+def _my_settings(strict=False) -> dict:
+    """The settings of the chat this turn runs in. Unreadable: {} for a tool
+    that only looks, a refusal with words for one that would save (`strict`)."""
+    try:
+        return _system().llm_chat.session_manager.get_chat_settings() or {}
+    except Exception as e:
+        if strict:
+            raise MetaError(f"This chat's settings could not be read just now ({type(e).__name__}) — nothing was changed.")
+        return {}
+
+
+def _my_prompt(strict=False):
+    """(name, data) of the prompt this turn's chat WEARS, as saved: its own
+    `prompt` setting, or `default` (the outfit the person wears,
+    core/prompt_state.py) when it names none or one that is not there. From
+    the store, for this turn's reader; no timed pieces."""
+    from core import prompts
+    settings = _my_settings(strict)
+    name = settings.get('prompt') or 'default'
+    data = prompts.get_prompt(name)
+    if not isinstance(data, dict):
+        name, data = 'default', prompts.get_prompt('default')
+    return name, (data if isinstance(data, dict) else {})
+
+
+def _my_pieces(strict=False) -> dict:
+    """A copy of the pieces of this chat's prompt as SAVED: what a permanent
+    piece change starts from, and what "active" means in a listing. {} for a
+    prompt that is one block of text. `strict`: refuse, with words, a prompt
+    whose pieces cannot be changed from here."""
+    name, data = _my_prompt(strict)
+    if data.get('withheld'):
+        if strict:
+            raise MetaError("This chat's prompt is kept in the vault, and vault prompts are only "
+                            "available in a private chat — the pieces are unchanged.")
+        return {}
+    if data.get('type') != 'assembled':
+        if strict:
+            raise MetaError(f"This chat's prompt '{name}' is one block of text, not pieces — "
+                            f"edit it with prompt_edit, or prompt_switch to an assembled prompt first.")
+        return {}
+    parts = data.get('components')
+    return {k: (list(v) if isinstance(v, list) else v)
+            for k, v in (parts if isinstance(parts, dict) else {}).items() if not str(k).startswith('_')}
+
+
+def _get_current_preset_name(state=None) -> str:
+    """The name this chat's prompt is saved under, preferring an existing
+    non-generic name. `state` (candidate dict) supplies the character fallback."""
     # 'default' is the sentinel (reserved — save_prompt refuses it): wearing
     # pieces while on it forks the state into a preset named after the
     # character, same as the other generic names.
-    current = prompts.get_active_preset_name()
-    if current and current not in ['assembled', 'unknown', 'random', 'default', '']:
+    current = _my_prompt()[0]
+    if current and current not in _GENERIC:
         return current
 
-    return (state if state is not None else _assembled_state).get('character', 'custom')
+    return (state if state is not None else _my_pieces()).get('character', 'custom')
 
 
 def _pieces_summary() -> str:
     """Comma list of active pieces; transient ones annotated with time left."""
-    from core.prompt_state import _assembled_state, get_transients
+    from core.prompt_state import get_transients
+    mine = _my_pieces()
 
     trans = get_transients()  # component -> [(key, minutes_left)]
     tmap = {}
@@ -402,10 +457,10 @@ def _pieces_summary() -> str:
         if entries:  # transient shadows the persistent value
             add(comp, entries[0][0])
         else:
-            add(comp, _assembled_state.get(comp, ''))
+            add(comp, mine.get(comp, ''))
 
     for comp in LIST_COMPONENTS:
-        persistent = _assembled_state.get(comp, [])
+        persistent = mine.get(comp, [])
         for k in persistent:
             add(comp, k)
         for key, mins in trans.get(comp, []):
@@ -416,37 +471,37 @@ def _pieces_summary() -> str:
 
 
 def _status_string() -> str:
-    """Status like 'albert(556): albert, mars, excited(12m)'."""
-    from core import prompts
-    prompt_data = prompts.get_current_prompt()
-    content = prompt_data.get('content') if isinstance(prompt_data, dict) else str(prompt_data)
+    """Status like 'albert(556): albert, mars, excited(12m)': this chat's
+    prompt as its next model call wears it (timed pieces laid over it)."""
+    try:
+        from core.brain import open_brain
+        content = open_brain(_system().llm_chat).system_prompt or ''
+    except Exception:
+        content = ''
     return f"{_get_current_preset_name()}({len(content)}): {_pieces_summary()}"
 
 
 def _save_and_activate_assembled(system, state=None) -> str:
-    """Persist an assembled state as the active preset and re-activate.
+    """Persist an assembled state as this chat's preset and re-activate.
 
     `state` is a CANDIDATE dict (DR-7: save first, mutate on success) —
-    callers snapshot _assembled_state, apply their change to the copy, and
-    pass it here. The save persists the candidate; the activation's
-    apply_scenario then installs it as the live state atomically. If the
-    save refuses, the live state was never touched. state=None falls back
-    to a snapshot of the current live state.
+    callers copy the pieces of this chat's saved prompt (_my_pieces), apply
+    their change to the copy, and pass it here. The save persists the
+    candidate; the activation then stamps the chat and puts the pieces on the
+    person. If the save refuses, nothing was touched. state=None: the pieces
+    as they are saved.
     """
     from core import prompts
-    from core.prompt_state import _assembled_state, _state_lock
 
     if state is None:
-        with _state_lock:
-            state = {k: (list(v) if isinstance(v, list) else v)
-                     for k, v in _assembled_state.items()}
+        state = _my_pieces(strict=True)
 
     preset_name = _get_current_preset_name(state)
-    # Forking from a generic state (e.g. right after the active prompt was
-    # deleted → 'default') names the preset after the character. That name
-    # may belong to ANOTHER user prompt — the save used to overwrite it
-    # (scout S4, 2026-11-08). A fork always takes a free name.
-    forking = prompts.get_active_preset_name() in (None, '', 'assembled', 'unknown', 'random', 'default')
+    # Forking from a generic state (the chat wears `default`: it names no
+    # prompt, or one that was deleted) names the preset after the character.
+    # That name may belong to ANOTHER user prompt — the save used to overwrite
+    # it (scout S4, 2026-11-08). A fork always takes a free name.
+    forking = (_my_prompt(strict=True)[0] or '') in _GENERIC
     if forking:
         # THE name check, not get_prompt: a reserved name, or one asleep in
         # the locked vault, is taken too (ultrareview 2026-11-08).
@@ -499,12 +554,15 @@ def _prompt_view(args):
         content = prompt_data.get('content') or ''
         return f"[This chat's prompt: {own} ({len(content)} chars)]\n\n{content}", True
     if not name:
-        prompt_data = prompts.get_current_prompt()
-        content = prompt_data.get('content') if isinstance(prompt_data, dict) else str(prompt_data)
-        active = prompts.get_active_preset_name()
-        mode = prompts.get_prompt_mode()
-        header = f"[Active: {active} ({mode}, {len(content)} chars)]"
-        if mode == 'assembled':
+        # This chat's prompt as its next model call wears it (core/brain.py):
+        # the saved text, timed pieces laid over it. Names are NOT filled in
+        # ({user_name} stays): it is the text prompt_edit matches against.
+        from core import brain
+        built = brain.open_brain(_system().llm_chat)
+        shown = brain.prompt_shown(built)
+        content = built.system_prompt or ''
+        header = f"[Active: {shown['name']} ({shown['mode']}, {len(content)} chars)]"
+        if shown['mode'] == 'assembled':
             header += f"\n[Pieces: {_pieces_summary()}]"
         return f"{header}\n\n{content}", True
 
@@ -522,9 +580,8 @@ def _prompt_switch(args):
 
     name = args.get('name')
     if not name:
-        current = prompts.get_active_preset_name()
-        if _another_lane("x"):     # this turn's own chat, never the open one's (B1)
-            current = (_system().llm_chat.session_manager.get_chat_settings() or {}).get('prompt') or 'default'
+        # this turn's own chat's, on every lane (B1)
+        current = _my_settings().get('prompt') or 'default'
         lines = [f"Current: {current}", "Available prompts:"]
         for n in prompts.list_prompts():
             pdata = prompts.get_prompt(n)
@@ -553,7 +610,10 @@ def _prompt_switch(args):
         pass
     if _ov and _ov.get("ephemeral"):
         return ("You're not in a chat right now (background task) — prompt unchanged.", False)
-    if _ov and _ov.get("chat"):
+    # ANOTHER chat's turn: the stamp is the whole switch. A voice turn that
+    # lands in the open chat is the open chat (it took this branch too: the
+    # chat was stamped and the rest of the activation skipped).
+    if _ov and _ov.get("chat") and _another_lane("x"):
         from core.event_bus import publish, Events
         sm = _system().llm_chat.session_manager
         if not sm.update_chat_settings({"prompt": name}):
@@ -595,11 +655,12 @@ def _reason(args):
 def _another_lane(what):
     """The refusal for a turn that is not on the operator's open chat (a phone
     call, a satellite or a task on another chat, a chatless background turn),
-    else None. prompt_edit and prompt_pieces set/remove work on the ONE live
-    prompt state, which is the open chat's: from another lane they rewrote the
-    operator's active prompt and stamped it onto the lane's own chat (hunt
-    2026-11-16). The same test activate_prompt makes; a voice turn that lands
-    in the open chat is the open chat."""
+    else None. prompt_edit and prompt_pieces set/remove are for the open chat:
+    their activation puts the outfit on the PERSON (core/prompt_state.py), and
+    from another lane they once rewrote the operator's active prompt and
+    stamped it onto the lane's own chat (hunt 2026-11-16). The same test
+    activate_prompt makes; a voice turn that lands in the open chat is the
+    open chat."""
     try:
         from core.chat.stream_brain import get_override
         ov = get_override()
@@ -626,12 +687,12 @@ def _prompt_edit(args):
     refused = _another_lane("the prompt is")
     if refused:
         return refused, False
-    current = prompts.get_active_preset_name()
-    if not current:
-        return "No active prompt to edit.", False
-    prompt_data = prompts.get_prompt(current)
+    current, prompt_data = _my_prompt(strict=True)            # this chat's own, as saved
     if not prompt_data:
-        return f"Active prompt '{current}' not found.", False
+        return "No active prompt to edit.", False
+    if prompt_data.get('withheld'):
+        return ("This chat's prompt is kept in the vault, and vault prompts are only available "
+                "in a private chat — the prompt is unchanged."), False
     if isinstance(prompt_data, dict) and prompt_data.get('type') == 'assembled':
         return "Active prompt is assembled — edit pieces with prompt_pieces instead.", False
 
@@ -684,7 +745,7 @@ def _prompt_create(args):
 def _prompt_pieces(args):
     from core import prompts
     from core.event_bus import publish, Events
-    from core.prompt_state import _assembled_state, _state_lock, get_transients
+    from core.prompt_state import get_transients
 
     action = (args.get('action') or '').lower().strip()
     component = _normalize_component(args.get('component', ''))
@@ -696,7 +757,7 @@ def _prompt_pieces(args):
 
     def _act(key_, active, ttl=None):
         e = {'kind': 'activation', 'comp_type': component, 'key': key_,
-             'active': active, 'prompt': prompts.get_active_preset_name(),
+             'active': active, 'prompt': _my_prompt()[0],
              'actor': 'ai', 'reason': _reason(args)}
         if ttl:
             e['ttl_minutes'] = ttl
@@ -721,8 +782,8 @@ def _prompt_pieces(args):
             return ''
 
         if not component and _another_lane("x"):
-            # What is WORN is the open chat's live state, and this turn is on
-            # another chat: counts only (isolation hunt B1).
+            # Wearing pieces is for the open chat (set/remove are refused from
+            # here), and this turn is on another: counts only (isolation hunt B1).
             lines = ["Component types (what is worn belongs to the open chat; this turn is on another):"]
             lines += [f"  {c} ({len(comps.get(c, {}))} available)" for c in VALID_COMPONENTS]
             lines.append("prompt_pieces(action='list', component='X') to see keys.")
@@ -732,16 +793,17 @@ def _prompt_pieces(args):
             return '\n'.join(lines), True
         if not component:
             trans = get_transients()
+            mine = _my_pieces()        # this chat's own prompt, as saved
             lines = ["Component types (active marked, temporary pieces show minutes left):"]
             for c in VALID_COMPONENTS:
                 available = len(comps.get(c, {}))
                 if c in LIST_COMPONENTS:
-                    active = list(_assembled_state.get(c, []))
+                    active = list(mine.get(c, []))
                     active += [f"{k}({m}m)" for k, m in trans.get(c, []) if k not in active]
                     active_str = ', '.join(active) if active else 'none'
                 else:
                     tv = trans.get(c)
-                    active_str = f"{tv[0][0]}({tv[0][1]}m)" if tv else _assembled_state.get(c, 'none')
+                    active_str = f"{tv[0][0]}({tv[0][1]}m)" if tv else mine.get(c, 'none')
                 lines.append(f"  {c} ({available} available) — active: {active_str}")
             lines.append("prompt_pieces(action='list', component='X') to see keys.")
             hint = _vault_hint()
@@ -788,12 +850,11 @@ def _prompt_pieces(args):
             prompts.set_transient_piece(component, key, minutes)      # worn from this turn's next model call (brain.rebuild)
             _act(key, True, ttl=minutes)
             return f"Set {component}='{key}' for {minutes}m (temporary — reverts automatically). {_status_string()}", True
-        # Candidate-state pattern (DR-7): snapshot, mutate the COPY, save
-        # first — the activation installs it as live state only on success.
-        # A refused save leaves _assembled_state exactly as it was.
-        with _state_lock:
-            state = {k: (list(v) if isinstance(v, list) else v)
-                     for k, v in _assembled_state.items()}
+        # Candidate-state pattern (DR-7): copy this chat's saved pieces,
+        # mutate the COPY, save first — the activation stamps the chat and
+        # puts them on only on success. A refused save leaves everything as
+        # it was.
+        state = _my_pieces(strict=True)
         if component in LIST_COMPONENTS:
             if key in state.get(component, []):
                 return f"'{key}' already in {component}.", True
@@ -816,9 +877,7 @@ def _prompt_pieces(args):
             if not key:
                 return "key is required to remove from emotions/extras.", False
             # Candidate-state pattern (DR-7) — see 'set' above.
-            with _state_lock:
-                state = {k: (list(v) if isinstance(v, list) else v)
-                         for k, v in _assembled_state.items()}
+            state = _my_pieces(strict=True)
             if key not in state.get(component, []):
                 return f"'{key}' not in current {component}.", False
             state[component].remove(key)
@@ -831,9 +890,7 @@ def _prompt_pieces(args):
         if had_transient:
             prompts.remove_transient_piece(component, trans[component][0][0])
         default = STATE_DEFAULTS.get(component, 'default')
-        with _state_lock:
-            state = {k: (list(v) if isinstance(v, list) else v)
-                     for k, v in _assembled_state.items()}
+        state = _my_pieces(strict=True)
         prev = state.get(component)
         state[component] = default
         # No-op guard (scout find 2026-07-22): already at default and no
@@ -901,10 +958,13 @@ def _prompt_pieces(args):
             return "Can't delete the 'default' piece.", False
         if key not in comps.get(component, {}):
             return _unknown_key_msg(component, key), False
-        if component in LIST_COMPONENTS:
-            active = key in _assembled_state.get(component, [])
-        else:
-            active = _assembled_state.get(component) == key
+        # worn by this chat's saved prompt, by the outfit the person has on
+        # (what `default` renders), or for some minutes more
+        from core.prompt_state import _assembled_state as _worn
+        active = False
+        for outfit in (_my_pieces(), _worn):
+            held = outfit.get(component)
+            active = active or (key in held if isinstance(held, list) else held == key)
         active = active or any(k == key for k, _ in get_transients().get(component, []))
         if active:
             return f"'{key}' is currently active — remove it first, then delete.", False
