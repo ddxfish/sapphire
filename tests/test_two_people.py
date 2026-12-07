@@ -302,3 +302,92 @@ def test_two_peoples_chats_of_one_name_each_wear_their_own_spice(two_people, mon
     with two_people.alice():
         assert turn_spice.line_for('default', settings, turn_count=3) == hers, "hers is still worn"
     assert set(turn_spice._held) == {('alice', 'default')}
+
+
+# ── what a person is wearing: the `default` outfit, a mood for some minutes, the name on the prompt (R4-6c) ──
+
+@pytest.fixture
+def wardrobe(monkeypatch):
+    """core/prompt_state.py with nobody dressed yet, on the real prompt manager
+    holding two presets and nothing else."""
+    from core import prompt_state
+    pm = prompt_state.prompt_manager
+    monkeypatch.setattr(prompt_state, '_people', {})
+    monkeypatch.setattr(pm, '_shown', {}, raising=False)
+    monkeypatch.setattr(pm, '_scenario_presets', {'pirate': {'character': 'pirate', 'location': 'ship'},
+                                                  'clerk': {'character': 'clerk', 'location': 'office'}})
+    return prompt_state
+
+
+def test_the_outfit_alice_last_wore_is_not_what_bobs_default_means(two_people, wardrobe):
+    """Krem's vote 1: a chat whose prompt is `default` wears what THAT person
+    last wore. It was one outfit for the house: Bob's `default` chat answered
+    as Alice's pirate."""
+    ps = wardrobe
+    with two_people.alice():
+        assert ps.apply_scenario('pirate') is True
+    with two_people.bob():
+        assert ps._assembled_state['character'] == 'sapphire', "Bob has put nothing on: the stock outfit"
+        assert ps.apply_scenario('clerk') is True
+    with two_people.alice():
+        assert (ps._assembled_state['character'], ps._assembled_state['location']) == ('pirate', 'ship')
+    with two_people.bob():
+        assert (ps._assembled_state['character'], ps._assembled_state['location']) == ('clerk', 'office')
+    assert set(ps._people) == {'alice', 'bob'}
+
+
+def test_the_name_on_alices_prompt_is_not_the_name_on_bobs(two_people, wardrobe):
+    ps = wardrobe
+    with two_people.alice():
+        ps.apply_scenario('pirate')
+    with two_people.bob():
+        assert ps.get_active_preset_name() == 'unknown' and ps._assembled_state['active_preset'] == 'default'
+        ps.apply_scenario('clerk')
+    with two_people.alice():
+        assert ps.get_active_preset_name() == 'pirate' == ps._assembled_state['active_preset']
+        assert ps.prompt_manager._active_preset_name == 'pirate', "the old name for it reads the same person's"
+
+
+def test_a_mood_alice_tried_on_is_not_worn_by_bob(two_people, wardrobe):
+    ps = wardrobe
+    with two_people.alice():
+        ps.set_transient_piece('location', 'beach', 5)
+        ps.set_transient_piece('emotions', 'giddy', 5)
+        assert ps.live_state()['location'] == 'beach' and ps.live_state()['emotions'] == ['giddy']
+    with two_people.bob():
+        assert ps.get_transients() == {}
+        assert ps.live_state()['location'] == 'default' and ps.live_state()['emotions'] == []
+        assert ps.wear_timed({'location': 'office'}) == {'location': 'office'}, "nor laid over what his turn builds"
+        assert ps.clear_transients() is False, "and his reset clears nothing of hers"
+    with two_people.alice():
+        assert ps.get_transients().keys() == {'location', 'emotions'}
+        assert ps.wear_timed({'location': 'office'})['location'] == 'beach'
+
+
+def test_the_spice_of_the_chat_on_alices_screen_is_not_bobs(two_people, wardrobe, monkeypatch):
+    ps = wardrobe
+    monkeypatch.setattr(ps.prompt_manager, '_spices', {'tone': ['Be dry.']})
+    monkeypatch.setattr(ps.prompt_manager, '_disabled_categories', set())
+    with two_people.alice():
+        ps.set_random_spice()
+        assert ps.get_current_spice() == 'Be dry.'
+    with two_people.bob():
+        assert ps.get_current_spice() == ''
+        ps.clear_spice()
+    with two_people.alice():
+        assert ps.get_current_spice() == 'Be dry.'
+
+
+@pytest.mark.nobody_acting
+def test_with_nobody_acting_it_is_the_one_persons_and_the_place_is_noted(wardrobe):
+    """Nothing is refused yet (tests/test_acting.py): a house thread that reads
+    what is worn gets the one person's, and is on the list of doors to name."""
+    from core import acting
+    ps = wardrobe
+    noted = lambda: sum(n for place, n in acting.missing().items() if 'what a person is wearing' in place)
+    before = noted()
+    ps._assembled_state['character'] = 'set by a house thread'
+    with acting.as_(acting.ONE, 'test'):
+        assert ps._assembled_state['character'] == 'set by a house thread'
+    assert set(ps._people) == {acting.ONE}
+    assert noted() == before + 1, "the write with nobody acting, counted; the read as the person, not"

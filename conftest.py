@@ -619,6 +619,55 @@ def _one_tests_stores_are_not_the_next_ones():
 
 
 @pytest.fixture(autouse=True)
+def _what_a_test_registered_ends_with_it():
+    """Two of the app's registries are one object for the process, and a test
+    that loads a plugin files things on them that outlive it:
+    - core/prompt_packs `_packs`: a plugin's prompts and pieces. A game-room
+      test left its story pack registered, and a later test file that asserted
+      "the pieces are exactly these" found the pack's pieces among them.
+    - the plugin loader's `_load_errors`: a broken test plugin's load error was
+      replayed as a notification row by the next file that started the
+      notification center.
+    Both showed only when the files met in one process in the other order,
+    which is what running the suite in parallel does (2026-12-06). Put back
+    after every test: to what it held before, or to empty when the test was
+    the first to import it.
+    And three context variables a turn sets for itself, which every test
+    shares because every test runs on the one main thread: the tool context
+    (who is calling a tool: with a turn's left behind, the memory ledger filed
+    the NEXT file's page edits as hers, `ai`, where it expected `user`), and
+    the two turn-brain carriers (core/chat/stream_brain.py)."""
+    carried = []
+    for module, name in (('core.chat.function_manager', 'tool_context'),
+                         ('core.chat.stream_brain', '_override'), ('core.chat.stream_brain', '_own')):
+        var = getattr(sys.modules.get(module), name, None)
+        if var is not None and hasattr(var, 'set'):
+            carried.append((module, name, var.get(None)))
+    packs = sys.modules.get('core.prompt_packs')
+    was_packs = dict(packs.__dict__.get('_packs') or {}) if packs is not None else {}
+    loader = getattr(sys.modules.get('core.plugin_loader'), 'plugin_loader', None)
+    was_errors = list(getattr(loader, '_load_errors', None) or [])
+    yield
+    packs = sys.modules.get('core.prompt_packs')
+    held = packs.__dict__.get('_packs') if packs is not None else None
+    if isinstance(held, dict) and held != was_packs:
+        held.clear()
+        held.update(was_packs)
+    loader = getattr(sys.modules.get('core.plugin_loader'), 'plugin_loader', None)
+    errors = getattr(loader, '_load_errors', None)
+    if isinstance(errors, list) and errors != was_errors:
+        errors[:] = was_errors
+    seen = {(m, n): was for m, n, was in carried}
+    for module, name in (('core.chat.function_manager', 'tool_context'),
+                         ('core.chat.stream_brain', '_override'), ('core.chat.stream_brain', '_own')):
+        var = getattr(sys.modules.get(module), name, None)
+        if var is not None and hasattr(var, 'set'):
+            was = seen.get((module, name))          # first imported by this test: back to nothing
+            if var.get(None) is not was:
+                var.set(was)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_notify(tmp_path, monkeypatch):
     """The notification center (core/notify.py) is module state with a store
     file under user/. Every producer a test exercises (extras, env builds,

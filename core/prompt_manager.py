@@ -33,7 +33,7 @@ class PromptManager:
         self._watcher_thread = None
         self._watcher_running = False
         self._last_mtimes = {}
-        self._active_preset_name = 'unknown'
+        self._shown = {}            # person -> the name of the prompt they have on (see _active_preset_name)
 
         # 2026-04-22 fix E — load-failure tracking. If a load function fails
         # (corrupt JSON, mid-write read, etc.), the corresponding flag is set
@@ -326,6 +326,21 @@ class PromptManager:
                 logger.error(f"File watcher error: {e}")
                 time.sleep(5)
     
+    @property
+    def _active_preset_name(self):
+        """The name of the prompt the ACTING person has on ('unknown' before
+        any was put on). One per person (v3 rung 4, R4-6c): it was one for the
+        house, so the second person to open a chat renamed the first one's.
+        With nobody acting the place is noted and it is the one person's."""
+        return self._worn().get(acting.key('prompt', 'what a person is wearing (core/prompt_state.py)', ('prompt_manager.py', 'prompt_state.py'))[0], 'unknown')
+
+    @_active_preset_name.setter
+    def _active_preset_name(self, name):
+        self._worn()[acting.key('prompt', 'what a person is wearing (core/prompt_state.py)', ('prompt_manager.py', 'prompt_state.py'))[0]] = name
+
+    def _worn(self):
+        return self.__dict__.setdefault('_shown', {})      # (a manager a test made by hand has none yet)
+
     def assemble_from_components(self, components):
         """Render prompt text from a component-key dict. THE single renderer.
 

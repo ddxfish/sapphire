@@ -1039,7 +1039,11 @@ class TestVaultRoutes:
         slept = []
 
         async def _fake_sleep(s):
-            slept.append(s)
+            # This patches asyncio.sleep ITSELF. A sleep(0) is a yield, not a
+            # delay: an event loop another test file left running in this
+            # process yields into the same list (found by the parallel run).
+            if s:
+                slept.append(s)
         monkeypatch.setattr(vault_routes.asyncio, "sleep", _fake_sleep)
         vault_routes.slept = slept
         yield vault_routes

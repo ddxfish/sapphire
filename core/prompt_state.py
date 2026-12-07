@@ -2,13 +2,27 @@ import logging
 import random
 import threading
 import time
+from collections.abc import MutableMapping
+from . import acting
 from .prompt_manager import prompt_manager
 
 logger = logging.getLogger(__name__)
 
 # Runtime state (not in JSON) — guarded by _state_lock for thread safety.
-# NEVER rebind _assembled_state: meta.py (and others) import the dict object
+# NEVER rebind _assembled_state: meta.py (and others) import the object
 # directly, so replacement is always clear()+update() in place under the lock.
+#
+# ONE PER PERSON (v3 rung 4, R4-6c: "the holder"). What a person is wearing
+# that no chat's settings and no stored prompt hold: the outfit `default`
+# renders (the pieces they last wore), the spice line of the chat on their
+# screen, the moods they tried on for some minutes. It lives in memory only,
+# as it always did, and is kept in _people under the person. The two module
+# names below are VIEWS of the acting person's own: every reader and writer of
+# `_assembled_state` and `_transient_overlay`, here and in meta.py and
+# prompt_crud.py, works on whoever is acting, unchanged. With nobody acting
+# the place is noted and the view is the one person's (core/acting.py key).
+# The third piece, the name of the prompt they have on, is kept the same way
+# on the prompt manager (prompt_manager._active_preset_name).
 _STATE_DEFAULTS = {
     "character": "sapphire",
     "location": "default",
@@ -20,11 +34,50 @@ _STATE_DEFAULTS = {
     "emotions": [],
 }
 _state_lock = threading.Lock()
-_assembled_state = {
-    **{k: (list(v) if isinstance(v, list) else v) for k, v in _STATE_DEFAULTS.items()},
-    "spice": "",
-    "active_preset": "default"
-}
+_people = {}                 # person -> {'state': {...}, 'timed': {...}}: what each is wearing
+_HERE = ('prompt_state.py',)  # for the note made when nobody is acting: it names who came here
+
+
+def _fresh():
+    return {'state': {**{k: (list(v) if isinstance(v, list) else v) for k, v in _STATE_DEFAULTS.items()},
+                      "spice": "", "active_preset": "default"},
+            'timed': {}}
+
+
+class _Mine(MutableMapping):
+    """The acting person's own dict, behind one module name."""
+    __slots__ = ('_field',)
+
+    def __init__(self, field):
+        self._field = field
+
+    def _own(self):
+        who = acting.key(self._field, 'what a person is wearing (core/prompt_state.py)', _HERE)[0]
+        entry = _people.get(who)
+        if entry is None:
+            entry = _people.setdefault(who, _fresh())
+        return entry[self._field]
+
+    def __getitem__(self, key):
+        return self._own()[key]
+
+    def __setitem__(self, key, value):
+        self._own()[key] = value
+
+    def __delitem__(self, key):
+        del self._own()[key]
+
+    def __iter__(self):
+        return iter(self._own())
+
+    def __len__(self):
+        return len(self._own())
+
+    def __repr__(self):
+        return repr(self._own())
+
+
+_assembled_state = _Mine('state')
 
 # Transient piece overlay — try-on pieces with a TTL. Shadows _assembled_state
 # during assembly but never mutates it or the preset files: expiry just deletes
@@ -32,8 +85,8 @@ _assembled_state = {
 # lazy — expire_transients() runs on the same per-turn rail as spice refresh.
 # Guarded by _state_lock. Shape: {component: (key, expires_at)} for
 # single-value components, {component: [(key, expires_at), ...]} for
-# extras/emotions.
-_transient_overlay = {}
+# extras/emotions. The acting person's own, like _assembled_state.
+_transient_overlay = _Mine('timed')
 
 
 def set_transient_piece(component, key, minutes):

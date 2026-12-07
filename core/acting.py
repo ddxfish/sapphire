@@ -161,16 +161,16 @@ def account_owner(plugin=None, account=None):
 # ── Tables. Whatever the process keeps in memory under a name two people can
 # both use (each has a chat called `default`) is kept under key(name).
 
-def key(name, where: str) -> tuple:
+def key(name, where: str, inside=()) -> tuple:
     """(person, name): the key of one person's entry in an in-memory table.
     Asked with nobody acting, the place is noted and the entry is the one
     person's, as the chat store answers (LLMChat.session_manager): nothing is
     refused yet. A table that needs the person again later (a thread that
     serves an entry, a reverse lookup) keeps key[0] in the entry itself and
-    never asks who is acting a second time."""
+    never asks who is acting a second time. `inside`: see expect()."""
     p = person()
     if p is None:
-        expect(where)
+        expect(where, inside)
         p = ONE
     return (p, name)
 
@@ -243,25 +243,34 @@ _missing_lock = threading.Lock()
 _HERE = os.path.normcase(__file__)
 
 
-def _came_from(depth=4) -> str:
+def _came_from(depth=4, inside=()) -> str:
     """The nearest callers outside this file, innermost first: enough to tell
-    one door from another (a thread's own target shows up here)."""
+    one door from another (a thread's own target shows up here). `inside`:
+    see expect(); those files' frames are left out, and so is the standard
+    library's mapping plumbing that sits between them."""
     out, f = [], sys._getframe(2)
     while f is not None and len(out) < depth:
         code = f.f_code
-        if os.path.normcase(code.co_filename) != _HERE:
-            out.append(f"{os.path.basename(code.co_filename)}:{code.co_name}")
+        base = os.path.basename(code.co_filename)
+        if os.path.normcase(code.co_filename) != _HERE and not (
+                inside and (base in inside or code.co_filename.startswith('<frozen'))):
+            out.append(f"{base}:{code.co_name}")
         f = f.f_back
+    if inside:
+        return ' < '.join(out[:depth - 1]) or '?'
     return ' < '.join(out[1:]) or '?'       # the first one is the place itself, already named by `where`
 
 
-def expect(where: str) -> bool:
+def expect(where: str, inside=()) -> bool:
     """Called at the places every turn and tool passes. True when somebody is
-    acting. With nobody, the place and how it was reached are noted."""
+    acting. With nobody, the place and how it was reached are noted.
+    `inside`: file names that ARE the place (a per-person view and the module
+    it serves, core/prompt_state.py): the note then names who came to the
+    place, not the dozen ways the place reads its own table."""
     if _acting.get() is not None:
         return True
     if _CHECKING:
-        key = f"{where} <- {_came_from()}"
+        key = f"{where} <- {_came_from(inside=inside)}"
         with _missing_lock:
             first = key not in _missing
             _missing[key] = _missing.get(key, 0) + 1

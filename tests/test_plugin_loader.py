@@ -629,7 +629,12 @@ class TestPluginToolRegistration:
         fm.register_plugin_tools("missing-tool", plugin_dir, ["tools/nonexistent.py"])
         assert len(fm.all_possible_tools) == 0
 
-    def test_broken_tool_file_no_crash(self, temp_dirs):
+    def test_broken_tool_file_no_crash(self, temp_dirs, monkeypatch):
+        # The load error is filed on the APP's one loader (function_manager
+        # _tool_load_error), not on a loader this test made: without this it
+        # stayed there for every test file after this one.
+        from core.plugin_loader import plugin_loader as the_apps
+        monkeypatch.setattr(the_apps, '_load_errors', [])
         fm = _make_mock_fm()
         plugin_dir = _make_plugin(temp_dirs["plugins"], "broken-tool", {
             "name": "broken-tool", "version": "1.0.0",

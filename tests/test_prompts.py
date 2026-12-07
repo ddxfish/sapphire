@@ -596,7 +596,9 @@ class TestPromptState:
         """clear_spice should empty spice field."""
         from core import prompt_state
         
-        prompt_state._assembled_state = {"spice": "something spicy"}
+        # in place, on the acting person's own (it REBOUND the module name to a
+        # plain dict and never put it back: every test after it ran on that dict)
+        prompt_state._assembled_state["spice"] = "something spicy"
         
         result = prompt_state.clear_spice()
         

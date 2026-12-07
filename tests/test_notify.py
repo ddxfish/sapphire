@@ -40,6 +40,12 @@ def n(tmp_path, monkeypatch, bus):
     monkeypatch.setattr(notify, '_loaded', False)
     monkeypatch.setattr(notify, '_hooked', False)
     monkeypatch.setattr(notify, '_boot_results', lambda: None)   # the dev box has real result files
+    # init() replays the plugin loader's load errors as rows. The loader is the
+    # app's one object: an error another test FILE left on it became a row here,
+    # whenever that file ran first in the same process (found by running the
+    # suite in parallel, 2026-12-06).
+    from core.plugin_loader import plugin_loader
+    monkeypatch.setattr(plugin_loader, '_load_errors', [])
     return notify
 
 

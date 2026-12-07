@@ -176,7 +176,8 @@ class Rig:
     def _hold(self, table):
         """An in-memory table of the app, emptied for this rig and given back
         as it was at close(). In place: other modules hold the same object."""
-        was = copy.deepcopy(table) if isinstance(table, dict) else set(table)
+        # (a per-person view, core/prompt_state.py, is a mapping and not a dict)
+        was = copy.deepcopy(dict(table)) if hasattr(table, 'keys') else set(table)
         self._put_back.append((table, was))
         table.clear()
 
