@@ -25,11 +25,6 @@ from .prompt_state import (
     get_current_prompt,
     is_current_prompt_private,
     reset_to_defaults,
-    set_random_spice,
-    clear_spice,
-    get_current_spice,
-    get_next_spice,
-    invalidate_spice_picks,
     assemble_prompt,
     is_assembled_mode,
     get_prompt_mode,
@@ -62,9 +57,6 @@ from .prompt_crud import (
     revalidate_active,
 )
 
-# Initialize first spice on module load
-set_random_spice()
-
 # Export everything for star imports
 __all__ = [
     # Classes
@@ -82,11 +74,6 @@ __all__ = [
     'get_current_prompt',
     'is_current_prompt_private',
     'reset_to_defaults',
-    'set_random_spice',
-    'clear_spice',
-    'get_current_spice',
-    'get_next_spice',
-    'invalidate_spice_picks',
     'assemble_prompt',
     'is_assembled_mode',
     'get_prompt_mode',

@@ -31,7 +31,6 @@ def _mgr_with(components=None, presets=None, monoliths=None):
     mgr._monoliths = monoliths or {}
     mgr._spices = {}
     mgr._spice_meta = {}
-    mgr._disabled_categories = set()
     mgr._lock = threading.Lock()
     mgr._load_failed = {'pieces': False, 'monoliths': False, 'spices': False}
     return mgr
@@ -559,7 +558,6 @@ class TestSaveRefuseDiscipline:
         mgr._monoliths = {}
         mgr._spices = {}
         mgr._spice_meta = {}
-        mgr._disabled_categories = set()
         mgr._lock = threading.RLock()
         mgr._last_mtimes = {}
         mgr._load_failed = {'pieces': False, 'monoliths': False, 'spices': False}
@@ -682,14 +680,15 @@ class TestApplyScenarioAtomicity:
             assert st['extras'] == [] and st['emotions'] == []
             assert st['location'] == 'default' and st['scenario'] == 'default'
 
-    def test_spice_survives_swap(self):
+    def test_the_state_holds_no_spice_to_carry_across_a_swap(self):
+        """The spice left this state (v3 rung 4-6d): each chat holds its own
+        line (core/chat/turn_spice.py), and a change of outfit cannot touch it."""
         mgr = _mgr_with(COMPONENTS, presets={'bare': {'character': 'testchar'}})
-        prev = {'character': 'other', 'spice': 'KEEP', 'next_spice': 'NEXT',
-                'extras': [], 'emotions': [], 'active_preset': 'old'}
+        prev = {'character': 'other', 'extras': [], 'emotions': [], 'active_preset': 'old'}
         with self._with_state(mgr, prev) as ps:
             assert ps.apply_scenario('bare') is True
-            assert ps._assembled_state['spice'] == 'KEEP'
-            assert ps._assembled_state['next_spice'] == 'NEXT'
+            assert 'spice' not in ps._assembled_state and 'next_spice' not in ps._assembled_state
+            assert not hasattr(ps, 'get_current_spice')
 
     def test_bad_preset_aborts_untouched(self):
         """Non-string single / non-list extras → False, live state unchanged."""

@@ -179,8 +179,9 @@ class StreamingChat:
             pass
         return []
 
-    def _wear_own_brain(self):
-        """Build the open chat's brain for this turn and put it on. Returns the
+    def _wear_own_brain(self, spice=''):
+        """Build the open chat's brain for this turn and put it on, with the
+        spice line its rail gave it (core/chat/turn_spice.py worn). Returns the
         token to take it off with (None: it could not be built at all, and the
         turn has no tools). When only the prompt store could not be read, the
         built TOOLS are worn and the prompt is the live one (`system_prompt`
@@ -196,9 +197,9 @@ class StreamingChat:
             if built.prompt is None:
                 logger.warning("[BRAIN] the open chat's prompt could not be read: this turn runs on the live prompt")
                 return stream_brain.set_own({"system_prompt": None, "tools": built.tools,
-                                             "dangling": built.dangling})
+                                             "dangling": built.dangling, "spice": spice})
             token = stream_brain.set_own({"system_prompt": built.system_prompt, "tools": built.tools,
-                                          "dangling": built.dangling})
+                                          "dangling": built.dangling, "spice": spice})
             shadow(self.main_chat, built)
             return token
         except Exception as e:
@@ -680,28 +681,38 @@ class StreamingChat:
             # the OPEN chat's spice with them. A satellite's turn in a chat
             # with spice off cleared it; a cadence tick moved it on early. A
             # pinned turn in the open chat itself (voice) still rotates it.
-            # Such a turn wears a spice of its OWN chat's: from its set, at
-            # its rhythm, kept between its turns (core/chat/turn_spice.py).
+            # Every chat wears a spice of its OWN: from its set, at its
+            # rhythm, kept between its turns (core/chat/turn_spice.py). The
+            # turn carries the line: on its stream override when it is pinned
+            # to a chat (the open one included: a voice turn), in its own
+            # brain when it is the open chat's typed turn.
             _pinned_to, _open = self._whose_turn()
             if getattr(self, "brain", None) is None:
+                _line = ''
                 if not (_pinned_to and _pinned_to != _open):
-                    self.main_chat.refresh_spice_if_needed()
-                    if not _pinned_to:
-                        # The open chat's own turn builds its brain as every other turn does
-                        # (core/brain.py), from this chat's settings, and wears it in place of
-                        # the process-wide one the switch left behind. After the spice rail:
-                        # a timed piece that ran out a moment ago is already off.
-                        _own_token = self._wear_own_brain()
+                    # the open chat: its rail also takes off timed pieces that ran out
+                    _line = self.main_chat.refresh_spice_if_needed() or ''
                 else:
                     try:
-                        from core.chat import stream_brain as _sb, turn_spice
-                        _carrier = _sb.get_override()
-                        if _carrier is not None:
-                            _sm = self.main_chat.session_manager
-                            _carrier['spice'] = turn_spice.line_for(_pinned_to, _sm.get_chat_settings() or {},
-                                                                    _sm.get_turn_count())
+                        from core.chat import turn_spice
+                        _sm = self.main_chat.session_manager
+                        _line = turn_spice.line_for(_pinned_to, _sm.get_chat_settings() or {}, _sm.get_turn_count())
                     except Exception as _e:
                         logger.warning(f"[SPICE] no spice for this turn in '{_pinned_to}': {_e}")
+                if _pinned_to:
+                    try:
+                        from core.chat import stream_brain as _sb
+                        _carrier = _sb.get_override()
+                        if _carrier is not None:
+                            _carrier['spice'] = _line
+                    except Exception as _e:
+                        logger.warning(f"[SPICE] the line was not put on this turn in '{_pinned_to}': {_e}")
+                else:
+                    # The open chat's own turn builds its brain as every other turn does
+                    # (core/brain.py), from this chat's settings, and wears it in place of
+                    # the process-wide one the switch left behind. After the spice rail:
+                    # a timed piece that ran out a moment ago is already off.
+                    _own_token = self._wear_own_brain(_line)
 
             # In-place Continue (2026-09-10): the reply's row stays in history.
             # Resolve the prose she resumes from; refuse — nothing touched —

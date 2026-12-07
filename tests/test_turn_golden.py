@@ -169,15 +169,18 @@ def test_every_step_says_how_many_calls_reached_the_model(pictures):
 
 
 def test_the_rig_touches_no_install_and_puts_the_app_back(tmp_path, monkeypatch):
-    """The switch saves the spice file. It must be this rig's, and the app's
-    own prompt state must be as it was once the rig is closed."""
+    """The prompt store is this rig's own folder, and the app's own prompt
+    state must be as it was once the rig is closed. (The chat switch used to
+    SAVE the spice file on every switch: it writes no file now, v3 rung 4-6d.)"""
     from core import prompts, prompt_state
     real_dir = prompts.prompt_manager.USER_DIR
     before = (dict(prompt_state._assembled_state), dict(prompts.prompt_manager._monoliths))
     rig = turn_rig.Rig(tmp_path, monkeypatch)
     rig.web('hello')
     assert prompts.prompt_manager.USER_DIR == tmp_path / 'prompts' != real_dir
-    assert (tmp_path / 'prompts' / 'prompt_spices.json').exists(), "the switch's write landed in the rig's folder"
+    rig.open('side')
+    rig.open('open')
+    assert not (tmp_path / 'prompts' / 'prompt_spices.json').exists(), "opening a chat writes no file"
     rig.close()
     monkeypatch.undo()
     assert (dict(prompt_state._assembled_state), dict(prompts.prompt_manager._monoliths)) == before

@@ -240,3 +240,143 @@ def test_no_page_and_none_of_her_tools_reads_the_list_on_the_manager():
         src = inspect.getsource(fn)
         for name in old:
             assert name not in src, f'{fn.__name__} reads {name}'
+
+
+# ── the spice: a chat's own line, from its own set (v3 rung 4-6d, the spice leg) ──
+# It lived in the process three ways: a list of "disabled categories" the chat
+# switch rewrote (and saved to disk) on every switch, a current/next pair, and
+# the name of "the active set". The pages read those; a turn in any chat but
+# the open one already kept its own line (core/chat/turn_spice.py). Now the open
+# chat does too, and the pages read the chat.
+
+def _spice_sent(rig, text='hi'):
+    """The spice line the open chat's typed turn sends the model, or None."""
+    rig.web(text)
+    rows = [m['content'] for m in rig.take()[-1]['messages'] if '- Spice: ' in str(m.get('content'))]
+    return rows[0].split('- Spice: ')[1].splitlines()[0] if rows else None
+
+
+LENGTH, TONE = turn_rig.SPICES['length'], turn_rig.SPICES['tone']
+
+
+def test_the_spice_a_page_shows_is_the_line_the_turn_was_sent(world):
+    c, _csrf, rig = world
+    rig.open('open')                                  # set `default`: the length lines
+    sent = _spice_sent(rig)
+    assert sent in LENGTH
+    for url in ('/api/status', '/api/system/status'):
+        spice = c.get(url).json()['spice']
+        assert spice['current'] == sent, url
+        assert spice['next'] in LENGTH and spice['next'] != sent, url
+
+
+def test_a_chat_whose_spice_was_just_switched_off_shows_no_line(world):
+    """Found on Purple: the page kept showing the held line of a chat with
+    spice off until that chat's next turn dropped it. Its turn wears none."""
+    c, _csrf, rig = world
+    rig.open('aside')
+    assert _spice_sent(rig) in TONE
+    rig.sm.update_chat_settings({'spice_enabled': False})
+    for url in ('/api/status', '/api/system/status'):
+        spice = c.get(url).json()['spice']
+        assert (spice['current'], spice['next'], spice['enabled']) == ('', '', False), url
+    assert _spice_sent(rig) is None
+    rig.sm.update_chat_settings({'spice_enabled': True})
+    assert _spice_sent(rig) in TONE
+
+
+def test_a_chat_with_no_turn_yet_shows_no_line_and_nothing_is_picked_for_a_page(world):
+    c, _csrf, rig = world
+    rig.open('aside')
+    before = rig.prompt_state.random.getstate()
+    assert c.get('/api/status').json()['spice']['current'] == ''
+    assert c.get('/api/status').json()['spice']['next'] == ''
+    assert rig.prompt_state.random.getstate() == before, "a page asking moved the dice (the old lazy pick)"
+
+
+def test_each_chat_keeps_its_own_line_across_switches_and_no_switch_writes_a_file(world):
+    c, _csrf, rig = world
+    rig.open('open')
+    mine = _spice_sent(rig)
+    rig.open('aside')                                 # set `dry`: the tone lines, a new line every turn
+    theirs = _spice_sent(rig)
+    assert theirs in TONE and c.get('/api/status').json()['spice']['current'] == theirs
+    rig.open('open')
+    assert c.get('/api/status').json()['spice']['current'] == mine, "back on screen: the line it had"
+    assert _spice_sent(rig) == mine, "its second turn of two: the same line still"
+    assert not (rig.tmp / 'prompts' / 'prompt_spices.json').exists(), "opening a chat saved the spices file"
+
+
+def test_the_current_spice_set_is_the_open_chats_own(world):
+    c, _csrf, rig = world
+    for chat, name in (('open', 'default'), ('aside', 'dry')):
+        rig.open(chat)
+        assert c.get('/api/spice-sets/current').json()['name'] == name
+        assert c.get('/api/spice-sets').json()['current'] == name
+        assert c.get('/api/init').json()['spice_sets']['current'] == name
+    rig.sm.update_chat_settings({'spice_set': 'a set that was deleted'})
+    assert c.get('/api/spice-sets/current').json()['name'] == 'default', "a set that is gone: the default one, as its turn draws"
+
+
+def test_a_category_reads_as_enabled_when_the_open_chats_set_has_it(world):
+    c, _csrf, rig = world
+    rig.open('aside')                                 # `dry` = tone
+    cats = c.get('/api/spices').json()['categories']
+    assert (cats['tone']['enabled'], cats['length']['enabled']) == (True, False)
+    rig.open('open')                                  # `default` = length
+    cats = c.get('/api/init').json()['spices']['categories']
+    assert (cats['tone']['enabled'], cats['length']['enabled']) == (False, True)
+
+
+def test_editing_a_set_changes_what_every_chat_on_it_draws_from_at_its_next_turn(world):
+    """Krem's vote B: a category checkbox on the Spices page edits the SET,
+    saved, for every chat that wears it. Nothing is "applied"."""
+    c, csrf, rig = world
+    rig.open('open')
+    assert _spice_sent(rig) in LENGTH
+    r = c.post('/api/spice-sets/custom', headers={'X-CSRF-Token': csrf}, json={'name': 'default', 'categories': ['tone']})
+    assert r.status_code == 200, r.text
+    assert _spice_sent(rig) in TONE, "the held line was from a category the set no longer has"
+    assert c.get('/api/status').json()['spice']['current'] in TONE
+    assert [e for e in rig.take_events() if e['type'] == 'spice_changed'], "the pages are told"
+
+
+def test_putting_a_set_on_the_open_chat_is_saved_to_that_chat_and_touches_no_other(world):
+    c, csrf, rig = world
+    rig.open('aside')
+    theirs = _spice_sent(rig)
+    rig.open('open')
+    r = c.post('/api/spice-sets/dry/activate', headers={'X-CSRF-Token': csrf})
+    assert r.status_code == 200, r.text
+    assert rig.sm.get_chat_settings()['spice_set'] == 'dry'
+    assert _spice_sent(rig) in TONE
+    assert rig.sm.read_chat_settings('aside')['spice_set'] == 'dry'
+    from core.chat import turn_spice
+    with rig._acting():
+        assert turn_spice.held('aside')['spice'] == theirs, "another chat's line moved"
+
+
+def test_the_process_holds_no_spice_and_the_live_category_toggle_is_gone(world):
+    c, csrf, rig = world
+    r = c.post('/api/spices/category/tone/toggle', headers={'X-CSRF-Token': csrf})
+    assert r.status_code in (404, 405)
+    from core import prompts, prompt_state
+    from core.spice_sets import spice_set_manager
+    for holder, gone in ((prompts.prompt_manager, ('_disabled_categories', 'disabled_categories', 'get_enabled_spices',
+                                                   'is_category_enabled', 'set_category_enabled')),
+                         (prompt_state, ('get_current_spice', 'get_next_spice', 'set_random_spice', 'clear_spice',
+                                         'invalidate_spice_picks')),
+                         (prompts, ('get_current_spice', 'set_random_spice')),
+                         (spice_set_manager, ('active_name', '_active_name'))):
+        for name in gone:
+            assert not hasattr(holder, name), name
+    assert 'spice' not in rig.prompt_state._assembled_state and 'next_spice' not in rig.prompt_state._assembled_state
+
+
+def test_the_switch_has_no_spice_leg_left():
+    import inspect
+    import core.api_fastapi as api
+    for fn in (api._apply_chat_settings_unlocked, api._apply_chat_settings_rest, api.apply_on_switch):
+        src = "\n".join(line.split("#", 1)[0] for line in inspect.getsource(fn).splitlines())
+        for writer in ('spice', 'save_spices'):
+            assert writer not in src, f'{fn.__name__} touches the spice again: {writer}'

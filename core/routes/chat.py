@@ -780,8 +780,10 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
         has_cloud_tools = toolset_info["has_network_tools"]
 
         spice_enabled = chat_settings.get('spice_enabled', True)
-        current_spice = prompts.get_current_spice()
-        next_spice = prompts.get_next_spice()
+        # the open chat's own line and the one after it (core/chat/turn_spice.py); '' before its first turn
+        from core.chat import turn_spice
+        _spice = turn_spice.shown(system.llm_chat.session_manager.get_active_chat_name(), chat_settings)
+        current_spice, next_spice = _spice['spice'], _spice['next']
 
         tts_playing = getattr(system.tts, '_is_playing', False)
         active_chat = system.llm_chat.get_active_chat()
@@ -951,7 +953,7 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
                               if k not in _hidden_prompts}
 
         # Spices data
-        spice_data = _build_spice_response()
+        spice_data = _build_spice_response(system)
 
         # Spice sets data
         from core.spice_sets import spice_set_manager
@@ -964,7 +966,8 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
                 "category_count": len(ss.get('categories', [])),
                 "emoji": ss.get('emoji', '')
             })
-        current_spice_set = spice_set_manager.active_name
+        from core.chat import turn_spice
+        current_spice_set = turn_spice.set_name(system.llm_chat.session_manager.get_chat_settings())
 
         # Vault state + referenced names for the prompts init block
         try:

@@ -21,7 +21,6 @@ class SpiceSetManager:
         self.USER_DIR = paths.user("spice_sets")
 
         self._sets = {}
-        self._active_name = 'default'
         self.corrupt_error = None    # why the user file can't be read; saves are refused while set
 
         self._lock = threading.Lock()
@@ -182,14 +181,6 @@ class SpiceSetManager:
 
     def set_exists(self, name: str) -> bool:
         return name in self._sets
-
-    @property
-    def active_name(self):
-        return self._active_name
-
-    @active_name.setter
-    def active_name(self, name):
-        self._active_name = name
 
     # === CRUD ===
 

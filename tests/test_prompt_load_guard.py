@@ -49,7 +49,6 @@ def isolated_pm(tmp_path, monkeypatch):
     mgr._monoliths = {}
     mgr._spices = {}
     mgr._spice_meta = {}
-    mgr._disabled_categories = set()
     mgr._watcher_thread = None
     mgr._watcher_running = False
     mgr._last_mtimes = {}

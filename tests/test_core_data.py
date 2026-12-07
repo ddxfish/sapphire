@@ -261,14 +261,12 @@ class TestPromptState:
         
         assert callable(prompt_state.assemble_prompt)
     
-    def test_get_current_spice(self):
-        """get_current_spice should return spice or None."""
-        from core import prompt_state
-        
-        result = prompt_state.get_current_spice()
-        
-        # Can be None or a spice dict
-        assert result is None or isinstance(result, (dict, str))
+    def test_a_chat_with_no_turn_yet_holds_no_spice(self):
+        """The spice is each chat's own (core/chat/turn_spice.py); a chat that
+        has not had a turn since the app started holds none."""
+        from core.chat import turn_spice
+
+        assert turn_spice.held('a chat nobody has spoken in') == {'spice': '', 'next': ''}
 
 
 # =============================================================================

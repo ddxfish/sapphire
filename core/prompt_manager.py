@@ -24,7 +24,6 @@ class PromptManager:
         self._monoliths = {}
         self._spices = {}
         self._spice_meta = {}
-        self._disabled_categories = set()
         
         # RLock: mutation sites (prompt_crud, routes, meta tools) wrap
         # "mutate private dict + call saver" in one critical section, and the
@@ -182,7 +181,6 @@ class PromptManager:
             logger.error(f"prompt_spices.json not found at {path} — refusing saves until it returns")
             self._spices = {}
             self._spice_meta = {}
-            self._disabled_categories = set()
             if not hasattr(self, '_load_failed'):
                 self._load_failed = {'pieces': False, 'monoliths': False, 'spices': False}
             self._load_failed['spices'] = True
@@ -192,13 +190,14 @@ class PromptManager:
             with open(path, 'r', encoding='utf-8-sig') as f:
                 raw_data = json.load(f)
 
-            self._disabled_categories = set(raw_data.get('_disabled_categories', []))
+            # (`_disabled_categories` in an older file is read past: which categories a chat
+            # draws from is its spice SET's business, core/chat/turn_spice.py)
             self._spice_meta = raw_data.get('_meta', {})
             self._spices = {k: v for k, v in raw_data.items() if not k.startswith('_') and isinstance(v, list)}
             if not hasattr(self, '_load_failed'):
                 self._load_failed = {'pieces': False, 'monoliths': False, 'spices': False}
             self._load_failed['spices'] = False
-            logger.info(f"Loaded spice pool: {len(self._spices)} categories, {len(self._disabled_categories)} disabled")
+            logger.info(f"Loaded spice pool: {len(self._spices)} categories")
         except Exception as e:
             # 2026-04-22 fix E1 — preserve state; flag failure.
             logger.error(f"[PROMPTS] Failed to load spices — preserving last-known state: {e}")
@@ -591,39 +590,11 @@ class PromptManager:
             data = {"_comment": "User spices - managed via Spice Manager"}
             if self._spice_meta:
                 data["_meta"] = self._spice_meta
-            if self._disabled_categories:
-                data["_disabled_categories"] = sorted(list(self._disabled_categories))
             data.update(self._spices)
 
             self._write_json_atomic(target_path, data, ensure_ascii=False)
             logger.info(f"Saved spices to {target_path}")
         return True
-    
-    def is_category_enabled(self, category: str) -> bool:
-        """Check if a spice category is enabled."""
-        return category not in self._disabled_categories
-    
-    def set_category_enabled(self, category: str, enabled: bool):
-        """Enable or disable a spice category."""
-        if enabled:
-            self._disabled_categories.discard(category)
-        else:
-            self._disabled_categories.add(category)
-        self.save_spices()
-        logger.info(f"Spice category '{category}' {'enabled' if enabled else 'disabled'}")
-    
-    def get_enabled_spices(self) -> list:
-        """Get all spices from enabled categories only."""
-        return [
-            spice 
-            for category, spices in self._spices.items() 
-            if category not in self._disabled_categories
-            for spice in spices
-        ]
-    
-    @property
-    def disabled_categories(self):
-        return self._disabled_categories
     
     # Read properties merge plugin prompt-packs (core/prompt_packs.py) and
     # the prompt vault (core/prompt_vault.py) under the user entries —

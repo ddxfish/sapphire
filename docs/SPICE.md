@@ -88,7 +88,7 @@ SETUP:
 SPICE SETS:
 - Set = named list of categories + optional emoji; built-in starters: default, companion, professional
 - Sets rail: + saves current checkboxes as a new set; delete removes the set only (pool keeps categories); export/import JSON carries categories with their spices
-- Activate stamps the set onto the current chat; switching chats applies that chat's set — the enabled pool follows the active chat
+- Activate stamps the set onto the current chat; every chat draws its line from its OWN set and keeps its own line and rhythm (the chat on screen, a satellite's chat, a scheduled chat alike)
 - No global category toggle exists anymore — membership is always per-set
 
 QUICK ACCESS:

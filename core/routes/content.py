@@ -22,18 +22,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(prompt_vault.editor_reader)])
 
 
-def _build_spice_response():
-    """Build standardized spice response dict."""
+def _build_spice_response(system=None):
+    """Build standardized spice response dict. `enabled`: the category is in
+    the spice set of the chat on screen (what that chat draws from)."""
     spices_raw = prompts.prompt_manager.spices
-    disabled_cats = prompts.prompt_manager.disabled_categories
     meta = prompts.prompt_manager.spice_meta
+    in_set = None
+    try:
+        from core.chat import turn_spice
+        in_set = turn_spice.categories((system or get_system()).llm_chat.session_manager.get_chat_settings())
+    except Exception:
+        pass
     categories = {}
     for cat_name, spice_list in spices_raw.items():
         cat_meta = meta.get(cat_name, {})
         categories[cat_name] = {
             'spices': spice_list,
             'count': len(spice_list),
-            'enabled': cat_name not in disabled_cats,
+            'enabled': in_set is None or cat_name in in_set,
             'emoji': cat_meta.get('emoji', ''),
             'description': cat_meta.get('description', '')
         }
@@ -770,20 +776,10 @@ def _spice_name(name, what="Name", exists=None):
     return _addressable(name, what)
 
 
-def _apply_spice_set(set_name):
-    """Make the live pool match a set: its categories on, the rest off."""
-    from core.spice_sets import spice_set_manager
-    categories = spice_set_manager.get_categories(set_name)
-    all_cats = set(prompts.prompt_manager.spices.keys())
-    prompts.prompt_manager._disabled_categories = all_cats - set(categories)
-    _save_spices()
-    prompts.invalidate_spice_picks()
-
-
 @router.get("/api/spices")
-async def list_spices(request: Request, _=Depends(require_login)):
+async def list_spices(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """List all spices."""
-    return _build_spice_response()
+    return _build_spice_response(system)
 
 
 # Category routes MUST come before wildcard /api/spices/{category}/{index}
@@ -812,7 +808,6 @@ async def delete_spice_category(name: str, request: Request, _=Depends(require_l
     if name not in spices:
         raise HTTPException(status_code=404, detail=f"Category '{name}' not found")
     del spices[name]
-    prompts.prompt_manager._disabled_categories.discard(name)
     prompts.prompt_manager._spice_meta.pop(name, None)
     _save_spices()
     return {"status": "success", "name": name}
@@ -832,10 +827,6 @@ async def rename_spice_category(name: str, request: Request, _=Depends(require_l
         # It used to replace that category's spices with this one's.
         raise HTTPException(status_code=409, detail=f"Category '{new_name}' already exists")
     spices[new_name] = spices.pop(name)
-    # Transfer disabled state
-    if name in prompts.prompt_manager._disabled_categories:
-        prompts.prompt_manager._disabled_categories.discard(name)
-        prompts.prompt_manager._disabled_categories.add(new_name)
     # Transfer meta
     if name in prompts.prompt_manager._spice_meta:
         prompts.prompt_manager._spice_meta[new_name] = prompts.prompt_manager._spice_meta.pop(name)
@@ -843,7 +834,6 @@ async def rename_spice_category(name: str, request: Request, _=Depends(require_l
     # The sets that held it follow the new name (they used to lose it).
     from core.spice_sets import spice_set_manager
     spice_set_manager.rename_category(name, new_name)
-    prompts.invalidate_spice_picks()
     return {"status": "success", "old_name": name, "new_name": new_name}
 
 
@@ -859,22 +849,6 @@ async def set_spice_category_emoji(name: str, request: Request, _=Depends(requir
     prompts.prompt_manager._spice_meta[name] = meta
     _save_spices()
     return {"status": "success", "name": name, "emoji": emoji}
-
-
-@router.post("/api/spices/category/{name}/toggle")
-async def toggle_spice_category(name: str, request: Request, _=Depends(require_login)):
-    """Toggle a spice category."""
-    disabled = prompts.prompt_manager._disabled_categories
-    if name in disabled:
-        disabled.discard(name)
-        enabled = True
-    else:
-        disabled.add(name)
-        enabled = False
-    _save_spices()
-    prompts.invalidate_spice_picks()
-    publish(Events.SPICE_CHANGED, {"category": name, "enabled": enabled})
-    return {"status": "success", "category": name, "enabled": enabled}
 
 
 @router.post("/api/spices/reload")
@@ -1643,8 +1617,15 @@ async def import_persona_card(request: Request, file: UploadFile = File(...),
 # SPICE SET ROUTES
 # =============================================================================
 
+def _open_chats_spice_set(system):
+    """The spice set of the chat on screen (its `spice_set` setting, `default`
+    when that is missing or gone): what the pages show as "current"."""
+    from core.chat import turn_spice
+    return turn_spice.set_name(system.llm_chat.session_manager.get_chat_settings())
+
+
 @router.get("/api/spice-sets")
-async def list_spice_sets(request: Request, _=Depends(require_login)):
+async def list_spice_sets(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """List all spice sets."""
     from core.spice_sets import spice_set_manager
     sets = []
@@ -1656,29 +1637,29 @@ async def list_spice_sets(request: Request, _=Depends(require_login)):
             "category_count": len(ss.get('categories', [])),
             "emoji": ss.get('emoji', '')
         })
-    return {"spice_sets": sets, "current": spice_set_manager.active_name}
+    return {"spice_sets": sets, "current": _open_chats_spice_set(system)}
 
 
 @router.get("/api/spice-sets/current")
-async def get_current_spice_set(request: Request, _=Depends(require_login)):
-    """Get current spice set."""
+async def get_current_spice_set(request: Request, _=Depends(require_login), system=Depends(get_system)):
+    """The spice set of the chat on screen."""
     from core.spice_sets import spice_set_manager
-    name = spice_set_manager.active_name
+    name = _open_chats_spice_set(system)
     ss = spice_set_manager.get_set(name)
     return {"name": name, "categories": ss.get('categories', []), "emoji": ss.get('emoji', '')}
 
 
 @router.post("/api/spice-sets/{set_name}/activate")
 async def activate_spice_set(set_name: str, request: Request, _=Depends(require_login), system=Depends(get_system)):
-    """Activate a spice set - updates which categories are enabled."""
+    """Put a spice set on the open chat: saved to the chat, which is all there
+    is to it. Its next turn draws its line from that set (core/chat/turn_spice.py)."""
     from core.spice_sets import spice_set_manager
     if not spice_set_manager.set_exists(set_name):
         raise HTTPException(status_code=404, detail="Spice set not found")
 
-    # R5 intent, chat stamp FIRST: a refused write (vault eviction retargeted
-    # the active chat mid-request) aborts before the global spice state flips
-    # — nothing half-applied. Captured at entry, not inline — an inline
-    # capture makes the guard zero-width (hunt 2026-09-04 S5-12).
+    # R5 intent: a write the store refuses (a vault eviction retargeted the
+    # active chat mid-request) changes nothing. Captured at entry, not inline
+    # — an inline capture makes the guard zero-width (hunt 2026-09-04 S5-12).
     sm = system.llm_chat.session_manager
     _active = sm.get_active_chat_name()
     if not sm.update_chat_settings({"spice_set": set_name},
@@ -1686,15 +1667,12 @@ async def activate_spice_set(set_name: str, request: Request, _=Depends(require_
         raise HTTPException(status_code=409,
                             detail="Active chat changed — spice set not applied")
 
-    _apply_spice_set(set_name)
-
-    spice_set_manager.active_name = set_name
     publish(Events.SPICE_CHANGED, {"spice_set": set_name})
     return {"status": "success", "spice_set": set_name}
 
 
 @router.post("/api/spice-sets/custom")
-async def save_custom_spice_set(request: Request, _=Depends(require_login)):
+async def save_custom_spice_set(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Save a custom spice set."""
     from core.spice_sets import spice_set_manager
     data = await request.json()
@@ -1705,10 +1683,10 @@ async def save_custom_spice_set(request: Request, _=Depends(require_login)):
     if not spice_set_manager.save_set(name, categories):
         raise HTTPException(status_code=409, detail=spice_set_manager.corrupt_error
                             or "Spice set could not be saved (see the log)")
-    # Editing the set that is ON changes what she draws from now, not at the
-    # next activate.
-    if name == spice_set_manager.active_name:
-        _apply_spice_set(name)
+    # Editing a set changes what every chat on it draws from at its next turn
+    # (the category checkboxes of the Spices page end here: Krem's vote B).
+    # The pages are told when it is the open chat's set.
+    if name == _open_chats_spice_set(system):
         publish(Events.SPICE_CHANGED, {"spice_set": name})
     return {"status": "success", "name": name}
 

@@ -199,13 +199,16 @@ def test_an_existing_spice_set_with_an_old_name_can_still_be_saved(monkeypatch):
     saved = {}
     mgr = types.SimpleNamespace(set_exists=lambda n: n in ('sfw/nsfw', 'n' * 150),
                                 save_set=lambda n, c: saved.update({n: c}) or True,
-                                active_name='other', corrupt_error=None)
+                                corrupt_error=None)
     monkeypatch.setattr(ss, 'spice_set_manager', mgr)
+    # the open chat is on another set
+    sm = types.SimpleNamespace(get_chat_settings=lambda: {'spice_set': 'other'})
+    system = types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm))
     for name in ('sfw/nsfw', 'n' * 150):
-        assert _post(content.save_custom_spice_set, {'name': name, 'categories': ['a']})['name'] == name
+        assert _post(content.save_custom_spice_set, {'name': name, 'categories': ['a']}, system=system)['name'] == name
     assert set(saved) == {'sfw/nsfw', 'n' * 150}
     with pytest.raises(HTTPException) as e:
-        _post(content.save_custom_spice_set, {'name': 'new/one', 'categories': []})
+        _post(content.save_custom_spice_set, {'name': 'new/one', 'categories': []}, system=system)
     assert e.value.status_code == 400 and 'new/one' not in saved
 
 

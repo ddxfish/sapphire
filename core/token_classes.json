@@ -275,7 +275,6 @@
   "DELETE /api/spices/category/{name:path}": "shape",
   "PUT /api/spices/category/{name:path}": "shape",
   "POST /api/spices/category/{name}/emoji": "shape",
-  "POST /api/spices/category/{name}/toggle": "shape",
   "POST /api/spices/reload": "shape",
   "DELETE /api/spices/{category}/{index}": "shape",
   "PUT /api/spices/{category}/{index}": "shape",

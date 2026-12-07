@@ -87,7 +87,7 @@ def _spice(tmp, shipped, own=None):
     from core.spice_sets.spice_set_manager import SpiceSetManager
     m = SpiceSetManager.__new__(SpiceSetManager)
     m.BASE_DIR, m.USER_DIR = tmp / 'core', tmp / 'user'
-    m._sets, m._lock, m._last_mtimes, m._active_name = {}, threading.Lock(), {}, 'default'
+    m._sets, m._lock, m._last_mtimes = {}, threading.Lock(), {}
     m._watcher_thread, m._watcher_running, m.corrupt_error = None, False, None
     return _start(m, 'spice_sets', 'spice_sets.json', shipped, own)
 

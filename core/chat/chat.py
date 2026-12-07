@@ -591,8 +591,13 @@ class LLMChat:
         return self.current_system_prompt
 
     def refresh_spice_if_needed(self):
-        turn_count = self.session_manager.get_turn_count()
+        """The per-turn rail of a turn in the OPEN chat. Returns the spice the
+        turn wears ('' for none): the chat's own line, from its own set, turned
+        over on its own rhythm (core/chat/turn_spice.py), as every other chat's
+        is. Spice rides the ghost rail (or the system weave), not the assembled
+        prompt, so it turns in both prompt modes."""
         from core import prompts
+        from core.chat import turn_spice
 
         # Transient prompt pieces ride the same per-turn rail as spice: drop
         # expired ones and re-snapshot so a tried-on mood falls off by itself.
@@ -603,39 +608,23 @@ class LLMChat:
         except Exception as e:
             logger.error(f"[PIECES] Transient expiry check failed: {e}")
 
-        # Check per-chat spice setting
-        chat_settings = self.session_manager.get_chat_settings()
-        if not chat_settings.get('spice_enabled', True):
-            if prompts.get_current_spice():
-                # Clear stale spice AND reassemble prompt so AI stops seeing it
-                prompts.clear_spice()
-                if prompts.is_assembled_mode():
-                    self._reassemble_live()
-                    logger.info("[SPICE] Spice disabled — cleared and reassembled prompt")
-            return False
-
-        # Spice rides the ghost rail (or the system weave), not the assembled
-        # prompt, so it rotates in BOTH prompt modes. A monolith chat used to
-        # stop here: no spice, or one frozen from an earlier assembled chat.
         try:
-            spice_turns = max(1, int(chat_settings.get('spice_turns', 3)))
-        except (TypeError, ValueError):
-            spice_turns = 3
-        current_spice = prompts.get_current_spice()
-
-        # Pick spice if: none set (just enabled) OR rotation interval hit
-        if not current_spice or turn_count % spice_turns == 0:
-            logger.info(f"[SPICE] SPICE REFRESH at turn {turn_count} (had_spice={bool(current_spice)})")
+            sm = self.session_manager
+            chat = sm._effective_chat_name()
+            before = turn_spice.held(chat)['spice']
+            line = turn_spice.line_for(chat, sm.get_chat_settings() or {}, sm.get_turn_count())
+        except Exception as e:
+            logger.error(f"[SPICE] no spice for this turn: {e}")
+            return ''
+        if line != before:
+            logger.info(f"[SPICE] the spice turned over in '{chat}' (had one: {bool(before)}, has one: {bool(line)})")
             try:
-                spice_result = prompts.set_random_spice()
+                # (the live prompt cache was re-rendered whenever the spice moved; kept until the prompt leg)
                 if prompts.is_assembled_mode():
                     self._reassemble_live()
-                logger.info(f"[SPICE] Spice refresh completed: {spice_result}")
-                return True
             except Exception as e:
-                logger.error(f"[SPICE] Error refreshing spice: {e}")
-                return False
-        return False
+                logger.error(f"[SPICE] live prompt not re-rendered: {e}")
+        return line
 
 
     def _get_system_prompt(self):

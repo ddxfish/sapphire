@@ -252,23 +252,21 @@ class Rig:
         # the prompt store: this rig's own prompts, pieces and spices, on its own folder
         pm = prompts.prompt_manager
         (self.tmp / 'prompts').mkdir()
-        mp.setattr(pm, 'USER_DIR', self.tmp / 'prompts')         # the switch SAVES the spice file: never the install's
+        mp.setattr(pm, 'USER_DIR', self.tmp / 'prompts')         # anything that saves prompts or spices: never the install's
         mp.setattr(pm, '_components', copy.deepcopy(PIECES))
         mp.setattr(pm, '_scenario_presets', copy.deepcopy(PRESETS))
         mp.setattr(pm, '_monoliths', copy.deepcopy(MONOLITHS))
         mp.setattr(pm, '_spices', copy.deepcopy(SPICES))
         mp.setattr(pm, '_spice_meta', {})
-        mp.setattr(pm, '_disabled_categories', set())
         mp.setattr(pm, '_active_preset_name', 'unknown')
         mp.setattr(pm, '_load_failed', {'pieces': False, 'monoliths': False, 'spices': False})
         mp.setattr(spice_set_manager, '_sets', copy.deepcopy(SPICE_SETS))
-        mp.setattr(spice_set_manager, '_active_name', 'default', raising=False)
         self._hold(prompt_state._assembled_state)
         from core.chat import turn_spice
-        self._hold(turn_spice._held)             # the spice of each chat that is not the open one
+        self._hold(turn_spice._held)             # the spice of each chat
         prompt_state._assembled_state.update(
             {**{k: (list(v) if isinstance(v, list) else v) for k, v in prompt_state._STATE_DEFAULTS.items()},
-             'spice': '', 'active_preset': 'default'})
+             'active_preset': 'default'})
 
         # tools: a real manager whose registry is only what is made here
         mp.setattr(FunctionManager, '_load_function_modules', lambda self: None)
@@ -377,10 +375,12 @@ class Rig:
         `tools` are what a page shows for the open chat, built from its
         settings. The pictures taken while there was a copy did not move."""
         from core import brain
-        state = dict(self.prompt_state._assembled_state)
+        from core.chat import turn_spice
         shown = brain.tools_shown(self.fm, brain.open_brain(self.chat))
-        return {'preset': self.prompts.get_active_preset_name(), 'spice': state.get('spice'),
-                'next_spice': state.get('next_spice'), 'prompt': _sha(self.chat.current_system_prompt),
+        with self._acting():
+            spice = turn_spice.held(self.sm.get_active_chat_name())     # the open chat's own line (it has no process-wide copy)
+        return {'preset': self.prompts.get_active_preset_name(), 'spice': spice['spice'],
+                'next_spice': spice['next'], 'prompt': _sha(self.chat.current_system_prompt),
                 'toolset': shown['name'],
                 'tools': shown['enabled_functions'],
                 'voice': self.system.tts.voice_name}

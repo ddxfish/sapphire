@@ -10,7 +10,7 @@ def _manager(tmp_path, text=None):
     import threading
     m.BASE_DIR, m.USER_DIR = tmp_path / 'core', tmp_path / 'user'
     m.BASE_DIR.mkdir(); m.USER_DIR.mkdir()
-    m._sets, m._active_name, m.corrupt_error = {}, 'default', None
+    m._sets, m.corrupt_error = {}, None
     m._lock, m._last_mtimes = threading.Lock(), {}
     if text is not None:
         (m.USER_DIR / 'spice_sets.json').write_text(text, encoding='utf-8')

@@ -938,25 +938,10 @@ def _apply_chat_settings_rest(system, settings: dict):
     # here inside a turn (a plugin reload re-running the voice apply) it also
     # pointed a by-name turn's documents at the OPEN chat.
     # tests/test_turn_sets_its_own_scopes.py
-    try:
-        if "spice_set" in settings:
-            from core.spice_sets import spice_set_manager
-            set_name = settings["spice_set"]
-            if not spice_set_manager.set_exists(set_name) and spice_set_manager.set_exists('default'):
-                # The chat's set was deleted: without this it kept whatever
-                # pool the previous chat left behind.
-                logger.warning(f"Spice set '{set_name}' no longer exists - using 'default'")
-                set_name = 'default'
-            if spice_set_manager.set_exists(set_name):
-                categories = spice_set_manager.get_categories(set_name)
-                all_cats = set(prompts.prompt_manager.spices.keys())
-                prompts.prompt_manager._disabled_categories = all_cats - set(categories)
-                prompts.prompt_manager.save_spices()
-                prompts.invalidate_spice_picks()
-                spice_set_manager.active_name = set_name
-                logger.info(f"Applied spice set: {set_name}")
-    except Exception as e:
-        logger.error(f"Error applying spice set: {e}")
+    # NO SPICE HERE (v3 rung 4-6d). A chat's spice is its own: its line comes
+    # from its own set when its turn runs (core/chat/turn_spice.py). This leg
+    # rewrote a process-wide list of disabled categories from the chat's set,
+    # and saved the spices file to disk, on every chat switch.
 
     # NO TOOLS HERE (v3 rung 4-6d). Nothing is "enabled" in the process any
     # more: a turn builds its tools from its chat's settings, and the pages read

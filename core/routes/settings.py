@@ -48,8 +48,9 @@ async def get_system_status(request: Request, _=Depends(require_login), system=D
 
         chat_settings = system.llm_chat.session_manager.get_chat_settings()
         spice_enabled = chat_settings.get('spice_enabled', True)
-        current_spice = prompts.get_current_spice()
-        next_spice = prompts.get_next_spice()
+        from core.chat import turn_spice
+        _spice = turn_spice.shown(system.llm_chat.session_manager.get_active_chat_name(), chat_settings)
+        current_spice, next_spice = _spice['spice'], _spice['next']
         is_assembled = prompts.is_assembled_mode()
 
         return {

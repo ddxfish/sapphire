@@ -53,7 +53,7 @@ def _toolsets_announced(monkeypatch):
 
 def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     """[REGRESSION_GUARD] One persona-style settings dict must propagate to
-    TTS (voice/pitch/speed), prompt, spice_set, AND the toolset's event.
+    TTS (voice/pitch/speed), prompt, AND the toolset's event.
 
     Voice mode amplifier: persona switches fire 100x/session. A silent
     skip in any of the 5 try blocks at api_fastapi.py:504-614 would be
@@ -89,16 +89,6 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
         api_fastapi.prompts, 'apply_scenario', MagicMock(), raising=False
     )
 
-    # Stub spice_set_manager so the spice block runs the success path
-    from core.spice_sets import spice_set_manager
-    monkeypatch.setattr(spice_set_manager, 'set_exists', lambda n: n == 'anita-spice')
-    monkeypatch.setattr(spice_set_manager, 'get_categories', lambda n: ['mood', 'tone'])
-    # Mock the disabled_categories path
-    if not hasattr(api_fastapi.prompts.prompt_manager, 'spices'):
-        api_fastapi.prompts.prompt_manager.spices = {'mood': [], 'tone': [], 'extra': []}
-    monkeypatch.setattr(api_fastapi.prompts.prompt_manager, 'save_spices', MagicMock())
-    monkeypatch.setattr(api_fastapi.prompts, 'invalidate_spice_picks', MagicMock())
-
     settings = {
         'persona': 'anita',
         'voice': 'af_heart',
@@ -123,8 +113,8 @@ def test_apply_chat_settings_full_bundle_hits_every_subsystem(monkeypatch):
     # 3. The pages were told the toolset (nothing holds it: the turn resolves it)
     assert announced == ['anita-tools']
 
-    # 4. Spice subsystem set the active name
-    assert spice_set_manager.active_name == 'anita-spice'
+    # 4. The spice set has no subsystem to receive it: the chat's turn reads its
+    #    own `spice_set` (core/chat/turn_spice.py; tests/test_turn_spice.py)
 
 
 def test_apply_chat_settings_skips_silent_failure_is_caught(monkeypatch):

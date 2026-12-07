@@ -358,7 +358,6 @@ class TestPromptManagerSaving:
             mgr.USER_DIR = prompts_dir
             mgr._spices = {"humor": ["joke1", "joke2"]}
             mgr._spice_meta = {}
-            mgr._disabled_categories = set()
             
             mgr.save_spices()
             
@@ -592,15 +591,18 @@ class TestPromptState:
             
             assert result == "custom_prompt"
     
-    def test_clear_spice(self):
-        """clear_spice should empty spice field."""
-        from core import prompt_state
-        
-        # in place, on the acting person's own (it REBOUND the module name to a
-        # plain dict and never put it back: every test after it ran on that dict)
-        prompt_state._assembled_state["spice"] = "something spicy"
-        
-        result = prompt_state.clear_spice()
-        
-        assert prompt_state._assembled_state["spice"] == ""
-        assert "cleared" in result.lower()
+    def test_a_chat_with_spice_off_holds_none(self):
+        """Switching a chat's spice off empties ITS line (core/chat/turn_spice.py;
+        this was clear_spice on a process-wide field)."""
+        from unittest.mock import patch
+        from core import prompts
+        from core.chat import turn_spice
+        from core.spice_sets import spice_set_manager
+
+        with patch.object(prompts.prompt_manager, '_spices', {'tone': ['something spicy']}), \
+             patch.object(spice_set_manager, '_sets', {'default': {'categories': ['tone'], 'emoji': ''}}), \
+             patch.object(turn_spice, '_held', {}):
+            assert turn_spice.line_for('desk', {'spice_enabled': True}, 1) == 'something spicy'
+            assert turn_spice.held('desk')['spice'] == 'something spicy'
+            assert turn_spice.line_for('desk', {'spice_enabled': False}, 2) == ''
+            assert turn_spice.held('desk') == {'spice': '', 'next': ''}

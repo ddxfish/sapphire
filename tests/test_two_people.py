@@ -364,18 +364,23 @@ def test_a_mood_alice_tried_on_is_not_worn_by_bob(two_people, wardrobe):
         assert ps.wear_timed({'location': 'office'})['location'] == 'beach'
 
 
-def test_the_spice_of_the_chat_on_alices_screen_is_not_bobs(two_people, wardrobe, monkeypatch):
-    ps = wardrobe
-    monkeypatch.setattr(ps.prompt_manager, '_spices', {'tone': ['Be dry.']})
-    monkeypatch.setattr(ps.prompt_manager, '_disabled_categories', set())
+def test_the_spice_of_the_chat_on_alices_screen_is_not_bobs(two_people, monkeypatch):
+    """The open chat's line is held like every chat's, by person and chat
+    (core/chat/turn_spice.py): what a page reads for Alice is hers."""
+    from core import prompts
+    from core.chat import turn_spice
+    from core.spice_sets import spice_set_manager
+    monkeypatch.setattr(turn_spice, '_held', {})
+    monkeypatch.setattr(prompts.prompt_manager, '_spices', {'tone': ['Be dry.']})
+    monkeypatch.setattr(spice_set_manager, '_sets', {'default': {'categories': ['tone'], 'emoji': ''}})
     with two_people.alice():
-        ps.set_random_spice()
-        assert ps.get_current_spice() == 'Be dry.'
+        assert turn_spice.line_for('default', {'spice_enabled': True}, 1) == 'Be dry.'
+        assert turn_spice.held('default')['spice'] == 'Be dry.'
     with two_people.bob():
-        assert ps.get_current_spice() == ''
-        ps.clear_spice()
+        assert turn_spice.held('default') == {'spice': '', 'next': ''}
+        turn_spice.line_for('default', {'spice_enabled': False}, 1)
     with two_people.alice():
-        assert ps.get_current_spice() == 'Be dry.'
+        assert turn_spice.held('default')['spice'] == 'Be dry.'
 
 
 @pytest.mark.nobody_acting

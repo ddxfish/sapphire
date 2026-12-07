@@ -70,9 +70,12 @@ def test_each_chat_keeps_its_own_line():
     assert turn_spice.line_for('aside', {'spice_set': 'dry', 'spice_turns': 99}, 2) == a
 
 
-def test_the_turn_in_progress_wears_its_carriers_spice_and_any_other_the_live_one(monkeypatch):
-    monkeypatch.setattr(prompts, 'get_current_spice', lambda: 'the live line')
-    assert turn_spice.worn() == 'the live line', "the open chat's own turn"
+def test_the_turn_in_progress_wears_the_line_its_rail_gave_it(monkeypatch):
+    token = stream_brain.set_own({'system_prompt': 'x', 'tools': None, 'spice': 'Be warm.'})
+    try:
+        assert turn_spice.worn() == 'Be warm.', "the open chat's own typed turn"
+    finally:
+        stream_brain.reset_own(token)
     token = stream_brain.set_override({'chat': 'aside', 'settings': {}, 'spice': 'Be dry.'})
     try:
         assert turn_spice.worn() == 'Be dry.'
@@ -83,8 +86,27 @@ def test_the_turn_in_progress_wears_its_carriers_spice_and_any_other_the_live_on
         assert turn_spice.worn() == '', "its own chat has spice off: none, not the open chat's"
     finally:
         stream_brain.reset_override(token)
-    token = stream_brain.set_override({'chat': 'room-seat', 'settings': {}})     # a room's seat: a carrier with no spice of its own
+    # a carrier nobody gave a line (the prompt preview of another chat, a guest): what ITS chat holds
+    held = turn_spice.line_for('previewed', {'spice_enabled': True}, 1)
+    assert held
+    token = stream_brain.set_override({'chat': 'previewed', 'settings': {}})
     try:
-        assert turn_spice.worn() == 'the live line'
+        assert turn_spice.worn() == held
     finally:
         stream_brain.reset_override(token)
+    token = stream_brain.set_override({'chat': '', 'settings': {}})              # no chat at all: none
+    try:
+        assert turn_spice.worn() == ''
+    finally:
+        stream_brain.reset_override(token)
+
+
+def test_with_no_turn_at_all_a_page_reads_the_line_of_the_chat_on_screen(monkeypatch):
+    import types
+    import core.api_fastapi as api
+    line = turn_spice.line_for('desk', {'spice_enabled': True}, 1)
+    sm = types.SimpleNamespace(get_active_chat_name=lambda: 'desk')
+    monkeypatch.setattr(api, 'get_system', lambda: types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm)))
+    assert line and turn_spice.worn() == line
+    sm.get_active_chat_name = lambda: 'another'
+    assert turn_spice.worn() == ''

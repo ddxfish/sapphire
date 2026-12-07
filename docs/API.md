@@ -390,7 +390,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/spices` | List all spices |
+| GET | `/api/spices` | List all spices. A category's `enabled` = it is in the open chat's spice set |
 | POST | `/api/spices` | Add a new spice to a category |
 | PUT | `/api/spices/{category}/{index}` | Update a spice |
 | DELETE | `/api/spices/{category}/{index}` | Delete a spice |
@@ -398,7 +398,6 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | PUT | `/api/spices/category/{name}` | Rename spice category |
 | DELETE | `/api/spices/category/{name}` | Delete spice category |
 | POST | `/api/spices/category/{name}/emoji` | Set category emoji |
-| POST | `/api/spices/category/{name}/toggle` | Enable/disable category |
 | POST | `/api/spices/reload` | Reload spices from disk |
 
 ### Spice Sets
@@ -406,8 +405,8 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/spice-sets` | List spice sets |
-| GET | `/api/spice-sets/current` | Get active spice set |
-| POST | `/api/spice-sets/{name}/activate` | Activate spice set |
+| GET | `/api/spice-sets/current` | The open chat's spice set (its `spice_set` setting) |
+| POST | `/api/spice-sets/{name}/activate` | Put a spice set on the open chat (saved to the chat) |
 | POST | `/api/spice-sets/custom` | Save custom spice set |
 | DELETE | `/api/spice-sets/{name}` | Delete spice set |
 | POST | `/api/spice-sets/{name}/emoji` | Set spice set emoji |
