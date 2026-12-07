@@ -54,6 +54,7 @@
     "BACKUPS_MAX_SIZE_WARN_MB": "system",
     "AUDIO_INPUT_DEVICE": "system",
     "AUDIO_OUTPUT_DEVICE": "system",
+    "LOCAL_MIC_PERSON": "system",
     "AUDIO_SAMPLE_RATES": "system",
     "AUDIO_BLOCKSIZE_FALLBACKS": "system",
     "AUDIO_PREFERRED_DEVICES_LINUX": "system",
@@ -201,6 +202,7 @@
     "METRICS_ENABLED": "on or off for the install; per-person analytics is out of 3.0"
   },
   "browser_only": [
+    "LOCAL_MIC_PERSON",
     "ALLOW_UNSIGNED_PLUGINS",
     "PLUGIN_KEYS_URL",
     "STORE_URL",

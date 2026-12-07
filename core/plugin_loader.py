@@ -2361,6 +2361,17 @@ class PluginLoader:
                 cron = parsed or cron
             if sched.get("enabled_setting") and sched["enabled_setting"] in s:
                 enabled = bool(s[sched["enabled_setting"]])
+        # Whose work it is (v3 rung 4-8d, Krem's ruling): `person` = done for
+        # each person of the install, as that person (her nightly tending of a
+        # person's own memory); `house` = done once for the install (an
+        # offsite backup). An entry that does not say is a person's: run
+        # twice, a house job repeats itself; run once, a person's job would
+        # silently skip everyone but the first.
+        whose = sched.get("for", "person")
+        if whose not in ("person", "house"):
+            logger.warning(f"[PLUGINS] {name}: schedule '{sched.get('name')}' says for={whose!r}: "
+                           f"it is 'person' or 'house'. Taken as 'person'.")
+            whose = "person"
         return {
             "name": sched.get("name", f"{name} task"),
             "schedule": cron,
@@ -2370,6 +2381,7 @@ class PluginLoader:
             "source": f"plugin:{name}",
             "handler": sched.get("handler", ""),
             "plugin_dir": str(plugin_dir),
+            "for": whose,
         }
 
     def resync_plugin_schedules(self, name: str):

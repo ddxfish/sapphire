@@ -29,6 +29,7 @@ Plugins can declare cron tasks that run on a timer, independent of any conversat
 | `chance` | int | 100 | Percent chance to fire (1-100) |
 | `time_setting` | string | — | Plugin-settings key holding `"HH:MM"` **or a bare hour** (`9`, `"9"`, `9.0`) — builds a daily cron from the user's setting. Falls back to `cron` if unset, and logs a warning if the value is unparsable |
 | `enabled_setting` | string | — | Plugin-settings key holding a boolean — the task only runs while that setting is on, and users toggle it from the plugin's settings panel |
+| `for` | string | `person` | Whose work this is. `person`: done once for each person of the install, running as that person (tending a person's own memory, their mail, their notes). `house`: done once for the whole install (a backup, a download, a health check). Say it: an entry that doesn't is taken as `person` |
 
 Tasks appear in the Triggers UI and are removed when the plugin is unloaded (disable, uninstall, or hot-reload).
 
@@ -149,7 +150,7 @@ For full webhook documentation, see [DAEMONS-WEBHOOKS.md](../DAEMONS-WEBHOOKS.md
 ## Reference for AI
 
 PLUGIN SCHEDULED TASKS:
-- Manifest: `capabilities.schedule` = [{name (required), cron (5-field, default "0 9 * * *"), handler (required, path relative to plugin dir), description (also becomes the task's initial_message), enabled (default true), chance (1-100, default 100), time_setting? (plugin-settings key holding "HH:MM" OR a bare hour -> daily cron; falls back to `cron`, warns on an unparsable value), enabled_setting? (plugin-settings key holding a bool — the task runs only while it's on)}]. Bind an existing hour/toggle setting instead of declaring a `*/15` poll that guards the hour in the handler.
+- Manifest: `capabilities.schedule` = [{name (required), cron (5-field, default "0 9 * * *"), handler (required, path relative to plugin dir), description (also becomes the task's initial_message), enabled (default true), chance (1-100, default 100), time_setting? (plugin-settings key holding "HH:MM" OR a bare hour -> daily cron; falls back to `cron`, warns on an unparsable value), enabled_setting? (plugin-settings key holding a bool — the task runs only while it's on), for ("person" = once per person of the install, as that person; "house" = once for the install; default "person")}]. Bind an existing hour/toggle setting instead of declaring a `*/15` poll that guards the hour in the handler.
 - Tasks appear under Triggers (Scheduled); removed when the plugin unloads (disable/uninstall/hot-reload). Plugin tasks are re-registered from the manifest+settings on every boot — Triggers-UI edits to them do NOT persist; settings-linked fields are the durable knobs, and the loader re-syncs the live task on every plugin settings save.
 - Handler contract: the file must export `def run(event)`. event = {"system": VoiceChatSystem, "config": config module, "task": task dict, "plugin_state": PluginState}. Optional return value is logged to the schedule activity feed.
 - PluginState: `state.get(key, default)` / `state.save(key, value)` — persistent per-plugin key-value store.

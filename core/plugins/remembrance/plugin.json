@@ -21,6 +21,7 @@
     "schedule": [
       {
         "name": "Remembrance offsite backup",
+        "for": "house",
         "cron": "0 4 * * *",
         "time_setting": "offsite_cron_hour",
         "enabled_setting": "auto_enabled",

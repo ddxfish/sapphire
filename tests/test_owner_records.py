@@ -357,3 +357,130 @@ def test_a_task_made_by_the_one_person_carries_no_owner_and_a_second_persons_car
     assert acting.task_owner(saved['bobs']) == 'bob' and acting.task_owner(saved['mine']) is acting.ONE
     edited = scheduler.update_task(bobs['id'], {'name': 'bobs renamed', 'person': 'a' * 32})
     assert edited['person'] == 'b' * 32, "an edit cannot hand a task to someone else"
+
+
+# ── R4-8c: this computer's own microphone ──
+
+def test_this_computers_mic_is_the_first_persons_until_a_setting_names_someone(people, monkeypatch):
+    """The wake word and hands-free at the desk have no login behind them.
+    One setting names whose they are; empty (every install today) is the
+    first person, and so is an id nobody here has, or settings that cannot be
+    read: the mic must never go deaf over it."""
+    from core.settings_manager import settings
+    said = {'LOCAL_MIC_PERSON': ''}
+    monkeypatch.setattr(settings, 'get', lambda key, default=None: said.get(key, default))
+    assert acting.mic_owner() is acting.ONE
+    said['LOCAL_MIC_PERSON'] = 'b' * 32
+    assert acting.mic_owner() == 'bob'
+    said['LOCAL_MIC_PERSON'] = 'c' * 32
+    assert acting.mic_owner() is acting.ONE
+    said['LOCAL_MIC_PERSON'] = None
+    assert acting.mic_owner() is acting.ONE
+
+    def broken(key, default=None):
+        raise RuntimeError('settings unreadable')
+    monkeypatch.setattr(settings, 'get', broken)
+    assert acting.mic_owner() is acting.ONE
+
+
+def test_whose_the_mic_is_can_be_set_from_a_browser_only_and_is_the_installs_own_setting():
+    root = Path(__file__).resolve().parent.parent / 'core'
+    homes = json.loads((root / 'settings_homes.json').read_text(encoding='utf-8'))
+    assert homes['homes']['LOCAL_MIC_PERSON'] == 'system' and 'LOCAL_MIC_PERSON' in homes['browser_only'], \
+        "an API token must not choose whose voice turns the house mic's are"
+    defaults = json.loads((root / 'settings_defaults.json').read_text(encoding='utf-8-sig'))
+    assert defaults['audio']['LOCAL_MIC_PERSON'] == ''
+
+
+# ── R4-8d: a plugin's schedule says whose work it is ──
+
+def _def(sched):
+    from pathlib import Path as _P
+    from core.plugin_loader import PluginLoader
+    fake = PluginLoader.__new__(PluginLoader)
+    fake.get_plugin_settings = lambda name: {}
+    return PluginLoader._sched_task_def(fake, 'probe', sched, _P('/x'))
+
+
+def test_a_manifest_schedule_says_person_or_house_and_one_that_does_not_is_a_persons(caplog):
+    """Krem's ruling: each manifest entry says what it is. Unsaid = a
+    person's: a house job run twice repeats itself, a person's job run once
+    would silently skip everyone but the first."""
+    import logging
+    assert _def({'name': 'n', 'handler': 'h.py', 'for': 'house'})['for'] == 'house'
+    assert _def({'name': 'n', 'handler': 'h.py', 'for': 'person'})['for'] == 'person'
+    assert _def({'name': 'n', 'handler': 'h.py'})['for'] == 'person'
+    with caplog.at_level(logging.WARNING):
+        assert _def({'name': 'n', 'handler': 'h.py', 'for': 'everyone'})['for'] == 'person'
+    assert "'person' or 'house'" in caplog.text
+
+
+def test_every_schedule_shipped_with_a_core_plugin_says_whose_it_is():
+    root = Path(__file__).resolve().parent.parent / 'core' / 'plugins'
+    said = {}
+    for manifest in sorted(root.glob('*/plugin.json')):
+        for entry in (json.loads(manifest.read_text(encoding='utf-8')).get('capabilities') or {}).get('schedule') or []:
+            said[f"{manifest.parent.name}: {entry.get('name')}"] = entry.get('for')
+    assert said == {'mindpalace: Librarian nightly': 'person', 'remembrance: Remembrance offsite backup': 'house'}, \
+        "a new shipped schedule: say `for` in its manifest and add it here"
+
+
+def _bare_scheduler(scheduler):
+    scheduler._vault_ref_sync = lambda *a, **k: None
+    for name in ('_task_pending', '_task_running', '_task_cancel', '_task_last_run', '_task_last_matched',
+                 '_task_progress'):
+        setattr(scheduler, name, {})
+    return scheduler
+
+
+def test_a_manifest_schedule_is_nobodys_own_whoever_switches_the_plugin_on(scheduler, people):
+    """It is re-made at every boot (nobody acting) and by whoever toggles the
+    plugin: stamped, it would be one person's on one day and nobody's the next.
+    Its `for` says whose work it is. A plugin's own runtime task (a clock
+    alarm) is its creator's. And a request cannot claim `for`."""
+    _bare_scheduler(scheduler)
+    nightly = {'name': 'Librarian nightly', 'schedule': '30 3 * * *', 'source': 'plugin:mindpalace',
+               'handler': 'schedule/nightly.py', 'plugin_dir': '/x', 'for': 'person'}
+    with acting.as_('bob', 'browser'):
+        task = scheduler.create_task(dict(nightly), trusted=True)
+        alarm = scheduler.create_task({'name': '(alarm) wake', 'schedule': '0 7 * * *', 'source': 'plugin:clock',
+                                       'handler': 'alarm.py', 'plugin_dir': '/x', 'runtime': True}, trusted=True)
+        posted = scheduler.create_task({'name': 'posted', 'schedule': '0 9 * * *', 'for': 'house'})
+    assert task['for'] == 'person' and 'person' not in task
+    assert alarm['person'] == 'b' * 32 and 'for' not in alarm
+    assert 'for' not in posted and posted['person'] == 'b' * 32
+    backup = scheduler.create_task({'name': 'offsite', 'schedule': '0 4 * * *', 'source': 'plugin:remembrance',
+                                    'handler': 'schedule.py', 'plugin_dir': '/x', 'for': 'house'}, trusted=True)
+    assert backup['for'] == 'house' and 'person' not in backup
+    json.dumps(scheduler._tasks)             # all of it can be written
+
+
+@pytest.mark.nobody_acting
+def test_a_persons_schedule_runs_once_for_each_person_and_a_house_one_once(monkeypatch, people):
+    from core.continuity.executor import ContinuityExecutor
+    ran = []
+
+    def _run(self, task, *a, **kw):
+        ran.append((task['name'], acting.who()))
+        return {'success': acting.person() != 'bob', 'responses': [f"for {acting.person()}"],
+                'errors': [] if acting.person() != 'bob' else ['bob failed']}
+    monkeypatch.setattr(ContinuityExecutor, '_run', _run)
+    executor = ContinuityExecutor.__new__(ContinuityExecutor)
+    out = executor.run({'name': 'nightly', 'source': 'plugin:mindpalace', 'for': 'person'})
+    assert ran == [('nightly', acting.Who('alice', 'task')), ('nightly', acting.Who('bob', 'task'))]
+    assert out['success'] is False and out['responses'] == ['for alice', 'for bob'] and out['errors'] == ['bob failed']
+    del ran[:]
+    executor.run({'name': 'offsite', 'source': 'plugin:remembrance', 'for': 'house'})
+    assert ran == [('offsite', acting.Who(acting.ONE, 'task'))], "once, as the first person, as it always has"
+    assert acting.person() is None
+
+
+@pytest.mark.nobody_acting
+def test_with_one_person_a_persons_schedule_runs_once_as_them_and_returns_what_the_run_returned(monkeypatch):
+    from core.continuity.executor import ContinuityExecutor
+    result = {'success': True, 'responses': ['done'], 'errors': []}
+    seen = []
+    monkeypatch.setattr(ContinuityExecutor, '_run', lambda self, task, *a, **kw: seen.append(acting.who()) or result)
+    executor = ContinuityExecutor.__new__(ContinuityExecutor)
+    assert executor.run({'name': 'nightly', 'source': 'plugin:mindpalace', 'for': 'person'}) is result
+    assert seen == [acting.Who(acting.ONE, 'task')]

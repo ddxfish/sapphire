@@ -181,6 +181,13 @@ def owner_of(stored):
     return ONE
 
 
+def people() -> list:
+    """Every person of this install: the one person today (rung 6 fills
+    `_people`). For work done once for EACH of them (a plugin schedule that
+    says `for: person`)."""
+    return list(_people.values()) or [ONE]
+
+
 def stamp(who=None):
     """What to WRITE on a record as its owner, for `who` (default: whoever is
     acting): a plain person id, or None = write no key. None for the one
@@ -242,9 +249,17 @@ def device_owner(row=None):
 
 def mic_owner():
     """Whose this computer's own microphone is: the wake word, hands-free at
-    the desk. The one place that says so, until the mic has a device row with
-    an owner on it."""
-    return device_owner('this-computer')
+    the desk. No login stands behind those, so one setting says it:
+    LOCAL_MIC_PERSON, a person's id, and empty (every install today) is the
+    first person. Not a device row: a "This computer" device already exists
+    for the machine's volume, screen and power, a second row would stand in
+    her device list and tool text, and no row can be made undeletable
+    (Krem left the choice to me, 2026-12-07)."""
+    try:
+        from core.settings_manager import settings
+        return owner_of(settings.get('LOCAL_MIC_PERSON', ''))
+    except Exception:
+        return ONE
 
 
 def task_owner(task=None):

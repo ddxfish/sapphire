@@ -108,6 +108,10 @@
     "short": "Input device index (null = auto-detect)",
     "long": "Specific audio input device to use by index number. Set to null for automatic detection which tries preferred devices first (pipewire, pulse on Linux). Use the Audio tab test feature to find your device index. Useful when you have multiple microphones."
   },
+  "LOCAL_MIC_PERSON": {
+    "short": "Whose this computer's microphone is (empty = the first person)",
+    "long": "The wake word and hands-free at this computer have no login behind them, so what is heard there is acted on for one person: the one named here, by their person id. Empty means the first person, which is everyone's answer on an install with one person. It has no place on a settings page until there is a second person to choose."
+  },
   "AUDIO_OUTPUT_DEVICE": {
     "short": "Output device index (null = system default)",
     "long": "Specific audio output device to use by index number. Set to null to use the system default output device. Most users should leave this as null unless routing audio to a specific device."

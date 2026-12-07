@@ -5,7 +5,7 @@
     "README.md": "sha256:93f2fdaf4da402e2c86ce11e264d60db1cf2398353213e74f6a841231f85420d",
     "hooks/chat_vaulted.py": "sha256:866fb3f432f6406e704764bc81537c9e72404b0f37523f65cfcba88a5164f4f2",
     "hooks/ready.py": "sha256:1a1379c1ff05c86fd6347c4bb9d0cd86775c7a105668e01d4bac22cea1c11519",
-    "plugin.json": "sha256:52b8668ed7aafe25e51919867e0e73b600b6f7b0b8c515c1bb2f48b081433b5f",
+    "plugin.json": "sha256:67db41d4fb2fe8e669e3daa209153057d02aaba95250bc425fb0003ac264b2f5",
     "routes/browse.py": "sha256:cc00b8ce79b32ad0dc84c12c6b2c96dec13d3bb69da3c6b9c2f9f6c79ae961b3",
     "routes/daily_routes.py": "sha256:268177eaa3e3e1f744272490611cf4012833e33e3fda1961499b24883adfa06a",
     "routes/goals_routes.py": "sha256:e4f315b998cf979e3262b97eb70d04d2a56cdc02e0ebd154dd540fa2a19566c6",
@@ -88,5 +88,5 @@
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "pneRQZyuQ96OsSHMm+//mWwLCvGrQ7xXB5oZkHuVeWhR3gWsKTxgJogagyjFbnSsbHJIM42gDRQzkv5ORgWuDg=="
+  "signature": "QdSJpMLmastS+/Z80+J6X1xSzB8zGDahU6VaoP/rlGipXyI2/bolxaJzXhzPkQcO3jBilpvx+5pqTt+qA/7eDg=="
 }

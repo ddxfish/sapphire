@@ -245,8 +245,31 @@ class ContinuityExecutor:
         runs on a request's thread, and the task is its owner's, not the
         clicker's. Put back afterwards, because the event lane drains several
         runs on one thread."""
+        if task.get('for') == 'person':
+            # A plugin schedule that is each person's (her nightly tending of
+            # a person's memory): once per person of the install, as that
+            # person. One person today, so one run, as before.
+            runs = []
+            for who in acting.people():
+                with acting.as_(who, 'task'):
+                    runs.append(self._run(task, event_data, progress_callback, response_callback, cancel_event))
+            return runs[0] if len(runs) == 1 else self._merged(runs)
+        # Everything else runs once, as its owner. (A plugin schedule that is
+        # the house's has no `person`, so it runs as the first person, as it
+        # always has: who house work acts as on an install with several
+        # people is the refusal switch's question, R4-11.)
         with acting.as_(acting.task_owner(task), 'task'):
             return self._run(task, event_data, progress_callback, response_callback, cancel_event)
+
+    @staticmethod
+    def _merged(runs):
+        """One result for a schedule that ran once per person: it succeeded
+        when every run did; what each said and every error are kept."""
+        out = dict(runs[-1]) if isinstance(runs[-1], dict) else {}
+        out['success'] = all(isinstance(r, dict) and r.get('success') for r in runs)
+        out['responses'] = [x for r in runs if isinstance(r, dict) for x in (r.get('responses') or [])]
+        out['errors'] = [x for r in runs if isinstance(r, dict) for x in (r.get('errors') or [])]
+        return out
 
     def _run(self, task: Dict[str, Any], event_data: str = None,
              progress_callback=None, response_callback=None,

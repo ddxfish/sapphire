@@ -524,7 +524,8 @@ class ContinuityScheduler:
     # run any file on disk (DRY scout, 2026-10-27).
     INTERNAL_FIELDS = ('id', 'handler', 'plugin_dir', 'run_count', 'last_run', 'last_response', 'created',
                        'runtime', 'idle_stretch', 'idle_fires',
-                       'person')        # whose task it is: stamped below from whoever creates it, never posted
+                       'person',        # whose task it is: stamped below from whoever creates it, never posted
+                       'for')           # a plugin's manifest schedule: for each person, or for the house
 
     def create_task(self, data: Dict, trusted: bool = False) -> Dict:
         """Create new task, returns the created task. trusted=True: an
@@ -618,7 +619,15 @@ class ContinuityScheduler:
         # key reads back as this install's one person (acting.stamp). A plain
         # id, never the person object: _save_tasks only LOGS a value it cannot
         # write, and every later change to any task would be lost at restart.
-        acting.stamped(task)
+        # A plugin's MANIFEST schedule is never stamped: it is re-made from the
+        # manifest at every boot (nobody acting) and by whoever switches the
+        # plugin on, and it must not be one person's on one day and nobody's on
+        # the next. Its manifest says whose work it is instead (`for`). A
+        # plugin's own runtime task (a clock alarm) is its creator's.
+        if str(task.get("source") or "").startswith("plugin:") and not task["runtime"]:
+            task["for"] = data.get("for") if data.get("for") in ("person", "house") else "person"
+        else:
+            acting.stamped(task)
 
         # Privacy carrier (2026-08-09, vault phase 0c): privacy is part of the
         # task's CONTRACT, not a lookup side-effect. Stamped here from the

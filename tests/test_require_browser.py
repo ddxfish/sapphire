@@ -367,6 +367,7 @@ CORE_SETTINGS_BROWSER_ONLY = {
     'SETUP_PENDING',                                            # makes the next boot install and switch on a plugin
     # 4T-0: three credentials that are plain settings (a swapped key puts her speech in the caller's account)
     'STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY',
+    'LOCAL_MIC_PERSON',                                         # R4-8c: whose voice turns this computer's mic's are
 }
 
 

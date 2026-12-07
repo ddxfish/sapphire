@@ -324,6 +324,7 @@
     "schedule": [
       {
         "name": "Librarian nightly",
+        "for": "person",
         "cron": "30 3 * * *",
         "handler": "schedule/nightly.py",
         "time_setting": "librarian_nightly_time",
