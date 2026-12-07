@@ -132,7 +132,11 @@ def _picture(tmp_path_factory, monkeypatch_factory, scenario):
 @pytest.fixture(scope='module')
 def pictures(tmp_path_factory):
     """Every scenario run on a rig of its own; with TURN_GOLDEN_WRITE the file is rewritten."""
-    taken = {s.__name__: _picture(tmp_path_factory, pytest.MonkeyPatch.context, s) for s in SCENARIOS}
+    # in a context of its own: a module fixture is set up once, on the main thread, and
+    # what its turns set there (scopes, the tool context) would stay for every file after
+    import contextvars
+    taken = contextvars.copy_context().run(
+        lambda: {s.__name__: _picture(tmp_path_factory, pytest.MonkeyPatch.context, s) for s in SCENARIOS})
     if os.environ.get('TURN_GOLDEN_WRITE') == '1':
         GOLDEN.write_text(json.dumps(taken, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
     return taken

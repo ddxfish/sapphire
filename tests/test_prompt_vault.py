@@ -1039,12 +1039,23 @@ class TestVaultRoutes:
         slept = []
 
         async def _fake_sleep(s):
-            # This patches asyncio.sleep ITSELF. A sleep(0) is a yield, not a
-            # delay: an event loop another test file left running in this
-            # process yields into the same list (found by the parallel run).
-            if s:
-                slept.append(s)
-        monkeypatch.setattr(vault_routes.asyncio, "sleep", _fake_sleep)
+            slept.append(s)
+
+        class _VaultRoutesAsyncio:
+            """asyncio as the vault routes see it: everything real but sleep.
+            This fixture used to replace asyncio.sleep ITSELF. anyio's asyncio
+            backend does `from asyncio import sleep` when it is first imported:
+            in a process where that first import fell inside one of these
+            tests, the backend kept this fake for good, `sleep_forever()`
+            returned at once, and every websocket test after it found its
+            streams closed (a whole file, in one parallel run in ten). It also
+            let every other sleeper in the process write into `slept`."""
+            sleep = staticmethod(_fake_sleep)
+
+            def __getattr__(self, name):
+                import asyncio
+                return getattr(asyncio, name)
+        monkeypatch.setattr(vault_routes, "asyncio", _VaultRoutesAsyncio())
         vault_routes.slept = slept
         yield vault_routes
         del vault_routes.slept

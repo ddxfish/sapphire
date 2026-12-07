@@ -313,16 +313,21 @@ def test_stop_then_say_cannot_fork_the_session_while_the_thread_winds_down(agent
     r = w.mgr.spawn('talker', 'build it', chat='desk')
     a = w.mgr._agents[r['id']]
     a.resume_token = 'sess-9'
-    hold = threading.Event()
-    real_finish = a.finish
-    a.finish = lambda: None                              # the thread does not end yet: a CLI winding down
-    a._gate.wait = lambda timeout=None: hold.wait(timeout)   # run() blocks on our gate instead
+    # The thread does not end yet: a CLI winding down. A stop RELEASES this test
+    # agent's gate (its own stop(), conftest), so for this agent stop is the
+    # engine's alone and the thread stays in its gate until the test opens it.
+    # (The test used to swap `a._gate.wait` here, after the thread had started:
+    # whenever the thread reached the real wait first, the stop ended it and
+    # the say below revived the session. One run in three under load.)
+    from core.agents.base import Agent
+    a.finish = lambda: None
+    a.stop = lambda: Agent.stop(a)
     text, ok = w.mgr.action_text('desk', 'Spark', 'stop', '')
     assert ok and a.status == 'stopped'
     text, ok = w.mgr.action_text('desk', 'Spark', 'say', 'and now this')
     assert not ok and 'winding down' in text
     assert w.mgr._agents.get(r['id']) is a               # still the one incarnation
-    hold.set()                                           # the thread ends
+    a._gate.set()                                        # the thread ends
     assert w.wait_for(lambda: r['id'] not in w.mgr._agents)
     assert w.mgr._row(r['id'])['status'] == 'stopped'
     text, ok = w.mgr.action_text('desk', 'Spark', 'say', 'and now this')

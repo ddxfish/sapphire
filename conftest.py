@@ -618,6 +618,27 @@ def _one_tests_stores_are_not_the_next_ones():
                     setattr(vault, slot, None)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """A test's body runs in its OWN COPY of the context, as a turn does.
+
+    Every test runs on the one main thread, so a context variable a test set
+    and did not put back was still set for every test after it in the process:
+    the scopes a turn applied (the social plugin's tests then read `social` as
+    `none`), who is calling a tool, a turn's brain. Which test met which
+    leftovers depended on the order the files ran in, so the suite passed in
+    one process and failed here and there in parallel. Fixtures still set
+    theirs before the copy is taken, and take them back themselves."""
+    import contextvars
+    import inspect
+    fn = pyfuncitem.obj
+    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+        return None                                   # pytest's own answer for those
+    args = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}
+    contextvars.copy_context().run(fn, **args)
+    return True
+
+
 @pytest.fixture(autouse=True)
 def _what_a_test_registered_ends_with_it():
     """Two of the app's registries are one object for the process, and a test
@@ -632,17 +653,15 @@ def _what_a_test_registered_ends_with_it():
     which is what running the suite in parallel does (2026-12-06). Put back
     after every test: to what it held before, or to empty when the test was
     the first to import it.
-    And three context variables a turn sets for itself, which every test
-    shares because every test runs on the one main thread: the tool context
-    (who is calling a tool: with a turn's left behind, the memory ledger filed
-    the NEXT file's page edits as hers, `ai`, where it expected `user`), and
-    the two turn-brain carriers (core/chat/stream_brain.py)."""
-    carried = []
-    for module, name in (('core.chat.function_manager', 'tool_context'),
-                         ('core.chat.stream_brain', '_override'), ('core.chat.stream_brain', '_own')):
-        var = getattr(sys.modules.get(module), name, None)
-        if var is not None and hasattr(var, 'set'):
-            carried.append((module, name, var.get(None)))
+    And the context variables a turn sets for itself, when a FIXTURE set them
+    (a test's body runs in its own copy of the context, pytest_pyfunc_call
+    above; a fixture runs on the main thread, which every test shares): every
+    scope in the registry (a rig built by a fixture opens a chat, and the chat
+    switch set the document scope to that chat for every test after it), the
+    tool context (who is calling a tool: with a turn's left behind, the memory
+    ledger filed the NEXT file's page edits as hers), the tools of the turn,
+    and the two turn-brain carriers (core/chat/stream_brain.py)."""
+    carried = {key: _held(var) for key, (var, _default) in _turn_variables().items()}
     packs = sys.modules.get('core.prompt_packs')
     was_packs = dict(packs.__dict__.get('_packs') or {}) if packs is not None else {}
     loader = getattr(sys.modules.get('core.plugin_loader'), 'plugin_loader', None)
@@ -657,14 +676,37 @@ def _what_a_test_registered_ends_with_it():
     errors = getattr(loader, '_load_errors', None)
     if isinstance(errors, list) and errors != was_errors:
         errors[:] = was_errors
-    seen = {(m, n): was for m, n, was in carried}
-    for module, name in (('core.chat.function_manager', 'tool_context'),
-                         ('core.chat.stream_brain', '_override'), ('core.chat.stream_brain', '_own')):
-        var = getattr(sys.modules.get(module), name, None)
-        if var is not None and hasattr(var, 'set'):
-            was = seen.get((module, name))          # first imported by this test: back to nothing
-            if var.get(None) is not was:
-                var.set(was)
+    for key, (var, default) in _turn_variables().items():
+        was = carried.get(key, default)             # first registered by this test: back to its default
+        if _held(var) is not was:
+            var.set(was)
+
+
+def _held(var):
+    try:
+        return var.get()
+    except LookupError:
+        return None
+
+
+def _turn_variables():
+    """{key: (context variable, its default)} of what a turn sets for itself,
+    in the modules already imported."""
+    found = {}
+    fm = sys.modules.get('core.chat.function_manager')
+    if fm is not None:
+        for name, reg in list(getattr(fm, 'SCOPE_REGISTRY', {}).items()):
+            var = reg.get('var') if isinstance(reg, dict) else None
+            if hasattr(var, 'get') and hasattr(var, 'set'):       # (a test's stand-in entry may hold none)
+                found[('scope', name)] = (var, reg.get('default'))
+        if hasattr(fm, 'turn_tools'):
+            found[('turn', 'tools')] = (fm.turn_tools, None)
+    sb = sys.modules.get('core.chat.stream_brain')
+    if sb is not None:
+        for name in ('_override', '_own'):
+            if hasattr(sb, name):
+                found[('brain', name)] = (getattr(sb, name), None)
+    return found
 
 
 @pytest.fixture(autouse=True)

@@ -55,6 +55,9 @@ def palace(tmp_path, monkeypatch):
     monkeypatch.setattr(pt, "_get_embedder", lambda: _FakeEmbedder(), raising=False)
     monkeypatch.setattr(librarian, "_snapshots", {}, raising=False)
     monkeypatch.setattr(librarian, "_enabled", lambda: True)
+    # "this scope met tonight's cap" is a set on the module: one a test (here or
+    # in another file) left in it answered the next test's night_capped() yes
+    monkeypatch.setattr(lt, "_night_capped", set())
     return pt
 
 
