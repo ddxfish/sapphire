@@ -116,7 +116,9 @@ def test_batch_fallback_never_speaks_the_hangup_tag():
 
     source.wait(timeout=0.01)
 
-    source.speech_bridge.synthesize_speech.assert_called_once_with('Talk soon, take care.')
+    # with the call's own chat: its privacy gates the synthesis, its voice speaks it
+    source.speech_bridge.synthesize_speech.assert_called_once_with(
+        'Talk soon, take care.', chat=source.driver._chat_name)
 
 
 def test_source_stale_generation_gates_feed_finish_wait():

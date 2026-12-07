@@ -157,7 +157,8 @@ class StreamingTTSPump:
         self._force = bool(force)
         # Settings of the chat that PRODUCED the text, when the owner knows
         # (/api/tts/stream with `chat`). The privacy gate judges these instead
-        # of the effective chat (broadsword H3). None = legacy resolution.
+        # of the effective chat (broadsword H3), and the words are spoken in
+        # that chat's voice (_producing). None = the chat of the turn.
         self._chat_settings = chat_settings
         self.provider = getattr(self.tts, "_provider", None) if self.tts else None
         # Explicit per-pump voice (e.g. /api/tts/stream `voice` param). Beats
@@ -329,11 +330,13 @@ class StreamingTTSPump:
         if not self._stream_started:
             self._stream_started = True
             # Fire tts_stream_start hook — plugin can cancel whole turn.
+            # The voice it is told is the one this stream will speak in.
+            self._bind_own()
             ev = self._fire_hook(
                 "tts_stream_start",
                 metadata={
-                    "voice": getattr(self.tts, "voice_name", None),
-                    "speed": getattr(self.tts, "speed", None),
+                    "voice": self._voice_now(),
+                    "speed": self._speed,
                     "stream_id": self._stream_id,
                     "plays_here": self._plays_here,
                     "device": self._device,
@@ -618,30 +621,41 @@ class StreamingTTSPump:
             )
         return self.executor
 
-    def _bind_own(self):
-        """A turn pinned to its own chat (a satellite, a room seat, a turn
-        whose pointer moved) speaks with THAT chat's voice/speed/pitch, bound
-        once at its first chunk, inside the turn (the override is set after
-        this pump is built). The client holds the operator's active chat's,
-        and chats store the voice as `voice`: only the phone and Discord lanes
-        wrote the `tts_voice` read before (hunt 21)."""
-        self._own_bound = True
+    def _producing(self):
+        """Settings of the chat whose words these are: the chat of the turn
+        this pump speaks for (the turn's own carrier, so a voice she sets
+        mid-reply is in it), else the one the owner named (a route's `chat`).
+        None = neither: the client's own voice."""
         try:
             from core.chat.stream_brain import get_override
-            own = (get_override() or {}).get("settings") or {}
+            own = (get_override() or {}).get("settings")
         except Exception:
-            return
+            own = None
+        if isinstance(own, dict):
+            return own
+        return self._chat_settings if isinstance(self._chat_settings, dict) else None
 
-        def num(v):
-            try:
-                return float(v) if v not in (None, '') else None
-            except (TypeError, ValueError):
-                return None
-        if not self._explicit[0] and num(own.get("speed")):
-            self._speed = num(own.get("speed"))
-        if not self._explicit[1] and num(own.get("pitch")):
-            self._pitch = num(own.get("pitch"))
-        self._default_voice = own.get("tts_voice") or own.get("voice") or self._default_voice
+    def _voice_now(self):
+        """The voice for the next chunk: the caller's own, else the producing
+        chat's (read per chunk, so a voice she sets mid-reply is heard in it),
+        else the client's. Checked against the engine in use (voice_of)."""
+        from core.tts.utils import voice_of
+        return self.voice_override or voice_of(self._producing())["voice"] or self._default_voice
+
+    def _bind_own(self):
+        """A turn in its own chat (a satellite, a room seat, a tab on another
+        chat than the open one, Replay with its chat named) speaks with THAT
+        chat's speed and pitch, bound once at the stream's start, inside the
+        turn (the override is set after this pump is built). The client holds
+        the open chat's. `_default_voice` stays the client's: it is what a
+        chat's own voice degrades to when the engine makes nothing with it."""
+        self._own_bound = True
+        from core.tts.utils import voice_of
+        own = voice_of(self._producing(), self.provider)
+        if not self._explicit[0] and own["speed"]:
+            self._speed = own["speed"]
+        if not self._explicit[1] and own["pitch"]:
+            self._pitch = own["pitch"]
 
     def _submit(self, chunk: dict):
         # Fire tts_chunk_text hook BEFORE synth — plugin can mutate text
@@ -709,21 +723,11 @@ class StreamingTTSPump:
         }
         if not self._own_bound:
             self._bind_own()
-        # Per-stream voice: a chat's stored `tts_voice` (e.g. a phone rule's
-        # persona voice, patched by the twilio daemon) beats the global voice.
-        # Resolved here in _submit — still inside the stream's context, so the
-        # brain override ContextVar is visible.
-        voice = self.voice_override
-        if not voice:
-            try:
-                from core.chat.stream_brain import get_override
-                _o = get_override()
-                if _o:
-                    _st = _o.get("settings") or {}
-                    voice = _st.get("tts_voice") or _st.get("voice") or None
-            except Exception:
-                pass
-        voice = voice or self._default_voice
+        # Per-stream voice: the producing chat's (a phone rule's persona
+        # voice, a tab on another chat) beats the client's. Resolved here in
+        # _submit — still inside the stream's context, so the brain override
+        # ContextVar is visible.
+        voice = self._voice_now()
         speed = self._speed
         logger.info(
             f"[TTS-STREAM] submit chunk {chunk['index']} "

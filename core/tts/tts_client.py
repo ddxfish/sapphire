@@ -303,7 +303,8 @@ class TTSClient:
         the self-gate below would read the operator's ACTIVE chat instead
         (broadsword H3: a private game session's reply reached a cloud TTS
         provider because the operator sat on a public chat). None = resolve
-        the effective chat (the wake door, mid-stream callers)."""
+        the effective chat (the wake door, mid-stream callers).
+        The words are spoken in that chat's voice (_own)."""
         # Voice privacy gate (vault v1.1): private chat + cloud TTS = the
         # response text leaves the machine as a synthesis request.
         from core.voice_privacy import tts_gate_reason
@@ -346,6 +347,9 @@ class TTSClient:
         # TTS_STREAMING_ENABLED is on (the default since 2026-10-17). Falls back to
         # the existing blob path transparently otherwise. 2026-05-17.
         target = self._select_play_target()
+        own = self._own(chat_settings)
+        if own:
+            target = self._voiced(target, own)
         acting.spawn(
             target=target,
             args=(processed_text, gen),
@@ -353,6 +357,37 @@ class TTSClient:
         ).start()
 
         return True
+
+    def _own(self, chat_settings, given=None):
+        """{voice, speed, pitch} for ONE call, only the fields that are set:
+        what the caller gave, else the voice of the chat that PRODUCED the
+        words (chat_settings; with none given, the chat of the turn this is
+        called in), else nothing, which is the client's own. So her words in
+        another chat than the open one are spoken in that chat's voice, and
+        the client's fields are never touched for it."""
+        if chat_settings is None:
+            try:
+                from core.chat.stream_brain import get_override
+                chat_settings = (get_override() or {}).get('settings')
+            except Exception:
+                chat_settings = None
+        from core.tts.utils import voice_of
+        own = voice_of(chat_settings, getattr(self, '_provider', None))
+        for field, value in (given or {}).items():
+            if field in own and value not in (None, ''):
+                own[field] = value
+        return {field: value for field, value in own.items() if value is not None}
+
+    def _voiced(self, play, own):
+        """play, run with this call's own voice on whichever thread runs it
+        (_cur reads it there)."""
+        def run(*args):
+            self._call.voice = own
+            try:
+                return play(*args)
+            finally:
+                self._call.voice = None
+        return run
 
     def _select_play_target(self):
         """Pick streaming vs blob playback path. Streaming only when the
@@ -391,7 +426,8 @@ class TTSClient:
         """Send text to TTS server, play audio, and block until playback finishes.
         chat_settings: see speak() — the producing chat's settings for the gate.
         voice: {voice, speed, pitch} for this call only (a task's own), played
-        on this thread; the client's settings are never touched."""
+        on this thread; the client's settings are never touched. A field it
+        leaves out is the producing chat's (_own)."""
         from core.voice_privacy import tts_gate_reason
         _gate = tts_gate_reason(chat_settings)
         if _gate:
@@ -428,7 +464,7 @@ class TTSClient:
         # Run synchronously on calling thread — no daemon, no race.
         # Same streaming-vs-blob dispatch as speak().
         target = self._select_play_target()
-        self._call.voice = voice or None
+        self._call.voice = self._own(chat_settings, voice) or None
         try:
             target(processed_text)
         finally:
@@ -827,7 +863,8 @@ class TTSClient:
         chat_settings: the settings of the chat that PRODUCED the text; None
         resolves the effective chat (see speak()).
         voice, speed, pitch: another speaker's own (a persona at the MCP
-        door), used for this render only; None keeps her live values.
+        door), used for this render only; None is the producing chat's, and
+        the client's when that chat sets none (_own).
         plays_here: the bytes will play on this computer or in its browser,
         so Settings > Voice > Play speech here governs them (after pre_tts,
         so text consumers still hear it). False = elsewhere, never muted.
@@ -850,7 +887,9 @@ class TTSClient:
             processed = event.tts_text
         if plays_here and not local_playback_on():
             return None, NOT_PLAYED_HERE
-        audio = self.generate_audio_data(processed, voice=voice, speed=speed, pitch=pitch)
+        own = self._own(chat_settings, {'voice': voice, 'speed': speed, 'pitch': pitch})
+        audio = self.generate_audio_data(processed, voice=own.get('voice'), speed=own.get('speed'),
+                                         pitch=own.get('pitch'))
         if not audio:
             return None, "The voice engine returned no audio."
         head = bytes(audio[:4])

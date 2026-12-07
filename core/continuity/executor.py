@@ -472,10 +472,11 @@ class ContinuityExecutor:
             # Loaded but broken: an auto-reply would land nowhere visible. Chaos scout #19.
             logger.warning(f"[Continuity] Discord reply channel set failed (plugin loaded but broken): {e}")
 
-    def _deliver(self, task, response, private, response_cb, tts_enabled, browser_tts):
+    def _deliver(self, task, response, private, response_cb, tts_enabled, browser_tts, chat_settings=None):
         """A task's answer out: the reply callback (Discord/Telegram/email:
         egress, never for a private chat or a privacy-required task), then
-        her voice - in the browser, or here."""
+        her voice - in the browser, or here. chat_settings: the chat the
+        task ran in, whose voice she speaks in where the task sets none."""
         if not response:
             return
         if response_cb:
@@ -494,7 +495,7 @@ class ContinuityExecutor:
             # globally only for this run, and restored before the browser's
             # /api/tts request can arrive - a text-only payload spoke the wrong voice.
             tts = getattr(self.system, 'tts', None)
-            tv = self._task_voice(task)
+            tv = self._task_voice(task, chat_settings)
             publish(Events.TTS_SPEAK, {
                 "text": response, "task": task.get("name", ""),
                 "voice": tv["voice"] or getattr(tts, "voice_name", None),
@@ -507,7 +508,7 @@ class ContinuityExecutor:
             # active chat and silenced public tasks.
             try:
                 self.system.tts.speak_sync(response, chat_settings={"private_chat": bool(private)},
-                                           voice=self._task_voice(task))
+                                           voice=self._task_voice(task, chat_settings))
             except Exception as e:
                 logger.warning(f"[Continuity] TTS failed: {e}")
 
@@ -1025,7 +1026,7 @@ class ContinuityExecutor:
                 # P3-T5: privacy is the TASK's chat's, never the operator's.
                 self._deliver(task, response,
                               bool(chat_settings.get("private_chat")) or bool(task_settings.get("privacy_required")),
-                              response_cb, tts_enabled, browser_tts)
+                              response_cb, tts_enabled, browser_tts, chat_settings=chat_settings)
 
                 result["responses"].append({
                     "iteration": 1,
@@ -1315,11 +1316,15 @@ class ContinuityExecutor:
         as before); nothing global is set. See _restore_voice."""
         self._task_voice(task)
 
-    def _task_voice(self, task: Dict[str, Any]) -> Dict[str, Any]:
-        """{voice, speed, pitch} the task speaks with; a field it doesn't set is
-        None (the client's own, the operator's chat's)."""
+    def _task_voice(self, task: Dict[str, Any], chat_settings=None) -> Dict[str, Any]:
+        """{voice, speed, pitch} the task speaks with. A field the task doesn't
+        set is the voice of the chat it ran in (chat_settings), and None when
+        it ran in none: the client's own."""
+        from core.tts.utils import voice_of
+        own = voice_of(chat_settings, getattr(getattr(self.system, 'tts', None), '_provider', None))
         voice = task.get("voice") or None
-        return {"voice": self._validate_voice(voice) if voice else None,
-                "speed": task.get("speed"), "pitch": task.get("pitch")}
+        pick = lambda mine, chats: mine if mine not in (None, '') else chats
+        return {"voice": self._validate_voice(voice) if voice else own["voice"],
+                "speed": pick(task.get("speed"), own["speed"]), "pitch": pick(task.get("pitch"), own["pitch"])}
 
     # _apply_task_settings removed — ExecutionContext handles all isolation now

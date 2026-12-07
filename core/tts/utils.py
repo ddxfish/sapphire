@@ -134,3 +134,33 @@ def validate_voice(voice: str, provider: str = None) -> str:
             return voice_registry.default_for(provider)
     # Unknown shape — passthrough (legacy compat).
     return voice
+
+
+def voice_of(settings, provider=None) -> dict:
+    """{voice, speed, pitch} the chat with these settings speaks in. A field
+    the chat does not set (or sets to nonsense) is None: the caller's own
+    fallback. The one reader of a chat's voice for every door that speaks.
+
+    The voice is checked against the engine in use (validate_voice), speed is
+    held to the engine's range when `provider` (the engine object) is given,
+    pitch to 0.5-2.0: what the chat switch does when it writes them onto the
+    shared client. `tts_voice` (a phone rule's, a Discord call's) beats `voice`."""
+    s = settings if isinstance(settings, dict) else {}
+
+    def num(value, lo, hi):
+        if isinstance(value, bool):
+            return None
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not value > 0:
+            return None
+        return max(lo, min(hi, value))
+
+    voice = s.get('tts_voice') or s.get('voice')
+    voice = validate_voice(voice.strip()) if isinstance(voice, str) and voice.strip() else None
+    lo, hi = getattr(provider, 'SPEED_MIN', None), getattr(provider, 'SPEED_MAX', None)
+    plain = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    lo, hi = (lo if plain(lo) else 0.1), (hi if plain(hi) else 10.0)
+    return {'voice': voice or None, 'speed': num(s.get('speed'), lo, hi), 'pitch': num(s.get('pitch'), 0.5, 2.0)}

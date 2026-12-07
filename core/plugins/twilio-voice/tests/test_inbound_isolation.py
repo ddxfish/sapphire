@@ -205,8 +205,11 @@ def test_the_greeting_and_her_turns_read_the_voice_the_same_way():
     src = _DAEMON.read_text(encoding="utf-8")
     greeting = src.split("greeting_audio = None")[1].split("greeting_audio = system.tts.generate_audio_data")[0]
     assert '_cs.get("tts_voice") or _cs.get("voice")' in greeting
+    # her turns: the pump asks the one reader of a chat's voice (core/tts/utils.py voice_of)
     pump = (_DAEMON.parents[3] / "core" / "tts" / "stream_pump.py").read_text(encoding="utf-8")
-    assert '_st.get("tts_voice") or _st.get("voice")' in pump
+    assert 'voice_of(self._producing())["voice"]' in pump
+    reader = (_DAEMON.parents[3] / "core" / "tts" / "utils.py").read_text(encoding="utf-8")
+    assert "s.get('tts_voice') or s.get('voice')" in reader
 
 
 def test_an_outbound_call_goes_out_in_the_origin_chats_voice():

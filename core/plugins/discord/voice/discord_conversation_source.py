@@ -269,7 +269,9 @@ class DiscordConversationSource:
             self.channel_id,
             len(text),
         )
-        audio = self.speech_bridge.synthesize_speech(text)
+        # The call's own chat rides along: its privacy decides whether the
+        # words may be made at all, and they are spoken in its voice.
+        audio = self.speech_bridge.synthesize_speech(text, chat=getattr(self.driver, '_chat_name', None))
         audio_bytes = audio.get('audio_bytes') if isinstance(audio, dict) else audio
         if not audio_bytes:
             logger.warning('[DISCORD] batch fallback synthesis returned no audio')

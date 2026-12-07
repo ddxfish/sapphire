@@ -14,7 +14,7 @@
     "tests/conftest.py": "sha256:f8ed516b8df922ab32ea901437920e901ff3d61917ff8287f9217893da2bebf0",
     "tests/test_codec.py": "sha256:1b04054d68a51ee3fa3d4281423972a50617c923942d61ee987a4001726d874f",
     "tests/test_elevate_key.py": "sha256:93078e2b255d9f97500247c21f5e11d8ebab2272263c3dd3ca2747bac8a01261",
-    "tests/test_inbound_isolation.py": "sha256:b2912c8034912ef33aac13865f2aec878ca2ad8cb95c1d2eb82a3966c418ac8f",
+    "tests/test_inbound_isolation.py": "sha256:2c139b11500a913bb7511639d7dae01dacbb0b50bb47afd185860930c247663b",
     "tests/test_key_tool.py": "sha256:e3f90b17c3c3cd37d013fb9e4beece84788830e5527eac915084800e2a001e87",
     "tests/test_phone_context.py": "sha256:d9eb6bc75288066f74a47b92039fa340db5cd0bef4d49dd9d59bd28dad63505a",
     "tools/elevate_tool.py": "sha256:cab320420b9f5bcd4a7d7975438763121436e4d5878f29bf3cc1603d7b2397b3",
@@ -22,5 +22,5 @@
     "twilio_source.py": "sha256:14150e3d1ac9acff08bc9d834723ecf79d08f5a6f041b9f137b3785c28fee89c",
     "web/index.js": "sha256:1d18a283e31e3e186fb8b734f2b61979338c8ed71341f894d75dce1379eef12b"
   },
-  "signature": "XPzyDyx+qxwRRx04krvkfbOPG5Hv0iqENRFWOpBJc/uUXJr6mwAgvyYO4oeMmcpEPwwrChFz3lOHfzgyXiCECA=="
+  "signature": "1jR899nnTMXUhVrsFZS72eJQEXj4Tqg1BsURpuAZduAwTbAdEgMG+qZLjTJr1pOYLa53Kz045RJhZAdec5lzAg=="
 }

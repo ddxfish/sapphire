@@ -56,6 +56,8 @@ A provider switch runs as a job under its own row in the notification center, so
 
 **Voice, pitch, and speed are per-chat, not global.** They live in the chat sidebar under the **TTS (Voice)** accordion — a voice picker plus Pitch and Speed sliders. Each chat (and each persona) remembers its own; switching chats switches her voice. Defaults: voice Heart (`af_heart`), pitch 0.98, speed 1.3.
 
+**Her words are spoken in the voice of the chat they came from.** A reply in another chat than the one open on screen (a Telegram voice note, a wake-word line that lands elsewhere, a line she starts by herself, a scheduled task with no voice of its own, Replay on a second tab) is heard in that chat's voice, pitch and speed, never the open chat's. A task or a chat-room seat that sets its own voice keeps it.
+
 - **Speed** is applied at synthesis time (providers clamp to their supported range).
 - **Pitch** is a resample on every voice (Kokoro and Piper do it before the audio is encoded, the others after), so it also changes the length a little: keep it near 1.0.
 
@@ -288,7 +290,7 @@ ElevenLabs has no page of its own under Plugins: turn its plugin on, pick Eleven
 
 ## Reference for AI
 
-YOUR TOOL: set_voice(name?, speed?, pitch?) — no arguments = the voice list and what is set now. Voice, pitch and speed are PER CHAT (sidebar "TTS (Voice)"); defaults af_heart / 0.98 / 1.3; pitch 0.5–2.0; loading a persona overwrites them.
+YOUR TOOL: set_voice(name?, speed?, pitch?) — no arguments = the voice list and what is set now. Voice, pitch and speed are PER CHAT (sidebar "TTS (Voice)"); defaults af_heart / 0.98 / 1.3; pitch 0.5–2.0; loading a persona overwrites them. Whatever you say aloud is spoken in the voice of the chat the turn ran in, on every door (speakers, a satellite, a voice note, a task), not in the voice of the chat open on screen.
 
 STT (Settings > STT, provider cards): faster_whisper local · fireworks_whisper cloud · sapphire_router managed · none. Silero VAD with a Classic percentile fallback (RECORDER_* keys). A hallucination filter runs on every lane. STT_ENABLED / TTS_ENABLED are derived from provider != 'none': set the provider, never those.
 

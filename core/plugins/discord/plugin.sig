@@ -55,7 +55,7 @@
     "sapphire/discord_stt_quality.py": "sha256:69f7ac8e36ff399c1a51e2c2e80088113800141fb08217591c5bd53e38c6dde0",
     "sapphire/event_bridge.py": "sha256:4243cb4d65388dfa87c7684a156497e0f90c95a8217ba572f3d5f9a2f83f4b11",
     "sapphire/scheduler_bridge.py": "sha256:182a07bba19fc5a105a60fbec649954dd3a2698c5d59539a349a5e861b38b6cf",
-    "sapphire/speech_bridge.py": "sha256:c39f7810abc8e3ce507ed3be9ea67dadbe1d4d26ca44341dbeeef9a1f7fa7e50",
+    "sapphire/speech_bridge.py": "sha256:bb3ee061bfbf84b43b950f8bac332eb9c7190776acbeea8b73f25db36584d72e",
     "sapphire/voice_chat.py": "sha256:649b1ee5d994a172053b613e0e48b003cb6b59736cc0c1ed2231853bbf3cf214",
     "sapphire/voice_prompt.py": "sha256:5a8769fd17c634e277dbd059d3319357e423c52889c3346a1341a7f1f0a0f35f",
     "tests/_fakes.py": "sha256:1c3baa0880dc527cb1b63bb07a68500e94ef90576ce7342e33b7cc5653896a0b",
@@ -77,7 +77,7 @@
     "tests/test_discord_audio.py": "sha256:e875d7e84b8fc6663d80624cba7830c1a1ccb5a34f82e83f957243b42d1f9428",
     "tests/test_discord_batch_playback.py": "sha256:951c8a48148ceecf093fce27ef2343263f00294476e1cc7045c61249bb24572c",
     "tests/test_discord_conversation_runner.py": "sha256:6f9b55306ce8d268e3a190d9771ad0b9cabe8bd212a9c2b547ba3355f9f7d0ac",
-    "tests/test_discord_conversation_source.py": "sha256:29ecdfcbc6cf8227eed8943941400d90834c21ca92bf2107bc1bf70f97c185ce",
+    "tests/test_discord_conversation_source.py": "sha256:6ab83d12aa46068d376e0bd555bde8b0e7910c76006ab3aa33c8862bbfc4b0a1",
     "tests/test_discord_execution.py": "sha256:43d560a574b358b92debf30dd421769bd50cbb33c4c38ea06e5dc23e870c75f1",
     "tests/test_discord_slash.py": "sha256:fe3d6f09f605e82de15e80ffe3e1dc7bf246aa48eb78d6911b6185374a3038a5",
     "tests/test_discord_streaming_playback.py": "sha256:0eb27b695f438d0940b2946d53e26a8007a60f6b8ebab3689c9ea1280b35e188",
@@ -109,7 +109,7 @@
     "tests/test_safety_gates.py": "sha256:53994d520720ef4ec63882273d680a55f1e4ccd6dffe519f75cf65f8392732a2",
     "tests/test_sentiment_offline_first.py": "sha256:9dc58c2f220037af2eda98a403009efbcf6f5ff0aec1eb4f5dfe3f0f1d24a9eb",
     "tests/test_settings_model.py": "sha256:6277aded6686ee30af76270f3d44492563d98b5b4fe1b0e45f99d0aa46e9a84e",
-    "tests/test_speech_bridge.py": "sha256:4ffc4601644e9a76ee0892b0b97df753bc49ba44afe038e9995aa7cb2feda9ae",
+    "tests/test_speech_bridge.py": "sha256:75331300ccf5556b0eae12dc733798c5ae07f45ec6fc0db699ec575767e23e92",
     "tests/test_think_tags.py": "sha256:9203403b9b7fd28addb91390859f394e29508bc1ffd967c4b0cce6896a8f5414",
     "tests/test_voice_addressing.py": "sha256:461a8320b4d7a08079db817ed4291c278a014960106f7158c1456a93f308f89b",
     "tests/test_voice_chat.py": "sha256:43e3676cb44f8dc2f2d68efff43aa9a4ca16c201d0b08d2255e1bee6407288d7",
@@ -140,7 +140,7 @@
     "voice/dave_session.py": "sha256:c90fcee45dd8274fdb8eb39cd368f1a9f140d31090dfe538855acf1e9ce48692",
     "voice/dave_voice_patches.py": "sha256:036b3573216b05db0be184da8b6f55871d9847a4a8451b09fa2677d500c86462",
     "voice/discord_conversation_runner.py": "sha256:c707d2eb890cd27176fd8e372eb270e2b29f5013279e9ff9427e43908472a047",
-    "voice/discord_conversation_source.py": "sha256:5f312c41acd6cc9fde8d4263ecc34fddb1009b771c6bf6ae09ae758248e03687",
+    "voice/discord_conversation_source.py": "sha256:a2aa15318f4471a42671cbf5ddece97fdb4b29ff9c61ff704879772f4dd7f692",
     "voice/discord_frame_feed.py": "sha256:96a755145a9fa446e47bb615756e0a425c28c2d43a9c53f52ea36abb4299f652",
     "voice/patch_registry.py": "sha256:0135ee96bbbeac53c619b913a9f79bc61a4d1297ff2786a859c7fca14bb16dfa",
     "voice/pycord_patches.py": "sha256:409bf871f6b0df0612973c32443ac27a64610adb3dfb9ce3a3a7615cea92598d",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "iroePOGEVtzc2Rc2kSQoYanCyCyOs09+RW+Koin16dgUOdesQ2tlB1RSpI2Lm78/Smrs+tJMFR4YEuV24kUTDw=="
+  "signature": "2/0oqjQuCXQhQa07+3dRMoTy027/8TVg8V+Q3TbuAhajcr2T+0IRXEb/5Np+OBVTgIPZYKEvTFM9T0urvG0BDQ=="
 }

@@ -103,7 +103,8 @@ async def handle_tts_speak(request: Request, _=Depends(require_login), system=De
         # public chat sent its reply text to a cloud voice (isolation hunt
         # E4, 2026-11-23). The browser names the chat on its screen.
         from core.voice_privacy import tts_gate_reason
-        _gate = tts_gate_reason(_gate_settings_for(system, data.get('chat')))
+        _producing = _gate_settings_for(system, data.get('chat'))
+        _gate = tts_gate_reason(_producing)
         if _gate:
             raise HTTPException(status_code=403, detail=_gate)
         # Optional per-request voice/pitch/speed (browser task-TTS): the
@@ -120,8 +121,12 @@ async def handle_tts_speak(request: Request, _=Depends(require_login), system=De
         # Before 2026-10-17 this called the raw primitive and no hook ever
         # saw the browser's speech.
         from core.tts.tts_client import QUIET_REASONS
+        # The named chat rides into render: its gate judges that chat once
+        # more (it judged the OPEN chat here, and refused a public chat's
+        # reply while a private one was open), and with no voice in the
+        # request the words are spoken in that chat's voice.
         audio_data, kind = await asyncio.to_thread(
-            system.tts.render, text,
+            system.tts.render, text, chat_settings=_producing,
             voice=_voice, speed=data.get('speed'), pitch=data.get('pitch'), plays_here=True)
         if not audio_data:
             if kind in QUIET_REASONS:
@@ -304,12 +309,20 @@ async def tts_preview(request: Request, _=Depends(require_login), system=Depends
     # the text (a room's bound session speaking a cadence turn) — the gate
     # judges THAT chat, not the operator's active one (broadsword H3).
     from core.voice_privacy import tts_gate_reason
-    _gate = tts_gate_reason(_gate_settings_for(system, data.get('chat')))
+    _producing = _gate_settings_for(system, data.get('chat'))
+    _gate = tts_gate_reason(_producing)
     if _gate:
         raise HTTPException(status_code=403, detail=_gate)
 
     if voice:
         voice = _validate_tts_voice(voice)
+    if _producing:
+        # a named chat's words, and the request left a field out: that chat's own
+        from core.tts.utils import voice_of
+        _own = voice_of(_producing, getattr(system.tts, '_provider', None))
+        voice = voice or _own['voice']
+        speed = speed if speed is not None else _own['speed']
+        pitch = pitch if pitch is not None else _own['pitch']
     audio_data = await asyncio.to_thread(
         system.tts.generate_audio_data, text,
         voice=voice, speed=speed, pitch=pitch

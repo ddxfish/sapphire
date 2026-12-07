@@ -193,7 +193,13 @@ class SapphireSpeechBridge:
             return '', segment_list
         return text, segment_list
 
-    def synthesize_speech(self, text: str):
+    def synthesize_speech(self, text: str, chat: str = None):
+        """Her words as audio bytes, whole. chat: the chat that produced them
+        (the call's). Its privacy gates the synthesis and its voice speaks
+        it; a chat that cannot be read is judged private. This lane called
+        the raw engine before: when the streamed reply of a private chat was
+        withheld from a cloud voice, this fallback sent the same words to it,
+        in the voice of whatever chat was open."""
         system = self._system()
         tts = getattr(system, 'tts', None) if system else None
         if not tts or not hasattr(tts, 'generate_audio_data'):
@@ -210,13 +216,30 @@ class SapphireSpeechBridge:
             except Exception:
                 pass
         try:
-            audio_bytes = tts.generate_audio_data(str(text or '').strip())
+            words = str(text or '').strip()
+            if hasattr(tts, 'render'):
+                audio_bytes, why = tts.render(words, chat_settings=self._settings_of(system, chat))
+                if not audio_bytes:
+                    logger.info('[DISCORD] batch fallback made no audio: %s', why)
+            else:
+                audio_bytes = tts.generate_audio_data(words)
         except Exception as exc:
             logger.warning('Speech bridge synthesis failed: %s', exc)
             audio_bytes = None
         if not audio_bytes:
             return {'audio_bytes': b'', 'format': 'wav'}
         return {'audio_bytes': audio_bytes, 'format': 'wav'}
+
+    @staticmethod
+    def _settings_of(system, chat):
+        """The producing chat's settings for the speech door; None (the
+        effective chat) when no chat is named; private when it cannot be read."""
+        if not chat:
+            return None
+        try:
+            return system.llm_chat.session_manager.get_settings_for(chat) or {'private_chat': True}
+        except Exception:
+            return {'private_chat': True}
 
     def _system(self):
         speech = getattr(self.plugin_loader, 'speech', None)
