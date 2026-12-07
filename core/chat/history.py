@@ -5118,7 +5118,7 @@ class ChatSessionManager:
         if result:
             self._save_current_chat()
             self._prune_orphaned_tool_images(self.active_chat_name)
-            publish(Events.MESSAGE_REMOVED, {"count": count})
+            publish(Events.MESSAGE_REMOVED, {"count": count, "chat_name": self.active_chat_name})
         return result
 
     def remove_from_user_message(self, user_content: str, timestamp: Optional[str] = None) -> bool:
@@ -5126,7 +5126,7 @@ class ChatSessionManager:
         if result:
             self._save_current_chat()
             self._prune_orphaned_tool_images(self.active_chat_name)
-            publish(Events.MESSAGE_REMOVED, {"from": "user_message"})
+            publish(Events.MESSAGE_REMOVED, {"from": "user_message", "chat_name": self.active_chat_name})
         return result
 
     def remove_from_assistant_timestamp(self, timestamp: str) -> bool:
@@ -5134,7 +5134,7 @@ class ChatSessionManager:
         if result:
             self._save_current_chat()
             self._prune_orphaned_tool_images(self.active_chat_name)
-            publish(Events.MESSAGE_REMOVED, {"from": "assistant_timestamp"})
+            publish(Events.MESSAGE_REMOVED, {"from": "assistant_timestamp", "chat_name": self.active_chat_name})
         return result
 
     def edit_chat_rows(self, chat_name: str, op: str, *args):
@@ -5227,7 +5227,7 @@ class ChatSessionManager:
         if result:
             self._save_current_chat()
             self._prune_orphaned_tool_images(self.active_chat_name)
-            publish(Events.MESSAGE_REMOVED, {"tool_call_id": tool_call_id})
+            publish(Events.MESSAGE_REMOVED, {"tool_call_id": tool_call_id, "chat_name": self.active_chat_name})
         return result
 
     def _prune_orphaned_tool_images(self, chat_name: str) -> int:

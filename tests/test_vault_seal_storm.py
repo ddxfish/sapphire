@@ -142,9 +142,14 @@ class Turn:
         provider.chat_completion_stream.side_effect = self._provider
         self.llm._select_provider.return_value = ("test", provider, "")
         try:
-            with patch('core.chat.chat_streaming.get_generation_params', return_value={}):
-                for ev in self.stream.chat_stream(self.text):
-                    self.events.append(ev)
+            # get_generation_params is stood in for by the `rig` fixture, on the
+            # test's own thread. It was patched HERE, on the turn's thread:
+            # mock.patch swaps a module global and puts back what it found, so
+            # two turns overlapping (or one outliving its test) left the stand-in
+            # in place for the rest of the process, and every later test's turn
+            # was sent no max_tokens. The turn golden failed after this file.
+            for ev in self.stream.chat_stream(self.text):
+                self.events.append(ev)
         except Exception as e:
             self.error = e
         finally:
@@ -177,6 +182,7 @@ def rig(store, monkeypatch, event_bus_capture):
     """store: private chat 'secret', public chat 'desk' (the pointer is on
     it), vault open. Plaintext prompt store swapped for an empty one."""
     monkeypatch.setattr(pv, 'STOP_WAIT_S', 0.4)
+    monkeypatch.setattr('core.chat.chat_streaming.get_generation_params', lambda *a, **k: {})   # for every Turn (see Turn._run)
     monkeypatch.setattr(pm, '_components', {'emotions': {}})
     monkeypatch.setattr(pm, '_monoliths', {})
     monkeypatch.setattr(pm, '_scenario_presets', {})

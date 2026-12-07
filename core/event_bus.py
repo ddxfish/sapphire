@@ -134,7 +134,7 @@ class EventBus:
         ephemeral: accepted and ignored. It kept an event out of the replay
         ring; there is no ring. Core and plugin publishers still pass it."""
         owner = whose(event_type, owner)
-        if _names_hidden_chat(data):
+        if _names_hidden_chat(data, event_type, owner):
             logger.debug(f"event '{event_type}' dropped — it names a chat sealed in the locked vault")
             return
         event = Event(type=event_type, data=data or {}, timestamp=time.time())
@@ -319,18 +319,55 @@ class EventBus:
             return len(self._subscribers) + len(self._async_subscribers)
 
 
+# Which keys of an event's data name a chat. ONE list, read by the sealed-chat
+# check below and by a token's wall at the stream door (core/auth.py
+# token_may_see). `chat` and `chat_name` name a chat on any event; the others
+# only on their own event: `name` is a chat on chat_switched and a prompt, a
+# toolset, a scope, a tool or an agent on some fifty other publishes.
+_CHAT_KEYS = ('chat', 'chat_name')
+_CHAT_KEYS_OF = {
+    'chat_switched': ('name',),
+    'chat_created': ('name',),
+    'chat_deleted': ('name',),
+    'chat_renamed': ('old', 'new'),
+    'game_state_changed': ('session',),      # a game's session is its chat
+}
+_RAG = '__rag__:'                             # a chat's documents: scope '__rag__:<chat>' (core/documents.py)
+
+
+def chats_named(event_type, data) -> list:
+    """The chat names an event's data carries, in no order that matters."""
+    if not isinstance(data, dict):
+        return []
+    out = []
+    for key in _CHAT_KEYS + _CHAT_KEYS_OF.get(event_type, ()):
+        name = data.get(key)
+        if isinstance(name, str) and name:
+            out.append(name)
+    scope = data.get('scope')
+    if isinstance(scope, str) and scope.startswith(_RAG) and scope[len(_RAG):]:
+        out.append(scope[len(_RAG):])
+    return out
+
+
 # A sealed chat does not exist, and that holds on the bus too: no event may
-# name it, to a live tab or into the replay ring. The chat store registers
+# name it, to a live tab or to a listener. The chat store registers
 # its own "is this chat hidden" answer here (history.ChatSessionManager). A
 # turn that would not stop when the vault locked kept publishing its
 # message_added and ai_typing_end with the private chat's name after the seal
 # had emptied the ring (leak hunt, 2026-11-26).
 #
-# EVERY chat store is asked (v3 rung 3): there was one slot, taken by whichever
-# store was built last, so a second store (one per person) took the first
-# one's sealed chats off the list and their events went out. Any store that
-# hides the name hides the event. A store is held weakly: one that is gone is
-# no longer asked, and the bus keeps none alive.
+# Every chat store is on the list (v3 rung 3): there was one slot, taken by
+# whichever store was built last, so a second store (one per person) took the
+# first one's sealed chats off the list and their events went out.
+#
+# WHOSE store is asked (v3 rung 4-7d): a person's event asks that person's
+# store only. Asking them all, Alice's sealed `diary` hid every event about
+# Bob's ordinary chat of the same name, from Bob too. An event that is
+# everyone's or nobody's, and an answer with no store behind it (a test's, a
+# tool's), is asked of all: hiding too much there loses a refresh, hiding too
+# little shows a name. A store is held weakly: one that is gone is no longer
+# asked, and the bus keeps none alive.
 _hidden_chat_probes = []        # each a callable giving the probe, or None once its store is gone
 _hidden_chat_probes_lock = threading.Lock()     # writers only: a reader copies the list
 
@@ -355,23 +392,35 @@ def add_hidden_chat_probe(fn):
         _hidden_chat_probes[:] = [r for r in _hidden_chat_probes if r() is not None] + [ref]
 
 
-def _names_hidden_chat(data) -> bool:
-    if not _hidden_chat_probes or not isinstance(data, dict):
+def _asked(probe, owner) -> bool:
+    """Is this store's answer the one to ask about `owner`'s event?"""
+    if owner is acting.EVERYONE or owner is None:
+        return True
+    store = getattr(probe, '__self__', None)
+    if store is None:
+        return True
+    try:
+        return acting.store_owner(store) == owner
+    except Exception:
+        return True               # cannot tell whose it is: ask it
+
+
+def _names_hidden_chat(data, event_type=None, owner=acting.EVERYONE) -> bool:
+    if not _hidden_chat_probes:
         return False
-    for key in ('chat', 'chat_name', 'scope'):
-        name = data.get(key)
-        if key == 'scope':       # a chat's documents: '__rag__:<chat>' (core/documents.py)
-            name = name[8:] if isinstance(name, str) and name.startswith('__rag__:') else None
-        if isinstance(name, str) and name:
-            for ref in list(_hidden_chat_probes):
-                probe = ref()
-                if probe is None:
-                    continue
-                try:
-                    if probe(name):
-                        return True
-                except Exception:
-                    pass      # an unreadable store is not a reason to stop the bus
+    names = chats_named(event_type, data)
+    if not names:
+        return False
+    for ref in list(_hidden_chat_probes):
+        probe = ref()
+        if probe is None or not _asked(probe, owner):
+            continue
+        for name in names:
+            try:
+                if probe(name):
+                    return True
+            except Exception:
+                pass      # an unreadable store is not a reason to stop the bus
     return False
 
 

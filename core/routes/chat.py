@@ -745,7 +745,7 @@ async def event_stream(request: Request, _=Depends(require_login)):
                     return
             if not is_for(event, me):
                 continue
-            if token and not token_may_see(event):
+            if token and not token_may_see(event, me):
                 continue
             # default=str: one publisher passing a datetime/Path/set must
             # not tear down the SSE channel — hunt 2026-09-04 S2-03.

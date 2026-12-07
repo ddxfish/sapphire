@@ -210,11 +210,54 @@ def test_a_tokens_event_stream_carries_nothing_of_a_private_chat(sm, monkeypatch
     assert ok({'type': 'voice_turn_chunk', 'data': {'chat': 'desk'}}) is False
 
 
+def test_a_tokens_stream_carries_no_private_chat_named_under_another_key(sm):
+    """A private chat created, switched to, deleted or renamed names itself
+    under `name` / `old` / `new`. The wall read `chat`, `chat_name` and `scope`
+    only, so a token watching the stream saw those names (v3 rung 4-7d). The
+    keys are per event: `name` is a prompt on prompt_changed."""
+    ok = auth.token_may_see
+    assert ok({'type': 'chat_created', 'data': {'name': 'bedroom'}}) is False
+    assert ok({'type': 'chat_switched', 'data': {'name': 'bedroom'}}) is False
+    assert ok({'type': 'chat_deleted', 'data': {'name': 'bedroom'}}) is False
+    assert ok({'type': 'chat_renamed', 'data': {'old': 'bedroom', 'new': 'den'}}) is False
+    assert ok({'type': 'chat_renamed', 'data': {'old': 'den', 'new': 'bedroom'}}) is False
+    assert ok({'type': 'game_state_changed', 'data': {'session': 'bedroom'}}) is False
+    assert ok({'type': 'chat_switched', 'data': {'name': 'desk'}}) is True
+    assert ok({'type': 'chat_renamed', 'data': {'old': 'desk', 'new': 'den'}}) is True
+    assert ok({'type': 'prompt_changed', 'data': {'name': 'bedroom'}}) is True, "a prompt of that name is not the chat"
+    assert ok({'type': 'scope_changed', 'data': {'name': 'bedroom', 'kind': 'memory'}}) is True
+
+
+def test_the_wall_asks_the_store_of_whose_event_it_is(monkeypatch):
+    """Two people, each with a chat `diary`: private for Alice, ordinary for
+    Bob. A token's stream is judged by the event OWNER's store when a person
+    owns it, by the reader's when it is the house's or nobody's."""
+    from core import acting
+    from core.event_bus import Event
+    stores = {'alice': _SM(), 'bob': _SM()}
+    stores['alice'].chats = {'diary': {'private_chat': True}, 'desk': {'private_chat': False}}
+    stores['bob'].chats = {'diary': {'private_chat': False}, 'desk': {'private_chat': False}}
+    asked = []
+    chat = types.SimpleNamespace(manager_for=lambda person: asked.append(person) or stores[person])
+    monkeypatch.setattr(af, 'get_system', lambda: types.SimpleNamespace(llm_chat=chat))
+
+    def event(owner, **data):
+        e = Event(type='message_added', data=data, timestamp=0.0)
+        e.owner = owner
+        return e
+    assert auth.token_may_see(event('alice', chat_name='diary'), 'alice') is False
+    assert auth.token_may_see(event('bob', chat_name='diary'), 'bob') is True
+    assert asked == ['alice', 'bob']
+    assert auth.token_may_see(event(acting.EVERYONE, chat_name='diary'), 'alice') is False, "the house's: the reader's store"
+    assert auth.token_may_see(event(None, chat_name='diary'), 'bob') is True
+    assert asked[2:] == ['alice', 'bob']
+
+
 def test_the_event_stream_route_asks_for_a_token(monkeypatch):
     import inspect
     import core.routes.chat as routes
     src = inspect.getsource(routes.event_stream)
-    assert 'token_may_see(event)' in src and 'token = token_caller(request)' in src
+    assert 'token_may_see(event, me)' in src and 'token = token_caller(request)' in src
 
 
 def test_a_websocket_route_is_not_the_gates_business(sm):

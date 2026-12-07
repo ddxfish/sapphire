@@ -386,3 +386,152 @@ def test_a_listener_inside_the_server_hears_everyones_events(bus):
     src = (ROOT / 'core' / 'event_bus.py').read_text(encoding='utf-8')
     body = src.split('    def publish(self')[1].split('    def on(self')[0]
     assert 'is_for' not in body, "publish() must not filter by owner"
+
+
+# ── 7d: which keys name a chat, and whose store is asked about a sealed one ──
+
+def test_the_keys_that_name_a_chat_are_per_event():
+    from core.event_bus import chats_named
+    assert chats_named('message_added', {'chat_name': 'den', 'role': 'user'}) == ['den']
+    assert chats_named('ai_typing_end', {'chat': 'den', 'foreign': False}) == ['den']
+    assert chats_named('documents_changed', {'scope': '__rag__:den'}) == ['den']
+    assert chats_named('chat_switched', {'name': 'den', 'origin': None}) == ['den']
+    assert chats_named('chat_created', {'name': 'den'}) == chats_named('chat_deleted', {'name': 'den'}) == ['den']
+    assert sorted(chats_named('chat_renamed', {'old': 'den', 'new': 'attic'})) == ['attic', 'den']
+    assert chats_named('game_state_changed', {'game': 'chess', 'session': 'den'}) == ['den']
+    # `name` is a chat on those events only
+    for other in ('prompt_changed', 'toolset_changed', 'scope_changed', 'tool_executing', 'agent_spawned'):
+        assert chats_named(other, {'name': 'den'}) == [], other
+    assert chats_named('mind_changed', {'scope': 'den'}) == [], "a memory scope is not a chat"
+    assert chats_named('message_removed', None) == chats_named('x', 'junk') == chats_named('x', {'chat': 7}) == []
+
+
+@pytest.fixture
+def sealed(monkeypatch):
+    """A bus where `secret` is sealed in the locked vault (an answer with no store behind it)."""
+    monkeypatch.setattr(event_bus, '_hidden_chat_probes', [])
+    event_bus.set_hidden_chat_probe(lambda name: name == 'secret')
+    monkeypatch.setattr(event_bus, '_unowned', {})
+    b = EventBus()
+    q = queue.Queue()
+    with b._lock:
+        b._subscribers['tab'] = q
+    return b, q
+
+
+def _types(q):
+    out = []
+    while not q.empty():
+        out.append(q.get_nowait()['type'])
+    return out
+
+
+def test_a_sealed_chat_named_under_name_old_or_new_is_not_sent(sealed):
+    """chat_switched / created / deleted name their chat under `name`,
+    chat_renamed under `old` and `new`. The check read `chat`, `chat_name`
+    and `scope`, so these went out with a sealed chat's name in them."""
+    bus, q = sealed
+    bus.publish('chat_deleted', {'name': 'secret', 'origin': None})
+    bus.publish('chat_switched', {'name': 'secret'})
+    bus.publish('chat_created', {'name': 'secret'})
+    bus.publish('chat_renamed', {'old': 'secret', 'new': 'plain'})
+    bus.publish('chat_renamed', {'old': 'plain', 'new': 'secret'})
+    bus.publish('game_state_changed', {'game': 'chess', 'session': 'secret'})
+    assert _types(q) == []
+    bus.publish('chat_switched', {'name': 'desk'})
+    bus.publish('prompt_changed', {'name': 'secret', 'action': 'loaded'})       # a PROMPT of that name
+    bus.publish('scope_changed', {'kind': 'memory', 'name': 'secret'})          # a memory scope of that name
+    assert _types(q) == ['chat_switched', 'prompt_changed', 'scope_changed']
+
+
+class _Store:
+    def __init__(self, person, sealed_names):
+        self.person, self.sealed_names, self.asked = person, set(sealed_names), []
+
+    def names_sealed_chat(self, name):
+        self.asked.append(name)
+        return name in self.sealed_names
+
+
+@pytest.fixture
+def two_stores(monkeypatch):
+    """Alice's store has `diary` sealed in her locked vault. Bob has an ordinary chat `diary`."""
+    monkeypatch.setattr(event_bus, '_hidden_chat_probes', [])
+    monkeypatch.setattr(acting, 'store_owner', lambda store=None: getattr(store, 'person', acting.ONE))
+    alice, bob = _Store('alice', {'diary'}), _Store('bob', ())
+    event_bus.add_hidden_chat_probe(alice.names_sealed_chat)
+    event_bus.add_hidden_chat_probe(bob.names_sealed_chat)
+    b = EventBus()
+    q = queue.Queue()
+    with b._lock:
+        b._subscribers['tab'] = q
+    return b, q, alice, bob
+
+
+@nobody
+def test_a_persons_event_asks_only_that_persons_store(two_stores):
+    """Every store was asked: Alice's sealed `diary` hid every event about
+    Bob's ordinary `diary`, from Bob too."""
+    bus, q, alice, bob = two_stores
+    with acting.as_('bob', 'test'):
+        bus.publish('message_added', {'chat_name': 'diary', 'role': 'user'})
+    assert _types(q) == ['message_added'] and alice.asked == [] and bob.asked == ['diary']
+    with acting.as_('alice', 'test'):
+        bus.publish('message_added', {'chat_name': 'diary', 'role': 'user'})
+        bus.publish('chat_deleted', {'name': 'diary'})
+    assert _types(q) == [], "Alice's own sealed chat is still hidden, under either key"
+    assert alice.asked == ['diary', 'diary'] and bob.asked == ['diary']
+
+
+@nobody
+def test_an_event_that_is_everyones_or_nobodys_asks_every_store(two_stores):
+    """Hiding too much there loses a refresh; hiding too little shows a name."""
+    bus, q, alice, bob = two_stores
+    bus.publish('message_added', {'chat_name': 'diary'})                          # unowned
+    bus.publish('settings_changed', {'key': 'X', 'chat': 'diary'})                # the house's
+    bus.publish('message_added', {'chat_name': 'diary'}, owner=acting.EVERYONE)
+    assert _types(q) == []
+    bus.publish('message_added', {'chat_name': 'desk'})
+    assert _types(q) == ['message_added']
+
+
+@nobody
+def test_an_answer_with_no_store_behind_it_is_asked_for_everyone(two_stores):
+    bus, q, alice, bob = two_stores
+    event_bus.add_hidden_chat_probe(lambda name: name == 'attic')
+    with acting.as_('bob', 'test'):
+        bus.publish('message_added', {'chat_name': 'attic'})
+    assert _types(q) == []
+
+
+@nobody
+def test_a_store_whose_owner_cannot_be_told_is_asked(two_stores, monkeypatch):
+    bus, q, alice, bob = two_stores
+
+    def broken(store=None):
+        raise RuntimeError('no owner')
+    monkeypatch.setattr(acting, 'store_owner', broken)
+    with acting.as_('bob', 'test'):
+        bus.publish('message_added', {'chat_name': 'diary'})
+    assert _types(q) == [], "cannot tell whose store: it is asked, and Alice's hides the name"
+
+
+def test_with_one_person_every_store_is_asked_as_before(monkeypatch):
+    """Every store's owner is the one person and so is every event's."""
+    monkeypatch.setattr(event_bus, '_hidden_chat_probes', [])
+    a, b = _Store(acting.ONE, {'secret'}), _Store(acting.ONE, ())
+    event_bus.add_hidden_chat_probe(a.names_sealed_chat)
+    event_bus.add_hidden_chat_probe(b.names_sealed_chat)
+    assert event_bus._names_hidden_chat({'chat': 'secret'}, 'message_added', acting.ONE) is True
+    assert event_bus._names_hidden_chat({'chat': 'desk'}, 'message_added', acting.ONE) is False
+    assert a.asked == ['secret', 'desk'] and b.asked == ['desk']
+
+
+def test_every_message_removed_names_its_chat():
+    """Four sites in the chat store sent `message_removed` with no chat: a
+    removal in a private chat could not be told from one in an ordinary chat,
+    by the sealed-chat check or by a token's wall."""
+    src = (ROOT / 'core' / 'chat' / 'history.py').read_text(encoding='utf-8')
+    sites = re.findall(r'publish\(Events\.MESSAGE_REMOVED, \{[^}]*\}', src)
+    assert len(sites) >= 6
+    assert all('"chat_name"' in site for site in sites), [s for s in sites if '"chat_name"' not in s]

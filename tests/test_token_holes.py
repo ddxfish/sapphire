@@ -220,7 +220,7 @@ def test_a_keys_event_stream_ends_when_the_key_is_revoked(monkeypatch):
             for e in ({'type': 'a'}, {'type': 'b'}, {'type': 'c'}):
                 yield e
     monkeypatch.setattr(eb, 'get_event_bus', lambda: _Bus())
-    monkeypatch.setattr(rc, 'token_may_see', lambda event: True)
+    monkeypatch.setattr(rc, 'token_may_see', lambda event, reader=None: True)
     clock, live = {'t': 100.0}, {'k1': {'id': 'k1'}}
     monkeypatch.setattr(rc.time, 'monotonic', lambda: clock['t'])
     monkeypatch.setattr(tokens_mod, 'api_tokens', types.SimpleNamespace(get=lambda key_id: live.get(key_id)))

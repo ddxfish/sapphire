@@ -291,31 +291,38 @@ def kept_from_token(request, chat_name) -> bool:
         return True
 
 
-def token_may_see(event) -> bool:
+def token_may_see(event, reader=None) -> bool:
     """The same wall for a token's EVENT STREAM, which the gate below only sees
     open: no event that names a private chat, and none at all while the open
     chat is private (an event with no chat name is about the open one, and
     "cannot tell = refused"). Spoken-turn chunks and settings changes carried a
     private chat's text and name to any token listening while the vault was
-    open. Keepalives always pass."""
+    open. Keepalives always pass.
+
+    reader: whose stream it is (the route takes it when the stream opens; the
+    generator that asks here runs on after the request). The store asked is the
+    event OWNER's when a person owns it, else the reader's. The names are read
+    by the bus's own list (event_bus.chats_named): a private chat created,
+    switched to, deleted or renamed is named under `name` / `old` / `new`,
+    which this wall did not read."""
     if not isinstance(event, dict) or event.get('type') == 'keepalive':
         return True
+    from core.event_bus import chats_named
     try:
         from core.api_fastapi import get_system
-        sm = get_system().llm_chat.session_manager
+        chat = get_system().llm_chat
+        whose = getattr(event, 'owner', None)
+        if whose is None or whose is acting.EVERYONE:
+            whose = reader if reader is not None else acting.person()
+        of = getattr(chat, 'manager_for', None)
+        sm = of(whose) if callable(of) else chat.session_manager
     except Exception:
         return True                           # no chat store yet (setup, boot): nothing private to carry
     try:
-        data = event.get('data')
-        if isinstance(data, dict):
-            for key in ('chat', 'chat_name', 'scope'):
-                name = data.get(key)
-                if key == 'scope':            # a chat's documents: '__rag__:<chat>'
-                    name = name[8:] if isinstance(name, str) and name.startswith('__rag__:') else None
-                if isinstance(name, str) and name:
-                    s = sm.get_settings_for(name)
-                    if s is not None and s.get('private_chat'):
-                        return False
+        for name in chats_named(event.get('type'), event.get('data')):
+            s = sm.get_settings_for(name)
+            if s is not None and s.get('private_chat'):
+                return False
         return not (sm.get_chat_settings() or {}).get('private_chat')
     except Exception:
         return False

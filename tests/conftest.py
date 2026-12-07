@@ -520,9 +520,9 @@ def event_bus_capture(monkeypatch):
             kept = copy.deepcopy(data)
         except Exception:
             kept = data
+        whose = event_bus.whose(event_type, owner, count=False)
         full.append({'type': event_type, 'data': kept, 'ephemeral': bool(ephemeral),
-                     'hidden': event_bus._names_hidden_chat(data),
-                     'owner': event_bus.whose(event_type, owner, count=False)})
+                     'hidden': event_bus._names_hidden_chat(data, event_type, whose), 'owner': whose})
         return real(self, event_type, data, ephemeral=ephemeral, owner=owner)
 
     monkeypatch.setattr(event_bus.EventBus, 'publish', _capturing_publish)
