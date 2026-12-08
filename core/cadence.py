@@ -236,6 +236,7 @@ def arm(chat, *, mode='timer', min_s=60, max_s=180, paused=False, send_frames=Fa
             _set_next(rec, _gap(rec))               # resumed through the spine (the gear): a fresh gap, as pause() gives
         if mode == 'event':
             rec['next_at'] = None
+        _mark_key(rec, arming=True)
     logger.info(f"[CADENCE] armed '{chat}': {mode} {min_s}-{max_s}s"
                 f"{' paused' if paused else ''}{' frames' if send_frames else ''} ({owner})")
     return status(chat)
@@ -290,6 +291,22 @@ def hold(chat, on=True, ttl=HOLD_TTL):
     return status(chat)
 
 
+def _mark_key(rec, arming=False):
+    """Keep the API key that armed or poked this record, if one did: the turns
+    it brings are what that key started, and run with its permissions (the
+    game room's banter and cadence routes are a key's way to make her speak;
+    they ran her turns with every tool: hunt, v3 rung 4). The mark stays until
+    the PERSON arms the record again from their own browser, as a task a key
+    made is the person's again once they save it. A poke that is not a key's
+    (a game's own, the person's) leaves it as it is."""
+    from core import token_perms
+    key = token_perms.caller_id()
+    if key:
+        rec['key'] = key
+    elif arming and getattr(acting.who(), 'door', None) == 'browser':
+        rec.pop('key', None)
+
+
 def poke(chat, note=None, force=False):
     """An event: 'a moment happened'. Event mode fires once the min gap has
     passed since her last turn — on every Nth poke when armed with `every`
@@ -305,6 +322,7 @@ def poke(chat, note=None, force=False):
             return _status_locked(rec)
         rec['pokes'] = 0
         rec['pending'] = str(note or '')[:400] or True
+        _mark_key(rec)                        # a key's poke: the turn it brings is that key's
         if rec['mode'] == 'timer':
             floor = (rec['last_at'] or 0) + rec['min_s']
             rec['next_at'] = min(rec['next_at'] or floor, max(floor, _now()))
@@ -619,7 +637,7 @@ def _fire_as_owner(rec):
         # what an API key deposited (a game's poke, a perception) is read by
         # this turn: it runs as what that key started (core/token_perms.py)
         from core import token_perms
-        with token_perms.as_caller((percept or {}).get('key')):
+        with token_perms.as_caller((percept or {}).get('key') or rec.get('key')):
             run_turn(chat, text, images=images, speak=rec.get('speak'))
         with _lock:
             if _still(rec):

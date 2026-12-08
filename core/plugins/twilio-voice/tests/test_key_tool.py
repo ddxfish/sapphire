@@ -426,7 +426,7 @@ def test_a_call_acts_as_the_accounts_owner_from_its_first_line(monkeypatch):
     settings, People, the passphrase tool) used to be read with nobody acting."""
     from core import acting
     seen = []
-    monkeypatch.setattr(daemon, "_serve_call", lambda scope, caller, session: seen.append((acting.who(), scope)))
+    monkeypatch.setattr(daemon, "_serve_call", lambda scope, caller, session, ob=None: seen.append((acting.who(), scope)))
     monkeypatch.setattr(acting, "account_owner", lambda plugin=None, account=None: f"owner of {plugin}/{account}")
     acting.nobody(daemon._on_call)("work", "+15551234567", object())
     who, scope = seen[0]
@@ -450,3 +450,22 @@ def test_the_reaper_of_per_caller_chats_goes_through_every_persons(monkeypatch):
     monkeypatch.setattr(acting, "people", lambda: ["alice", "bob"])
     acting.nobody(daemon._reap_ephemeral)()
     assert reaped == [("alice", "phone", {"on the line"}), ("bob", "phone", {"on the line"})]
+
+
+def test_a_call_an_api_key_placed_is_that_keys_when_it_comes_back(monkeypatch):
+    """The hunt of rung 4: `place_call` kept no key, and the call comes back on
+    the house's SIP thread. The call's turns (the callee's words driving them)
+    and the report it sends to the chat that asked ran with every tool."""
+    from core import acting, token_perms
+    seen = []
+    monkeypatch.setattr(daemon, "_serve_call",
+                        lambda scope, caller, session, ob=None: seen.append((token_perms.caller_id(), bool(ob))))
+    monkeypatch.setattr(daemon, "_outbound_take", lambda scope, x=None: {"key": "kPhone", "chat": "c"})
+    acting.nobody(daemon._on_call)("work", "+15551234567", types.SimpleNamespace(x_header="tok"))
+    monkeypatch.setattr(daemon, "_outbound_take", lambda scope, x=None: None)       # an inbound call: nobody's key
+    acting.nobody(daemon._on_call)("work", "+15551234567", types.SimpleNamespace(x_header=None))
+    assert seen == [("kPhone", True), (None, False)]
+    with token_perms.as_caller("kPhone"):
+        assert daemon._caller_key() == "kPhone"                                     # what place_call writes on the record
+    import inspect
+    assert '"key": _caller_key()' in inspect.getsource(daemon.place_call)

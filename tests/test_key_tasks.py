@@ -304,3 +304,47 @@ def test_a_task_made_or_kept_up_by_the_house_reads_its_prompt_as_its_owner(sched
     with acting.as_('alice', 'browser'):                    # a person at their own screen: as they came
         scheduler.update_task(made['id'], {'prompt': 'default'})
     assert (seen[-1].person, seen[-1].door) == ('alice', 'browser')
+
+
+def test_an_event_a_key_emitted_runs_the_tasks_that_hear_it_as_that_keys(scheduler, monkeypatch):
+    """POST /api/events/emit: the worker that runs the task is the house's and
+    carries no context. A key with "Accounts and the outside world" ran the
+    owner's event tasks with every tool and a payload of its choosing."""
+    import threading
+    seen, done = [], threading.Event()
+
+    class Exec:
+        def run(self, task, **kw):
+            seen.append((token_perms.caller_id(), kw.get('event_data')))
+            if len(seen) >= 3:
+                done.set()
+            return {'success': True}
+
+    tid = 'ev-1'
+    scheduler._tasks[tid] = {'id': tid, 'name': 'on an event', 'type': 'daemon', 'enabled': True,
+                             'trigger_config': {'source': 'x'}, 'chance': 100}
+    scheduler.executor, scheduler._event_threads = Exec(), []
+    for name in ('_log_activity', '_record_run'):
+        monkeypatch.setattr(scheduler, name, lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(scheduler, '_make_progress_callback', lambda task_id: None, raising=False)
+    monkeypatch.setattr(scheduler, '_run_cancel', lambda task_id: threading.Event(), raising=False)
+    gate = threading.Event()
+    real_run = Exec.run
+
+    def slow_first(self, task, **kw):
+        out = real_run(self, task, **kw)
+        gate.wait(5)                                         # hold the worker so the next two events queue
+        return out
+    monkeypatch.setattr(Exec, 'run', slow_first)
+    as_key('kOut', lambda: scheduler.fire_event_task(tid, '"first"', skip_filter=True))
+    for _ in range(100):
+        if seen:
+            break
+        import time
+        time.sleep(0.02)
+    _person(lambda: scheduler.fire_event_task(tid, '"the daemons own"', skip_filter=True))
+    as_key('kOut', lambda: scheduler.fire_event_task(tid, '"third"', skip_filter=True))
+    monkeypatch.setattr(Exec, 'run', real_run)
+    gate.set()
+    assert done.wait(5)
+    assert seen == [('kOut', '"first"'), (None, '"the daemons own"'), ('kOut', '"third"')]

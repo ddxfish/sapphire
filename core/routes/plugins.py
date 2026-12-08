@@ -1855,6 +1855,28 @@ def _browser_only_settings(plugin_name: str) -> list:
         return []
 
 
+def _closed_to_tokens(names, settings) -> list:
+    """The browser-only settings a sent object touches. A name is dotted
+    (`safety.allow_direct_messages`) and a plugin reads it flat OR as a branch
+    (`{"safety": {"allow_direct_messages": true}}`), and a branch sent whole
+    replaces every name under it. Comparing top-level keys only let an API
+    token set Discord's four door settings through the branch (hunt, v3 rung
+    4). So: every path the object sets, and a name is touched by its own path,
+    by a path above it, or by one below it."""
+    sent = set()
+
+    def walk(obj, prefix):
+        for k, v in obj.items():
+            path = f"{prefix}{k}"
+            sent.add(path)
+            if isinstance(v, dict):
+                walk(v, path + '.')
+    if isinstance(settings, dict):
+        walk(settings, '')
+    return sorted(n for n in set(names)
+                  if any(p == n or n.startswith(p + '.') or p.startswith(n + '.') for p in sent))
+
+
 @router.put("/api/webui/plugins/{plugin_name}/settings")
 async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(require_login)):
     """Update plugin settings.
@@ -1872,7 +1894,7 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
     # by an API token, the Status plugin's custom commands were a shell and
     # the MCP client's `servers` a process to launch (bug hunt 2026-12-02).
     if token_caller(request):
-        closed = sorted(set(_browser_only_settings(plugin_name)) & set(settings if isinstance(settings, dict) else ()))
+        closed = _closed_to_tokens(_browser_only_settings(plugin_name), settings)
         if closed:
             raise HTTPException(status_code=403, detail=(
                 f"These settings can be changed from a signed-in browser only, not with an API token: {', '.join(closed)}"))

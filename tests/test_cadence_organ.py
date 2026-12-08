@@ -819,3 +819,28 @@ def test_a_failed_turn_says_so_on_the_end_event():
             cadence.run_turn('c', 'cue')
     end = [d for ev, d in seen if ev == cadence.Events.VOICE_TURN_END][0]
     assert end['error'] and end['text'] == ''
+
+
+def test_her_turn_after_a_key_armed_or_poked_it_is_that_keys(monkeypatch):
+    """The hunt of rung 4: the game room's banter and cadence routes are an
+    API key's way to make her speak, and her turn ran with no key on it."""
+    from core import acting, token_perms
+    sysobj, stream, llm = _system([{'type': 'final', 'text': 'Ha.', 'cancelled': False}])
+    cadence._system = sysobj
+    seen = []
+    monkeypatch.setattr(cadence, 'run_turn', lambda chat, text, **kw: seen.append(token_perms.caller_id()))
+    cadence.arm('c', mode='event', owner='game-room')
+    cadence._fire(cadence._rec('c'))                            # the person's own arming: nobody's key
+    with token_perms.as_caller('kTalk'):
+        cadence.poke('c', note='a line the key wrote', force=True)
+    assert cadence._rec('c')['key'] == 'kTalk'
+    cadence._fire(cadence._rec('c'))
+    cadence.poke('c', force=True)                               # a poke that is not a key's (the game, the person): the mark stays
+    cadence._fire(cadence._rec('c'))
+    with acting.as_(acting.ONE, 'browser'):
+        cadence.arm('c', mode='event', owner='game-room')       # the person, at their own screen: theirs again
+    cadence._fire(cadence._rec('c'))
+    with token_perms.as_caller('kTalk'):
+        cadence.arm('c', mode='event', owner='game-room')       # and a key arming it marks it
+    cadence._fire(cadence._rec('c'))
+    assert seen == [None, 'kTalk', 'kTalk', None, 'kTalk']

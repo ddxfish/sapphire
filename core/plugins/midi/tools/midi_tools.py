@@ -308,7 +308,8 @@ def _start_listen(chat, port, seconds, bpm, speak, after=None):
         if _listen and _listen['thread'].is_alive():
             return False
         cancel = threading.Event()
-        t = acting.spawn(target=_listen_run, daemon=True, name='midi-listen',
+        from core import token_perms          # the take lands as a turn: an API key's listen stays that key's
+        t = acting.spawn(target=token_perms.keep(_listen_run), daemon=True, name='midi-listen',
                              args=(chat, port, seconds, bpm, speak, cancel, after, private))
         _listen = {'thread': t, 'cancel': cancel, 'chat': chat}
         t.start()

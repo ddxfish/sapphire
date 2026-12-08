@@ -68,8 +68,12 @@ logger = logging.getLogger(__name__)
 # it: asyncio.to_thread, the chat inbox (an item runs in the context it was
 # put from, so a `tell` that runs after its request has ended still has it),
 # a Turn, an agent's thread and the report it sends back later.
-# What it does NOT follow: a scheduled task made in such a turn (it runs from
-# the scheduler, days later), a room's own loop.
+# What does NOT carry a context on: the scheduler, a room's own loop, her
+# cadence, an event task's worker. Each keeps the key's id with the work and
+# puts it back when the work runs (as_caller). And `acting.spawn`,
+# `acting.carry`: they carry the PERSON and nothing else on purpose, so a
+# thread started that way which later starts a turn or runs a tool is handed
+# the key by name (keep).
 _caller = ContextVar('api_key_caller', default=None)
 
 
@@ -95,6 +99,21 @@ def as_caller(key_id):
         yield
     finally:
         _caller.reset(token)
+
+
+def keep(fn):
+    """`fn`, for another thread, run as what the key in force HERE started.
+    For the hand-offs that carry only the person (acting.spawn, acting.carry)
+    when what they start is more of that key's work: a device's turn after a
+    button a key pressed, an agent's question, a take that lands as a turn.
+    Without it that work ran with every tool (hunt, v3 rung 4)."""
+    key = _caller.get()
+
+    def run(*args, **kwargs):
+        with as_caller(key):
+            return fn(*args, **kwargs)
+    run.__name__ = getattr(fn, '__name__', 'kept')
+    return run
 
 
 def _name(key):

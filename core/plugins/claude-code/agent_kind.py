@@ -321,9 +321,13 @@ class Agent(BaseAgent):
                         "per command. Take another route, or report what you need and why.")
         questions = inp.get('questions') or []
         # run_in_executor copies NO context: the question would be queued, and the
-        # turn that asks it would run, with nobody acting. Carry the person only
-        # (not this thread's stream override: the question is a turn of her own).
-        answers = await self._loop.run_in_executor(None, acting.carry(self.ask), {'questions': questions}, ASK_FORK_S)
+        # turn that asks it would run, with nobody acting. Carry the person (not
+        # this thread's stream override: the question is a turn of her own) and
+        # the API key this agent was started under: her "agent asks" turn ran
+        # with every tool, on text a key-driven agent wrote (hunt, v3 rung 4).
+        from core import token_perms
+        answers = await self._loop.run_in_executor(None, acting.carry(token_perms.keep(self.ask)),
+                                                   {'questions': questions}, ASK_FORK_S)
         if not answers:
             return sdk.PermissionResultDeny(
                 message="No answer from the director in time; choose the safe default and continue.")

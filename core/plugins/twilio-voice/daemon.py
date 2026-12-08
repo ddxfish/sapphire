@@ -322,6 +322,7 @@ def place_call(to_number, to_name, goal, origin_chat, ephemeral=True,
     token = uuid.uuid4().hex[:16]
     with _outbound_lock:
         _outbound[scope] = {"token": token, "scope": scope, "to": to_number,
+                            "key": _caller_key(),      # the API key whose turn placed this call, if one did
                             "to_name": to_name, "goal": goal, "chat": chat,
                             "origin_chat": origin_chat, "ephemeral": bool(ephemeral),
                             "opening_line": opening_line or "",
@@ -632,11 +633,28 @@ def _on_call(scope, caller, session):
     SIP thread that brought it is the house's and names nobody, and the call's
     chat, its People, its passphrase tool and every turn of it are one
     person's."""
-    with acting.unless_someone(acting.account_owner('twilio-voice', scope), 'phone'):
-        _serve_call(scope, caller, session)
+    # Outbound bridge-back? The pending slot (+ optional X-Sapphire-Call token,
+    # stashed on the session by the endpoint) claims this INVITE before any
+    # inbound rule runs. A call an API key's turn placed comes back here on the
+    # house's thread with no key: it is put back, so the call's turns and the
+    # report it sends to the chat that asked run with that key's permissions
+    # (they ran with every tool, the callee's words driving them: hunt, v3 rung 4).
+    ob = _outbound_take(scope, getattr(session, "x_header", None))
+    from core import token_perms
+    with acting.unless_someone(acting.account_owner('twilio-voice', scope), 'phone'), \
+            token_perms.as_caller((ob or {}).get("key")):
+        _serve_call(scope, caller, session, ob)
 
 
-def _serve_call(scope, caller, session):
+def _caller_key():
+    try:
+        from core import token_perms
+        return token_perms.caller_id()
+    except Exception:
+        return None
+
+
+def _serve_call(scope, caller, session, ob=None):
     """The call itself. The gate task carries the behavior: a named
     chat_target runs the call there (persistent); blank = a per-caller ephemeral
     chat. NOTE: we do NOT emit 'incoming_call' — it's a realtime GATE source, not a
@@ -651,11 +669,7 @@ def _serve_call(scope, caller, session):
         session.stop()
         return
 
-    # Outbound bridge-back? The pending slot (+ optional X-Sapphire-Call token,
-    # stashed on the session by the endpoint) claims this INVITE before any
-    # inbound rule runs.
-    ob = _outbound_take(scope, getattr(session, "x_header", None))
-    if ob:
+    if ob:                  # an outbound bridge-back: _on_call took the pending slot
         logger.info(f"[TWILIO] outbound bridge to {ob['to']} answered "
                     f"(x_header={'yes' if getattr(session, 'x_header', None) else 'MISSING'}, "
                     f"invite From showed: {caller})")

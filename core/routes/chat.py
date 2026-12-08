@@ -613,6 +613,11 @@ async def handle_chat_attach(request: Request, _=Depends(require_login), system=
             return JSONResponse({"error": "That message is not known here any more (a restart, or long ago)."}, status_code=404)
         if e.get('chat') and _sm.is_chat_hidden(e['chat']):
             return JSONResponse({"error": "That chat is sealed in a locked vault."}, status_code=409)
+        if e.get('chat') and kept_from_token(request, e['chat']):
+            # the request names a ticket, not a chat, so the token gate saw nothing to refuse:
+            # a key could follow a private chat's reply live by its ticket (hunt, v3 rung 4)
+            return JSONResponse({"error": "That message is in a private chat, which an API token is never shown."},
+                                status_code=403)
         if e.get('chat') and _sm.read_chat_settings(e['chat']) is None:
             return Response(status_code=204)              # the chat is gone; so is anything to replay
         turn = e.get('turn')

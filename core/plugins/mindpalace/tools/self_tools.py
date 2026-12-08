@@ -667,6 +667,8 @@ def _wake_tools_block(pt, scope):
             except Exception as e:
                 results[rid] = f"(failed: {e})"
 
+        from core import token_perms          # each wake tool is run as what started this turn (an API key's cap too)
+        worker = token_perms.keep(worker)
         threads = [(r, acting.spawn(target=worker, args=(r,), daemon=True,
                                         name='mp-wake-tool'))
                    for r in rows]

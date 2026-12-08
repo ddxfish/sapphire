@@ -18,6 +18,7 @@ from typing import Dict, List, Any, Optional
 from core.fs_utils import replace_with_retry
 from core import paths
 from core import acting
+from core import token_perms
 
 logger = logging.getLogger(__name__)
 
@@ -1295,7 +1296,7 @@ class ContinuityScheduler:
                 if len(queue) >= 50:
                     logger.warning(f"[Continuity] '{task_name}' queue full ({len(queue)} pending), dropping event")
                     return {"success": False, "error": "Event queue full"}
-                queue.append((event_data, reply_callback))
+                queue.append((event_data, reply_callback, token_perms.caller_id()))
                 self._task_pending[task_id] = queue
                 logger.info(f"[Continuity] '{task_name}' busy — queued event ({len(queue)} pending)")
                 return {"success": True, "queued": True}
@@ -1327,8 +1328,14 @@ class ContinuityScheduler:
         # only if event tasks honor it too. Wildcard scout 2026-05-07 #2.
         cur_event_data = event_data
         cur_reply_callback = reply_callback
+        # The API key that emitted this event, if one did (POST /api/events/emit):
+        # the worker below is the house's and carries no context, so the key is
+        # kept with the event and put back for its run. A key with "Accounts and
+        # the outside world" ran the owner's event tasks with every tool and a
+        # payload of its choosing (hunt, v3 rung 4). A daemon's own event has none.
+        cur_key = token_perms.caller_id()
         def _run():
-            nonlocal cur_event_data, cur_reply_callback
+            nonlocal cur_event_data, cur_reply_callback, cur_key
             # `_concurrency_sem` is initialized in __init__; test fixtures
             # that construct via `ContinuityScheduler.__new__()` may bypass
             # it, so degrade gracefully rather than AttributeError.
@@ -1342,7 +1349,7 @@ class ContinuityScheduler:
                     sem.release()
 
         def _drain_loop():
-            nonlocal cur_event_data, cur_reply_callback
+            nonlocal cur_event_data, cur_reply_callback, cur_key
             while True:
                 # Re-fetch live task per iteration. The outer `task` is a
                 # snapshot from the moment this event fired; if the user
@@ -1375,13 +1382,14 @@ class ContinuityScheduler:
                 self._log_activity(task_id, task_name, "started", {"trigger": ttype})
                 ev = self._run_cancel(task_id)
                 try:
-                    result = self.executor.run(
-                        active_task,
-                        event_data=cur_event_data,
-                        progress_callback=self._make_progress_callback(task_id),
-                        response_callback=_make_reply_cb(active_task, cur_event_data, cur_reply_callback),
-                        cancel_event=ev,
-                    )
+                    with token_perms.as_caller(cur_key):
+                        result = self.executor.run(
+                            active_task,
+                            event_data=cur_event_data,
+                            progress_callback=self._make_progress_callback(task_id),
+                            response_callback=_make_reply_cb(active_task, cur_event_data, cur_reply_callback),
+                            cancel_event=ev,
+                        )
                     self._record_run(task_id)
 
                     self._log_result(task_id, task_name, result, trigger=ttype)
@@ -1402,7 +1410,9 @@ class ContinuityScheduler:
                         self._task_pending[task_id] = []
                     queue = self._task_pending.get(task_id, [])
                     if queue:
-                        cur_event_data, cur_reply_callback = queue.pop(0)
+                        nxt = queue.pop(0)
+                        cur_event_data, cur_reply_callback = nxt[0], nxt[1]
+                        cur_key = nxt[2] if len(nxt) > 2 else None
                         logger.info(f"[Continuity] '{task_name}' draining event queue ({len(queue)} remaining)")
                         continue
                     else:

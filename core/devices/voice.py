@@ -1277,7 +1277,9 @@ def press_text(row, button, how):
 
 
 def _spawn(fn, *args):
-    acting.spawn(target=fn, args=args, daemon=True, name='device-turn').start()
+    # the key too: a button an API key pressed (device_action) started the device's turn with every tool
+    from core import token_perms
+    acting.spawn(target=token_perms.keep(fn), args=args, daemon=True, name='device-turn').start()
 
 
 def _take_slot(device_id):

@@ -72,7 +72,7 @@
   "GET /api/chats/{chat_name}/ghost-last": "read",
   "GET /api/chats/{chat_name}/images-in-view": "read",
   "POST /api/chats/{chat_name}/images-in-view/{image_id}/hide": "chats",
-  "POST /api/chats/{chat_name}/landing": "chat",
+  "POST /api/chats/{chat_name}/landing": "chats",
   "GET /api/chats/{chat_name}/prompt-preview": "read",
   "POST /api/chats/{chat_name}/rename": "chats",
   "POST /api/chats/{chat_name}/repair": "chats",

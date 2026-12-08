@@ -603,7 +603,12 @@ class StreamingChat:
                     # A private voice session on an ordinary prompt used to
                     # meet the idle lock mid-conversation (isolation hunt D1).
                     from core.idle import is_person
-                    if _typed or is_person(getattr(self, "turn_source", None)):
+                    from core import token_perms as _tp
+                    # ... and never an API key's turn: a key that sent a line
+                    # to a named chat every few minutes held the vault open
+                    # for good (hunt, v3 rung 4). /api/vault/touch refuses a
+                    # token for the same reason.
+                    if _tp.caller_id() is None and (_typed or is_person(getattr(self, "turn_source", None))):
                         from core import prompt_vault as _pv_touch
                         _pv_touch.touch()
                 except Exception:
@@ -627,8 +632,9 @@ class StreamingChat:
                 # (Krem's ruling 2026-08-15): chatting in a private chat must
                 # not read as "idle" to the auto-lock.
                 try:
-                    from core import prompt_vault as _pv_touch
-                    _pv_touch.touch()
+                    from core import prompt_vault as _pv_touch, token_perms as _tp
+                    if _tp.caller_id() is None:          # the person's activity, not a key's
+                        _pv_touch.touch()
                 except Exception:
                     pass
                 _gate_words = self._private_gate()

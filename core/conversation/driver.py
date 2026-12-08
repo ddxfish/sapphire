@@ -83,6 +83,10 @@ class ConversationDriver:
         # switch or socket, a call's chat): the microphone threads that feed
         # it are the house's and name nobody (core/acting.py).
         self.person = person if person is not None else acting.key(chat_name or '', 'a voice session starting')[0]
+        # ... and the API key it was started under, if any (a phone call a key's
+        # turn placed): the session's turns run with that key's permissions.
+        from core import token_perms
+        self.key = token_perms.caller_id()
         # Hands-free follows the open chat. It remembers the chat it last
         # heard the person in: if that was a PRIVATE chat and it is no longer
         # where voice lands (the vault locked, a restart, an eviction), the
@@ -223,7 +227,9 @@ class ConversationDriver:
         """A spoken turn, as whoever the voice session belongs to: the person
         whose browser started it (that source's thread carries them), else the
         person the session was made for (self.person)."""
-        with acting.unless_someone(getattr(self, 'person', None), 'voice'):
+        from core import token_perms
+        with acting.unless_someone(getattr(self, 'person', None), 'voice'), \
+                token_perms.as_caller(getattr(self, 'key', None) or token_perms.caller_id()):
             return self._run_turn_as_owner(pcm)
 
     def _run_turn_as_owner(self, pcm):
