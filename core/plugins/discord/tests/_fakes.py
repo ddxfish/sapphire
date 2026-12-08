@@ -24,6 +24,13 @@ class FakeCreds:
         self.rows[name] = acct
         return True
 
+    def on_disk(self, section, name, field):
+        """What the store's FILE holds (core.credentials_manager.on_disk). Here: what was saved, minus
+        whatever a test says never reached the disk (`only_in_memory`)."""
+        if section != 'discord_accounts' or name in getattr(self, 'only_in_memory', ()):
+            return None
+        return (self.rows.get(name) or {}).get(field)
+
     def delete_discord_account(self, name):
         return self.rows.pop(name, None) is not None
 

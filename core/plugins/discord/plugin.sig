@@ -6,7 +6,7 @@
     "OPERATIONS.md": "sha256:4e1ced6ec1e87db42798d7cc9108c3ad2996026408f4ff60224e3e357b297a3a",
     "README.md": "sha256:6fd579c03e2be687c881dd4d063d33b652dcd4ddf679383672d733e3cecd53be",
     "__init__.py": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "accounts.py": "sha256:b120c15030762d8eb4320eccaf02172d15523fb0c13b294a7999ea76e8222160",
+    "accounts.py": "sha256:ea3c6799dd0b2cc2a5786019d4e9ebf3559148c405ee1bd4e7f431a41385c800",
     "api/__init__.py": "sha256:01b39649711c6caba7cd872fc0e7660748dc4f065708124cd665399a744bc134",
     "api/accounts.py": "sha256:a8f8e6f7e8b563180b5bc12d1dd3d83bd754c03d95ca7ebf3a977b0e4507bf33",
     "api/channels.py": "sha256:becdba9b6885d294e4a6e9959e85244340e70f231ffc8af26f1add62f1ecf8c5",
@@ -58,11 +58,11 @@
     "sapphire/speech_bridge.py": "sha256:bb3ee061bfbf84b43b950f8bac332eb9c7190776acbeea8b73f25db36584d72e",
     "sapphire/voice_chat.py": "sha256:649b1ee5d994a172053b613e0e48b003cb6b59736cc0c1ed2231853bbf3cf214",
     "sapphire/voice_prompt.py": "sha256:5a8769fd17c634e277dbd059d3319357e423c52889c3346a1341a7f1f0a0f35f",
-    "tests/_fakes.py": "sha256:1c3baa0880dc527cb1b63bb07a68500e94ef90576ce7342e33b7cc5653896a0b",
+    "tests/_fakes.py": "sha256:c9929c990f3df74f64d1ab42ecf74a42ba5d0e8602f581481845c5355f79aae0",
     "tests/conftest.py": "sha256:f252f53d702964a116147d2583af9d57244032d4ee340df593c2af7e77c97bef",
     "tests/test_auto_join_service.py": "sha256:4a3738d66da77851e95819af176dae0bb2957f3514e32524b3ddee2e23a7bce4",
     "tests/test_batching_service.py": "sha256:e89032167810c0f2f8ca0635b18824c7efda740e2dd6c924faad2b5f8f438a6b",
-    "tests/test_bot_accounts.py": "sha256:21f3ec2e700bd797f722ee7b48e0717ef1cdddc5ce673f4a177c6656bc6ce17f",
+    "tests/test_bot_accounts.py": "sha256:03923d82ee14c426ab8b78fc3f868ed7d958f6d528d600443d7e740862793eaa",
     "tests/test_bot_gate.py": "sha256:dbc9e2979e0b2bbbf43726d49fb21f9a118edc454a2c2a2b9e1529e2a6414298",
     "tests/test_channels_api.py": "sha256:bc4f3a7e23b57980ad81710814f91e08fd4339dfd5ab3cac10a239aa79503a67",
     "tests/test_container.py": "sha256:311f75a6b11dd4e153e1843ea2684d852f8c6f8df0a57c4ee48696db1cab373b",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "2/0oqjQuCXQhQa07+3dRMoTy027/8TVg8V+Q3TbuAhajcr2T+0IRXEb/5Np+OBVTgIPZYKEvTFM9T0urvG0BDQ=="
+  "signature": "7A50m+5MhUdT5YdR3jYT9BwgQVtw1SH2rSZbg9YZexBdBr1bIbz/2DSSSAH8l4x4pq99fMQTV/6ZWvRiuZWkBQ=="
 }

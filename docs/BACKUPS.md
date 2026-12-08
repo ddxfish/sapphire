@@ -38,7 +38,7 @@ Story journals and game saves live *inside* the chat database, so they ride alon
 
 | Data | Location | Why |
 |------|----------|-----|
-| API keys & credentials | `credentials.json` in the config folder (Linux `~/.config/sapphire/`, Windows `%APPDATA%\Sapphire\`, macOS `~/Library/Application Support/Sapphire/`) | Security — credentials are stored outside `user/` deliberately and are never in a backup. The file is readable by your user only (Linux and macOS). Account secrets (email and other account passwords, sign-in tokens, the backup password, a Bitcoin key) are scrambled with a key tied to this machine; LLM and service API keys, the SOCKS login and the Home Assistant token are stored as plain text in that file. |
+| API keys & credentials | `credentials.json` in the config folder (Linux `~/.config/sapphire/`, Windows `%APPDATA%\Sapphire\`, macOS `~/Library/Application Support/Sapphire/`) | Security — credentials are stored outside `user/` deliberately and are not in a backup. That store also holds what plugins and tasks keep secret: a key or token typed into a plugin's page, a Telegram bot token, WordPress application passwords, a webhook's secret, the phone rule's passphrase (each kept apart per install). The file is readable by your user only (Linux and macOS). Account secrets (email and other account passwords, sign-in tokens, the backup password, a Bitcoin key) are scrambled with a key tied to this machine; LLM and service API keys, the SOCKS login and the Home Assistant token are stored as plain text in that file. |
 | Browser plugin profiles | `user/browser/` | The browser plugin's live cookies, logins and history. Never backed up; after a restore her browser starts logged out. |
 | MCP inbound auth keys | `user/plugin_state/*_mcp_key.json` | Plaintext bearer keys for plugins exposing MCP servers. Re-issued from the plugin UI on restore. |
 | MCP outbound bearer keys | `user/webui/plugins/mcp_client.json` | Plaintext `Authorization` headers for external MCP servers Sapphire connects to. Re-enter from the plugin's settings on restore. |
@@ -96,7 +96,7 @@ The top of Settings > Backup shows a health strip (backed by `GET /api/backup/he
 
 ### Excluding files & checking size
 
-The **Exclude from backups** box takes one pattern per line and saves automatically. A bare folder name skips the whole subtree (`piper-voices`, `rag`); a `*` means "anything" (`*.log`, `history/*`). Your passwords and keys are never backed up either way — the privacy floor above applies regardless of patterns.
+The **Exclude from backups** box takes one pattern per line and saves automatically. A bare folder name skips the whole subtree (`piper-voices`, `rag`); a `*` means "anything" (`*.log`, `history/*`). Your keys and passwords are not in a backup either way — the privacy floor above applies regardless of patterns. One file is always included whatever you type: `person-id.json`, the data folder's own id, which the encrypted store's entries for your plugins are filed under.
 
 Click **Check size** for a live estimate of the uncompressed backup size with your patterns applied, plus a per-folder breakdown so you can see what's heavy. If the estimate crosses `BACKUPS_MAX_SIZE_WARN_MB` (default 2048), the page flags it.
 
@@ -145,7 +145,18 @@ Restore happens in **Settings > Backup**, no terminal needed:
 
 Your previous data stays in `user.old` until you delete it, and restoring twice in a row keeps the earlier rollback point as `user.old.prev` — a second restore never destroys your first escape hatch.
 
-Credentials live outside `user/`, so a restore never touches your API keys and passwords. If you're restoring onto a *different* machine, re-enter credentials in Settings afterward.
+Credentials live outside `user/`, so a restore never touches your API keys and passwords (except on the managed image, where the config folder is inside the data folder: see below). If you're restoring onto a *different* machine, re-enter them afterward: API keys in Settings, and each plugin's keys and tokens on that plugin's page. A Telegram bot shows "no token this computer can read" until you remove and re-add it; a webhook comes back **closed** (it refuses every caller) until you set a new secret on its task.
+
+### What a backup can still let someone do
+
+A backup is your data, so treat the file accordingly. Beyond chats and memories, it still holds a few things that work like keys:
+
+- **Sign-in sessions and pairing identities:** Telegram session files (enough to act as that bot or account), the phone-pairing key, the TLS keys of the web UI and of worker doors, the keys worker doors gave their clients, and the plugin signing key. They stay in so that a restore does not make you pair everything again.
+- **Secrets inside ordinary settings:** an auth header you gave an LLM provider under "extra headers", a password written into a server URL, and a remote speech server's pairing string.
+- **Old archives:** a backup made before plugin keys moved to the encrypted store (before version 3) still holds those keys, webhook secrets and bot tokens in plain text. Deleting or re-encrypting old archives is up to you.
+- **The managed (hosted) image** keeps its config folder inside the data folder, so there every backup holds the keys and what unscrambles them. The Backups page says so on such an install.
+
+Turn on **Encrypt local backups** (below) if a backup file can end up somewhere you do not control.
 
 This works the same in Docker — the container keeps running while the supervisor applies the swap.
 
@@ -270,7 +281,7 @@ Any `KEEP` value set to `0` pauses that tier: nothing new is created, existing b
 
 **Newest backup is days old / scheduler not running** — the health strip flags both. A dead scheduler thread needs a restart of Sapphire; a failed run shows the failing tier in the strip.
 
-**Restored on a new machine and the AI has amnesia about API keys** — expected: credentials live outside `user/` and never ride the backup. Re-enter them in Settings.
+**Restored on a new machine and the AI has amnesia about API keys** — expected: credentials live outside `user/` and are not in the backup. Re-enter them in Settings, and each plugin's keys on its own page (see [What a backup can still let someone do](#what-a-backup-can-still-let-someone-do)).
 
 ## See also
 
@@ -288,7 +299,8 @@ YOU have no backup tool of your own. The user does it in Settings > Backup: **Ba
 SETTINGS KEYS (defaults): BACKUPS_ENABLED=true, BACKUPS_HOUR=3, BACKUPS_KEEP_DAILY=7, BACKUPS_KEEP_WEEKLY=4, BACKUPS_KEEP_MONTHLY=3, BACKUPS_KEEP_MANUAL=5, BACKUPS_KEEP_UPDATE=3 (no UI field), BACKUPS_EXCLUDE_PATTERNS=[] (UI textarea, auto-saves), BACKUPS_MAX_SIZE_WARN_MB=2048, BACKUPS_DIR="" (empty = user_backups/ beside user/; a folder inside user/ is refused), BACKUPS_ENCRYPT_LOCAL=false. KEEP<=0 pauses that tier.
 
 WHAT IS IN ONE: user/ → sapphire_{YYYY-MM-DD}_{HHMMSS}_{type}.tar.gz (.sapphirebak when sealed, listed with 🔒); types daily/weekly/monthly/manual/pre_update. Databases are snapshotted, never copied live; one that is busy is OMITTED from that backup (log "DB snapshot failed … OMITTED") and caught next run.
-NEVER IN ONE: credentials (API keys, passwords: they live in the config folder outside user/), user/models/ (re-downloaded), user/browser/ (browser logins: a restore starts her browser logged out), user/game-room/library/ (uploaded game files), user/comfyui/outputs/ unless the ComfyUI plugin's switch is on, MCP keys, the health token, the MCP bridge token (user/mcp-persona.token), symlinks.
+NEVER IN ONE: credentials (API keys, passwords, and what plugins and tasks keep secret: plugin keys and tokens, webhook secrets; they live in the encrypted store in the config folder outside user/, filed per install under the id in user/person-id.json, which IS always in a backup), user/models/ (re-downloaded), user/browser/ (browser logins: a restore starts her browser logged out), user/game-room/library/ (uploaded game files), user/comfyui/outputs/ unless the ComfyUI plugin's switch is on, MCP keys, the health token, the MCP bridge token (user/mcp-persona.token), symlinks.
+STILL IN ONE (treat the file like keys): Telegram session files, phone-pairing and TLS keys, worker-door client keys, the plugin signing key; a secret written into an ordinary setting (an LLM provider's extra headers, a URL with a password, the speech server's pairing string); archives from before version 3 hold plugin keys, bot tokens and webhook secrets in plain text; on the managed image the config folder is inside user/, so every archive holds the keys (the Backups page says so there).
 
 WHEN: daily at BACKUPS_HOUR; and 5 minutes after start when the newest backup is older than 26 h (a machine that was off at 3 AM). A database check runs first every day (VACUUM on Sundays).
 

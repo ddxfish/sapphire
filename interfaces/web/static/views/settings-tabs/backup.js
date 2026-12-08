@@ -55,11 +55,22 @@ export default {
                     plugin state, and avatars
                 </div>
                 <div style="margin:10px 0 4px"><strong>Not included:</strong></div>
+                <div style="color:var(--text-muted)" id="backup-keys-note">
+                    Your keys and passwords: API keys, account passwords, wallets, SSH servers,
+                    the keys and tokens typed into plugin pages, webhook secrets, device passwords
+                    and API tokens. They are kept in an encrypted store outside this data
+                    (Sapphire's config folder: ~/.config/sapphire/ on Linux, %APPDATA%\\Sapphire on
+                    Windows, ~/Library/Application Support/Sapphire on macOS, or the config volume in
+                    Docker). A backup restored on another computer brings none of them: you type them again
+                </div>
+                <div style="margin:10px 0 4px"><strong>Still inside a backup:</strong></div>
                 <div style="color:var(--text-muted)">
-                    API keys and credentials (LLM keys, email passwords, SSH servers,
-                    bitcoin wallets) are stored separately (~/.config/sapphire/, or the
-                    config volume in Docker) for security and are not part of the
-                    backup archive — keep your own copy of those
+                    Things that prove who an account or a device is: Telegram sign-in sessions,
+                    phone-pairing and TLS keys, the keys of worker doors, the plugin signing key.
+                    Also a secret you wrote into an ordinary setting: an auth header under an LLM
+                    provider's extra headers, a password inside a server address, a remote speech
+                    server's pairing string. Whoever holds a backup holds those. Backups made
+                    before plugin keys moved to the encrypted store still hold what they held then
                 </div>
             </div>
 
@@ -69,7 +80,7 @@ export default {
                     Skip folders or files you don't want backed up &mdash; one per line.<br>
                     Type a folder name to skip it &nbsp;&rarr;&nbsp; <code>piper-voices</code> &nbsp;&middot;&nbsp; <code>rag</code><br>
                     Use a star <code>*</code> for "anything" &nbsp;&rarr;&nbsp; <code>*.log</code> (all log files) &nbsp;&middot;&nbsp; <code>history/*</code> (everything in history)<br>
-                    Saves automatically. Your passwords and keys are never backed up either way.
+                    Saves automatically. Your keys and passwords are not in a backup either way (see above for what still is).
                 </div>
                 <textarea id="backup-excludes" rows="4" spellcheck="false"
                     style="width:100%;font-family:var(--font-mono,monospace);font-size:var(--font-xs);padding:8px;background:var(--bg-tertiary);border:1px solid var(--border);border-radius:6px;color:var(--text-bright);resize:vertical;box-sizing:border-box"
@@ -334,6 +345,13 @@ export default {
         if (h.enabled && h.newest && h.newest.age_hours != null && h.newest.age_hours > 48) bad.push(`Newest backup is <strong>${Math.round(h.newest.age_hours / 24)} day(s) old</strong>.`);
         if (!h.newest && h.enabled) bad.push('<strong>No backups exist yet.</strong>');
         if (h.backup_dir_error) bad.push(`<strong>Backup folder:</strong> ${esc(h.backup_dir_error)}`);
+        if (h.keys_in_backups) {
+            // An install that keeps its config folder inside the data folder:
+            // the note above ("not included") would not be true here.
+            bad.push('<strong>On this install your keys and passwords ARE inside every backup</strong>, together with what unscrambles them: the config folder is kept inside the data folder here. Treat a backup file like the keys themselves.');
+            const note = el.querySelector('#backup-keys-note');
+            if (note) note.textContent = 'Nothing: on this install the config folder (keys, passwords, tokens) is inside the data folder, so it is in every backup.';
+        }
         if (h.encrypt && h.password_status !== 'ok') bad.push(`<strong>Encryption is on but the backup password is ${h.password_status === 'missing' ? 'not set' : 'unreadable'}</strong> \u2014 no backups are being made. ${h.password_status === 'missing' ? 'Set one' : 'Re-enter it'} in the Encryption box below.`);
         const pwState = el.querySelector('#backup-pw-state');
         const pwInput = el.querySelector('#backup-pw');

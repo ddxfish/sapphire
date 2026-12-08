@@ -101,4 +101,51 @@ class DiscordAccounts:
             summary[str(path)] = copied
             logger.warning('[DISCORD] imported %d bot account(s) from %s into the credentials manager; the file is '
                            'kept at %s', copied, path, aside)
+        self.scrub_imported()
         return summary
+
+    def scrub_imported(self) -> int:
+        """The old database kept aside as `.imported` still holds every bot
+        token in plain text, in user/, so in every backup. A token that the
+        credentials manager's FILE now holds (the same one, read fresh from
+        disk: its memory can hold a token a failed save never wrote) is
+        blanked in the old file; the file and whatever else is in it stay.
+        One it does not hold is left: that row is the only copy. Returns how
+        many were blanked."""
+        on_disk = getattr(self.store, 'on_disk', None)
+        if on_disk is None:
+            return 0
+
+        def held(name, token):
+            try:
+                return on_disk('discord_accounts', str(name), 'token') == token
+            except Exception:
+                return False
+        blanked = 0
+        for path in (self.legacy_dir / 'discord' / 'discord.sqlite3.imported',
+                     self.legacy_dir / 'discord_cognitive' / 'discord.sqlite3.imported'):
+            if not path.exists():
+                continue
+            try:
+                conn = sqlite3.connect(str(path))
+                try:
+                    has = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone()[0]
+                    rows = conn.execute("SELECT name, token FROM accounts WHERE token IS NOT NULL AND token != ''").fetchall() if has else []
+                    safe = [name for name, token in rows if name and held(name, token)]
+                    if not safe:
+                        continue
+                    conn.execute('PRAGMA secure_delete = ON')           # the old bytes are overwritten, not left in free pages
+                    conn.executemany("UPDATE accounts SET token = '' WHERE name = ?", [(n,) for n in safe])
+                    conn.commit()
+                    conn.execute('VACUUM')                              # and the file is written anew without them
+                    try:
+                        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+                    except sqlite3.DatabaseError:
+                        pass
+                    blanked += len(safe)
+                    logger.info('[DISCORD] blanked %d bot token(s) in %s: the credentials manager holds them', len(safe), path)
+                finally:
+                    conn.close()
+            except sqlite3.DatabaseError as exc:
+                logger.warning('[DISCORD] the old account database %s could not be cleaned of its tokens (%s)', path, exc)
+        return blanked

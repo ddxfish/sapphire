@@ -23,7 +23,7 @@ The backups list has a ↻ per row — enter your backup password, confirm, and 
 restarts and swaps the data in (your current data is preserved as `user.old`).
 
 ## Privacy / safety
-- API key and backup password stored **scrambled** in Sapphire's credentials (`~/.config/sapphire` on Linux), never inside a backup.
+- API key and backup password stored **scrambled** in Sapphire's credentials (`~/.config/sapphire` on Linux), not inside a backup (on the managed image the config folder sits inside the data folder: there it is, see docs/BACKUPS.md).
 - Symlinks are skipped (no path leak); the blob is **sha256-verified** on download before decrypt.
 - Every upload is preceded by a **ciphertext check** (must not open as tar, must carry the encrypted-backup header) — a plaintext slip blocks the upload and logs CRITICAL.
 - **Permadeath:** lose the backup password and the offsite backups are unrecoverable. That's the cost of zero-knowledge.

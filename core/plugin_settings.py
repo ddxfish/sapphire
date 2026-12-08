@@ -306,6 +306,30 @@ def move_plaintext(name: str, schema, path) -> dict:
     return report
 
 
+def drop_from_file(name: str, keys, path=None) -> list:
+    """Take keys out of a plugin's settings file: a secret an older version
+    of the plugin left there after it had moved the value somewhere safe
+    (the file is in user/, so in every backup). The keys removed. The
+    CALLER has made sure the value is safe elsewhere, or is dead."""
+    if path is None:
+        from core import paths
+        from core.paths import PROJECT_ROOT
+        path = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
+    with lock(name):
+        try:
+            existing = json.loads(path.read_text(encoding='utf-8'))
+        except Exception:
+            return []
+        if not isinstance(existing, dict):
+            return []
+        gone = [k for k in keys if k in existing]
+        if gone:
+            _write(path, {k: v for k, v in existing.items() if k not in gone})
+    for key in gone:
+        logger.info(f"[PLUGINS] {name}.{key}: an old copy was taken out of the settings file")
+    return gone
+
+
 def _write(path, data: dict):
     """The settings file, whole, through a temp name of this write's own."""
     path.parent.mkdir(parents=True, exist_ok=True)

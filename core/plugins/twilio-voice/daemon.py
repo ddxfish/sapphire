@@ -78,19 +78,54 @@ def _migrate_legacy_settings(settings):
     twilio account so the working setup survives the move to multi-account."""
     try:
         from core.credentials_manager import credentials
+        pw = (settings.get("sip_pass") or "").strip()
         if credentials.list_twilio_accounts():
-            return                                          # already have accounts
+            # Already have accounts: the old single-account password is never
+            # read again. It was left in the plugin's settings file (in
+            # user/, so in every backup) by the move below: taken out now,
+            # once an account's password is seen to read back from the
+            # store's FILE (an account that only memory holds, after a save
+            # that failed, proves nothing).
+            if pw and _an_account_is_on_disk(credentials):
+                _drop_old_sip_pass()
+            return
         dom = (settings.get("sip_domain") or "").strip()
         usr = (settings.get("sip_user") or "").strip()
-        pw = (settings.get("sip_pass") or "").strip()
         if dom and usr and pw:
             credentials.set_twilio_account(
                 "default", sip_domain=dom, sip_user=usr, sip_pass=pw,
                 chat=(settings.get("call_chat") or "default").strip(),
                 greeting=(settings.get("greeting") or "").strip())
             logger.info("[TWILIO] migrated legacy single-account settings → account 'default'")
+            # ... and only once the account's password reads back from the
+            # store's file as this one is the plain copy removed.
+            if _an_account_is_on_disk(credentials, pw):
+                _drop_old_sip_pass()
     except Exception as e:
         logger.warning(f"[TWILIO] legacy migration skipped: {e}")
+
+
+def _an_account_is_on_disk(credentials, pw=None) -> bool:
+    """Does the store's FILE hold an account whose SIP password reads back
+    (the one given, or any)? Read fresh, with the key the next start will
+    have: the store's memory can hold an account a failed save never wrote,
+    or one whose password this process can unscramble and the next cannot."""
+    for acct in credentials.list_twilio_accounts():
+        try:
+            stored = credentials.on_disk("twilio_accounts", acct.get("scope"), "sip_pass")
+        except Exception:
+            continue
+        if stored and (pw is None or stored == pw):
+            return True
+    return False
+
+
+def _drop_old_sip_pass():
+    try:
+        from core import plugin_settings
+        plugin_settings.drop_from_file("twilio-voice", ["sip_pass"])
+    except Exception as e:
+        logger.warning(f"[TWILIO] the old SIP password could not be taken out of the plugin's settings file: {e}")
 
 
 def _desired_accounts():

@@ -1143,7 +1143,30 @@ class Backup:
             'encrypt': bool(getattr(config, 'BACKUPS_ENCRYPT_LOCAL', False)),
             'password_status': password_status,
             'devices': devices,
+            'keys_in_backups': self.keys_are_archived(),
         }
+
+    def keys_are_archived(self) -> bool:
+        """Does an archive made now take the config folder (the credential
+        store AND the salt that unscrambles it, the API tokens, the login)?
+        On an ordinary install it is outside user/: no. An install that keeps
+        it under user/ answers yes for as long as nothing excludes it, and the
+        Backups page then says so: "your keys are never in a backup" must not
+        be said where it is not true."""
+        try:
+            from core.setup import CONFIG_DIR
+            rel = CONFIG_DIR.resolve().relative_to(self.user_dir.resolve())
+        except Exception:
+            return False                    # outside user/
+        try:
+            patterns = _exclude_patterns_setting()      # as create_backup reads it (a list, or one text with lines)
+            # any ONE of them in an archive is "yes": the store, what
+            # unscrambles it, the API tokens, the login, the device secrets
+            return any(not _is_excluded((rel / name).as_posix(), patterns)
+                       for name in ('credentials.json', '.scramble_salt', 'api_tokens.json', 'secret_key',
+                                    'device_secrets.json', 'session_secret'))
+        except Exception:
+            return True
 
     def stop(self):
         """Signal the backup scheduler to stop."""

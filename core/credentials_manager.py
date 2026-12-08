@@ -1911,6 +1911,12 @@ class CredentialsManager:
         read or the value will not unscramble."""
         return self._on_disk('data_folders', *path)
 
+    def on_disk(self, *keys) -> Optional[str]:
+        """The scrambled value at [keys...] of the credentials FILE as the
+        next start will read it (see kept_on_disk), or None. For a caller
+        about to remove the last other copy of a secret."""
+        return self._on_disk(*keys)
+
     def _on_disk(self, *keys) -> Optional[str]:
         """The scrambled value at table[keys...] of the credentials FILE, read
         fresh and unscrambled with a key re-made from the salt file as it is
