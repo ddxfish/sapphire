@@ -102,6 +102,9 @@ def request_restore(staged_tar, source: str = "", trusted: bool = False) -> None
     .tar.gz; it's moved into place and a marker written for main.py to apply.
     `trusted` = the user's own backup (restore faithfully, symlinks and all);
     False = an uploaded archive (extract under the strict 'data' filter)."""
+    why = cannot_swap()
+    if why:
+        raise RuntimeError(why)
     RESTORE_DIR.mkdir(parents=True, exist_ok=True)
     try:
         RESTORE_DIR.chmod(0o700)   # holds plaintext staging — owner-only
@@ -132,6 +135,100 @@ def _extract(tar, dest, trusted):
         tar.extractall(dest, members=members, filter=filt)
     except TypeError:
         tar.extractall(dest, members=members)
+
+
+CONFIG = '.config'      # the machine's config folder, on an install that keeps it inside the data folder
+
+
+def config_name() -> str:
+    """The name, at the top of user/, of the folder the machine's config
+    folder is in, on an install that keeps it inside the data folder: `.config`
+    on the managed image (XDG_CONFIG_HOME=<user>/.config), and whatever else
+    an operator pointed it at. `.config` when it is outside, or cannot be told."""
+    try:
+        from core.setup import CONFIG_DIR
+        return CONFIG_DIR.resolve().relative_to(USER.resolve()).parts[0]
+    except Exception:
+        return CONFIG
+
+
+def cannot_swap() -> str:
+    """Why an in-app restore cannot work on this install, or ''. A folder
+    that is itself a mount point (the data volume of a container, mounted AT
+    user/) cannot be renamed aside while it is mounted: the swap would only
+    fail after the restart, having cost the person a restart and a staged
+    copy of their whole backup. Said before anything is staged."""
+    import os
+    try:
+        if os.path.ismount(USER):
+            return ("The data folder is a mounted volume on this install (a container's data volume), and a mounted "
+                    "folder cannot be swapped while it is in use. Restore by hand with the container stopped: see "
+                    "\"Restoring by hand\" in the Backups documentation.")
+    except OSError:
+        pass
+    return ''
+
+
+def _same_files(a: Path, b: Path) -> bool:
+    """Do two trees hold the same files with the same bytes (and the same links)?"""
+    import filecmp
+    import os
+
+    def listing(root):
+        return {p.relative_to(root).as_posix(): p for p in root.rglob('*') if p.is_symlink() or p.is_file()}
+    la, lb = listing(a), listing(b)
+    if la.keys() != lb.keys():
+        return False
+    for k in la:
+        if la[k].is_symlink() or lb[k].is_symlink():
+            if not (la[k].is_symlink() and lb[k].is_symlink() and os.readlink(la[k]) == os.readlink(lb[k])):
+                return False
+        elif not filecmp.cmp(la[k], lb[k], shallow=False):
+            return False
+    return True
+
+
+def _keep_this_machines_config(live_user: Path, new_user: Path, log=print) -> bool:
+    """The config folder is this MACHINE'S (the login, the API tokens, the
+    credential store and the salt that unscrambles it): a restore never
+    brings one and never takes one away.
+
+    Where it lives inside the data folder (the managed image), swapping
+    user/ would swap it too. An archive made since rung 4-9h holds none, so
+    the app would come back with no login at all and its setup page open to
+    whoever reached it first; an older archive holds the one it was made
+    with, and would put old keys and an old password back over today's. So
+    whatever the archive carried there is dropped, and the live folder is
+    copied into the tree that is about to become user/ and compared file by
+    file (a folder that is a link is made as the same link). RAISES when
+    that cannot be done: the caller then restores nothing. The old user/
+    keeps its own copy, as the rollback point it is. True when one was kept."""
+    import os
+    names = {CONFIG, config_name()}
+    kept = False
+    for name in sorted(names):
+        staged, live = new_user / name, live_user / name
+        if staged.is_symlink() or staged.is_file():
+            staged.unlink()
+        elif staged.exists():
+            log("[Restore] the backup carried a config folder from the install it was made on (its login and keys): "
+                "left out, this machine's are kept")
+            rmtree_robust(staged)
+            if staged.exists():
+                raise OSError("the config folder the backup carried could not be removed from the copy being restored")
+        if live.is_symlink():
+            os.symlink(os.readlink(live), staged)        # the same link: it points at where this machine keeps it
+            kept = True
+        elif live.is_dir():
+            try:
+                shutil.copytree(live, staged, symlinks=True)
+            except Exception as e:
+                raise OSError(f"this machine's config folder (the login and the saved keys) could not be copied into "
+                              f"the data being restored: {e}") from e
+            if not _same_files(live, staged):
+                raise OSError("this machine's config folder (the login and the saved keys) could not be carried over whole")
+            kept = True
+    return kept
 
 
 def apply_pending_restore(log=print):
@@ -179,6 +276,8 @@ def apply_pending_restore(log=print):
         new_user = paths.user(base=USER_NEW)        # the archive holds one folder, user/
         if not new_user.is_dir():
             raise ValueError("archive has no user/ root after extract")
+        if _keep_this_machines_config(USER, new_user, log):
+            log("[Restore] this machine's config folder (login, saved keys) is kept as it is: a backup does not replace it")
 
         # Snapshot current user/ → user.old (rollback). Rotate the previous
         # user.old → user.old.prev first, so restoring twice in a row doesn't

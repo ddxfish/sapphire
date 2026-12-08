@@ -58,7 +58,7 @@ export default {
                 <div style="color:var(--text-muted)" id="backup-keys-note">
                     Your keys and passwords: API keys, account passwords, wallets, SSH servers,
                     the keys and tokens typed into plugin pages, webhook secrets, device passwords
-                    and API tokens. They are kept in an encrypted store outside this data
+                    and API tokens. They are kept in an encrypted store that no backup takes
                     (Sapphire's config folder: ~/.config/sapphire/ on Linux, %APPDATA%\\Sapphire on
                     Windows, ~/Library/Application Support/Sapphire on macOS, or the config volume in
                     Docker). A backup restored on another computer brings none of them: you type them again
@@ -70,7 +70,8 @@ export default {
                     Also a secret you wrote into an ordinary setting: an auth header under an LLM
                     provider's extra headers, a password inside a server address, a remote speech
                     server's pairing string. Whoever holds a backup holds those. Backups made
-                    before plugin keys moved to the encrypted store still hold what they held then
+                    before plugin keys moved to the encrypted store still hold what they held then.
+                    A restore never changes your login or your saved keys
                 </div>
             </div>
 

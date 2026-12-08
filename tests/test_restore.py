@@ -143,3 +143,193 @@ def test_the_restore_route_refuses_while_an_old_runner_holds_the_folder(env, tmp
     assert e.value.status_code == 409 and "Stop Sapphire fully" in e.value.detail
     assert asked == [paths.data_base()], "asked of the folder that holds user/"
     assert not R.MARKER.exists()
+
+
+# ── the machine's config folder (v3 rung 4-9h) ──
+# The managed image keeps it INSIDE the data folder (XDG_CONFIG_HOME=<user>/.config):
+# the login (`secret_key`), the API tokens, the credential store and the salt
+# that unscrambles it. It is the machine's, not the data's. A backup holds
+# none (core/backup.py's privacy floor), and a restore neither brings one nor
+# takes one away.
+
+def _config(user, **files):
+    cfg = user / '.config' / 'sapphire'
+    cfg.mkdir(parents=True)
+    for name, text in files.items():
+        (cfg / name).write_text(text)
+        os.chmod(cfg / name, 0o600)
+    return cfg
+
+
+def _archive_of(d, name, config=None):
+    """An archive of a data folder; `config` = what it carries under user/.config/sapphire (None: nothing, as since 4-9h)."""
+    su = d / ("src_" + name) / "user"
+    su.mkdir(parents=True)
+    (su / "f.txt").write_text("from the backup")
+    if config is not None:
+        _config(su, **config)
+    p = d / (name + ".tar.gz")
+    with tarfile.open(p, "w:gz") as t:
+        t.add(su, arcname="user")
+    return p
+
+
+def _restore(env, archive):
+    R.RESTORE_DIR.mkdir(parents=True, exist_ok=True)
+    R.MARKER.write_text('{"staged": "%s", "source": "t"}' % archive)
+    said = []
+    return R.apply_pending_restore(log=said.append), said
+
+
+LIVE = {'secret_key': 'todays-login-hash', 'credentials.json': '{"llm": "todays keys"}', '.scramble_salt': 'todays-salt',
+        'api_tokens.json': '{"tokens": "todays"}'}
+
+
+def test_a_restore_keeps_this_machines_login_and_keys(env):
+    """An archive made since 4-9h holds no config folder. Swapped in as it
+    is, the app came back with no `secret_key`: its setup page open, with no
+    login, to whoever reached a hosted container first."""
+    (env / "user").mkdir()
+    (env / "user" / "f.txt").write_text("live data")
+    _config(env / "user", **LIVE)
+    ok, said = _restore(env, _archive_of(env, "new"))
+    assert ok is True
+    assert (env / "user" / "f.txt").read_text() == "from the backup"
+    cfg = env / "user" / ".config" / "sapphire"
+    assert {p.name: p.read_text() for p in cfg.iterdir()} == LIVE
+    if os.name != 'nt':
+        assert all(oct(p.stat().st_mode & 0o777) == '0o600' for p in cfg.iterdir()), "the keys came back readable by others"
+    assert {p.name: p.read_text() for p in (env / "user.old" / ".config" / "sapphire").iterdir()} == LIVE, \
+        "the rollback point keeps its own copy"
+    assert any('config folder' in line for line in said)
+
+
+def test_an_older_archives_config_folder_is_never_put_over_todays(env):
+    """Before 4-9h a managed archive held the config folder it was made with:
+    an old password, old keys, an old salt. Restored whole, they replaced
+    today's (and the salt with them, so nothing saved since could be read)."""
+    (env / "user").mkdir()
+    _config(env / "user", **LIVE)
+    old = {'secret_key': 'an-old-login-hash', 'credentials.json': '{"llm": "old keys"}', '.scramble_salt': 'an-old-salt',
+           'left-over-from-then': 'x'}
+    assert _restore(env, _archive_of(env, "old", config=old))[0] is True
+    cfg = env / "user" / ".config" / "sapphire"
+    assert {p.name: p.read_text() for p in cfg.iterdir()} == LIVE
+
+
+def test_an_ordinary_install_gets_no_config_folder_from_an_archive(env):
+    """Its config folder is outside user/ and is not touched. An archive made
+    on a managed image must not plant that image's keys and the salt that
+    opens them inside this data folder, where every later backup would take them."""
+    (env / "user").mkdir()
+    (env / "user" / "f.txt").write_text("live data")
+    assert _restore(env, _archive_of(env, "managed", config={'credentials.json': 'theirs', '.scramble_salt': 'theirs'}))[0] is True
+    assert (env / "user" / "f.txt").read_text() == "from the backup"
+    assert not (env / "user" / ".config").exists()
+
+
+def test_a_config_folder_that_cannot_be_carried_over_restores_nothing(env, monkeypatch):
+    """Half of this is worse than none: user/ swapped and the login gone."""
+    (env / "user").mkdir()
+    (env / "user" / "f.txt").write_text("live data")
+    _config(env / "user", **LIVE)
+    for breakage in ('copy', 'differs'):
+        if breakage == 'copy':
+            monkeypatch.setattr(R.shutil, 'copytree', lambda *a, **k: (_ for _ in ()).throw(OSError('disk full')))
+        else:
+            monkeypatch.undo()
+            monkeypatch.setattr(R, "RESTORE_DIR", env / "user_restore")
+            for name, value in (("MARKER", "pending_restore.json"), ("STAGED", "pending.tar.gz"), ("RESULT", "last_restore_result.json")):
+                monkeypatch.setattr(R, name, env / "user_restore" / value)
+            for name, value in (("USER", "user"), ("USER_NEW", "user.new"), ("USER_OLD", "user.old"), ("USER_OLD_PREV", "user.old.prev")):
+                monkeypatch.setattr(R, name, env / value)
+            monkeypatch.setattr(R, '_same_files', lambda a, b: False)
+        ok, said = _restore(env, _archive_of(env, "new-" + breakage))
+        assert ok is False, breakage
+        assert (env / "user" / "f.txt").read_text() == "live data", "user/ was swapped anyway"
+        assert {p.name: p.read_text() for p in (env / "user" / ".config" / "sapphire").iterdir()} == LIVE
+        assert not (env / "user.new").exists() and not (env / "user.old").exists()
+        assert R.read_restore_result()['ok'] is False
+
+
+def test_no_backup_holds_a_config_folder():
+    from core.backup import _is_excluded, _privacy_excluded
+    for rel in ('.config', '.config/sapphire/credentials.json', '.config/sapphire/.scramble_salt', '.config/sapphire/secret_key',
+                '.config/pulse/cookie'):
+        assert _privacy_excluded(rel) and _is_excluded(rel, []), rel
+    for rel in ('config', 'my.config', 'notes/.config', 'plugin_state/x.config/y'):
+        assert not _privacy_excluded(rel), rel
+
+
+def test_a_config_folder_that_is_a_link_is_kept_as_the_same_link(env):
+    """An operator keeps the machine's config somewhere else and links it in.
+    The link is not in any archive: left out of the new tree, the app came
+    back with no config folder at all."""
+    elsewhere = env / "secrets-volume"
+    (elsewhere / "sapphire").mkdir(parents=True)
+    (elsewhere / "sapphire" / "secret_key").write_text("todays-login-hash")
+    (env / "user").mkdir()
+    os.symlink(elsewhere, env / "user" / ".config")
+    assert _restore(env, _archive_of(env, "new"))[0] is True
+    link = env / "user" / ".config"
+    assert link.is_symlink() and os.readlink(link) == str(elsewhere)
+    assert (link / "sapphire" / "secret_key").read_text() == "todays-login-hash"
+    assert (elsewhere / "sapphire" / "secret_key").read_text() == "todays-login-hash", "what it points at is not touched"
+
+
+def test_links_inside_the_config_folder_are_compared_as_links(env):
+    (env / "user").mkdir()
+    cfg = _config(env / "user", **LIVE)
+    os.symlink("secret_key", cfg / "also-the-login")
+    assert _restore(env, _archive_of(env, "new"))[0] is True
+    assert os.readlink(env / "user" / ".config" / "sapphire" / "also-the-login") == "secret_key"
+
+
+def test_what_an_old_archive_carried_is_said_when_it_is_left_out(env):
+    (env / "user").mkdir()
+    ok, said = _restore(env, _archive_of(env, "managed", config={'credentials.json': 'theirs'}))
+    assert ok is True and any('left out' in line for line in said)
+    ok, said = _restore(env, _archive_of(env, "plain"))
+    assert ok is True and not any('config folder' in line for line in said), "nothing to say when there was none"
+
+
+def test_a_leftover_that_cannot_be_removed_stops_the_restore_with_words(env, monkeypatch):
+    (env / "user").mkdir()
+    (env / "user" / "f.txt").write_text("live data")
+    _config(env / "user", **LIVE)
+    monkeypatch.setattr(R, 'rmtree_robust', lambda p: None)            # it swallows what it cannot delete
+    ok, _said = _restore(env, _archive_of(env, "old", config={'credentials.json': 'theirs'}))
+    assert ok is False and 'could not be removed' in R.read_restore_result()['error']
+    assert (env / "user" / "f.txt").read_text() == "live data"
+
+
+def test_a_data_folder_that_is_a_mounted_volume_refuses_a_restore_before_anything_is_staged(env, monkeypatch):
+    """A container's data volume mounted AT user/ cannot be renamed aside.
+    The swap failed after the restart, every time, with "Device or resource
+    busy", while the docs said restore works the same in Docker."""
+    (env / "user").mkdir()
+    archive = _backup(env, "m", "x")
+    assert R.cannot_swap() == ''
+    monkeypatch.setattr(os.path, 'ismount', lambda p: str(p) == str(env / "user"))
+    assert 'mounted volume' in R.cannot_swap()
+    with pytest.raises(RuntimeError, match='mounted volume'):
+        R.request_restore(archive, source="backup:test", trusted=True)
+    assert not R.MARKER.exists() and not R.STAGED.exists() and archive.exists(), "something was staged all the same"
+    import inspect
+    import core.api_fastapi  # noqa: F401
+    import core.routes.system as rs
+    assert 'restore_mod.cannot_swap()' in inspect.getsource(rs._stage_restore_from)
+
+
+def test_the_config_folders_name_follows_where_the_install_keeps_it(env, monkeypatch):
+    import core.setup as setup
+    monkeypatch.setattr(setup, 'CONFIG_DIR', env / 'user' / 'cfg' / 'sapphire')
+    assert R.config_name() == 'cfg'
+    monkeypatch.setattr(setup, 'CONFIG_DIR', env / 'elsewhere' / 'sapphire')
+    assert R.config_name() == '.config'
+    # and such a folder is carried over too
+    monkeypatch.setattr(setup, 'CONFIG_DIR', env / 'user' / 'cfg' / 'sapphire')
+    (env / "user" / "cfg" / "sapphire").mkdir(parents=True)
+    (env / "user" / "cfg" / "sapphire" / "secret_key").write_text("todays-login-hash")
+    assert _restore(env, _archive_of(env, "new"))[0] is True
+    assert (env / "user" / "cfg" / "sapphire" / "secret_key").read_text() == "todays-login-hash"

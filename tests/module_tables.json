@@ -35,6 +35,7 @@
   "core/avatar_feed.py::_hub": "HOUSE the one face hub: whoever's reply is playing drives the face on every screen (scout-read 2026-12-05)",
   "core/avatar_feed.py::_modes": "HOUSE strongest screen mode read off device rows, cached a few seconds (scout-read 2026-12-05)",
   "core/avatar_feed.py::_offered": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
+  "core/backup.py::_config_name": "HOUSE the top-level name inside user/ that holds the machine's config folder ('' when it is outside, as on an ordinary install), asked once (v3 rung 4-9h)",
   "core/backup_targets.py::_providers": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/backup_targets.py::last_ship": "HOUSE last backup ship result; a backup is the whole data folder (scout-read 2026-12-05)",
   "core/backup_targets.py::shipping": "HOUSE filename of the backup being shipped now; one ship at a time (scout-read 2026-12-05)",

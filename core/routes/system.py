@@ -275,6 +275,9 @@ def _stage_restore_from(source_path, password: str, source_label: str, trusted: 
             "This Sapphire was last started before an update that changed how it guards against running "
             "twice, and that old start still holds a file inside user/, so a restore can't swap the "
             "folder. Stop Sapphire fully (launcher Stop, or the service), start it again, then restore."))
+    why = restore_mod.cannot_swap()                 # a data folder that is a mounted volume: said now, not after a restart
+    if why:
+        raise HTTPException(status_code=409, detail=why)
     if _restore_staged or not _restore_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A restore is already under way. Wait for Sapphire to restart.")
     try:

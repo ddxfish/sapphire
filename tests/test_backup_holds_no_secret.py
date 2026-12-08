@@ -177,31 +177,35 @@ def test_a_backup_of_an_ordinary_install_holds_none_of_them(tmp_path, monkeypatc
     assert B.backup_manager.health_summary()['keys_in_backups'] is False
 
 
-def test_the_page_is_told_when_the_config_folder_is_inside_the_data_folder(tmp_path, monkeypatch, store):
-    """The managed image: XDG_CONFIG_HOME=/app/user/.config. There a backup
-    holds the store AND the salt that unscrambles it, and the page must not
-    say "not included"."""
-    user = tmp_path / 'user'
-    user.mkdir()
-    _lived_in(user)
-    creds = store(user / '.config' / 'sapphire')
-    _what_a_start_does(user, creds, monkeypatch)
-    _archive(user, tmp_path, monkeypatch)
-    assert B.backup_manager.keys_are_archived() is True
-    assert B.backup_manager.health_summary()['keys_in_backups'] is True
-
-
-@pytest.mark.xfail(strict=True, reason="known 2026-12-08: on the managed image every archive holds the credential store and "
-                                       "the salt; rung 4-9h takes .config out of the archive and makes restore keep the live one")
 def test_a_backup_of_the_managed_image_holds_none_of_them_either(tmp_path, monkeypatch, store):
+    """The managed image: XDG_CONFIG_HOME=/app/user/.config, so the config
+    folder is INSIDE the data folder. Until rung 4-9h every archive there
+    held the credential store and the salt that unscrambles it: every key
+    in plain text for whoever held the file. The folder is on the privacy
+    floor now (and a restore keeps the live one: tests/test_restore.py)."""
     user = tmp_path / 'user'
     user.mkdir()
     _lived_in(user)
     creds = store(user / '.config' / 'sapphire')
     _what_a_start_does(user, creds, monkeypatch)
     after = _archive(user, tmp_path, monkeypatch)
-    assert not [n for n in after if '/.config/' in n], "the config folder is in the archive"
+    assert not [n for n in after if '/.config/' in n or n.endswith('/.config')], "the config folder is in the archive"
     assert _found(after) == STILL_IN
+    assert B.backup_manager.keys_are_archived() is False
+    assert B.backup_manager.health_summary()['keys_in_backups'] is False
+
+
+def test_the_page_would_be_told_if_a_config_folder_were_ever_archived_again(tmp_path, monkeypatch, store):
+    """The flag is the page's own check, not a copy of the rule: with the
+    floor taken away it says yes."""
+    user = tmp_path / 'user'
+    user.mkdir()
+    store(user / '.config' / 'sapphire')
+    monkeypatch.setattr(B.backup_manager, 'user_dir', user)
+    monkeypatch.setattr(B, 'config', type('Cfg', (), {'BACKUPS_EXCLUDE_PATTERNS': []}))
+    assert B.backup_manager.keys_are_archived() is False
+    monkeypatch.setattr(B, '_privacy_excluded', lambda rel: False)
+    assert B.backup_manager.keys_are_archived() is True
 
 
 def test_the_page_says_what_is_and_is_not_in_a_backup():
@@ -225,6 +229,7 @@ def test_the_flag_the_page_reads_is_right_whatever_shape_the_exclude_setting_has
     user.mkdir()
     store(user / '.config' / 'sapphire')
     monkeypatch.setattr(B.backup_manager, 'user_dir', user)
+    monkeypatch.setattr(B, '_privacy_excluded', lambda rel: False)      # as before 4-9h put the folder on the floor
     for patterns, archived in (([], True), ('*.log', True), ('*.log\nrag/*', True), (['*.log'], True),
                                (['*credentials.json'], True),           # the salt, the tokens and the login still ride
                                (['.config'], False), ('.config', False), (['.config/*'], False)):

@@ -195,7 +195,7 @@ sapphire/                         ← ~/sapphire (Linux/Mac) or %USERPROFILE%\sa
 
 These are normal folders on your machine. You can browse them, back them up, or move them to another computer.
 
-To restore a backup from `sapphire-backups/`, use the one-click restore in **Settings > Backup** — it works in Docker too (see [BACKUPS.md](BACKUPS.md)).
+To restore a backup from `sapphire-backups/`: with the data folder mounted as a volume (the layout above), the one-click restore in **Settings > Backup** cannot swap a mounted folder and says so; restore by hand with the container stopped, as shown under "Restoring by hand" in [BACKUPS.md](BACKUPS.md).
 
 ---
 

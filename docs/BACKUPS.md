@@ -145,7 +145,9 @@ Restore happens in **Settings > Backup**, no terminal needed:
 
 Your previous data stays in `user.old` until you delete it, and restoring twice in a row keeps the earlier rollback point as `user.old.prev` — a second restore never destroys your first escape hatch.
 
-Credentials live outside `user/`, so a restore never touches your API keys and passwords (except on the managed image, where the config folder is inside the data folder: see below). If you're restoring onto a *different* machine, re-enter them afterward: API keys in Settings, and each plugin's keys and tokens on that plugin's page. A Telegram bot shows "no token this computer can read" until you remove and re-add it; a webhook comes back **closed** (it refuses every caller) until you set a new secret on its task.
+A restore never touches your login, API keys and passwords: they belong to the machine, not to the backup. (On the managed image the config folder sits inside the data folder; a backup leaves it out and a restore keeps the live one.) If you're restoring onto a *different* machine, re-enter them afterward: API keys in Settings, and each plugin's keys and tokens on that plugin's page. A Telegram bot shows "no token this computer can read" until you remove and re-add it; a webhook comes back **closed** (it refuses every caller) until you set a new secret on its task.
+
+**In Docker** the in-app restore works only when the data folder is NOT itself the mounted volume. With the usual layout (a volume mounted at `/app/user`) a mounted folder cannot be swapped while the container runs: Sapphire says so when you click Restore, and you restore by hand with the container stopped (below).
 
 ### What a backup can still let someone do
 
@@ -154,11 +156,9 @@ A backup is your data, so treat the file accordingly. Beyond chats and memories,
 - **Sign-in sessions and pairing identities:** Telegram session files (enough to act as that bot or account), the phone-pairing key, the TLS keys of the web UI and of worker doors, the keys worker doors gave their clients, and the plugin signing key. They stay in so that a restore does not make you pair everything again.
 - **Secrets inside ordinary settings:** an auth header you gave an LLM provider under "extra headers", a password written into a server URL, and a remote speech server's pairing string.
 - **Old archives:** a backup made before plugin keys moved to the encrypted store (before version 3) still holds those keys, webhook secrets and bot tokens in plain text. Deleting or re-encrypting old archives is up to you.
-- **The managed (hosted) image** keeps its config folder inside the data folder, so there every backup holds the keys and what unscrambles them. The Backups page says so on such an install.
+- **Old archives from the managed (hosted) image:** it keeps its config folder inside the data folder, and a backup made there before version 3 holds that folder: the keys and what unscrambles them. Newer backups leave it out. Restoring an old one does not put its keys or its password back: the live ones stay.
 
 Turn on **Encrypt local backups** (below) if a backup file can end up somewhere you do not control.
-
-This works the same in Docker — the container keeps running while the supervisor applies the swap.
 
 ### Restoring by hand (advanced / fallback)
 
@@ -186,13 +186,16 @@ tar -xzf user_backups/sapphire_2026-03-19_030000_daily.tar.gz user/history/
 tar -xzf user_backups/sapphire_2026-03-19_030000_daily.tar.gz user/memory/mind.db
 ```
 
-Docker, by hand (the in-app restore above is usually the easier path):
+Docker, by hand (with the data folder mounted as a volume this is the way to restore):
 
 ```bash
 docker compose down
 mv sapphire-data sapphire-data-broken
 mkdir sapphire-data
 tar -xzf sapphire-backups/sapphire_2026-03-19_030000_daily.tar.gz -C sapphire-data --strip-components=1
+# an image that keeps its config folder inside the data folder (the managed image): carry the login and keys over.
+# A backup does not hold them, and without this the container comes up with its setup page open and no keys.
+[ -d sapphire-data-broken/.config ] && cp -a sapphire-data-broken/.config sapphire-data/
 docker compose up -d
 ```
 
@@ -300,7 +303,7 @@ SETTINGS KEYS (defaults): BACKUPS_ENABLED=true, BACKUPS_HOUR=3, BACKUPS_KEEP_DAI
 
 WHAT IS IN ONE: user/ → sapphire_{YYYY-MM-DD}_{HHMMSS}_{type}.tar.gz (.sapphirebak when sealed, listed with 🔒); types daily/weekly/monthly/manual/pre_update. Databases are snapshotted, never copied live; one that is busy is OMITTED from that backup (log "DB snapshot failed … OMITTED") and caught next run.
 NEVER IN ONE: credentials (API keys, passwords, and what plugins and tasks keep secret: plugin keys and tokens, webhook secrets; they live in the encrypted store in the config folder outside user/, filed per install under the id in user/person-id.json, which IS always in a backup), user/models/ (re-downloaded), user/browser/ (browser logins: a restore starts her browser logged out), user/game-room/library/ (uploaded game files), user/comfyui/outputs/ unless the ComfyUI plugin's switch is on, MCP keys, the health token, the MCP bridge token (user/mcp-persona.token), symlinks.
-STILL IN ONE (treat the file like keys): Telegram session files, phone-pairing and TLS keys, worker-door client keys, the plugin signing key; a secret written into an ordinary setting (an LLM provider's extra headers, a URL with a password, the speech server's pairing string); archives from before version 3 hold plugin keys, bot tokens and webhook secrets in plain text; on the managed image the config folder is inside user/, so every archive holds the keys (the Backups page says so there).
+STILL IN ONE (treat the file like keys): Telegram session files, phone-pairing and TLS keys, worker-door client keys, the plugin signing key; a secret written into an ordinary setting (an LLM provider's extra headers, a URL with a password, the speech server's pairing string); archives from before version 3 hold plugin keys, bot tokens and webhook secrets in plain text; an archive made on the managed image before version 3 also holds its config folder (keys + the salt); newer ones leave user/.config out, and a restore always keeps the live user/.config (login, keys), whatever the archive holds.
 
 WHEN: daily at BACKUPS_HOUR; and 5 minutes after start when the newest backup is older than 26 h (a machine that was off at 3 AM). A database check runs first every day (VACUUM on Sundays).
 

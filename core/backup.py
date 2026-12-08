@@ -107,7 +107,36 @@ def _privacy_excluded(rel: str) -> bool:
     # starts her browser logged out.
     if rel == 'browser' or rel.startswith('browser/'):
         return True
+    # .config/ - the machine's config folder, where an install keeps it INSIDE
+    # the data folder (the managed image: XDG_CONFIG_HOME=<user>/.config). It
+    # holds the login, the API tokens, the credential store AND the salt that
+    # unscrambles it: together, every key in plain text for whoever holds the
+    # archive. It is the machine's, not the data's: a backup never holds one,
+    # and a restore keeps the live one (core/restore.py). Also left here by a
+    # restore of such an archive onto an ordinary install, where it is inert.
+    if rel == '.config' or rel.startswith('.config/'):
+        return True
+    name = _config_folder_name()            # wherever else inside user/ an operator pointed it
+    if name and (rel == name or rel.startswith(name + '/')):
+        return True
     return False
+
+
+_config_name = None
+
+
+def _config_folder_name() -> str:
+    """The top-level name inside user/ that holds the machine's config folder,
+    or '' when it is outside (every ordinary install). Asked once."""
+    global _config_name
+    if _config_name is None:
+        try:
+            from core.setup import CONFIG_DIR
+            from core import paths as _paths
+            _config_name = CONFIG_DIR.resolve().relative_to(_paths.user().resolve()).parts[0]
+        except Exception:
+            _config_name = ''
+    return _config_name
 
 
 # Cache floor — ALWAYS excluded, all platforms. `user/models/` is rebuildable-

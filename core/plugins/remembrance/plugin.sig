@@ -2,7 +2,7 @@
   "plugin": "remembrance",
   "version": "1.2.0",
   "files": {
-    "README.md": "sha256:2e65cc76d24f99c9602ad4e127301a46bd1fe33356afcec01653f3e3e4c9287f",
+    "README.md": "sha256:a757a8930fcb82d2c1b41f0471add209df12fa53af4480242900027bc689c107",
     "client.py": "sha256:226d86cf1c9631bcc2a1bf169d7a2265ddc0c477a4089764c06c02c3e10b8299",
     "hooks/ready.py": "sha256:a92ff99a882cf5adb2e53bf9851ce0c0d5e72098d2f21290075d2114580e4333",
     "ops.py": "sha256:8e3247a9fae68663c797429d88f2f74db74fab26c1eb7c4b61f99a5db9efa85f",
@@ -13,5 +13,5 @@
     "tools/remembrance.py": "sha256:413c7276933b904153449441f8d33ae7484f74768435f30da4b28ba5e4e69762",
     "web/index.js": "sha256:96e30cf99df7cf78178b8a6419a2453b45705b1a262a79df1ce01b47aaf32806"
   },
-  "signature": "Xntxn1ZrXTl8k/fSDSB3Yz9D63GDFlFwGAqO5pt1Z2hqzbDLmSCpjsqFkFd6Z5nEZjFQX/oIx580DQUxcDyMDQ=="
+  "signature": "aNFFPEMhx+bTfFdl3wPQWV/7Pg1EjzXbkTy1AToAzgd/cV8baw3/Vo102AGUuQtt5n+yqnAkUxtFOTPwjkKCAg=="
 }
