@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 
 import config
 from core.http_words import server_error
-from core import acting
+from core import acting, plugin_settings
 from core.auth import require_login, require_browser, token_caller, token_may_plugin, check_endpoint_rate, arrived
 from core.api_fastapi import get_system
 from core.fs_utils import replace_with_retry
@@ -1824,17 +1824,22 @@ async def get_plugin_settings(plugin_name: str, request: Request, _=Depends(requ
     return {"plugin": plugin_name, "settings": settings}
 
 
-_settings_locks: dict = {}
-_settings_locks_guard = threading.Lock()
-
 def _get_settings_lock(plugin_name: str) -> threading.Lock:
-    """Per-plugin file lock for atomic settings RMW. Lazy-created on first use."""
-    with _settings_locks_guard:
-        lk = _settings_locks.get(plugin_name)
-        if lk is None:
-            lk = threading.Lock()
-            _settings_locks[plugin_name] = lk
-        return lk
+    """Per-plugin file lock for atomic settings RMW (core/plugin_settings.py
+    holds it: the boot-time move of a secret out of the file takes it too)."""
+    return plugin_settings.lock(plugin_name)
+
+
+def _settings_schema(plugin_name: str) -> list:
+    """The plugin's `capabilities.settings` from its manifest ([] when unknown)."""
+    try:
+        from core.plugin_loader import plugin_loader
+        info = plugin_loader.get_plugin_info(plugin_name) or {}
+        schema = ((info.get("manifest") or {}).get("capabilities") or {}).get("settings") or []
+        return schema if isinstance(schema, list) else []
+    except Exception as e:
+        logger.warning(f"[PLUGINS] settings schema of '{plugin_name}' could not be read: {e}")
+        return []
 
 
 def _browser_only_settings(plugin_name: str) -> list:
@@ -1878,7 +1883,12 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
         if settings.get('validation') == 'trust':
             raise HTTPException(status_code=403, detail="Trust mode is disabled in managed mode")
 
-    merged = patch_plugin_settings(plugin_name, settings)
+    try:
+        merged = patch_plugin_settings(plugin_name, settings)
+    except plugin_settings.SecretNotStored as e:
+        # a key the encrypted store refused: nothing was written, and it is
+        # never "saved" into the plain settings file instead
+        raise HTTPException(status_code=409, detail=str(e))
     if token_caller(request):
         # The answer used to be the WHOLE stored file: a token sent `{}` and read every
         # key a plugin keeps there (an API key, a bot's hash), though the GET beside this
@@ -1890,9 +1900,16 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
 def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
     """Write `patch` over a plugin's stored settings and tell the plugin.
     The save route's own write, callable by the app itself (the palace
-    reopening its Import tab when the engine changes). Returns what is stored."""
+    reopening its Import tab when the engine changes). Returns what is stored.
+
+    A setting the manifest marks as a secret is not written to the file: it
+    goes to the credential store (core/plugin_settings.py), and a plain copy
+    of it still in the file leaves with this save. What is returned, and what
+    the plugin is told, has it all the same. Raises
+    plugin_settings.SecretNotStored when the store refuses: nothing is written."""
     USER_PLUGIN_SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
     settings_file = USER_PLUGIN_SETTINGS_DIR / f"{plugin_name}.json"
+    schema = _settings_schema(plugin_name)
 
     # Shallow-merge over existing so side-channel keys (e.g. MCP's `servers`)
     # and partial patches (e.g. email's single-field updates) don't clobber
@@ -1906,7 +1923,10 @@ def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
                     existing = {}
             except Exception:
                 existing = {}
+        taken = plugin_settings.take_secrets(plugin_name, schema, patch)
         merged = {**existing, **patch}
+        for key in taken:
+            merged.pop(key, None)
 
         # Unique tmp suffix per call so concurrent writers can't truncate each
         # other's tmp file before rename.
@@ -1920,6 +1940,7 @@ def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
                 try: tmp_path.unlink()
                 except Exception: pass
 
+    merged = plugin_settings.with_secrets(plugin_name, schema, dict(merged), merged)
     _propagate_settings_change(plugin_name, merged)
     return merged
 
@@ -2013,6 +2034,13 @@ async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(re
     # Same lock as PUT — otherwise a concurrent save can resurrect the file
     # mid-reset and the reset silently loses.
     with _get_settings_lock(plugin_name):
+        # A reset key is gone from the credential store too, and FIRST: a
+        # reset that removed the file and left the key would say "reset" while
+        # the plugin went on being answered the old key.
+        if not plugin_settings.forget(plugin_name):
+            from core.credentials_manager import credentials as _creds
+            raise HTTPException(status_code=409, detail=(
+                _creds.corrupt_error or "The plugin's keys could not be removed from the encrypted store. Nothing was reset."))
         if settings_file.exists():
             settings_file.unlink()
     try:

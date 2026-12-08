@@ -56,6 +56,7 @@ def _fill(m):
     assert m.set_gcal_account('default', 'gcal-client', 'gcal-secret-not-real', refresh_token='gcal-refresh-not-real')
     assert m.set_gcal_account('work', 'gcal-client-2', 'gcal-secret-2-not-real', refresh_token='gcal-refresh-2-not-real', label='Work')
     assert m.set_github_account('default', 'octo', 'pat-not-real', label='Mine')
+    assert m.set_plugin_secret('elevenlabs', 'api_key', 'plugin-setting-not-real')
     assert m.set_ssh_servers([{'name': 'box', 'host': 'box.example', 'user': 'me', 'port': 22, 'key_path': ''}])
 
 
@@ -76,6 +77,8 @@ READERS = {
     'get_plugin_account': [('social', 'page/one'), ('telegram', 'default'), ('social', 'nobody')],
     'has_plugin_account': [('social', 'page/one'), ('social', 'nobody')],
     'list_plugin_accounts': [('social',), ('telegram',), ('nothing',)],
+    'get_plugin_secret': [('elevenlabs', 'api_key'), ('elevenlabs', 'nothing'), ('nobody', 'api_key')],
+    'get_plugin_secrets': [('elevenlabs',), ('nobody',)],
     'get_bitcoin_wallet': [('default',), ('nobody',)], 'has_bitcoin_wallet': [('default',), ('nobody',)],
     'list_bitcoin_wallets': [()],
     'get_gcal_account': [(s,) for s in SCOPED + ('nobody',)], 'has_gcal_account': [(s,) for s in SCOPED + ('nobody',)],

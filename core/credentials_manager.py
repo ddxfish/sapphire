@@ -722,8 +722,12 @@ class CredentialsManager:
         if Fernet is None:
             raise RuntimeError("cryptography package not installed — cannot scramble")
 
-        salt = _salt()
+        self._scramble_key = self._key_from(_salt())
+        return self._scramble_key
 
+    @staticmethod
+    def _key_from(salt: bytes) -> bytes:
+        """The Fernet key for a salt and this machine's identity."""
         # Machine identity: hostname + OS username. In Docker the hostname is
         # the container id, so the first one seen is pinned beside the salt.
         identity = f"{socket.gethostname()}:{getpass.getuser()}"
@@ -731,8 +735,7 @@ class CredentialsManager:
         if os.environ.get('SAPPHIRE_DOCKER') or os.environ.get('SAPPHIRE_MANAGED'):
             identity = _pinned_identity(identity)
         derived = hashlib.pbkdf2_hmac('sha256', identity.encode(), salt, 100_000)
-        self._scramble_key = base64.urlsafe_b64encode(derived)
-        return self._scramble_key
+        return base64.urlsafe_b64encode(derived)
 
     def _scramble(self, value: str) -> str:
         """Encrypt a value. Returns 'enc:...' string."""
@@ -1742,6 +1745,137 @@ class CredentialsManager:
         """Check if github account exists and has a PAT."""
         acct = self.get_github_account(scope)
         return bool(acct['pat'])
+
+    # =========================================================================
+    # Plugin settings that are secrets (v3 rung 4-9f)
+    # A plugin setting of type `password` is kept here, scrambled, and not in
+    # the plugin's settings file, which sits in user/ and rides every backup
+    # (core/plugin_settings.py is the only caller). The section is
+    # `plugin_secrets[plugin][key]`, made by the first one stored: a file with
+    # none has no such section.
+    # =========================================================================
+
+    _unreadable_said = ()
+
+    def _plugin_secret_ok(self, plugin, key) -> bool:
+        """Any plugin name and any setting key a manifest can carry: they are
+        keys of a table here, never part of a path. (A stricter rule refused
+        a third-party plugin's `API Key` on every save.)"""
+        return all(isinstance(x, str) and 0 < len(x) <= 200 for x in (plugin, key))
+
+    def get_plugin_secret(self, plugin: str, key: str) -> Optional[str]:
+        """One secret setting in the clear, or None when none is stored.
+        Raises DecryptionError when one IS stored and cannot be unscrambled
+        here: whoever is about to decide "it is not there" must know."""
+        if not self._plugin_secret_ok(plugin, key):
+            return None
+        row = (self._credentials.get('plugin_secrets') or {}).get(plugin) or {}
+        stored = row.get(key) if isinstance(row, dict) else None
+        if not stored or not isinstance(stored, str):
+            return None
+        return self._unscramble_strict(stored)
+
+    def get_plugin_secrets(self, plugin: str) -> dict:
+        """{key: value} of a plugin's secret settings, in the clear. One that
+        cannot be unscrambled on this machine is left out, and said once (a
+        plugin's settings are read on every call it makes)."""
+        row = (self._credentials.get('plugin_secrets') or {}).get(plugin) if isinstance(plugin, str) else None
+        out = {}
+        for key in (row if isinstance(row, dict) else {}):
+            try:
+                value = self.get_plugin_secret(plugin, key)
+            except DecryptionError:
+                if (plugin, key) not in self._unreadable_said:
+                    self._unreadable_said = set(self._unreadable_said) | {(plugin, key)}
+                    logger.error(f"plugin setting {plugin}.{key} is stored but cannot be read on this machine: enter it again")
+                continue
+            if value:
+                out[key] = value
+        return out
+
+    def set_plugin_secret(self, plugin: str, key: str, value: str) -> bool:
+        """Store one secret setting: see set_plugin_secrets."""
+        return self.set_plugin_secrets(plugin, {key: value})
+
+    def set_plugin_secrets(self, plugin: str, values: dict) -> bool:
+        """Store a plugin's secret settings, scrambled; '' removes one. ALL of
+        them in one save, or none: True when they are on disk. A failed save
+        puts back what was held, so memory never says "stored" for a value
+        the file does not have."""
+        if not isinstance(values, dict) or not values \
+                or not all(self._plugin_secret_ok(plugin, k) and isinstance(v, str) for k, v in values.items()):
+            return False
+        with self._lock:
+            table = self._credentials.get('plugin_secrets')
+            before = copy.deepcopy(table) if isinstance(table, dict) else None
+            try:
+                table = dict(before) if before is not None else {}
+                row = dict(table.get(plugin) or {})
+                for key, value in values.items():
+                    if value:
+                        scrambled = self._scramble(value)
+                        if not scrambled.startswith('enc:'):
+                            raise ValueError(f"refusing to store {key} unscrambled")
+                        row[key] = scrambled
+                    else:
+                        row.pop(key, None)
+                if row:
+                    table[plugin] = row
+                else:
+                    table.pop(plugin, None)
+                if table:
+                    self._credentials['plugin_secrets'] = table
+                else:
+                    self._credentials.pop('plugin_secrets', None)
+                if self._save():
+                    return True
+                logger.error(f"Failed to persist plugin settings {plugin}: {sorted(values)}")
+            except Exception as e:
+                logger.error(f"Failed to store plugin settings {plugin}: {sorted(values)}: {e}")
+            if before is None:
+                self._credentials.pop('plugin_secrets', None)
+            else:
+                self._credentials['plugin_secrets'] = before
+            return False
+
+    def plugin_secret_on_disk(self, plugin: str, key: str) -> Optional[str]:
+        """What the next start will read for one secret setting (None: nothing
+        there). For the check a move makes before it removes the only other
+        copy, so nothing here is taken from memory: the credentials FILE is
+        read fresh, and the key is made again from the salt file AS IT IS NOW
+        (never made if it is gone), not from the key this process holds. A
+        salt that was replaced or removed since this process started fails
+        here, where it can still be acted on. Raises when either cannot be
+        read or the value will not unscramble."""
+        with open(self._path, 'r', encoding='utf-8-sig') as f:
+            row = ((json.load(f).get('plugin_secrets') or {}).get(plugin) or {})
+        stored = row.get(key) if isinstance(row, dict) else None
+        if not stored or not isinstance(stored, str):
+            return None
+        if not stored.startswith('enc:'):
+            raise DecryptionError("the stored value is not scrambled")
+        try:
+            return Fernet(self._key_from(_read_salt())).decrypt(stored[4:].encode()).decode()
+        except Exception as e:
+            raise DecryptionError("the stored value does not unscramble with the salt on disk") from e
+
+    def forget_plugin_secrets(self, plugin: str) -> bool:
+        """Remove every secret setting of a plugin (its settings were reset,
+        or it was uninstalled). True when none is left."""
+        with self._lock:
+            table = self._credentials.get('plugin_secrets')
+            if not isinstance(table, dict) or plugin not in table:
+                return True
+            before = copy.deepcopy(table)
+            table = {k: v for k, v in table.items() if k != plugin}
+            if table:
+                self._credentials['plugin_secrets'] = table
+            else:
+                self._credentials.pop('plugin_secrets', None)
+            if self._save():
+                return True
+            self._credentials['plugin_secrets'] = before
+            return False
 
     # =========================================================================
     # SSH

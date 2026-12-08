@@ -20,6 +20,7 @@ from core.plugin_verify import verify_plugin
 from core.fs_utils import replace_with_retry, ro_uri
 from core import paths
 from core import acting
+from core import plugin_settings
 from core import plugin_code as plugin_code_module
 from core.plugin_code import plugin_code
 
@@ -516,6 +517,13 @@ class PluginLoader:
 
         logger.info(f"[PLUGINS] Scan complete: {len(self._plugins)} found, {loaded} loaded")
 
+        # A secret setting still in a plugin's settings file (in user/, so in
+        # every backup) is moved to the credential store. Every plugin found,
+        # switched on or not: a key typed for a plugin since switched off sits
+        # in its file just the same.
+        for name in list(self._plugins):
+            self._move_secret_settings(name)
+
         # plugins_ready: fires once per scan, after every enabled plugin has
         # registered (tools, hooks, prompt packs, games). The "after my own
         # pack registered" moment plugins had no way to reach — e.g. game-room
@@ -523,6 +531,26 @@ class PluginLoader:
         # resolve before sapphire.py's post-scan re-prime reads them.
         # (Sapph-not-Rose reboot bug, 2026-08-05.)
         self._fire_plugins_ready("scan", loaded)
+
+    def _move_secret_settings(self, name: str):
+        """core/plugin_settings.move_plaintext for one plugin, and a notice
+        when a secret had to stay in the file. Never fatal to a load."""
+        try:
+            info = self._plugins.get(name) or {}
+            schema = (info.get("manifest") or {}).get("capabilities", {}).get("settings", [])
+            if not plugin_settings.secret_keys(schema):
+                return
+            report = plugin_settings.move_plaintext(
+                name, schema, paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT))
+            if report['kept']:
+                from core import notify
+                keys = ', '.join(f"{k} ({why})" for k, why in sorted(report['kept'].items()))
+                notify.notify(f"A key of {name} is still stored in plain text", 'warning',
+                              f"It could not be moved to the encrypted store: {keys}. {name} goes on using the one in "
+                              f"its settings file. Enter it again on the plugin's settings page to settle it.",
+                              source=name, key=f"plugin-secret-kept:{name}")
+        except Exception as e:
+            logger.error(f"[PLUGINS] secret settings of '{name}' were not moved: {e}")
 
     def _fire_plugins_ready(self, reason: str, loaded: int = 1, plugin: str = None):
         """The "registration finished, re-assert anything runtime-owned" moment.
@@ -1626,6 +1654,7 @@ class PluginLoader:
                     tmp.write_text(json.dumps(defaults, indent=2), encoding="utf-8")
                     replace_with_retry(tmp, settings_file)
                     logger.debug(f"[PLUGINS] Seeded default settings for {name}")
+            self._move_secret_settings(name)        # a plugin installed or switched on after boot
 
         logger.info(f"[PLUGINS] Loaded: {name} (priority {base_priority}, {band})")
         return True
@@ -2239,9 +2268,14 @@ class PluginLoader:
                 logger.warning(f"[PLUGINS] rescan after removing {name}'s user copy: {e}")
             return
 
-        # Delete settings
+        # Delete settings, and the ones kept in the credential store
         settings_file = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
         settings_file.unlink(missing_ok=True)
+        if not plugin_settings.forget(name):
+            # not a reason to keep a plugin installed; said, because a plugin
+            # of this name installed later would be answered the old key
+            logger.error(f"[PLUGINS] '{name}' was uninstalled but its keys are still in the credential store "
+                         f"(it could not be changed). Reset the plugin's settings if it is installed again.")
 
         # Delete state — the file, its siblings, AND the plugin's chat rows
         # (the purge lever; uninstall is its first caller).
@@ -3310,7 +3344,7 @@ class PluginLoader:
 
     def get_plugin_settings(self, name: str) -> dict:
         """Read plugin settings, merged with manifest defaults."""
-        defaults = {}
+        defaults, schema = {}, []
         info = self._plugins.get(name)
         if info:
             schema = info["manifest"].get("capabilities", {}).get("settings", [])
@@ -3332,7 +3366,10 @@ class PluginLoader:
                     warned.add(name)
                     logger.error(f"[PLUGINS] Corrupt settings file {path} — "
                                  f"'{name}' is running on manifest DEFAULTS: {e}")
-        return {**defaults, **stored}
+        values = {**defaults, **stored}
+        # a setting that is a secret is kept in the credential store, not in
+        # the file (core/plugin_settings.py); the plugin is answered the same
+        return plugin_settings.with_secrets(name, schema, values, stored if isinstance(stored, dict) else {})
 
     # ── Query methods ──
 

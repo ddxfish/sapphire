@@ -40,6 +40,8 @@ Declare settings in `plugin.json` and they auto-render in Settings > Plugins:
 | `found_url`, `found_do_url`, `many`, `all_label`, `only_label` | found only | `found_url` answers `{found: [{id, name, kind, note?, actions?: [{do, label}]}]}`; action buttons POST `{id, do}` to `found_do_url`; the value is `{all, only: [{id, name}]}`; `many: false` = pick one |
 | `tab` | no | Tab name for grouping fields. Untagged fields land on a "General" tab (shown first); tagged tabs follow in first-seen schema order. The tab strip only renders when there are 2+ groups |
 
+**A secret setting is not kept in your settings file.** A field of `type: "password"`, a field with `widget: "password"`, and a `secret: true` textarea are stored in Sapphire's credential store, scrambled, outside `user/` and outside backups. Nothing changes for your code: `get_plugin_settings()` and the `settings` your handlers receive still carry the value under its key. Do not read `user/webui/plugins/<name>.json` yourself for it: it is not there. Mark every key, token and password this way, or it sits in plain text in every backup. A key typed before this rule is moved out of the file the next time Sapphire starts.
+
 Widget inference when omitted: `string` -> text, `string` + `options` -> select, `number` -> number spinner, `boolean` -> toggle, `textarea` type -> textarea, `password` type -> password, `list` -> chips with a "+ Add" row, `rows` -> row editor, `found` -> pick list.
 
 ### List Fields
