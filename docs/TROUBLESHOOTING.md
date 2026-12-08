@@ -466,6 +466,11 @@ Full proxy triage lives in NETWORK.md's Quick Troubleshooting. Fail-closed remin
 **"Scheduled tasks can't be read"**
 - The tasks file is damaged, so none of your scheduled tasks run until it is fixed. The notification names the file and the error; repair it (or restore it from a backup) and restart.
 
+**"Webhook '…' is closed: its secret can't be read" / "Phone rule '…': its passphrase can't be read"**
+- A webhook's secret and a phone rule's passphrase are kept in Sapphire's encrypted store on this computer, not in the tasks file. After a restore onto another computer (or when that store can't be read) they can't be given back.
+- Nothing is opened: the webhook refuses every caller, and no caller can unlock tools, until you act.
+- Open the task, set a new secret (or passphrase), save, and give the new secret to whatever calls the webhook.
+
 **Task not running at scheduled time**
 - Check its enabled toggle in Triggers > Scheduled (or Triggers > Heartbeat)
 - Verify cron syntax is correct (minute hour day month weekday)

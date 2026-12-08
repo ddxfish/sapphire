@@ -2037,7 +2037,7 @@ async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(re
         # A reset key is gone from the credential store too, and FIRST: a
         # reset that removed the file and left the key would say "reset" while
         # the plugin went on being answered the old key.
-        if not plugin_settings.forget(plugin_name):
+        if not plugin_settings.forget(plugin_name, _settings_schema(plugin_name)):
             from core.credentials_manager import credentials as _creds
             why = _creds.corrupt_error or (plugin_settings.NO_HOME if not plugin_settings.home() else "the store could not be written")
             raise HTTPException(status_code=409, detail=(

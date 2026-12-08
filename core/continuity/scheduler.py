@@ -200,7 +200,13 @@ class ContinuityScheduler:
                     all_tasks[tid]["trigger_config"] = {}
 
             self._tasks = all_tasks
-            if plugin_count or migrated:
+            # A webhook's secret and the phone rule's passphrase are kept in
+            # the credential store; the file holds a mark in their place
+            # (core/continuity/task_secrets.py). One still in the file in plain
+            # text is moved by the save below.
+            kept = self._keeper().fill(self._tasks)
+            self._say_locked(kept['locked'])
+            if plugin_count or migrated or kept['plain']:
                 self._save_tasks()
                 if plugin_count:
                     logger.info(f"[Continuity] Purged {plugin_count} plugin task(s) from previous session")
@@ -237,11 +243,43 @@ class ContinuityScheduler:
             except Exception as ne:
                 logger.debug(f"[Continuity] tasks notice skipped: {ne}")
 
+    def _keeper(self):
+        """What this scheduler knows about its tasks' secrets (core/continuity/task_secrets.py)."""
+        keeper = getattr(self, '_task_secrets', None)
+        if keeper is None:
+            from core.continuity.task_secrets import Keeper
+            keeper = self._task_secrets = Keeper()
+        return keeper
+
+    def _say_locked(self, locked):
+        """A secret that could not be read back from the credential store: the
+        task is closed for this run (never opened), and the person is told
+        which and what to do."""
+        for task_id, name, field in locked:
+            try:
+                from core import notify
+                if field == 'secret':
+                    title = f"Webhook '{name}' is closed: its secret can't be read"
+                    body = ("Its secret is kept in the encrypted store, which could not give it back on this computer "
+                            "(a restore from another machine, or the store can't be read). The webhook refuses every "
+                            "caller until you set a new secret on the task and give it to whoever calls it. (The "
+                            "secret box shows a value starting 'locked-': that is a stand-in for this run, not a "
+                            "secret to hand out.)")
+                else:
+                    title = f"Phone rule '{name}': its passphrase can't be read"
+                    body = ("Its passphrase is kept in the encrypted store, which could not give it back on this "
+                            "computer. Callers cannot unlock tools until you set the passphrase again on the rule.")
+                notify.notify(title, 'warning', body, source='continuity', key=f"task-secret-locked:{task_id}:{field}",
+                              go={'view': 'webhooks'} if field == 'secret' else None)
+            except Exception as e:
+                logger.warning(f"[Continuity] could not post the notice for {name}.{field}: {e}")
+
     def _save_tasks(self):
-        """Save tasks to JSON file (atomic write via temp + rename)."""
+        """Save tasks to JSON file (atomic write via temp + rename). Secrets
+        that are in the credential store are written as marks (_keeper)."""
         try:
             import tempfile
-            data = {"tasks": list(self._tasks.values())}
+            data = {"tasks": self._keeper().for_file(self._tasks)}
             fd, tmp = tempfile.mkstemp(dir=self._tasks_path.parent, suffix='.tmp')
             try:
                 with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -644,6 +682,15 @@ class ContinuityScheduler:
         for setting_key in scope_setting_keys():
             task[setting_key] = data.get(setting_key, "none")
 
+        # What tasks.json holds in a secret's place is not a secret: a task
+        # copied out of the file and pasted into the import box carries the
+        # old task's mark, which is in every backup in plain text. A new
+        # task starts without it (a webhook is given a fresh secret below).
+        from core.continuity import task_secrets
+        if isinstance(task.get("trigger_config"), dict):
+            task["trigger_config"] = {k: v for k, v in task["trigger_config"].items()
+                                      if not (k in task_secrets.FIELDS and task_secrets.is_mark(v))}
+
         # Auto-generate webhook secret if not provided
         if ttype == "webhook":
             tc = task.get("trigger_config", {})
@@ -699,6 +746,15 @@ class ContinuityScheduler:
                     _get_croniter()(data["schedule"], _user_now())
                 except Exception as e:
                     raise ValueError(f"Invalid cron schedule: {e}")
+
+            # A mark from a tasks file is not a secret (see create_task). An
+            # edit that carries one is refused, not cleaned: taking the field
+            # out here would leave a webhook with NO secret, open to anyone.
+            from core.continuity import task_secrets
+            if isinstance(data.get("trigger_config"), dict) and any(
+                    task_secrets.is_mark(data["trigger_config"].get(f)) for f in task_secrets.FIELDS):
+                raise ValueError("That secret is a placeholder from a tasks file, not a secret. Type the secret itself, "
+                                 "or leave the field as the page shows it.")
 
             # A webhook's address is its own. Asked only when this edit is
             # what would make two answer one address (its type, its switch,

@@ -779,3 +779,17 @@ def _somebody_is_acting(request):
         return
     with acting.as_(acting.ONE, 'test'):
         yield
+
+
+# core/plugin_settings.home() is the data folder's own id: everything a plugin
+# or a task keeps in the credential store is kept under it. The suite's temp
+# user folder is given an id file by whichever test first boots enough of the
+# app to mint one, and from then on every later test in that worker would
+# move its fixtures' secrets into the session's credential store (a
+# byte-for-byte test of tasks.json failed that way in a parallel run,
+# 2026-12-08). So: no id unless a test names one (it patches `home` itself).
+@pytest.fixture(autouse=True)
+def _no_data_folder_id_unless_a_test_names_one(monkeypatch):
+    import core.plugin_settings as _ps
+    monkeypatch.setattr(_ps, 'home', lambda: None)
+    yield

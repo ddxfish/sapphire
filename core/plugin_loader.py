@@ -2308,7 +2308,7 @@ class PluginLoader:
         # Delete settings, and the ones kept in the credential store
         settings_file = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
         settings_file.unlink(missing_ok=True)
-        if not plugin_settings.forget(name):
+        if not plugin_settings.forget(name, (info.get("manifest") or {}).get("capabilities", {}).get("settings")):
             # not a reason to keep a plugin installed; said, because a plugin
             # of this name installed later would be answered the old key
             logger.error(f"[PLUGINS] '{name}' was uninstalled but its keys are still in the credential store "

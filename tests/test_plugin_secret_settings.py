@@ -33,6 +33,7 @@ SCHEMA = [
 ]
 SECRET_KEYS = ['api_key', 'media.gif_api_key', 'door_key', 'pem']
 HOME = 'f' * 32          # this data folder's id (core/person.py): what everything kept is keyed by
+_REAL_HOME = ps.home     # the real function (the suite stands `home` in as "no id" for every test: root conftest.py)
 
 
 def S(plugin, key=None):
@@ -564,7 +565,7 @@ def test_the_boot_scan_and_a_late_load_both_run_the_move():
 def test_uninstalling_a_plugin_forgets_its_secrets():
     from core.paths import PROJECT_ROOT
     src = (PROJECT_ROOT / 'core' / 'plugin_loader.py').read_text(encoding='utf-8')
-    assert 'settings_file.unlink(missing_ok=True)\n        if not plugin_settings.forget(name):' in src
+    assert 'settings_file.unlink(missing_ok=True)\n        if not plugin_settings.forget(name, ' in src
 
 
 def test_nothing_about_a_move_logs_a_value(plug, store, caplog):
@@ -775,12 +776,14 @@ OTHER = 'e' * 32
 
 def test_the_key_is_the_data_folders_own_id():
     from core import person
-    with patch.object(person, 'person_id', lambda: 'a' * 32):
-        assert ps.home() == 'a' * 32
-    with patch.object(person, 'person_id', lambda: None):
-        assert ps.home() is None
+    for answer, want in (('a' * 32, 'a' * 32), (None, None)):
+        ps._no_home_at = 0.0
+        with patch.object(person, 'person_id', lambda: answer):
+            assert _REAL_HOME() == want
+    ps._no_home_at = 0.0
     with patch.object(person, 'person_id', side_effect=OSError('unreadable')):
-        assert ps.home() is None
+        assert _REAL_HOME() is None
+    ps._no_home_at = 0.0
 
 
 def test_two_data_folders_under_one_os_user_never_touch_each_others_secrets(plug, store, state, monkeypatch):
@@ -836,7 +839,9 @@ def test_a_data_folder_with_no_id_keeps_nothing_in_the_store_and_loses_nothing(p
     assert plug.read_bytes() == before and 'data_folders' not in _on_disk(store)
     # and nothing is called "gone" that could not be looked at: a reset then
     # would come undone the moment the id reads again
-    assert not ps.forget('secretplug') and not ps.drop_account('botplug', 'helper') and not ps.forget_accounts('botplug')
+    assert not ps.forget('secretplug', SCHEMA) and not ps.drop_account('botplug', 'helper') and not ps.forget_accounts('botplug')
+    assert ps.forget('a-plugin-with-no-secret-settings', [{'key': 'model', 'type': 'select'}]) is True, \
+        "nothing of its settings can be in the store: its reset is not held up"
     r = c.delete('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf})
     assert r.status_code == 409 and 'person-id.json' in r.json()['detail'] and plug.read_bytes() == before
 
@@ -900,10 +905,10 @@ def test_an_unreadable_folder_id_is_not_asked_for_on_every_settings_read(monkeyp
     asked = []
     monkeypatch.setattr(person, 'person_id', lambda: asked.append(1) or None)
     monkeypatch.setattr(ps, '_no_home_at', 0.0)
-    assert [ps.home() for _ in range(50)] == [None] * 50 and len(asked) == 1
+    assert [_REAL_HOME() for _ in range(50)] == [None] * 50 and len(asked) == 1
     monkeypatch.setattr(ps, '_no_home_at', ps._no_home_at - 10)        # a few seconds later
     monkeypatch.setattr(person, 'person_id', lambda: 'a' * 32)
-    assert ps.home() == 'a' * 32 and ps.home() == 'a' * 32
+    assert _REAL_HOME() == 'a' * 32 and _REAL_HOME() == 'a' * 32
 
 
 def test_an_adoption_that_could_not_remove_the_old_copy_finishes_at_the_next_start(plug, store):

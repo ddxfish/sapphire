@@ -246,6 +246,8 @@ Webhooks let external services trigger Sapphire via HTTP. Any service that can s
 
 **Webhook security:** A new webhook task gets an auto-generated secret. While a secret is set, callers must include it in the `x-webhook-secret` header, or use GitHub-style HMAC signatures (`x-hub-signature-256`); a call without it is refused. The secret is shown in the task's trigger config after creation. **The secret is optional (except with "Webhook specifies chat name", above): clear the field in the editor and the webhook answers anyone who knows its path.** Keep one set unless the path itself is private. For additional security, use unique/random paths (e.g. `github-abc123` instead of `github`). The secret is shown on the task's own page, to you: an API token that lists or creates tasks is not sent it, and cannot set or change one.
 
+The secret is kept in Sapphire's encrypted store on this computer, not in the tasks file, so it is not in your backups. Restored onto another computer, the webhook comes back **closed** (it refuses every caller, with a notification saying so) until you set a new secret on the task.
+
 ### Payload Handling
 
 | Method | Content-Type | Sapphire receives |

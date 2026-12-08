@@ -230,13 +230,17 @@ def take_secrets(name: str, schema, patch: dict) -> list:
     return list(mine)
 
 
-def forget(name: str) -> bool:
+def forget(name: str, schema=None) -> bool:
     """The plugin's settings were reset, or it was uninstalled: its stored
-    secret settings go with them. True when none is left."""
+    secret settings go with them. True when none is left. `schema`: its
+    manifest's settings. With no data folder id the store cannot be looked
+    at: a plugin that HAS secret settings is then not "forgotten" (the reset
+    would come undone when the id reads again); one with none has nothing
+    there."""
     try:
         at = _settings_at(name)
         if at is None:
-            return False                # no id: what the store holds cannot be looked at, so it is not "gone"
+            return not secret_keys(schema)
         return bool(_store().forget_kept(at))
     except Exception as e:
         logger.error(f"[PLUGINS] the stored secrets of '{name}' could not be removed: {e}")
