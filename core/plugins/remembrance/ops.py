@@ -70,11 +70,13 @@ def migrate_prefs():
         return 0
     from core.fs_utils import replace_with_retry
     path = _settings_path()
-    with _settings_lock:
+    from core import plugin_settings
+    with plugin_settings.lock(PLUGIN):          # the one lock every writer of this file holds
         try:
-            cur = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        except Exception:
-            cur = {}
+            cur = plugin_settings.read_for_write(path, PLUGIN)
+        except plugin_settings.Unreadable as e:
+            logger.error(f"[remembrance] prefs not moved, the old ones are kept and tried again next start: {e}")
+            return 0
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".tmp.{os.getpid()}")
         tmp.write_text(json.dumps({**cur, **moving}, indent=2), encoding="utf-8")

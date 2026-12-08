@@ -476,3 +476,44 @@ def test_keyless_component_event_never_matches(palace, monkeypatch):
     pt.set_scope_resident('v4', prompt='sapph-first')
     _edit_and_flush({'kind': 'component', 'before': 'a', 'after': '', 'actor': 'user'})
     assert _rows('v4', layer='prompt') == []
+
+
+# ── pass 3 of the v3 rung 4 hunt: a buffered session is its person's ──
+
+class _Conn:
+    """A stand-in palace connection that says who opened it."""
+    def __init__(self, opened):
+        from core import acting
+        opened.append(acting.person())
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def cursor(self):
+        return self
+    def commit(self):
+        pass
+
+
+@pytest.mark.nobody_acting
+def test_the_exit_flush_writes_each_buffered_session_as_its_own_person(monkeypatch):
+    """The exit hook runs with nobody acting: under rule 1 the palace refused
+    it and up to 30 minutes of prompt edits were lost at every exit. Each
+    session is written as the person who made the edit, into THEIR ledger."""
+    from types import SimpleNamespace
+    from core import acting
+    opened, wrote = [], []
+    monkeypatch.setattr(pa, '_pt', lambda: SimpleNamespace(_get_connection=lambda: _Conn(opened)))
+    monkeypatch.setattr(pa, '_lg', lambda: SimpleNamespace(record=lambda scope, actor, action, **kw: wrote.append((acting.person(), scope))))
+    monkeypatch.setattr(pa, '_open', {})
+    for who in ('alice', 'bob'):
+        with acting.as_(who, 'browser'):
+            pa._open[pa._key('default', 'monolith/x', 'user')] = {
+                'head': 'x', 'before': 'old', 'after': f'new by {who}', 'reason': None, 'last': pa._now()}
+    assert len(pa._open) == 2, "two people editing one prompt in one scope are two sessions"
+    with acting.as_('bob', 'browser'):
+        pa.flush(force=True)                                    # a person closes their own
+    assert wrote == [('bob', 'default')] and len(pa._open) == 1
+    pa.flush(force=True)                                        # the exit hook: nobody acting, rule 1 on
+    assert wrote == [('bob', 'default'), ('alice', 'default')] and pa._open == {}
+    assert opened == ['bob', 'alice']

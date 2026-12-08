@@ -35,7 +35,17 @@ WINDOW_MINUTES = 30
 CONTENT_CHARS = 20_000   # before/after clamp in detail (monoliths are big)
 
 _buf_lock = threading.Lock()
-_open = {}   # (scope, target, actor) -> {head, before, after, reason, last}
+_open = {}   # (person, scope, target, actor) -> {head, before, after, reason, last}
+
+
+def _key(scope, target, actor):
+    """A buffered session is one person's: the one acting when the sink is
+    handed the event (core/audit.py delivers as whoever emitted it). It is
+    written to THEIR ledger later, whoever asks for the flush: the exit hook
+    runs with nobody acting, and under rule 1 every buffered session was
+    refused and lost there (hunt, v3 rung 4 pass 3)."""
+    from core import acting
+    return (acting.person(), scope, target, actor)
 
 
 def _pt():
@@ -197,7 +207,7 @@ def _handle(event):
         for scope, watched in _watchers(cur):
             if not _covers(watched, event):
                 continue
-            key = (scope, target, actor)
+            key = _key(scope, target, actor)
             if action == 'edited':
                 with _buf_lock:
                     buf = _open.get(key)
@@ -253,7 +263,7 @@ def _apply_reason(event):
         for scope, watched in _watchers(cur):
             if not _covers(watched, probe):
                 continue
-            key = (scope, target, actor)
+            key = _key(scope, target, actor)
             with _buf_lock:
                 buf = _open.get(key)
                 if buf is not None:
@@ -303,7 +313,7 @@ def _flush_key(key, cursor):
         return
     if buf['before'] == buf['after']:
         return   # type-then-revert: no net change, no evidence to record
-    scope, target, actor = key
+    _, scope, target, actor = key
     detail = {'before': buf['before'], 'after': buf['after']}
     if buf.get('reason'):
         detail['reason'] = buf['reason']
@@ -319,18 +329,27 @@ def flush(scope=None, force=False):
     process exit. Never raises."""
     try:
         cutoff = _now() - timedelta(minutes=WINDOW_MINUTES)
+        import contextlib
+        from core import acting
+        me = acting.person()
         with _buf_lock:
             due = [k for k, b in _open.items()
                    if (force or b['last'] <= cutoff)
-                   and (scope is None or k[0] == scope)]
+                   and (scope is None or k[1] == scope)
+                   and (me is None or k[0] is None or k[0] == me)]     # a person closes their own; the house, everyone's
         if not due:
             return
         pt = _pt()
-        with pt._get_connection() as conn:
-            cur = conn.cursor()
-            for key in due:
-                _flush_key(key, cur)
-            conn.commit()
+        for who in {k[0] for k in due}:
+            # each person's sessions into that person's ledger: the house (the
+            # exit hook) writes them as their owner
+            with (acting.as_(who, 'house') if me is None and who is not None else contextlib.nullcontext()):
+                with pt._get_connection() as conn:
+                    cur = conn.cursor()
+                    for key in due:
+                        if key[0] == who:
+                            _flush_key(key, cur)
+                    conn.commit()
     except Exception as e:
         logger.warning(f"[MINDPALACE] prompt audit flush failed "
                        f"(sessions still buffered): {e}")

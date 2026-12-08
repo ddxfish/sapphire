@@ -500,3 +500,23 @@ def test_import_history_empty_list_rejected(chat_client):
         json={'messages': []},
     )
     assert r.status_code == 400
+
+
+def test_a_chat_is_not_renamed_while_a_message_waits_in_its_line(chat_client, monkeypatch):
+    """A message waiting in the chat's line kept the OLD name: run after the
+    rename, it was refused as "not reachable" and its words were lost (hunt,
+    v3 rung 4 pass 3). The rename waits, as it does while she is answering."""
+    import core.routes.chat as rc
+    from core.chat import inbox
+    c, csrf, mock_system, fm, captured = chat_client
+    monkeypatch.setattr(rc, '_live_call_chats', lambda system: set())
+    monkeypatch.setattr(rc, '_held_by_a_task', lambda system, chat: False)
+    mock_system.agent_manager = None
+    mock_system.llm_chat.session_manager.rename_chat.return_value = (True, 'new')
+    monkeypatch.setattr(inbox, 'depth', lambda chat: 2 if chat == 'old' else 0)
+    r = c.post('/api/chats/old/rename', json={'new_name': 'new'}, headers={'X-CSRF-Token': csrf})
+    assert r.status_code == 409 and 'waiting to be answered' in r.json()['detail']
+    mock_system.llm_chat.session_manager.rename_chat.assert_not_called()
+    monkeypatch.setattr(inbox, 'depth', lambda chat: 0)
+    r = c.post('/api/chats/old/rename', json={'new_name': 'new'}, headers={'X-CSRF-Token': csrf})
+    assert r.status_code == 200, r.text

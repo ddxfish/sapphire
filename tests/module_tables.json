@@ -377,7 +377,7 @@
   "core/plugins/mindpalace/tools/palace_tools.py::_mem_matrix_gen": "STORE re-embed counter in every store's matrix stamp: one palace's write invalidates all (speed only) (scout-read 2026-12-05)",
   "core/plugins/mindpalace/tools/palace_tools.py::_seed": "PURE empty outside tests: an old module name a test set before it said which file",
   "core/plugins/mindpalace/tools/palace_tools.py::_stores": "HOUSE keyed by the memory FILE: one PalaceStore each, which holds what the module held (v3 rung 3E)",
-  "core/plugins/mindpalace/tools/prompt_audit.py::_open": "STORE the palace store object",
+  "core/plugins/mindpalace/tools/prompt_audit.py::_open": "PERSON keyed (person, scope, target, actor): a buffered prompt-editing session, written to its own person's ledger whoever flushes (a person closes their own; the exit hook, everyone's, each as its owner)",
   "core/plugins/mindpalace/tools/self_tools.py::SECTION_ORDER": "PURE a constant (scout-read 2026-12-04, not re-read by Claude)",
   "core/plugins/mindpalace/tools/templates.py::_cache": "STORE entity templates merged with the person's own template folder: one cache for every palace (scout-read 2026-12-05)",
   "core/plugins/mindpalace/tools/templates.py::_cache_stamp": "STORE (name, mtime) stamp of the template folders with no path in it: two folders can collide (scout-read 2026-12-05)",

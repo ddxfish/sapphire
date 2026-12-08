@@ -57,6 +57,38 @@ def lock(name: str) -> threading.Lock:
         return held
 
 
+class Unreadable(Exception):
+    """A plugin's settings file is there and cannot be read. Its words are for the person."""
+
+
+def read_for_write(path, plugin: str = '') -> dict:
+    """What a plugin's settings file holds, for a read-change-write: {} when
+    there is no file. A file that IS there and cannot be read (a typo from a
+    hand edit, a write cut short) raises Unreadable, with a copy put beside it
+    (<name>.json.corrupt). Every writer took such a file for empty and wrote
+    back only what it was changing: every other key in it was gone (an MCP
+    client's servers, a plain key not yet moved; hunt, v3 rung 4 pass 3).
+    Call it holding lock(plugin)."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError("it does not hold a settings object")
+        return data
+    except Exception as e:
+        try:
+            aside = path.with_suffix('.json.corrupt')
+            if not aside.exists():
+                aside.write_bytes(path.read_bytes())
+        except Exception as ce:
+            logger.debug(f"[PLUGIN-SETTINGS] no copy of the unreadable file was kept: {ce}")
+        logger.error(f"[PLUGIN-SETTINGS] {path.name} can't be read ({e}): nothing is written over it")
+        raise Unreadable(
+            f"The settings file of {plugin or path.stem} (user/webui/plugins/{path.name}) can't be read ({e}), so "
+            f"nothing was saved over it. Fix the file, or reset the plugin's settings to start it afresh.") from e
+
+
 class SecretNotStored(Exception):
     """A secret setting could not be put in the credential store. The words
     are for the person; nothing was written anywhere."""

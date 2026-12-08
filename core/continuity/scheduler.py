@@ -472,7 +472,8 @@ class ContinuityScheduler:
         # has been quiet, how many beats this quiet has had, when the next is due.
         for task in tasks:
             if is_idle(task):
-                due, stretch, fires, quiet = idle_state(task)
+                with acting.unless_someone(acting.task_owner(task), 'task'):
+                    due, stretch, fires, quiet = idle_state(task)
                 mins = int(task.get("idle_minutes") or 0)
                 task["quiet_min"] = None if quiet is None else round(quiet, 1)
                 task["idle_fires_now"] = fires
@@ -1170,7 +1171,11 @@ class ContinuityScheduler:
             # a missed roll is simply a later look (Krem: random delay).
             idle_due = None
             if is_idle(task):
-                due, stretch, fires, quiet = idle_state(task)
+                # the quiet is the task OWNER's: the scheduler's own thread names
+                # nobody, and under rule 1 the beat never fired and the look at
+                # every task after it was lost with it (hunt, pass 3)
+                with acting.unless_someone(acting.task_owner(task), 'task'):
+                    due, stretch, fires, quiet = idle_state(task)
                 if not due:
                     continue
                 idle_due = (stretch, idle_fired(task, fires, quiet))

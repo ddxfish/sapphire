@@ -1239,9 +1239,16 @@ class VoiceChatSystem:
             return
         n = llm.cancel_streams(everyone=True)       # the house is closing: every person's turns
         logger.info(f"Shutdown: cancelled {n} live turn(s), waiting up to {timeout}s for their writes")
-        ev = getattr(getattr(llm, 'session_manager', None), '_no_streams_event', None)
-        if ev is not None and not ev.wait(timeout):
-            logger.warning("Shutdown: live turn(s) still running after the wait — a row may be left dangling")
+        # Each person's own store, asked for by name: `llm.session_manager` is
+        # the ACTING person's, and shutdown acts as nobody. Under rule 1 that
+        # read was refused (getattr swallows only AttributeError) and the wait
+        # was skipped: a row could be left dangling (hunt, v3 rung 4 pass 3).
+        end = time.monotonic() + timeout
+        for who in acting.people():
+            ev = getattr(llm.manager_for(who), '_no_streams_event', None)
+            if ev is not None and not ev.wait(max(0.0, end - time.monotonic())):
+                logger.warning("Shutdown: live turn(s) still running after the wait — a row may be left dangling")
+                break
 
     def cancel_generation(self, chat_name: str = None, exclude_chats=None) -> bool:
         """Public cancel for in-progress LLM streaming.
@@ -1378,14 +1385,14 @@ class VoiceChatSystem:
         except Exception:
             return {'private_chat': True}
 
-    def process_llm_query(self, query, skip_tts=False, voice_turn=False):
+    def process_llm_query(self, query, skip_tts=False, voice_turn=False, keep_notices=False):
         """A blocking turn. A request that reaches it already acts as its
         caller; the wake word's listen thread names nobody, so there it acts
         as the owner of this computer's microphone (core/acting.py)."""
         with acting.unless_someone(acting.mic_owner(), 'voice'):
-            return self._process_llm_query(query, skip_tts, voice_turn)
+            return self._process_llm_query(query, skip_tts, voice_turn, keep_notices)
 
-    def _process_llm_query(self, query, skip_tts=False, voice_turn=False):
+    def _process_llm_query(self, query, skip_tts=False, voice_turn=False, keep_notices=False):
         """Blocking turn for the non-streaming doors.
 
         voice_turn=True (the wakeword door): publish the same
@@ -1500,7 +1507,10 @@ class VoiceChatSystem:
             # (e.g. user voice-chats with missing toolset, fixes it, opens
             # web → stale "missing" toast fires). In finally so the drain
             # still runs if chat() raised mid-turn. 2026-05-16.
-            self.llm_chat.pending_notices = []
+            # keep_notices: the REST door reads them into its answer AFTER this
+            # returns. Drained here for every caller, it never got one (pass 3).
+            if not keep_notices:
+                self.llm_chat.pending_notices = []
             _turn_lock.release()
 
         return None

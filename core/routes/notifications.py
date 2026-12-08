@@ -23,7 +23,7 @@ router = APIRouter()
 
 @router.get("/api/notifications")
 async def list_notifications(level: str = '', source: str = '', unread: Optional[bool] = None,
-                             limit: int = 200, _=Depends(require_login)):
+                             limit: int = notify.RING, _=Depends(require_login)):      # the bell counts the whole ring
     return {"rows": notify.rows(level=level or None, source=source or None, unread=unread,
                                 limit=max(1, min(int(limit), notify.RING))),
             "counts": notify.counts()}

@@ -124,7 +124,7 @@ async def handle_chat(request: Request, _=Depends(require_login), system=Depends
 
     system.web_active_inc()
     try:
-        response = await asyncio.to_thread(system.process_llm_query, data['text'], True)
+        response = await asyncio.to_thread(system.process_llm_query, data['text'], True, keep_notices=True)   # read below
     finally:
         system.web_active_dec()
     # Drain any UX notices the chat run wanted to surface (dangling toolset,
@@ -328,7 +328,14 @@ async def handle_chat_stream(request: Request, _=Depends(require_login), system=
         # counts as free and preempts (the browser cuts over on the next turn's
         # first tts_stream_start); the registration itself (_release) still goes
         # when the turn ends. Nothing in line: the tail plays out untouched.
-        turn.llm_done.wait()
+        # A tool that will not return after a Stop: begin_stream counts the
+        # chat free again after CANCEL_GRACE_S (LLMChat._live), but this wait
+        # had no end, so the lane's one runner sat here and every later turn in
+        # the chat stayed "queued" (hunt, pass 3). The same rule ends the wait.
+        while not turn.llm_done.wait(1.0):
+            if not system.llm_chat._live(stream):
+                logger.warning("[CHAT] a stopped turn is still inside a tool: its chat's line moves on without it")
+                break
         return None
 
     ticket_box = {}
@@ -1713,6 +1720,16 @@ async def rename_chat(chat_name: str, request: Request, _=Depends(require_login)
     if _held_by_a_task(system, chat_name):
         raise HTTPException(status_code=409,
                             detail=f"'{chat_name}' is answering right now. Rename it once it has finished.")
+    try:
+        from core.chat import inbox as _inbox
+        _waiting = _inbox.depth(chat_name)
+    except Exception:
+        _waiting = 0
+    if _waiting:
+        # A message waiting in its line kept the OLD name: run after the rename
+        # it was refused as "not reachable" and its words were lost (pass 3).
+        raise HTTPException(status_code=409,
+                            detail=f"'{chat_name}' has a message waiting to be answered. Rename it once it has finished.")
     ok, result = system.llm_chat.session_manager.rename_chat(chat_name, new_name)
     if not ok:
         raise HTTPException(status_code=400, detail=result)
@@ -1972,10 +1989,13 @@ async def compress_chat(chat_name: str, request: Request, _=Depends(require_logi
 async def activate_chat(chat_name: str, request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Activate/switch to a chat."""
     try:
-        # User activity for the vault idle clock (ruling 2026-08-15).
+        # User activity for the vault idle clock (ruling 2026-08-15). The
+        # PERSON's: an API key doing this every few minutes kept the vault
+        # open for good (the turn paths already ask; hunt, pass 3).
         try:
-            from core import prompt_vault as _pv_touch
-            _pv_touch.touch()
+            from core import prompt_vault as _pv_touch, token_perms as _tp
+            if _tp.caller_id() is None:
+                _pv_touch.touch()
         except Exception:
             pass
         # A streaming-TTS tail (llm_done, row written, only audio draining)
@@ -2172,10 +2192,13 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
         from core.chat.request_keys import from_a_request
         new_settings = from_a_request(data["settings"])     # the keys only code writes are dropped; the stored ones stay
 
-        # User activity for the vault idle clock (ruling 2026-08-15).
+        # User activity for the vault idle clock (ruling 2026-08-15). The
+        # PERSON's: an API key doing this every few minutes kept the vault
+        # open for good (the turn paths already ask; hunt, pass 3).
         try:
-            from core import prompt_vault as _pv_touch
-            _pv_touch.touch()
+            from core import prompt_vault as _pv_touch, token_perms as _tp
+            if _tp.caller_id() is None:
+                _pv_touch.touch()
         except Exception:
             pass
 

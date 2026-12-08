@@ -1887,7 +1887,9 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
     """
     _require_known_plugin(plugin_name)
     data = await request.json()
-    settings = data.get("settings", data)
+    settings = data.get("settings", data) if isinstance(data, dict) else None
+    if not isinstance(settings, dict):
+        raise HTTPException(status_code=400, detail="Settings are sent as an object of key: value.")
 
     # A setting that names a program to run, lifts a sandbox or opens a door is
     # changed from a signed-in browser only (the manifest lists them): written
@@ -1901,9 +1903,10 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
 
     try:
         merged = patch_plugin_settings(plugin_name, settings)
-    except plugin_settings.SecretNotStored as e:
-        # a key the encrypted store refused: nothing was written, and it is
-        # never "saved" into the plain settings file instead
+    except (plugin_settings.SecretNotStored, plugin_settings.Unreadable) as e:
+        # a key the encrypted store refused, or a settings file that cannot be
+        # read: nothing was written (a key is never "saved" into the plain
+        # file instead, an unreadable file never rewritten as only this save)
         raise HTTPException(status_code=409, detail=str(e))
     if token_caller(request):
         # The answer used to be the WHOLE stored file: a token sent `{}` and read every
@@ -1922,7 +1925,9 @@ def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
     goes to the credential store (core/plugin_settings.py), and a plain copy
     of it still in the file leaves with this save. What is returned, and what
     the plugin is told, has it all the same. Raises
-    plugin_settings.SecretNotStored when the store refuses: nothing is written."""
+    plugin_settings.SecretNotStored when the store refuses, and
+    plugin_settings.Unreadable when the file is there and cannot be read:
+    nothing is written."""
     USER_PLUGIN_SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
     settings_file = USER_PLUGIN_SETTINGS_DIR / f"{plugin_name}.json"
     schema = _settings_schema(plugin_name)
@@ -1931,14 +1936,7 @@ def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
     # and partial patches (e.g. email's single-field updates) don't clobber
     # unrelated state. Full resets go through DELETE.
     with _get_settings_lock(plugin_name):
-        existing = {}
-        if settings_file.exists():
-            try:
-                existing = json.loads(settings_file.read_text(encoding='utf-8'))
-                if not isinstance(existing, dict):
-                    existing = {}
-            except Exception:
-                existing = {}
+        existing = plugin_settings.read_for_write(settings_file, plugin_name)     # raises Unreadable: never written over
         taken = plugin_settings.take_secrets(plugin_name, schema, patch)
         merged = {**existing, **patch}
         for key in taken:

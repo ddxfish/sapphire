@@ -326,3 +326,19 @@ def test_prepare_session_needs_a_gate_task_when_gated():
     with patch('plugins.discord.voice.discord_conversation_runner._get_system') as get_system:
         get_system.return_value = MagicMock()
         assert runner.start(_session()) == {'status': 'blocked', 'reason': 'no_voice_task'}
+
+
+def test_a_voice_session_is_prepared_as_the_accounts_owner():
+    """The bot's loop names nobody: under rule 1 the voice chat could not be
+    made or read and she joined the channel and never answered (hunt, v3
+    rung 4 pass 3). It is prepared as the account's owner, as a call is."""
+    import pytest
+    from core import acting
+    runner = DiscordConversationRunner(voice_transport=MagicMock(), settings_store=None)
+    seen = []
+    with patch.object(runner, '_prepare_session_as_owner',
+                      lambda session: seen.append((acting.person(), acting.who().door)) or {'status': 'blocked'}):
+        assert acting.nobody(runner._prepare_session)(_session()) == {'status': 'blocked'}
+        with acting.as_('alice', 'browser'):
+            runner._prepare_session(_session())
+    assert seen == [(acting.ONE, 'discord'), ('alice', 'browser')]

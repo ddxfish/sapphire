@@ -98,7 +98,7 @@ def test_chat_turn_detaches_the_tabs_origin(client, mock_system):
     the belt is for the day it rides fetchWithTimeout (which auto-stamps)."""
     c, csrf = client
     seen = []
-    mock_system.process_llm_query = lambda text, flag: seen.append(session_origin.get()) or "ok"
+    mock_system.process_llm_query = lambda text, flag, **kw: seen.append(session_origin.get()) or "ok"
     mock_system.llm_chat.pending_notices = []
     r = c.post('/api/chat', json={'text': 'hi'},
                headers={'X-CSRF-Token': csrf, 'X-Session-ID': 'tab-9'})

@@ -30,11 +30,13 @@ def _update_servers(mutator):
     from core.paths import PROJECT_ROOT
     settings_path = paths.user("webui", "plugins", "mcp_client.json")
     settings_path.parent.mkdir(parents=True, exist_ok=True)
-    with _save_lock:
-        try:
-            existing = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.exists() else {}
-        except Exception:
-            existing = {}
+    # The lock every writer of this file holds (the settings page's save and the
+    # boot-time move of a secret take it too): a lock of this module's own let
+    # the page's save and an add_server write over each other. An unreadable
+    # file raises and is never rewritten as only `servers` (hunt, pass 3).
+    from core import plugin_settings
+    with plugin_settings.lock('mcp_client'):
+        existing = plugin_settings.read_for_write(settings_path, 'mcp_client')
         existing["servers"] = mutator(existing.get("servers", {}))
         tmp_path = settings_path.with_suffix(f'.tmp.{_os.getpid()}.{id(existing):x}')
         try:
@@ -152,7 +154,10 @@ def add_server(**kwargs):
         srvs = dict(srvs or {})
         srvs[name] = config
         return srvs
-    _update_servers(_add)
+    try:
+        _update_servers(_add)
+    except Exception as e:
+        return {"error": str(e)}
 
     # Connect
     try:
@@ -185,7 +190,10 @@ def remove_server(**kwargs):
         srvs = dict(srvs or {})
         srvs.pop(name, None)
         return srvs
-    _update_servers(_remove)
+    try:
+        _update_servers(_remove)
+    except Exception as e:
+        return {"error": f"'{name}' was disconnected but is still in the settings file: {e}"}
 
     return {"status": "removed", "name": name}
 

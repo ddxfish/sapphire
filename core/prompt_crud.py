@@ -995,8 +995,13 @@ def _vault_name_still_referenced(name: str) -> bool:
     except Exception:
         return True
     try:
-        if name in system.llm_chat.session_manager.get_all_prompt_settings():
-            return True
+        # every person's chats, each store asked for by name: this runs after a
+        # task deleted itself (nobody acting), and a refusal there read as
+        # "still referenced" for good
+        from core import acting
+        for who in acting.people():
+            if name in system.llm_chat.manager_for(who).get_all_prompt_settings():
+                return True
     except Exception:
         return True
     try:
@@ -1162,6 +1167,21 @@ def _revalidate_if_active_uses(pairs) -> None:
 
 
 def revalidate_active(system=None, reason: str = "") -> bool:
+    """revalidate_mine for whoever is acting; for the house (the prompt file
+    watcher, a pack leaving), for each person as them. What a person wears is
+    their own (core/prompt_state.py): asked as nobody, under rule 1, a disk
+    edit no longer re-dressed anyone (hunt, v3 rung 4 pass 3)."""
+    from core import acting
+    if acting.person() is not None:
+        return revalidate_mine(system, reason)
+    ok = True
+    for who in acting.people():
+        with acting.as_(who, 'house'):
+            ok = revalidate_mine(system, reason) and ok
+    return ok
+
+
+def revalidate_mine(system=None, reason: str = "") -> bool:
     """Put the ACTIVE prompt's pieces on again after storage changed
     underneath them: file-watcher reload, pack unregister, delete-active,
     active-preset edit, a vault lock. The pieces the person wears are a COPY

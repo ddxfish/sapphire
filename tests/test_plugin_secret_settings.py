@@ -963,3 +963,45 @@ def test_the_folders_id_file_is_in_every_backup_whatever_pattern_the_person_type
     for patterns in (['*.json'], ['person-id.json'], ['*'], ['person-id*']):
         assert _is_excluded('person-id.json', patterns) is False, patterns
     assert _is_excluded('settings.json', ['*.json']) is True, "the rule is for that one file"
+
+
+# ── pass 3 of the rung 4 hunt: a settings file that cannot be read is never written over ──
+
+def test_a_settings_file_that_cannot_be_read_is_refused_not_rewritten(plug, store, client, monkeypatch):
+    """Every writer took an unreadable file for empty and wrote back only what
+    it was changing: a typo from a hand edit, then any save on the plugin's
+    page, and every key the page did not send was gone."""
+    import core.routes.plugins as rp
+    monkeypatch.setattr(rp, '_propagate_settings_change', lambda name, effective: None)
+    broken = '{"model": "slow", "servers": {"mine": {}},'            # cut short
+    plug.write_text(broken, encoding='utf-8')
+    with pytest.raises(ps.Unreadable, match="can't be read"):
+        rp.patch_plugin_settings('secretplug', {'voice_id': 'v1'})
+    assert plug.read_text(encoding='utf-8') == broken, "not a byte of it is changed"
+    assert plug.with_suffix('.json.corrupt').read_text(encoding='utf-8') == broken, "and a copy is kept beside it"
+    c, csrf = client
+    r = c.put('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf}, json={'settings': {'voice_id': 'v1'}})
+    assert r.status_code == 409 and "nothing was saved over it" in r.json()['detail']
+    plug.write_text('["not", "an", "object"]', encoding='utf-8')
+    with pytest.raises(ps.Unreadable):
+        ps.read_for_write(plug, 'secretplug')
+    plug.unlink()
+    assert ps.read_for_write(plug, 'secretplug') == {}               # no file is no settings yet, as before
+
+
+def test_a_settings_save_that_is_not_an_object_is_a_400(plug, store, client):
+    c, csrf = client
+    r = c.put('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf}, json=['a', 'list'])
+    assert r.status_code == 400
+
+
+def test_the_other_writers_of_a_settings_file_hold_its_one_lock_and_use_its_one_reader():
+    """The MCP client's server list and Remembrance's prefs move each had a
+    lock of their own, so they could write over the page's save and the
+    boot-time move of a secret, and each took an unreadable file for empty."""
+    from core.paths import PROJECT_ROOT
+    mcp = (PROJECT_ROOT / 'core/plugins/mcp_client/routes/servers.py').read_text(encoding='utf-8')
+    rem = (PROJECT_ROOT / 'core/plugins/remembrance/ops.py').read_text(encoding='utf-8')
+    assert "with plugin_settings.lock('mcp_client'):" in mcp and "plugin_settings.read_for_write(settings_path, 'mcp_client')" in mcp
+    assert "with plugin_settings.lock(PLUGIN):" in rem and "plugin_settings.read_for_write(path, PLUGIN)" in rem
+    assert 'existing = {}' not in mcp.split('def _update_servers')[1].split('def ')[0]

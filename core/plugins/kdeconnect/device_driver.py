@@ -355,9 +355,9 @@ def _landed(row, config, peer, filename, data, mode):
         _said(row, _line(row, 'Picture shared from phone', how), f"{name}.{kept}",
               [{'type': 'image', 'data': base64.b64encode(picture).decode('ascii'), 'media_type': 'image/jpeg'}])
     elif text:
-        more = f" The whole document is in this chat's documents." if len(text) > DOC_CHARS and saved else ''
-        if len(text) > DOC_CHARS and saved:
-            _to_knowledge(config, row, name, data)
+        # said only when it WAS added: the line claimed it whatever happened (pass 3)
+        added = len(text) > DOC_CHARS and saved and _to_knowledge(config, row, name, data)
+        more = " The whole document is in this chat's documents." if added else ''
         _said(row, _line(row, 'Document shared from phone', how),
               f"{name} ({size} bytes).{kept}{more}\n\n{text[:DOC_CHARS]}")
     else:
@@ -380,18 +380,23 @@ def _document_text(ext, data):
     return None
 
 
-def _to_knowledge(config, row, filename, data):
-    """The document into the chat's own documents: the same door as the chat's +."""
+def _to_knowledge(config, row, filename, data) -> bool:
+    """The document into the chat's own documents: the same door as the chat's +. True when it is there."""
     try:
         from core import documents
         from core.devices import voice
-        chat, settings, _ = voice.chat_for(config, row['id'])
-        if settings is None:
-            return
-        documents.add(chat, filename, data)
+        # as the phone's owner: this runs on a thread the link's reader started,
+        # which names nobody (acting.spawn carries whoever is acting: there, no one)
+        with acting.unless_someone(acting.device_owner(row), 'device'):
+            chat, settings, _ = voice.chat_for(config, row['id'])
+            if settings is None:
+                return False
+            documents.add(chat, filename, data)
         logger.info(f"[kdeconnect] {row['id']}: {filename} added to the documents of chat '{chat}'")
+        return True
     except Exception as e:
-        logger.info(f"[kdeconnect] {filename} was not added to the chat's documents: {e}")
+        logger.warning(f"[kdeconnect] {filename} was not added to the chat's documents: {e}")
+        return False
 
 
 # --- text messages -------------------------------------------------------------------

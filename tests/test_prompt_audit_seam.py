@@ -110,4 +110,17 @@ def test_a_change_reaches_the_sink_as_whoever_made_it(sink, two_people):
         audit.emit({'kind': 'monolith', 'name': 'his'})
     acting.nobody(audit.emit)({'kind': 'monolith', 'name': 'the houses'})
     assert audit.flush(timeout=5)
-    assert seen == [('alice', 'browser', 'hers'), ('bob', 'token', 'his'), (None, None, 'the houses')]
+    # What the HOUSE emitted (a prompt file changed on disk) is delivered once for
+    # each person, as them: as nobody, a sink that writes a person's ledger is
+    # refused under rule 1 and the record was dropped (hunt, pass 3).
+    assert seen == [('alice', 'browser', 'hers'), ('bob', 'token', 'his'), (acting.ONE, 'house', 'the houses')]
+
+
+def test_what_the_house_emitted_is_recorded_for_each_person(sink, monkeypatch):
+    from core import acting
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    seen = []
+    audit.register_sink('test-seam', lambda ev: seen.append((acting.person(), ev['name'])))
+    acting.nobody(audit.emit)({'kind': 'monolith', 'name': 'edited on disk'})
+    assert audit.flush(timeout=5)
+    assert seen == [('alice', 'edited on disk'), ('bob', 'edited on disk')]

@@ -1005,3 +1005,38 @@ def test_a_manifest_schedule_keeps_no_key_whoever_switches_the_plugin_on():
     src = (Path(__file__).resolve().parent.parent / 'core/continuity/scheduler.py').read_text(encoding='utf-8')
     block = src.split('if str(task.get("source") or "").startswith("plugin:") and not task["runtime"]:')[1][:400]
     assert 'else:\n            acting.stamped(task)\n            self._keep_key(task)' in block
+
+
+# ── pass 3, wave B2: the chat routes ──
+
+def test_the_rest_door_is_handed_the_notices_of_its_own_turn():
+    """The blocking turn emptied the notices in its finally for every caller,
+    and the REST route read them after it returned: it never got one."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    turn = (root / 'sapphire.py').read_text(encoding='utf-8').split('    def _process_llm_query(')[1].split('\n    def ')[0]
+    assert 'if not keep_notices:\n                self.llm_chat.pending_notices = []' in turn
+    route = (root / 'core/routes/chat.py').read_text(encoding='utf-8')
+    assert "system.process_llm_query, data['text'], True, keep_notices=True)" in route
+
+
+def test_a_stopped_turn_stuck_in_a_tool_does_not_hold_its_chats_line_for_ever():
+    """The wait for her words had no end. The chat is counted free again 15 s
+    after a Stop (LLMChat._live); the lane's one runner was not."""
+    from pathlib import Path
+    from core.chat.chat import LLMChat, CANCEL_GRACE_S
+    from types import SimpleNamespace
+    route = (Path(__file__).resolve().parent.parent / 'core/routes/chat.py').read_text(encoding='utf-8')
+    assert 'turn.llm_done.wait()\n' not in route
+    assert 'while not turn.llm_done.wait(1.0):\n            if not system.llm_chat._live(stream):' in route
+    hung = SimpleNamespace(llm_done=False, cancel_flag=True, writes_done=False)
+    assert LLMChat._live(hung) is True                                  # inside the grace: still hers
+    hung.__dict__['_cancel_seen'] -= CANCEL_GRACE_S + 1
+    assert LLMChat._live(hung) is False                                 # past it: the line moves on
+    assert LLMChat._live(SimpleNamespace(llm_done=False, cancel_flag=False)) is True     # a turn nobody stopped is never abandoned
+
+
+def test_a_key_switching_chats_is_not_the_person_keeping_the_vault_open():
+    from pathlib import Path
+    route = (Path(__file__).resolve().parent.parent / 'core/routes/chat.py').read_text(encoding='utf-8')
+    assert route.count('_pv_touch.touch()') == route.count('if _tp.caller_id() is None:\n                _pv_touch.touch()') == 2

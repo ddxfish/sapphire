@@ -53,13 +53,19 @@ def _run():
         try:
             with _lock:
                 sinks = list(_sinks.items())
-            with acting.as_(who.person if who else None, who.door if who else 'house'):
-                for name, fn in sinks:
-                    try:
-                        fn(event)
-                    except Exception as e:
-                        logger.warning(f"[AUDIT] sink '{name}' failed — record "
-                                       f"dropped: {e}")
+            # An event the HOUSE emitted (a prompt file changed on disk: the
+            # watcher's thread) is every person's to know: delivered once for
+            # each, as them. Delivered as nobody, a sink that writes to a
+            # person's own store is refused under rule 1 and the record was
+            # dropped with a warning (hunt, v3 rung 4 pass 3).
+            for person, door in ([(who.person, who.door)] if who else [(p, 'house') for p in acting.people()]):
+                with acting.as_(person, door):
+                    for name, fn in sinks:
+                        try:
+                            fn(event)
+                        except Exception as e:
+                            logger.warning(f"[AUDIT] sink '{name}' failed — record "
+                                           f"dropped: {e}")
         finally:
             _queue.task_done()
 

@@ -512,7 +512,7 @@ def _changed(c):
         system = _system()
         if system is not None:
             try:
-                if system.llm_chat.session_manager.is_chat_hidden(c.name) is True:
+                if system.llm_chat.manager_for(c.person).is_chat_hidden(c.name) is True:       # the line's own person's store
                     return
             except Exception:
                 return

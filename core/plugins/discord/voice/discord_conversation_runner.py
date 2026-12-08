@@ -112,6 +112,14 @@ class DiscordConversationRunner:
         )
 
     def _prepare_session(self, session) -> dict:
+        # The bot's loop is the house's. The voice chat is made, read and given
+        # its driver as the ACCOUNT's owner, as a phone call is (twilio): as
+        # nobody, under rule 1, she joined the channel and never answered
+        # (hunt, v3 rung 4 pass 3).
+        with acting.unless_someone(acting.account_owner('discord', getattr(session, 'account_name', None)), 'discord'):
+            return self._prepare_session_as_owner(session)
+
+    def _prepare_session_as_owner(self, session) -> dict:
         if not self.voice_transport:
             return {'status': 'error', 'error': 'playback_unavailable'}
         try:

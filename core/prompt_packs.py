@@ -94,18 +94,27 @@ def unregister_plugin(plugin_name):
         return
     logger.info(f"[PROMPT-PACKS] {plugin_name}: unregistered")
     try:
-        from core import prompt_state
+        from core import acting, prompt_state
         from core.prompt_manager import prompt_manager
-        active = prompt_state.get_active_preset_name()
         gone = set(pack['monoliths']) | set(pack['scenario_presets'])
-        if active in gone and active not in prompt_manager._monoliths \
-                and active not in prompt_manager._scenario_presets:
-            prompt_state.set_worn_name('default')
-            logger.warning(
-                f"[PROMPT-PACKS] The outfit worn ('{active}') came from disabled "
-                f"plugin '{plugin_name}' — it is 'default' now. A chat still "
-                f"pointing at that prompt wears `default` from its next turn."
-            )
+        # what each person wears is their own: a plugin leaving from a house
+        # thread (the dev watcher) names nobody, so each is asked as them
+        def _hand_off():
+            active = prompt_state.get_active_preset_name()
+            if active in gone and active not in prompt_manager._monoliths \
+                    and active not in prompt_manager._scenario_presets:
+                prompt_state.set_worn_name('default')
+                logger.warning(
+                    f"[PROMPT-PACKS] The outfit worn ('{active}') came from disabled "
+                    f"plugin '{plugin_name}' — it is 'default' now. A chat still "
+                    f"pointing at that prompt wears `default` from its next turn."
+                )
+        if acting.person() is not None:
+            _hand_off()
+        else:
+            for who in acting.people():
+                with acting.as_(who, 'house'):
+                    _hand_off()
     except Exception as e:
         logger.warning(f"[PROMPT-PACKS] active-preset handoff failed: {e}")
     _publish_changed()

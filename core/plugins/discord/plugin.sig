@@ -76,7 +76,7 @@
     "tests/test_decisions.py": "sha256:80b3778ba5bd15de4dcdd3a4d389eefda8bad3abf7d2037dbbf3bb550660c47e",
     "tests/test_discord_audio.py": "sha256:e875d7e84b8fc6663d80624cba7830c1a1ccb5a34f82e83f957243b42d1f9428",
     "tests/test_discord_batch_playback.py": "sha256:951c8a48148ceecf093fce27ef2343263f00294476e1cc7045c61249bb24572c",
-    "tests/test_discord_conversation_runner.py": "sha256:6f9b55306ce8d268e3a190d9771ad0b9cabe8bd212a9c2b547ba3355f9f7d0ac",
+    "tests/test_discord_conversation_runner.py": "sha256:a09de50ba2e5ac91c190311d015bd12499332f610b39b435cedd649b0fdef156",
     "tests/test_discord_conversation_source.py": "sha256:6ab83d12aa46068d376e0bd555bde8b0e7910c76006ab3aa33c8862bbfc4b0a1",
     "tests/test_discord_execution.py": "sha256:43d560a574b358b92debf30dd421769bd50cbb33c4c38ea06e5dc23e870c75f1",
     "tests/test_discord_slash.py": "sha256:fe3d6f09f605e82de15e80ffe3e1dc7bf246aa48eb78d6911b6185374a3038a5",
@@ -139,7 +139,7 @@
     "voice/auto_join_service.py": "sha256:6aec58a03b6852c6b3a7fab6abd43c53170f5da351e3b4dd09da07de15663de1",
     "voice/dave_session.py": "sha256:c90fcee45dd8274fdb8eb39cd368f1a9f140d31090dfe538855acf1e9ce48692",
     "voice/dave_voice_patches.py": "sha256:036b3573216b05db0be184da8b6f55871d9847a4a8451b09fa2677d500c86462",
-    "voice/discord_conversation_runner.py": "sha256:c707d2eb890cd27176fd8e372eb270e2b29f5013279e9ff9427e43908472a047",
+    "voice/discord_conversation_runner.py": "sha256:7012983349a0c9be751cddfeb269330222f29a1c643ef478e6cf49c4dfbfc663",
     "voice/discord_conversation_source.py": "sha256:a2aa15318f4471a42671cbf5ddece97fdb4b29ff9c61ff704879772f4dd7f692",
     "voice/discord_frame_feed.py": "sha256:96a755145a9fa446e47bb615756e0a425c28c2d43a9c53f52ea36abb4299f652",
     "voice/patch_registry.py": "sha256:0135ee96bbbeac53c619b913a9f79bc61a4d1297ff2786a859c7fca14bb16dfa",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "yX9Dz069Fug6XYcAQwyueL+gJDhWtnG4GwW0FIhS2f4UyjilFu0bT1obfFJUL8vVlRRjgbPCpxk9LzzjVQsfCQ=="
+  "signature": "ci3Zv2csKf9mKUhPekx900v25+8O22NOd+ya/vI7bUxfJIprHxK460EVSr6e6Id40nXf8PAHmAgFVCWJiBrSAg=="
 }

@@ -563,3 +563,22 @@ def test_read_ignores_a_conversation_list_still_trickling_in(rig, monkeypatch):
     assert lines[0] == 'Texts with +13015550007, the last 2, oldest first:', lines[0]
     assert 'dinner sunday?' in lines[1] and lines[2].endswith('you: latest from mom')
     assert 'radio club' not in text
+
+
+def test_a_shared_document_is_added_as_the_phones_owner_and_the_line_says_only_what_happened(monkeypatch):
+    """The share runs on a thread the link's reader started (nobody acting):
+    under rule 1 the document was not added, at INFO, and her line said "The
+    whole document is in this chat's documents" all the same (hunt, pass 3)."""
+    from core import acting
+    from plugins.kdeconnect import device_driver as d
+    added = []
+    monkeypatch.setattr('core.devices.voice.chat_for', lambda config, device_id: ('desk', {'x': 1}, None))
+    monkeypatch.setattr('core.documents.add', lambda chat, name, data: added.append((acting.person(), chat, name)))
+    row = {'id': 'pixel', 'parts': []}
+    assert acting.nobody(d._to_knowledge)({}, row, 'notes.txt', b'words') is True
+    assert added == [(acting.ONE, 'desk', 'notes.txt')]
+    monkeypatch.setattr('core.documents.add', lambda chat, name, data: (_ for _ in ()).throw(RuntimeError('full')))
+    assert acting.nobody(d._to_knowledge)({}, row, 'notes.txt', b'words') is False
+    src = __import__('pathlib').Path(d.__file__).read_text(encoding='utf-8')
+    assert "added = len(text) > DOC_CHARS and saved and _to_knowledge(config, row, name, data)" in src
+    assert 'more = " The whole document is in this chat\'s documents." if added else \'\'' in src
