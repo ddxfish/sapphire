@@ -209,6 +209,12 @@ class ContinuityScheduler:
             self._say_locked(kept['locked'])
             if plugin_count or migrated or kept['plain']:
                 self._save_tasks()
+                if kept['plain']:
+                    try:
+                        from core import plugin_settings
+                        plugin_settings.say_moved(kept['plain'], 'task')     # once per install, the same row
+                    except Exception:
+                        pass
                 if plugin_count:
                     logger.info(f"[Continuity] Purged {plugin_count} plugin task(s) from previous session")
                 if migrated:

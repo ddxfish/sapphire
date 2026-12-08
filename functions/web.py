@@ -506,8 +506,28 @@ def fetch_single_site(url: str, max_chars: int = 10000) -> dict:
         logger.error(f"[WEB] Fetch failed for {url}: {type(e).__name__}: {e}")
         return {'url': url, 'content': None, 'error': str(e)}
 
+def _inward_for_a_key(arguments) -> str:
+    """The refusal for a turn an API KEY started that names an address on this
+    machine or the local network; '' otherwise. These tools are class `read`,
+    so every key's turn is offered them: for the person they fetch what the
+    person could open anyway, for a key they would be a way in from outside
+    (hunt, v3 rung 4). The address asked for is checked; a public page that
+    redirects inward is not followed up here (said in the notes)."""
+    from core import net, token_perms
+    url = str((arguments or {}).get('url') or '').strip()
+    if not url or token_perms.caller_id() is None:
+        return ''
+    why = net.inward(url if '://' in url else 'https://' + url)
+    return (f"Refused: {why}. A turn an API key started may read the web, "
+            f"not this machine or the local network.") if why else ''
+
+
 def execute(function_name, arguments, config):
     logger.info(f"[WEB] Executing {function_name}")
+    refused = _inward_for_a_key(arguments)
+    if refused:
+        logger.warning(f"[WEB] {function_name} refused for an API key's turn: a local address")
+        return refused, False
     try:
         if function_name == "web_search":
             if not (query := arguments.get('query')):

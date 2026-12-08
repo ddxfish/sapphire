@@ -1,7 +1,7 @@
 <!-- AI_INCLUDE_FULL: Compact plugin-building reference + capability-to-guide index -->
 # AI Reference
 
-Compact reference for Sapphire's own use when building plugins. For simple tool creation (tool_save/tool_load), see the TOOLMAKER doc — this covers full plugin development.
+Compact reference for Sapphire's own use when building plugins.
 
 When creating or modifying plugins:
 

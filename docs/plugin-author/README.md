@@ -23,7 +23,6 @@ In short, a plugin is an autonomous package that can reshape how Sapphire behave
 
 - **By hand** — a developer writes the manifest and code. The full toolkit is documented here in this guide.
 - **By a coding agent** — point an agent like Claude Code (see the bundled `claude-code` plugin) at this guide and the codebase, and it can author a complete plugin end to end.
-- **By Toolmaker (one slice)** — Sapphire's built-in [Toolmaker](../TOOLMAKER.md) lets the AI create a **single tool** at runtime. It's deliberately simplified so small local models can use it reliably — it makes one slice (a tool packaged as a minimal plugin), not the full thing. For anything beyond a lone tool — hooks, daemons, providers, UI — you want a real plugin, which is what this guide is for.
 
 ---
 
@@ -200,4 +199,4 @@ Building a plugin? Start at doc_name='plugin-author/ai-reference' (the compact r
 - voice: providers (a TTS/STT/LLM/embedding provider), voice-routing (her audio to your avatar or robot), voice-commands
 - devices → devices · memory layers → memory-layers · slash commands → commands · prompts → prompts · social networks → social
 - shipping: signing (who may sign, what blocks), publishing (the store, updates, size limits)
-A plugin lives in user/plugins/<name>/ with plugin.json at its root, and `name` must equal the folder name. An unsigned plugin loads only with unsigned plugins allowed (Settings > Plugins banner); never ship a plugin.sig you did not get from a keyholder, and delete one that came with a copied sample. After adding files: Settings > Plugins > Rescan, then toggle it on. A single tool with no other parts: use the Toolmaker (doc_name='toolmaker'). This page in full (what a plugin is, a complete example, tests): full=true.
+A plugin lives in user/plugins/<name>/ with plugin.json at its root, and `name` must equal the folder name. An unsigned plugin loads only with unsigned plugins allowed (Settings > Plugins banner); never ship a plugin.sig you did not get from a keyholder, and delete one that came with a copied sample. After adding files: Settings > Plugins > Rescan, then toggle it on. This page in full (what a plugin is, a complete example, tests): full=true.

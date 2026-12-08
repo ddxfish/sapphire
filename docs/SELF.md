@@ -189,7 +189,6 @@ Bluesky social provider
 ### Build
 Claude Code
 Coding harness
-Toolmaker custom tools
 GitHub repos issues
 SSH remote commands
 MCP client
@@ -281,4 +280,4 @@ search_help_docs — Search: query='plain words'. Read: doc_name='voice'; + sect
 Doc map: doc_name='mastery-guide'. Features: doc_name='self', full=true. Plugin README: doc_name='plugin/<folder>'.
 Fixing: section='Quick Troubleshooting' on the topic's doc, else doc_name='troubleshooting'.
 What's new: doc_name='changelog', full=true.
-Build: toolmaker (tools), plugin-author/ai-reference (plugins)
+Build: plugin-author/ai-reference (plugins)

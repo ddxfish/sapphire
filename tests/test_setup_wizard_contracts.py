@@ -124,7 +124,7 @@ def test_core_ui_class_is_gone():
                         ('views/settings.js', True), ('core/events.js', True)):
         src = _src(rel) if static else (ROOT / rel).read_text(encoding='utf-8')
         assert 'core-ui' not in src and 'STATIC_PLUGINS_JSON' not in src and 'sapphireSetupWizard' not in src, rel
-    assert 'RETIRED_PLUGIN_NAMES = frozenset({"setup-wizard"})' in (ROOT / 'core/plugin_loader.py').read_text(encoding='utf-8')
+    assert 'RETIRED_PLUGIN_NAMES = frozenset({"setup-wizard", "toolmaker"})' in (ROOT / 'core/plugin_loader.py').read_text(encoding='utf-8')
 
 
 def test_next_step_every_door_finishes_first():

@@ -153,9 +153,6 @@ Pixels only reach the model if the provider is known to accept them — tick **V
 
 | Tool | Module | What it does |
 |------|--------|--------------|
-| `tool_save` | toolmaker.py | Create/update custom tool plugin (validated) |
-| `tool_read` | toolmaker.py | Read custom tool source code |
-| `tool_load` | toolmaker.py | Activate new tools live (no restart) |
 | `store_browse` | sapphire-store plugin (off) | Browse the Sapphire plugin store |
 | `store_install` | sapphire-store plugin (off) | Install a Store plugin by slug — it is installed and enabled right away |
 | `activate_plugin` | claude-code plugin (off) | Validate, rescan and enable a plugin a `claude_code` agent built |
@@ -256,7 +253,7 @@ Tools are provided by **plugins** and core modules. Memory tools live in `core/p
 | Path | Purpose | Git Tracked |
 |------|---------|-------------|
 | `core/plugins/mindpalace/tools/` | Memory, self-sheet, goals, library, librarian tools | Yes |
-| `core/plugins/*/tools/` | Plugin tools (HA, SSH, email, bitcoin, toolmaker, calendar, sd-server, clock, browser, discord, ...) | Yes |
+| `core/plugins/*/tools/` | Plugin tools (HA, SSH, email, bitcoin, calendar, sd-server, clock, browser, discord, ...) | Yes |
 | `functions/` | Standalone core tools: agents, ask_user, chatroom, devices, docs, documents, meta, network, notepad, scene, schedule_tool, slash_command, stage, web | Yes |
 | `user/plugins/*/tools/` | AI-created tool plugins | No |
 
@@ -267,23 +264,6 @@ The classic memory plugin was the pre-palace engine. It left Sapphire in 2.17; `
 Tools are managed through **toolsets** and **plugins**:
 - **Toolsets**: Choose which tools are available per chat/persona. See [TOOLSETS.md](TOOLSETS.md).
 - **Plugins**: Enable/disable entire plugins (and their tools) in Settings > Plugins. Changes are live.
-
----
-
-## AI Tool Creation (Tool Maker)
-
-Sapphire can create her own tools using the **Tool Maker** plugin. The AI writes a tool, validates it, saves it as a plugin, and loads it live — no restart needed.
-
-Tools: `tool_save`, `tool_read`, `tool_load`
-
-For the full Tool Maker guide (format, settings, examples): see [TOOLMAKER.md](TOOLMAKER.md).
-
-**Validation strictness** (configurable in Settings → Plugins → ⚙ on Toolmaker; the plugin is off by default):
-- `strict` — Only allowlisted imports (json, re, datetime, math, requests, etc.)
-- `moderate` — Allows `subprocess` and any import not on the danger list. Still blocked: the imports shutil, ctypes, multiprocessing, socket, signal, importlib, and the calls eval, exec, open, getattr, os.system and their kin
-- `system_killer` — Syntax check only (legacy alias: `trust`)
-
-AI-created tools appear as plugins and can be enabled/disabled like any plugin.
 
 ---
 
@@ -323,7 +303,6 @@ TOOL MODULES:
 - stage.py: open_stage(app?) — open a plugin app beside the chat; no app = list
 - chatroom.py: chatroom_join(accept, reason?, persona?, provider?, model?, toolset?, name?, instructions?) — answer a room invitation open in this turn (see CHAT-ROOM doc)
 - devices.py: device_list, device_status(device), device_action(device, ...) — device_action(device) alone lists its actions
-- toolmaker.py: tool_save, tool_read, tool_load
 - sapphire-store: store_browse, store_install(slug) — installs AND enables immediately. claude-code: activate_plugin
 - coding-harness: read_file, write_file, edit_file, list_files, search_files, run_command (paths relative to its working directory)
 - blender: blender_scene, blender_code, blender_see. github: github_repo, github_file, github_issue, github_search
@@ -347,8 +326,6 @@ TOOL MODULES:
 - ask_user.py (core): ask_user(questions=[{question, header?, options:[{label, description?}], multi_select?}]) — a card with buttons and a type-your-own box; 1-4 questions, 2-6 options each. The picks arrive as the user's NEXT message (a "[Question card … not typed by the user]" line, then one "Question? → Answer" line each): ask, call it, END your turn; never wait or re-ask. On voice say the options aloud. Refused where no card can be seen: an agent's run, a chatless background turn, an MCP turn.
 
 TOOL DECAY: an old tool result is shortened (first line + size + a rerun hint) in what the model is sent after N user turns; the stored row never changes. A shortened result = call the tool again. Which tools decay and when: CONTEXT doc.
-
-TOOL CREATION: Use tool_save + tool_load. For format and rules, see TOOLMAKER doc.
 
 TROUBLESHOOTING:
 - Tool not working: Check it's in active toolset and its plugin is enabled

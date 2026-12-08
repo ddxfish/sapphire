@@ -2,7 +2,6 @@
 
 Plugin tools are registered with the function manager and the AI calls them like any built-in tool. The format is the same across all plugins (see `core/plugins/email/tools/` for a real one).
 
-For simple tool creation without a full plugin, see [TOOLMAKER.md](../TOOLMAKER.md).
 
 ---
 

@@ -423,3 +423,83 @@ def test_a_keys_turn_never_feeds_the_vaults_idle_clock():
     assert src.count('_pv_touch.touch()') == 2
     assert '_tp.caller_id() is None and (_typed or is_person(' in src
     assert 'if _tp.caller_id() is None:          # the person\'s activity, not a key\'s' in src
+
+
+# ── wave K2 ──────────────────────────────────────────────────────────────────
+
+def test_an_address_on_this_machine_or_the_local_network_is_told_from_the_web(monkeypatch):
+    import socket
+    from core import net
+    for inside in ('http://127.0.0.1:8188/view', 'http://localhost/', 'https://192.168.1.1/admin', 'http://10.0.0.5',
+                   'http://[::1]/', 'http://nas.lan/', 'http://sapphire-pi/', 'http://169.254.1.1/', 'http://2130706433/'):
+        assert net.inward(inside), inside
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda host, *a, **k: [(2, 1, 6, '', ('93.184.216.34', 0))])
+    assert net.inward('https://example.com/page') == ''
+    assert net.inward('example.com') == ''
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda host, *a, **k: [(2, 1, 6, '', ('192.168.1.20', 0))])
+    assert 'resolves to a local address' in net.inward('https://looks-public.example.com/')     # a public name pointed inward
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda host, *a, **k: (_ for _ in ()).throw(OSError('no such host')))
+    assert net.inward('https://does-not-resolve.example/') == ''                                # the fetch says so itself
+
+
+def test_her_web_tools_refuse_a_local_address_to_a_keys_turn_and_only_to_a_keys(monkeypatch):
+    """They are class `read`: every key's turn is offered them. For the person
+    they open what the person could open anyway."""
+    import functions.web as web
+    import functions.network as network
+    asked = []
+
+    class Session:
+        def get(self, url, **kw):
+            asked.append(url)
+            raise RuntimeError('the fetch was reached')
+
+        head = get
+    monkeypatch.setattr(web, 'get_session', lambda: Session())
+    with token_perms.as_caller('kTalk'):
+        for tool in ('get_website', 'get_site_links', 'web_view_images'):
+            text, ok = web.execute(tool, {'url': 'http://127.0.0.1:8123/api/states'}, None)
+            assert ok is False and text.startswith('Refused:') and 'API key' in text, tool
+        text, ok = network.execute('website_status', {'url': 'http://192.168.1.1'}, None)
+        assert ok is False and text.startswith('Refused:')
+    assert asked == []                                              # nothing was fetched
+    assert web._inward_for_a_key({'url': 'http://127.0.0.1:8123/'}) == ''       # the person's own turn: as ever
+    assert network._inward_for_a_key({'url': 'http://192.168.1.1'}) == ''
+
+
+def test_a_key_from_before_that_is_refused_says_so_once_per_key(monkeypatch):
+    import core.notify as notify
+    from core import auth
+    said = []
+    monkeypatch.setattr(notify, 'notify', lambda title, **kw: said.append((title, kw)))
+    auth._say_never_ticked({'id': 'k1', 'name': "home assistant", 'permissions': None}, 'POST /api/chat')
+    auth._say_never_ticked({'id': 'k2', 'name': 'ticked by the person', 'permissions': ['talk']}, 'PUT /api/x')
+    auth._say_never_ticked({'id': 'k3', 'name': 'a persona key', 'persona': 'claude'}, 'POST /api/chat')
+    (title, kw), = said
+    assert "home assistant" in title and kw['key'] == 'api-key-never-ticked:k1' and kw['once'] is True
+    assert 'POST /api/chat' in kw['body'] and 'API Keys' in kw['body']
+
+
+def test_the_first_time_saved_keys_move_the_owner_is_told_what_follows(monkeypatch):
+    import core.notify as notify
+    from core import plugin_settings
+    said = []
+    monkeypatch.setattr(notify, 'notify', lambda title, **kw: said.append((title, kw)))
+    plugin_settings.say_moved(3)
+    (title, kw), = said
+    assert kw['key'] == 'saved-keys-moved' and kw['once'] is True
+    assert 'older than this one will not find them' in kw['body'] and 'Download my keys' in kw['body']
+    from core.paths import PROJECT_ROOT
+    src = (PROJECT_ROOT / 'core' / 'plugin_loader.py').read_text(encoding='utf-8')
+    assert 'plugin_settings.say_moved(len(moved))' in src           # said only when something really moved
+
+
+def test_two_plugin_routes_no_longer_understate_themselves():
+    import json
+    from core.paths import PROJECT_ROOT
+    cal = json.loads((PROJECT_ROOT / 'core/plugins/calendar/plugin.json').read_text(encoding='utf-8'))
+    sync = next(r for r in cal['capabilities']['routes'] if r['path'] == 'sync')
+    assert sync['class'] == 'accounts'                              # it writes, and calls out
+    mcp = json.loads((PROJECT_ROOT / 'core/plugins/mcp_client/plugin.json').read_text(encoding='utf-8'))
+    servers = next(r for r in mcp['capabilities']['routes'] if r['path'] == 'servers' and r['method'] == 'GET')
+    assert servers['class'] == 'config'                             # command lines and urls can hold keys

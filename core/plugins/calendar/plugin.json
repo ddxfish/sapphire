@@ -49,7 +49,7 @@
       {"method": "DELETE", "path": "accounts/{account_id}", "handler": "routes/accounts.py:delete_account", "class": "accounts"},
       {"method": "GET", "path": "config", "handler": "routes/accounts.py:get_config", "class": "read"},
       {"method": "POST", "path": "target", "handler": "routes/links.py:set_target", "class": "accounts"},
-      {"method": "POST", "path": "sync", "handler": "routes/links.py:sync_now", "class": "read"},
+      {"method": "POST", "path": "sync", "handler": "routes/links.py:sync_now", "class": "accounts"},
       {"method": "GET", "path": "auth", "handler": "routes/oauth.py:start_auth", "browser": true},
       {"method": "GET", "path": "callback", "handler": "routes/oauth.py:handle_callback", "browser": true},
       {"method": "GET", "path": "status", "handler": "routes/oauth.py:get_status", "class": "read"},

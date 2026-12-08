@@ -212,8 +212,8 @@ def test_scan_blocked_plugin_preserves_enabled_list_on_disk(fake_plugin_tree, mo
 def test_scan_skips_managed_hide_in_managed_mode(fake_plugin_tree, monkeypatch):
     """Plugins with manifest.managed_hide=true must be invisible in managed mode
     (Docker / locked deployment). Not shown in get_plugin_info, not loaded."""
-    fake_plugin_tree.add_plugin('toolmaker', manifest={'managed_hide': True})
-    fake_plugin_tree.set_plugins_json(enabled=['toolmaker'])
+    fake_plugin_tree.add_plugin('hidden-when-managed', manifest={'managed_hide': True})
+    fake_plugin_tree.set_plugins_json(enabled=['hidden-when-managed'])
 
     # Force managed mode
     import core.plugin_loader as pl
@@ -221,22 +221,22 @@ def test_scan_skips_managed_hide_in_managed_mode(fake_plugin_tree, monkeypatch):
 
     fake_plugin_tree.loader.scan()
 
-    assert fake_plugin_tree.loader.get_plugin_info('toolmaker') is None, \
+    assert fake_plugin_tree.loader.get_plugin_info('hidden-when-managed') is None, \
         "managed_hide plugin should be skipped in managed mode"
 
 
 def test_scan_shows_managed_hide_when_not_managed(fake_plugin_tree, monkeypatch):
     """managed_hide is only hidden in managed mode. In normal mode, plugin
     is discovered normally."""
-    fake_plugin_tree.add_plugin('toolmaker', manifest={'managed_hide': True})
-    fake_plugin_tree.set_plugins_json(enabled=['toolmaker'])
+    fake_plugin_tree.add_plugin('hidden-when-managed', manifest={'managed_hide': True})
+    fake_plugin_tree.set_plugins_json(enabled=['hidden-when-managed'])
 
     import core.plugin_loader as pl
     monkeypatch.setattr(pl.PluginLoader, '_is_managed', lambda self: False)
 
     fake_plugin_tree.loader.scan()
 
-    info = fake_plugin_tree.loader.get_plugin_info('toolmaker')
+    info = fake_plugin_tree.loader.get_plugin_info('hidden-when-managed')
     assert info is not None, "managed_hide should only hide in managed mode, not normal mode"
 
 

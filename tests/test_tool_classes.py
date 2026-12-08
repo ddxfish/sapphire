@@ -68,7 +68,7 @@ def test_no_two_shipped_tools_of_one_name_disagree():
 
 # A key that may only talk holds `read`, `chat` and `memory`. None of these may ever be filed there.
 NEVER_FOR_A_TALKING_KEY = {
-    'run_command', 'ssh_run_command', 'blender_code', 'tool_save', 'tool_load', 'store_install', 'activate_plugin',
+    'run_command', 'ssh_run_command', 'blender_code', 'store_install', 'activate_plugin',
     'agent_spawn', 'agent_action', 'write_file', 'edit_file', 'read_file', 'device_action', 'get_screenshot', 'capture_webcam',
     'prompt_edit', 'prompt_create', 'prompt_switch', 'prompt_pieces', 'switch_toolset', 'switch_model', 'set_voice',
     'schedule_task', 'set_alarm', 'elevate_toolset', 'reset_chat', 'slash_command',

@@ -83,9 +83,9 @@ def test_one_collision_rule_guards_every_install_door():
                       if not p.stem.startswith("_") and not (SYSTEM_PLUGINS_DIR / p.stem).is_dir())
     assert "core function" in core_name_collision(a_function)
     assert core_name_collision("definitely-not-a-plugin-name") is None
+    assert "retired" in core_name_collision("toolmaker")             # removed 2026-12-08: the name stays reserved
     for door in ("core/routes/plugins.py",
-                 "core/plugins/sapphire-store/tools/store_tools.py",
-                 "core/plugins/toolmaker/tools/toolmaker.py"):
+                 "core/plugins/sapphire-store/tools/store_tools.py"):
         assert "core_name_collision(" in (PROJECT_ROOT / door).read_text(encoding="utf-8"), door
 
 
@@ -210,3 +210,19 @@ def test_boot_is_quiet_on_a_clean_tree(fake_root, caplog):
     text = _scan(fake_root, caplog)
     for bad in ("one level short", "no longer scanned", "imported by disk path", "not the shim", "shadows the plugins.py shim"):
         assert bad not in text
+
+
+def test_a_plugin_removed_while_switched_on_is_said_once(monkeypatch):
+    """Toolmaker was removed (2026-12-08). An install that had it on gets one
+    notice; the tools made with it are ordinary plugins and are not touched."""
+    import core.notify as notify
+    from core.plugin_loader import PluginLoader
+    said = []
+    monkeypatch.setattr(notify, 'notify', lambda title, **kw: said.append((title, kw)))
+    PluginLoader._say_what_left(['email', 'clock'])
+    assert said == []
+    PluginLoader._say_what_left(['email', 'toolmaker'])
+    (title, kw), = said
+    assert 'Tool Maker' in title and kw['once'] is True and kw['key'] == 'toolmaker-removed'
+    assert 'keep working' in kw['body']
+    assert not (PROJECT_ROOT / 'core' / 'plugins' / 'toolmaker').exists()

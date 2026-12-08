@@ -357,15 +357,15 @@ class FunctionManager:
         if not loose:
             return
         logger.warning(f"[TOOLS] user/functions/ is retired: {len(loose)} tool file(s) there are no longer loaded "
-                       f"({', '.join(loose)}). Make each a plugin in user/plugins/ (Toolmaker can); the files are untouched.")
+                       f"({', '.join(loose)}). Make each a plugin in user/plugins/; the files are untouched.")
         try:
             from core import notify
             notify.notify("Loose tool files are no longer loaded", level="warning", source="tools",
                           key="user-functions-retired", once=True,
                           body=(f"{len(loose)} tool file(s) in user/functions/ stopped loading with this update: "
                                 f"{', '.join(loose)}. That folder ran code with no signature check. The files are "
-                                f"untouched. To keep one, make it a plugin in user/plugins/ (Toolmaker can read the "
-                                f"old file and build it). Toolsets that listed their tools are shorter now, and a chat or "
+                                f"untouched. To keep one, make it a plugin in user/plugins/ (the plugin author guide "
+                                f"in the docs says how). Toolsets that listed their tools are shorter now, and a chat or "
                                 f"a task set to one of these files by name has no tools until it is given a toolset."),
                           go={'view': 'settings', 'tab': 'plugins'})
         except Exception as e:

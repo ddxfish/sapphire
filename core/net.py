@@ -115,6 +115,47 @@ def classify(host) -> str:
     return 'wan'
 
 
+def inward(url) -> str:
+    """Why `url` points at this machine or the local network, or '' when it is
+    the wide internet. For work that must never be pointed inward: a turn an
+    API key started (her web tools handed a key the router's admin page, a
+    local model server, Home Assistant: hunt, v3 rung 4). The host's own
+    shape first (classify), then what its name resolves to. With a remote
+    proxy doing the DNS the name is not resolved here: the fetch leaves
+    through the proxy, which cannot reach this network, and asking the local
+    resolver would tell it a name the proxy was set up to hide."""
+    import socket
+    try:
+        host = urlsplit(url if '://' in str(url) else f'//{url}').hostname or ''
+    except ValueError:
+        return 'not an address'
+    if not host:
+        return 'not an address'
+    if classify(host) == 'lan':
+        return f"{host} is this machine or the local network"
+    try:
+        return '' if ipaddress.ip_address(host.strip('[]')).is_global else f"{host} is not a public address"
+    except ValueError:
+        pass
+    try:
+        import config
+        if getattr(config, 'SOCKS_ENABLED', False) and getattr(config, 'SOCKS_REMOTE_DNS', False):
+            return ''
+    except Exception:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except (OSError, ValueError):
+        return ''                               # it does not resolve: the fetch says so in its own words
+    for info in infos:
+        try:
+            if not ipaddress.ip_address(info[4][0].split('%')[0]).is_global:
+                return f"{host} resolves to a local address"
+        except ValueError:
+            continue
+    return ''
+
+
 def _lane_for_url(url) -> str:
     """Lane for a full URL. Malformed URLs raise requests' InvalidURL
     (a RequestException AND a ValueError) so existing except-clauses

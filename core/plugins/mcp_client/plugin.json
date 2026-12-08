@@ -16,7 +16,7 @@
       "entry": "daemon.py"
     },
     "routes": [
-      {"method": "GET",    "path": "servers",                  "handler": "routes/servers.py:list_servers", "class": "read"},
+      {"method": "GET",    "path": "servers",                  "handler": "routes/servers.py:list_servers", "class": "config"},
       {"method": "POST",   "path": "servers",                  "handler": "routes/servers.py:add_server", "browser": true},
       {"method": "DELETE", "path": "servers/{name}",           "handler": "routes/servers.py:remove_server", "class": "shape"},
       {"method": "POST",   "path": "servers/{name}/reconnect", "handler": "routes/servers.py:reconnect_server", "class": "shape"},

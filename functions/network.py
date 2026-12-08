@@ -175,6 +175,17 @@ def _website_status(url: str) -> tuple:
         return f"Error checking {url}: {e}", False
 
 
+def _inward_for_a_key(arguments) -> str:
+    """As functions/web.py: an API key's turn is not shown this machine or the local network."""
+    from core import token_perms
+    url = str((arguments or {}).get('url') or '').strip()
+    if not url or token_perms.caller_id() is None:
+        return ''
+    why = net.inward(url if '://' in url else 'https://' + url)
+    return (f"Refused: {why}. A turn an API key started may check the web, "
+            f"not this machine or the local network.") if why else ''
+
+
 def execute(function_name: str, arguments: dict, config) -> tuple:
     """Execute network function. Returns (result_string, success_bool)."""
     try:
@@ -182,6 +193,8 @@ def execute(function_name: str, arguments: dict, config) -> tuple:
             return _get_external_ip()
         elif function_name == "check_internet":
             return _check_internet()
+        elif function_name == "website_status" and _inward_for_a_key(arguments):
+            return _inward_for_a_key(arguments), False
         elif function_name == "website_status":
             return _website_status(arguments.get("url", ""))
         else:

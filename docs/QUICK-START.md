@@ -301,7 +301,6 @@ Now that you're set up, explore:
 - [CHAT-ROOM.md](CHAT-ROOM.md) — Group chat rooms with several personas and guests
 - [SLASH-COMMANDS.md](SLASH-COMMANDS.md) — `/compact`, `/undo` and the rest of the composer commands
 - [AGENTS.md](AGENTS.md) — Spawn background AI workers
-- [TOOLMAKER.md](TOOLMAKER.md) — Let the AI create its own tools
 - [PLUGINS.md](PLUGINS.md) — Extend Sapphire with plugins
 - [GAME-ROOM.md](GAME-ROOM.md) — Games and interactive stories with your AI
 - [NETWORK.md](NETWORK.md) — Proxy routing and what phones home

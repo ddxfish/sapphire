@@ -1,5 +1,5 @@
 # core/code_validator.py
-# AST validation for untrusted Python code (toolmaker + unsigned plugins in managed mode)
+# AST validation for untrusted Python code (unsigned plugins in managed mode)
 
 import ast
 import os

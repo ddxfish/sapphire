@@ -67,9 +67,9 @@ def _boot(path):
     s = ContinuityScheduler.__new__(ContinuityScheduler)
     s._tasks_path = path
     s._tasks, s._lock = {}, threading.Lock()
-    with patch('core.notify.notify') as said:
+    with patch('core.notify.notify') as said, patch('core.plugin_settings.say_moved') as moved:     # the once-per-install "keys moved" row has its own stand-in
         s._load_tasks()
-    s.said = said
+    s.said, s.moved = said, moved
     return s
 
 
@@ -108,6 +108,7 @@ def test_a_boot_moves_the_secrets_out_of_the_file_and_every_reader_still_has_the
         assert now == was
     assert on_disk['open-1']['trigger_config']['secret'] == '', "a webhook the person left open is left as it is"
     s.said.assert_not_called()
+    s.moved.assert_called_once()            # ... and the owner is told once what the move means (going back, backups)
 
 
 def test_the_next_boot_reads_them_back_and_writes_nothing(store, path):

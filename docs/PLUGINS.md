@@ -36,11 +36,11 @@ Every plugin carries a badge:
 | Unsigned | No signature | Only when unsigned plugins are allowed |
 | Tampered | A signature that doesn't match (edited files, or a key nobody trusts) | Never |
 
-Unsigned plugins are **blocked by default**. The banner at the top of Settings → Plugins says "Unsigned plugins blocked"; its switch allows them (`ALLOW_UNSIGNED_PLUGINS`). Most community plugins, and anything Sapphire builds with the Toolmaker, are unsigned. See [SIGNING.md](SIGNING.md).
+Unsigned plugins are **blocked by default**. The banner at the top of Settings → Plugins says "Unsigned plugins blocked"; its switch allows them (`ALLOW_UNSIGNED_PLUGINS`). Most community plugins are unsigned. See [SIGNING.md](SIGNING.md).
 
 ## Writing your own
 
-The **[Plugin Author Guide](plugin-author/README.md)** covers everything. For a single tool, the [Toolmaker](TOOLMAKER.md) is quicker.
+The **[Plugin Author Guide](plugin-author/README.md)** covers everything.
 
 | Guide | What's inside |
 |---|---|
@@ -84,6 +84,6 @@ PLUGINS: Settings → Plugins (toggle live, no restart; filters; 🔄 Rescan; �
 
 INSTALL: Store (System → Store) or your store_browse/store_install (installs + enables at once, no confirm step); + Install Plugin = GitHub URL (branch / tree ok), GitLab, or .zip.
 
-TRUST: official / verified author load; unsigned loads only with ALLOW_UNSIGNED_PLUGINS (Settings → Plugins banner switch, default off); tampered (edited signed files or an unknown key) never loads. Toolmaker-made plugins are unsigned. If a plugin "won't load", check its badge and the banner switch first, then Missing deps.
+TRUST: official / verified author load; unsigned loads only with ALLOW_UNSIGNED_PLUGINS (Settings → Plugins banner switch, default off); tampered (edited signed files or an unknown key) never loads. If a plugin "won't load", check its badge and the banner switch first, then Missing deps.
 
 MUTUALLY EXCLUSIVE: mindpalace vs any other memory-engine plugin (manifest essential: "memory"); the legacy `memory` plugin left core in 2.17. Writing plugins: plugin-author/ai-reference (your compact reference), plugin-author/README.

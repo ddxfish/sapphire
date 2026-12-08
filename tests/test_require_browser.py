@@ -201,7 +201,6 @@ PLUGIN_SETTINGS_BROWSER_ONLY = {
     'status': ['custom_status_commands'],
     'claude-code': ['claude_binary', 'permission_mode', 'workspace_dir', 'coder_instructions', 'project_instructions',
                     'plugin_instructions', 'core_instructions', 'max_budget_usd'],   # + the folder, what the coder is told, its budget
-    'toolmaker': ['validation'],
     'coding-harness': ['sandbox', 'blacklist', 'working_dir'],          # + the folder its tools open in
     'browser': ['self_login', 'guard_rails'],
     'mcp_client': ['servers'],

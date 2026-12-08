@@ -61,11 +61,10 @@ Make Sapphire act on her own initiative. This is where the substrate becomes a b
 1. **Spawn an agent** to research something absurdly specific — *"research swiss cheese"* — and watch her come back with findings. Agents run in parallel and report back when done.
 2. **Teach her during a conversation** and ask about it later. The Mind group fills up: memories, people, goals, and the documents in her Library.
 3. **Meet the Mind Palace.** The default memory engine — layered, connected chunks with a librarian that tends them while you sleep. Memory that maintains itself is the difference between a notebook and a mind.
-4. **Use the toolmaker.** Ask Sapphire to build a custom tool you'd find useful. She writes it, validates it, and installs it at runtime — its settings appear in the UI.
-5. **Play in the Game Room.** Games and interactive stories where she runs the world — and you see just how far personas, prompts, and tools stack.
-6. **Create a system service.** `systemd --user` unit so Sapphire boots with your machine and stays alive. She becomes ambient, not session-bound.
+4. **Play in the Game Room.** Games and interactive stories where she runs the world — and you see just how far personas, prompts, and tools stack.
+5. **Create a system service.** `systemd --user` unit so Sapphire boots with your machine and stays alive. She becomes ambient, not session-bound.
 
-📚 [AGENTS.md](AGENTS.md) · [MEMORY.md](MEMORY.md) · [KNOWLEDGE.md](KNOWLEDGE.md) · [TOOLMAKER.md](TOOLMAKER.md) · [GAME-ROOM.md](GAME-ROOM.md) · [INSTALLATION.md](INSTALLATION.md)
+📚 [AGENTS.md](AGENTS.md) · [MEMORY.md](MEMORY.md) · [KNOWLEDGE.md](KNOWLEDGE.md) · [GAME-ROOM.md](GAME-ROOM.md) · [INSTALLATION.md](INSTALLATION.md)
 
 ---
 
@@ -113,7 +112,7 @@ TOPIC → DOC:
 - Memory — the Mind Palace (default engine, scopes memory + people, user/memory/mind.db), Self sheet: MEMORY.md
 - Library (knowledge): KNOWLEDGE.md · Goals: GOALS.md · Entities/contacts: PEOPLE.md · Feature list: SELF.md
 - Triggers — heartbeat, scheduled tasks: CONTINUITY.md · daemons, webhooks: DAEMONS-WEBHOOKS.md
-- Agents (background workers): AGENTS.md · Toolmaker (AI-built tools): TOOLMAKER.md
+- Agents (background workers): AGENTS.md
 - Plugins — install, enable, store: PLUGINS.md · authoring: plugin-author/README.md · signing: SIGNING.md
 - Privacy, vault, private chats: PRIVACY.md
 - Network — SOCKS proxy, LAN/WAN split, what phones home: NETWORK.md
@@ -130,5 +129,5 @@ TIER SUMMARY:
 1. First Boot — installed, wizard done (core/routes/setup.py order: consent/Welcome, mode; then easy, or advanced = you, brain, voice, audio, gate "You're set", then optional plugins, look, next), she answers
 2. Make Her Yours — prompts, toolsets, personas, spice, appearance, multiple chats, slash commands, chat room
 3. Operator — plugins (Store under System), integrations, daemons (Triggers nav group), scheduled tasks, phone, network, notifications, MCP door
-4. Living Workshop — agents, Mind Palace memory + Library, toolmaker, game room, systemd service
+4. Living Workshop — agents, Mind Palace memory + Library, game room, systemd service
 5. Final Boss — she builds and ships her own plugin (unsigned: no plugin.sig; self-signed = failed = blocked)

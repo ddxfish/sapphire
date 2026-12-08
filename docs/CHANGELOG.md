@@ -1,3 +1,6 @@
+# 2.17.10 - Removals and events
+- Making events have owners
+- Removing old features like toolmaker
 # 2.17.9 - Credential manager
 - Risky changes to multi user credentials
 # 2.17.8 - Remove system wide defaults

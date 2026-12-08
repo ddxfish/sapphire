@@ -1899,12 +1899,6 @@ async def update_plugin_settings(plugin_name: str, request: Request, _=Depends(r
             raise HTTPException(status_code=403, detail=(
                 f"These settings can be changed from a signed-in browser only, not with an API token: {', '.join(closed)}"))
 
-    # Block toolmaker trust mode in managed mode
-    from core.settings_manager import settings as sm
-    if plugin_name == 'toolmaker' and sm.is_managed():
-        if settings.get('validation') == 'trust':
-            raise HTTPException(status_code=403, detail="Trust mode is disabled in managed mode")
-
     try:
         merged = patch_plugin_settings(plugin_name, settings)
     except plugin_settings.SecretNotStored as e:

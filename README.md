@@ -33,7 +33,6 @@ Hey I'm Chris, a solo dev with a burning passion for this project. Sapphire is a
 - **Prompts** - [PROMPTS.md](docs/PROMPTS.md) Assembled prompts let you swap one section like location or emotions for dynamic feels.
 - **Spice** - [SPICE.md](docs/SPICE.md) Random prompt snippets injected each reply to keep things unpredictable.
 - **Self-Modification** - The AI edits its own prompt and swaps personality pieces and emotions mid-conversation.
-- **Tool Maker** - [TOOLMAKER.md](docs/TOOLMAKER.md) The AI writes, validates, and installs new tools with their own settings page at runtime.
 
 **Mind**
 - **Memory** - [MEMORY.md](docs/MEMORY.md) Semantic vector search across 100K+ labeled entries.

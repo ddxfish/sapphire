@@ -51,9 +51,12 @@ PLUGINS_JSON_LOCK = threading.RLock()
 # The folder is asked for on every import, so a test that points
 # USER_PLUGINS_DIR at its own tree is covered too.
 plugin_code_module.watch_user_band(lambda: (USER_PLUGINS_DIR,))
-# Core-ui plugin names from before the class retired (2026-10-25): an old
-# install's plugins.json may still enable them, so no user plugin may take one.
-RETIRED_PLUGIN_NAMES = frozenset({"setup-wizard"})
+# Names of plugins that used to ship here: an old install's plugins.json may
+# still enable them, so no user plugin may take one. `setup-wizard`: the
+# Core-ui class of plugins retired (2026-10-25). `toolmaker`: removed 2026-12-08 (Krem:
+# "we are going to make something better"); what she made with it are ordinary
+# plugins in user/plugins/ and load as they always did.
+RETIRED_PLUGIN_NAMES = frozenset({"setup-wizard", "toolmaker"})
 
 
 def _exec_as_module(path: Path, name: str) -> dict:
@@ -166,7 +169,7 @@ def palace_memory_rows(user_dir: Path):
 
 def core_name_collision(name: str):
     """Why `name` may not be installed into the user band, or None. ONE rule for
-    every install door — the REST installer, the store tool, Toolmaker. A user
+    every install door — the REST installer, the store tool. A user
     plugin that takes a shipped plugin's name shadows it at the next boot: the
     third-party code runs under the shipped name, scopes and tool names, or,
     blocked as unsigned, the shipped plugin is simply gone from the registry
@@ -466,6 +469,7 @@ class PluginLoader:
             logger.warning(f"[PLUGINS] featured plugin pin skipped: {e}")
         enabled_list = self._get_enabled_list()
         disabled_list = self._get_disabled_list()
+        self._say_what_left(enabled_list)
         # The engine verdict holds for this boot even when plugins.json could
         # not take it (a no-op when it could): a boot on the wrong engine
         # strands whatever it saves.
@@ -535,8 +539,9 @@ class PluginLoader:
         # every backup) is moved to the credential store. Every plugin found,
         # switched on or not: a key typed for a plugin since switched off sits
         # in its file just the same.
-        for name in list(self._plugins):
-            self._move_secret_settings(name)
+        moved = [name for name in list(self._plugins) if self._move_secret_settings(name)]
+        if moved:
+            plugin_settings.say_moved(len(moved))
 
         # plugins_ready: fires once per scan, after every enabled plugin has
         # registered (tools, hooks, prompt packs, games). The "after my own
@@ -553,7 +558,7 @@ class PluginLoader:
             info = self._plugins.get(name) or {}
             capabilities = (info.get("manifest") or {}).get("capabilities", {})
             schema, spec = capabilities.get("settings", []), capabilities.get("state_secrets", [])
-            report = {'moved': [], 'kept': {}}
+            report, state_moved = {'moved': [], 'kept': {}}, False
             if plugin_settings.secret_keys(schema):
                 report = plugin_settings.move_plaintext(
                     name, schema, paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT))
@@ -564,6 +569,7 @@ class PluginLoader:
                 # the secret fields of its state (an account's token): through
                 # the plugin's own state object, the one its code saves with
                 state_report = plugin_settings.move_state_plaintext(name, spec, self.get_plugin_state(name))
+                state_moved = bool(state_report.get('moved'))
                 if state_report['kept'] and not report['kept']:
                     settled_how = ""            # an account's token has no box on the settings page
                 report['kept'].update(state_report['kept'])
@@ -574,8 +580,10 @@ class PluginLoader:
                               f"It could not be moved to the encrypted store: {keys}. {name} goes on using its "
                               f"own copy, which works. {settled_how}".strip(),
                               source=name, key=f"plugin-secret-kept:{name}")
+            return bool(report.get('moved')) or bool(state_moved)
         except Exception as e:
             logger.error(f"[PLUGINS] secret settings of '{name}' were not moved: {e}")
+            return False
 
     def _fire_plugins_ready(self, reason: str, loaded: int = 1, plugin: str = None):
         """The "registration finished, re-assert anything runtime-owned" moment.
@@ -792,6 +800,23 @@ class PluginLoader:
             except Exception:
                 pass
         return []
+
+    @staticmethod
+    def _say_what_left(enabled_list):
+        """A plugin that was removed from Sapphire while this install had it
+        switched on is said once: never a silent gap in the plugin list."""
+        if "toolmaker" not in (enabled_list or ()):
+            return
+        try:
+            from core import notify
+            notify.notify("Tool Maker has been removed", level="info", source="plugins",
+                          key="toolmaker-removed", once=True,
+                          body=("Tool Maker is no longer part of Sapphire, so she can no longer write a new tool "
+                                "from a chat. The tools she made with it are ordinary plugins in user/plugins and "
+                                "keep working exactly as before."),
+                          go={'view': 'settings', 'tab': 'plugins'})
+        except Exception as e:
+            logger.debug(f"[PLUGINS] removal notice not posted: {e}")
 
     def _get_enabled_list(self) -> list:
         """Read enabled plugins from user/webui/plugins.json."""

@@ -307,7 +307,7 @@ def _install(slug, plugin_settings=None):
             # Check if already installed
             from core.plugin_loader import plugin_loader
             from core.paths import PROJECT_ROOT, USER_PLUGINS_DIR
-            # One rule with the REST installer and Toolmaker: a user plugin may
+            # One rule with the REST installer: a user plugin may
             # not take a shipped plugin's name — at the next boot it would shadow
             # it, or, blocked as unsigned, erase it from the registry.
             from core.plugin_loader import core_name_collision

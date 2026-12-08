@@ -557,7 +557,8 @@ def test_the_boot_scan_and_a_late_load_both_run_the_move():
     from core.paths import PROJECT_ROOT
     src = (PROJECT_ROOT / 'core' / 'plugin_loader.py').read_text(encoding='utf-8')
     scan = src.split('    def scan(self')[1].split('    def _move_secret_settings')[0]
-    assert 'for name in list(self._plugins):\n            self._move_secret_settings(name)' in scan
+    assert 'moved = [name for name in list(self._plugins) if self._move_secret_settings(name)]' in scan
+    assert 'plugin_settings.say_moved(len(moved))' in scan           # said once per install, only when something moved
     assert '        self._move_secret_settings(name)            # a plugin installed or switched on after boot' in src, \
         "at the plugin's load, and NOT inside `if settings_schema:` (a plugin may have state secrets and no settings)"
 

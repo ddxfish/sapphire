@@ -258,7 +258,28 @@ def token_may(request, record):
     from core import token_perms
     missing = token_perms.lacks(record, token_perms.class_of(request.method, template) or '')
     if missing:
+        _say_never_ticked(record, f"{request.method} {template}")
         raise HTTPException(status_code=403, detail=token_perms.refusal(missing, f"{request.method} {template}"))
+
+
+def _say_never_ticked(record, what):
+    """A key made before keys had permissions was just refused: one row for
+    THAT key, once. The update told the owner once that such keys only read
+    now; after that row was dismissed nothing in Sapphire said which
+    integration had stopped working, only the integration's own error did
+    (hunt, v3 rung 4). A key whose ticks the person has set is not said: its
+    refusals are what they chose."""
+    try:
+        if not isinstance(record, dict) or record.get('permissions') is not None or record.get('persona'):
+            return
+        from core import notify, token_perms
+        notify.notify(f"The API key{token_perms._name(record)} was refused", level='warning', source='core',
+                      key=f"api-key-never-ticked:{record.get('id')}", once=True,
+                      body=(f"It asked for {what}. It was made before API keys had permissions, so it can read and "
+                            f"nothing more until you tick what it needs: Settings > System > API Keys."),
+                      go={'view': 'settings', 'tab': 'system'})
+    except Exception as e:
+        logger.debug(f"[AUTH] refusal notice not posted: {e}")
 
 
 def token_may_plugin(request, plugin_name, declared):
@@ -271,6 +292,7 @@ def token_may_plugin(request, plugin_name, declared):
     from core import token_perms
     missing = token_perms.lacks(record, token_perms.plugin_class(request.method, declared))
     if missing:
+        _say_never_ticked(record, f"a route of the plugin '{plugin_name}'")
         raise HTTPException(status_code=403, detail=token_perms.refusal(missing, f"This route of the plugin '{plugin_name}'"))
 
 

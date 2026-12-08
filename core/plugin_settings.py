@@ -456,3 +456,23 @@ def move_state_plaintext(name: str, spec, state) -> dict:
     for label, why in report['kept'].items():
         logger.warning(f"[PLUGINS] {name}/{label} stays in the plugin's state in plain text: {why}")
     return report
+
+
+def say_moved(count: int, what: str = "plugin"):
+    """Said ONCE per install, the first time saved keys leave their files for
+    the credential store: what that means for going back to an older version
+    and for backups. The move itself is safe; what nobody was told is that an
+    older Sapphire looks for these keys where they no longer are, and that
+    the nightly archive stopped carrying them (hunt, v3 rung 4)."""
+    try:
+        from core import notify
+        notify.notify("Saved keys moved to the encrypted store", level='info', source='core',
+                      key='saved-keys-moved', once=True,
+                      body=("Plugin keys, account tokens and webhook secrets that were kept in settings files are now "
+                            "in this computer's encrypted credential store. Two things follow. Backups no longer "
+                            "carry them, and a version of Sapphire older than this one will not find them. Before "
+                            "moving to another computer or going back to an older version: Settings > Backups > "
+                            "Download my keys."),
+                      go={'view': 'settings', 'tab': 'backup'})
+    except Exception as e:
+        logger.debug(f"[PLUGIN-SETTINGS] the moved-keys notice was not posted: {e}")

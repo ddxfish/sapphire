@@ -68,23 +68,6 @@ const DANGER_PLUGINS = {
         ],
         buttonLabel: 'Enable Home Assistant',
     },
-    toolmaker: {
-        title: 'Enable Tool Maker — AI Code Execution',
-        warnings: [
-            'The AI can write Python code and install it as a live tool',
-            'Custom tools run inside the Sapphire process with full access',
-            'Validation catches common dangerous patterns but is not a sandbox',
-            'A motivated prompt injection could bypass validation',
-        ],
-        buttonLabel: 'Enable Tool Maker',
-        doubleConfirm: true,
-        stage2Title: '\u26A0 Final Confirmation — Code Execution',
-        stage2Warnings: [
-            'Custom tools persist across restarts',
-            'Review AI-created plugins in user/plugins/ periodically',
-            'Consider keeping Tool Maker out of public-facing chats',
-        ],
-    },
 };
 
 // Plugins that own a nav-rail view

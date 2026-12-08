@@ -59,7 +59,7 @@ AI_FULL_INCLUDE_PATTERN = r'<!--\s*AI_INCLUDE_FULL:\s*(.+?)\s*-->'
 ABSTRACT_DOC = "self"
 # The only docs the tool description names. It rides every system prompt,
 # so it stays tiny; query= finds everything else.
-TOP_DOCS = ("self", "tools", "toolmaker", "plugin-author/ai-reference", "troubleshooting")
+TOP_DOCS = ("self", "tools", "plugin-author/ai-reference", "troubleshooting")
 
 # Docs directory relative to this file
 DOCS_DIR = Path(__file__).parent.parent / "docs"

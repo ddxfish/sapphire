@@ -16,7 +16,7 @@
     "google.py": "sha256:26b4ea598086f4cfa67a0dc8dde9f8966044f158912f8f5e992e8a2f8c6821f9",
     "ics.py": "sha256:71debc232e991443b4ab923de588a942bd95a5dfdff13a60f1abed49e3e806ea",
     "icsw.py": "sha256:c6fc63960eb206f95b431e58b683947c992f0116eb2913406612162d53701117",
-    "plugin.json": "sha256:be57d3d05dd9af66c48c303f3a8a21be5e5e9ddfacb30461521df45ea3bf34b6",
+    "plugin.json": "sha256:11357b27449262cf5dd046852e5ac0d7b0135f0cadbe3142264af094e0ceeae4",
     "repeat.py": "sha256:7ba665000338b3176714de4d896c7c8e7aad49ec6ccf91dbb1747c0460dbbd5f",
     "routes/accounts.py": "sha256:01ced3652a7fef290178a3bf29548fec64eba81423f5e365e723f119af9adf45",
     "routes/events.py": "sha256:acbc48fae3ac8d7e7225e69d8aee4713c5918f799c7b994aa5d53b4dcbbb6a4e",
@@ -32,5 +32,5 @@
     "tools/calendar_tools.py": "sha256:60a11762fe82d160e3698a399f0ae98c5a1fa5e5d4b2efb4f3ccc13710945aaa",
     "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
   },
-  "signature": "3Q3QYTBwNwzFOOGBgnDFeqaWSHsGwahVSVaaMHusVSeRY9hfBCXInptaYqJjZjN1HGBsh216b1Kea59F3hf9DQ=="
+  "signature": "ZzgQLoEj8Ewiz6Zmeo1imN5Jlwp5n9V9dKjlhEWcn14eb4dMQeK1U0D6ev5mIy1r7fQX8wgmLoHLWEb60Ta1Ag=="
 }
