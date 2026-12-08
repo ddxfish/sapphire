@@ -96,3 +96,18 @@ def test_boot_seed_is_silent(tmp_path, sink):
     PromptManager()   # construction seeds the snapshot without emitting
     assert audit.flush(timeout=5)
     assert sink == []
+
+
+def test_a_change_reaches_the_sink_as_whoever_made_it(sink, two_people):
+    """v3 rung 4-11a: the worker is the house's and names nobody, and a sink
+    writes into ONE person's ledger. The event carries who was acting."""
+    from core import acting
+    seen = []
+    audit.register_sink('test-seam', lambda ev: seen.append((acting.person(), acting.who().door if acting.who() else None, ev['name'])))
+    with two_people.alice('browser'):
+        audit.emit({'kind': 'monolith', 'name': 'hers'})
+    with two_people.bob('token'):
+        audit.emit({'kind': 'monolith', 'name': 'his'})
+    acting.nobody(audit.emit)({'kind': 'monolith', 'name': 'the houses'})
+    assert audit.flush(timeout=5)
+    assert seen == [('alice', 'browser', 'hers'), ('bob', 'token', 'his'), (None, None, 'the houses')]

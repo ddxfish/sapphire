@@ -334,6 +334,35 @@ def nobody(fn):
     return run
 
 
+def each(door: str):
+    """Decorator for the house's work that is really each person's own: their
+    open chat at boot, their outfit, the upkeep of their memory. Run by the
+    house (nobody acting), the function runs once for every person of the
+    install, as that person, and hands back nothing. One person's failure
+    does not cost the next person their turn: everyone is done, then the first
+    failure is raised. Run with someone acting it is theirs alone, and its
+    answer is theirs. One person today, so one run, as before."""
+    def wrap(fn):
+        def run(*args, **kwargs):
+            if _acting.get() is not None:
+                return fn(*args, **kwargs)
+            failed = None
+            for who in people():
+                with as_(who, door):
+                    try:
+                        fn(*args, **kwargs)
+                    except Exception as e:
+                        failed = failed or e
+            if failed is not None:
+                raise failed
+            return None
+        run.__name__ = getattr(fn, '__name__', 'each')
+        run.__doc__ = fn.__doc__
+        run.__wrapped__ = fn
+        return run
+    return wrap
+
+
 def _given(**kw):
     """Only what the caller gave, so the call reads exactly like the plain
     threading one it stands in for (a test's stand-in Thread sees the same)."""

@@ -796,6 +796,7 @@ def test_a_compact_records_its_own_chat_and_every_start_walks_them_all(monkeypat
     import time
     monkeypatch.setattr(time, 'sleep', lambda s: None)
     monkeypatch.setattr(daily, '_session_manager', lambda: 'the session manager')
+    monkeypatch.setattr('core.api_fastapi.get_system', lambda: object())   # the app is up (it no longer asks a chat store to find out: that is a person's)
     daily._boot()
     assert seen == [['main'], None]
     monkeypatch.setattr(daily, '_stopping', True)               # unloading before the app is up: nothing
@@ -1554,3 +1555,17 @@ def test_one_date_without_a_layer_reads_the_day_then_its_memories():
     assert ok and LONG in text and 'Your days hold that date too' not in text
     text, ok = _ask('get_recent_memories', day='2026-02-09..2026-02-11')            # a range: the door line, as before
     assert ok and LONG not in text and 'Your days hold that date too' in text
+
+
+def test_the_start_up_pass_goes_through_every_persons_chats_as_that_person(monkeypatch):
+    """v3 rung 4-11a: it runs on the house's thread. Asked with nobody acting,
+    the chat store and the palace answer the first person's."""
+    from core import acting
+    seen = []
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    monkeypatch.setattr(daily, '_session_manager', lambda: f"the chats of {acting.person()}")
+    monkeypatch.setattr(daily, 'sweep', lambda chats, sm: seen.append((acting.who().person, acting.who().door, sm))
+                        or {'days': 0, 'failed': 0})
+    monkeypatch.setattr(daily, '_tell_clock', lambda: None)
+    acting.nobody(daily._catch_up)()
+    assert seen == [('alice', 'boot', 'the chats of alice'), ('bob', 'boot', 'the chats of bob')]

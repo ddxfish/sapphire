@@ -135,3 +135,24 @@ def test_she_cannot_save_an_image_into_the_global_scope(tmp_path, monkeypatch):
     monkeypatch.setattr(pt, '_get_current_scope', lambda: 'default')
     out, ok = lt.execute('memory_save_image', {'source': 'x.png', 'topic': 'boats'}, None)
     assert ok and len(called) == 1
+
+
+def test_the_librarys_start_up_work_is_done_for_every_person_as_them(monkeypatch):
+    """v3 rung 4-11a: the boot timer is the house's. Its steps resume imports,
+    migrate, merge duplicates (which deletes) and backfill: each on ONE
+    person's library, so each runs per person and never on whichever library
+    answers nobody."""
+    from core import acting
+    seen = []
+
+    class Lib:
+        def __getattr__(self, step):
+            return lambda *a, **k: seen.append((acting.person(), acting.who().door, step))
+
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    monkeypatch.setattr(lt, '_lib', lambda: Lib())
+    acting.nobody(lt._boot_resume)()
+    steps = [s for who, door, s in seen if who == 'alice']
+    assert 'merge_migrated_duplicates' in steps and 'resume_pending' in steps and 'scan_all' in steps
+    assert [s for who, door, s in seen if who == 'bob'] == steps        # the same work, again, as Bob
+    assert {door for _, door, _ in seen} == {'boot'} and seen[0][0] == 'alice' and len(seen) == 2 * len(steps)

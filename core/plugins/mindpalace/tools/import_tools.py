@@ -1254,6 +1254,7 @@ def reopen(config):
     return nudge_if_pending(config)
 
 
+@acting.each('boot')              # the loader's ready call is the house's: each person's palace, as them
 def nudge_if_pending(config):
     """Boot (plugins_ready): classic rows not yet in the palace → a row in
     the notification center, re-fired every boot while any remain (Krem's

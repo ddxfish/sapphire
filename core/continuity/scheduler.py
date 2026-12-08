@@ -675,8 +675,9 @@ class ContinuityScheduler:
         # (ExecutionContext._build_prompt) — the carrier is what survives the
         # pinned prompt becoming unresolvable (deleted, or asleep in a locked
         # vault), which used to silently drop the task onto cloud providers.
-        task["privacy_required"] = (bool(data.get("privacy_required"))
-                                    or self._prompt_requires_privacy(task["prompt"]))
+        with acting.unless_someone(acting.task_owner(task), 'task'):     # a plugin's schedule is made at boot, by nobody: the prompt read is its owner's
+            task["privacy_required"] = (bool(data.get("privacy_required"))
+                                        or self._prompt_requires_privacy(task["prompt"]))
 
         # Dynamically include all scope keys from SCOPE_REGISTRY so plugin scopes
         # propagate without code changes. Default 'none' for new tasks (disabled by default).
@@ -856,14 +857,15 @@ class ContinuityScheduler:
             # directions are fail-CLOSED only — a True left behind by a
             # since-public prompt stays until explicitly cleared.
             if "prompt" in data or "privacy_required" in data:
-                task["privacy_required"] = (
-                    bool(task.get("privacy_required"))
-                    or self._prompt_requires_privacy(task.get("prompt", "default"))
-                    # The flag comes off only when the prompt can be READ and is
-                    # public. A prompt asleep in the locked vault resolves to
-                    # nothing, which is the case the flag is kept for: an edit
-                    # saying "not private" then took it off (v3 rung 4 hunt).
-                    or (was_private and not self._prompt_known_public(task.get("prompt", "default"))))
+                with acting.unless_someone(acting.task_owner(task), 'task'):    # the house's upkeep names nobody: the prompt is read as the task's owner
+                    task["privacy_required"] = (
+                        bool(task.get("privacy_required"))
+                        or self._prompt_requires_privacy(task.get("prompt", "default"))
+                        # The flag comes off only when the prompt can be READ and is
+                        # public. A prompt asleep in the locked vault resolves to
+                        # nothing, which is the case the flag is kept for: an edit
+                        # saying "not private" then took it off (v3 rung 4 hunt).
+                        or (was_private and not self._prompt_known_public(task.get("prompt", "default"))))
             
             # Reset run count when re-enabling a completed task
             if data.get("enabled") and task.get("max_runs", 0) > 0:

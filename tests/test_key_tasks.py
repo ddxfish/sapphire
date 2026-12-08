@@ -287,3 +287,20 @@ def test_a_key_is_told_only_that_a_task_is_some_keys_never_whose(monkeypatch):
     assert served({'id': 'kA'})['by_key'] == {'name': 'automation', 'gone': False, 'may': ['Talk to her', 'Shape her']}, "its own"
     assert served({'id': 'kB'})['by_key'] == {'name': '', 'gone': False, 'may': []}
     assert 'key' not in served({'id': 'kB'})
+
+
+def test_a_task_made_or_kept_up_by_the_house_reads_its_prompt_as_its_owner(scheduler, monkeypatch):
+    """v3 rung 4-11a: the loader makes a plugin's schedule at boot and keeps
+    it up later, with nobody acting. The privacy stamp reads the prompt, and
+    a prompt is a person's (what they wear): it is read as the task's owner."""
+    from core import acting
+    seen = []
+    monkeypatch.setattr(scheduler, '_prompt_requires_privacy',
+                        lambda name: seen.append(acting.who()) or False, raising=False)
+    made = acting.nobody(scheduler.create_task)({'name': 'made by the house', 'schedule': '0 3 * * *'})
+    assert [(w.person, w.door) for w in seen] == [(acting.ONE, 'task')]
+    acting.nobody(scheduler.update_task)(made['id'], {'prompt': 'default'}, upkeep=True)
+    assert [(w.person, w.door) for w in seen][1:] == [(acting.ONE, 'task')]
+    with acting.as_('alice', 'browser'):                    # a person at their own screen: as they came
+        scheduler.update_task(made['id'], {'prompt': 'default'})
+    assert (seen[-1].person, seen[-1].door) == ('alice', 'browser')

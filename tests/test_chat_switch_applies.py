@@ -216,8 +216,9 @@ class TestWiring:
         resolves its tools when it runs (v3 rung 4-6d)."""
         src = (ROOT / "sapphire.py").read_text(encoding="utf-8")
         post_scan = src.index("plugin_loader.scan(function_manager=")
-        install = src.index("session_manager.on_switched =")
+        install = src.index("self._hook_the_switch()")          # the CALL in __init__ (the method is defined further down)
         assert install > post_scan
+        assert src.count("session_manager.on_switched =") == 1  # and that method is the one place it is installed
         assert "update_enabled_functions" not in src
         m = re.search(r"def _apply_initial_chat_settings\(self\):[\s\S]+?\n    def ", src)
         assert m and "on_switched" not in m.group(0)

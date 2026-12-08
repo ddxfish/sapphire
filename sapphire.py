@@ -400,13 +400,7 @@ class VoiceChatSystem:
         # here re-applied the open chat's toolset after the scan, and its
         # history (a name resolved before its plugin loaded, 'Enabled: []' on
         # Prime, 2026-08-19) is the history of keeping a second copy.
-        try:
-            from core import brain
-            _shown = brain.tools_shown(self.llm_chat.function_manager, brain.open_brain(self.llm_chat))
-            logger.info(f"The open chat's toolset after the plugin scan: '{_shown['name']}' "
-                        f"({_shown['function_count']} functions)")
-        except Exception as e:
-            logger.debug(f"open chat's tools not read at boot: {e}")
+        self._say_open_tools()
 
         # SWITCH MEANS APPLY (2026-08-22): from here on, every successful
         # set_active_chat applies the landing chat's settings to the brain
@@ -416,9 +410,7 @@ class VoiceChatSystem:
         # after the plugin scan: the two boot switches (game-chat handback,
         # boot eviction) ran pre-scan, before plugin prompts exist. Captures
         # self — get_system() raises 503 until the server is up.
-        from core.api_fastapi import apply_on_switch
-        self.llm_chat.session_manager.on_switched = (
-            lambda name, settings, gen: apply_on_switch(self, name, settings, gen))
+        self._hook_the_switch()
 
         # RAG orphan cleanup runs AFTER plugin_loader.scan() (Phase 4 reorder).
         # Previously this ran at line 100, BEFORE plugin loading, which meant it
@@ -478,6 +470,26 @@ class VoiceChatSystem:
     def web_active_dec(self):
         self._web_active_count = max(0, self._web_active_count - 1)
 
+    # The steps below are each person's own (their open chat, their outfit,
+    # their documents). Boot is the house's and names nobody, so each runs
+    # once for every person, as that person (acting.each).
+    @acting.each('boot')
+    def _say_open_tools(self):
+        try:
+            from core import brain
+            _shown = brain.tools_shown(self.llm_chat.function_manager, brain.open_brain(self.llm_chat))
+            logger.info(f"The open chat's toolset after the plugin scan: '{_shown['name']}' "
+                        f"({_shown['function_count']} functions)")
+        except Exception as e:
+            logger.debug(f"open chat's tools not read at boot: {e}")
+
+    @acting.each('boot')
+    def _hook_the_switch(self):
+        from core.api_fastapi import apply_on_switch
+        self.llm_chat.session_manager.on_switched = (
+            lambda name, settings, gen: apply_on_switch(self, name, settings, gen))
+
+    @acting.each('boot')
     def _cleanup_orphaned_rag(self):
         """Remove RAG scopes for chats that no longer exist."""
         try:
@@ -491,6 +503,7 @@ class VoiceChatSystem:
         except Exception as e:
             logger.warning(f"RAG orphan cleanup failed: {e}", exc_info=True)
 
+    @acting.each('boot')
     def _hand_back_game_chat(self):
         """Boot with a game/story chat still active → hand Chat back to a
         normal chat first.
@@ -520,6 +533,7 @@ class VoiceChatSystem:
         except Exception as e:
             logger.warning(f"Boot game-chat handback skipped: {e}")
 
+    @acting.each('boot')
     def reprime_pack_prompt(self, moment="late registration"):
         """Put the open chat's outfit on the person once its prompt is in the
         prompt registry. Boot calls it after the plugin scan; late registrars
@@ -550,6 +564,7 @@ class VoiceChatSystem:
         except Exception as e:
             logger.warning(f"Prompt re-prime ({moment}) failed: {e}")
 
+    @acting.each('boot')
     def _prime_default_prompt(self):
         try:
             import json
@@ -604,6 +619,7 @@ class VoiceChatSystem:
             # is put on. This used to put a hard-coded four-line persona into a
             # process-wide prompt and call it 'fallback'.
 
+    @acting.each('boot')
     def _apply_initial_chat_settings(self):
         """Run the open chat's settings through the SAME apply the chat
         switch uses (_apply_chat_settings), at boot and after a voice engine

@@ -10,6 +10,10 @@
 # emitters include async route handlers — a contended mind.db must never
 # stall the event loop or her chat turn. emit() only enqueues.
 #
+# Whose change it was rides with the event (v3 rung 4-11a): the worker is the
+# house's and names nobody, and a sink writes into ONE person's ledger. Each
+# event is delivered as whoever was acting when it was emitted.
+#
 # Event contract (dict, by 'kind'):
 #   monolith:   {kind, name, before, after, actor, reason?}
 #   component:  {kind, comp_type, key, before, after, actor, reason?}
@@ -45,16 +49,17 @@ def actor():
 
 def _run():
     while True:
-        event = _queue.get()
+        who, event = _queue.get()
         try:
             with _lock:
                 sinks = list(_sinks.items())
-            for name, fn in sinks:
-                try:
-                    fn(event)
-                except Exception as e:
-                    logger.warning(f"[AUDIT] sink '{name}' failed — record "
-                                   f"dropped: {e}")
+            with acting.as_(who.person if who else None, who.door if who else 'house'):
+                for name, fn in sinks:
+                    try:
+                        fn(event)
+                    except Exception as e:
+                        logger.warning(f"[AUDIT] sink '{name}' failed — record "
+                                       f"dropped: {e}")
         finally:
             _queue.task_done()
 
@@ -90,7 +95,7 @@ def emit(event: dict):
     # Revive the drain thread if it ever died — otherwise events queue
     # unbounded with no signal (negspace hunt, 2026-08-31).
     _ensure_worker()
-    _queue.put(event)
+    _queue.put((acting.who(), event))
 
 
 def flush(timeout: float = 5.0):

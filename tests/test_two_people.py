@@ -489,3 +489,76 @@ def test_with_nobody_acting_it_is_the_one_persons_and_the_place_is_noted(wardrob
         assert ps._assembled_state['character'] == 'set by a house thread'
     assert set(ps._people) == {acting.ONE}
     assert noted() == before + 1, "the write with nobody acting, counted; the read as the person, not"
+
+
+# ── the house's work that is each person's own (v3 rung 4-11a) ───────────────
+
+def test_house_work_that_is_each_persons_runs_once_for_each_as_them(monkeypatch):
+    from core import acting
+    seen = []
+
+    @acting.each('boot')
+    def tidy(what):
+        """Tidy a person's things."""
+        seen.append((acting.who().person, acting.who().door, what))
+        return f"tidied {what}"
+
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    assert acting.nobody(tidy)('chats') is None             # the house gets nothing back: there is no one answer
+    assert seen == [('alice', 'boot', 'chats'), ('bob', 'boot', 'chats')]
+    assert acting.nobody(acting.person)() is None           # and nobody is acting again afterwards
+    assert tidy.__name__ == 'tidy' and tidy.__doc__ == "Tidy a person's things."
+
+
+def test_asked_by_a_person_it_is_theirs_alone(two_people, monkeypatch):
+    from core import acting
+    seen = []
+
+    @acting.each('boot')
+    def tidy():
+        seen.append(acting.who())
+        return 'mine'
+
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    with two_people.bob('browser'):
+        assert tidy() == 'mine'
+    assert [(w.person, w.door) for w in seen] == [('bob', 'browser')]     # as he came, not as "boot"
+
+
+def test_one_persons_failure_does_not_cost_the_next_their_turn(monkeypatch):
+    from core import acting
+    done = []
+
+    @acting.each('boot')
+    def tidy():
+        done.append(acting.person())
+        if acting.person() == 'alice':
+            raise RuntimeError('her store is unreadable')
+
+    def house():
+        try:
+            tidy()
+        except RuntimeError as e:
+            return str(e), acting.person()
+
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    assert acting.nobody(house)() == ('her store is unreadable', None)   # still raised, and nobody left acting
+    assert done == ['alice', 'bob']
+
+
+def test_the_boot_steps_that_are_a_persons_are_marked_so():
+    """Boot is the house's. These read the open chat, the outfit or the
+    documents of ONE person, so each runs per person (acting.each). This pins
+    the seven known ones; a NEW step of that kind is caught by the running
+    app, not here: it shows up as a "nobody is acting" line at boot."""
+    import ast
+    from pathlib import Path
+    tree = ast.parse((Path(__file__).resolve().parent.parent / 'sapphire.py').read_text(encoding='utf-8'))
+    marked = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            for d in node.decorator_list:
+                if isinstance(d, ast.Call) and ast.unparse(d.func) == 'acting.each':
+                    marked.add(node.name)
+    assert marked >= {'_say_open_tools', '_hook_the_switch', '_cleanup_orphaned_rag', '_hand_back_game_chat',
+                      'reprime_pack_prompt', '_prime_default_prompt', '_apply_initial_chat_settings'}

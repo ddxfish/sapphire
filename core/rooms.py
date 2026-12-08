@@ -610,10 +610,12 @@ def chat_deleting(chat):
     _reset_guests(chat, room, closed=True)
 
 
+@acting.each('boot')
 def sweep():
     """Seat chats whose room or seat is gone are deleted: a room deleted while
-    the app was down, an import that replaced the seats. At boot, and after an
-    import. Returns the names that went."""
+    the app was down, an import that replaced the seats. At boot (the house:
+    every person's, each as them) and after an import. Returns the names that
+    went, to a person."""
     gone, seats_of = [], {}
     for c in _sm().list_chat_files() or []:
         s = c.get('settings') if isinstance(c, dict) else None

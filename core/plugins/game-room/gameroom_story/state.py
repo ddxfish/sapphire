@@ -49,19 +49,25 @@ def get_dynamic():
     prompts always resolve after a reboot. A hidden chat's costume is
     structurally absent (core's hidden filter — the old P3-T16 manual
     filter's job, now unskippable)."""
+    # The pack these merge into is ONE for the install, so it holds every
+    # person's costumes whoever asks: each person's chats are read as that
+    # person (a boot thread names nobody; a story action names one).
+    from core import acting
     out = {}
-    try:
-        for chat, row in _cs().get_all_chats(K_MONO).items():
-            if isinstance(row, dict) and row.get("name"):
-                out[row["name"]] = {
-                    "content": row.get("content", ""),
-                    "privacy_required": bool(row.get("privacy_required")),
-                    # kind 'story': hidden from every prompt picker; the
-                    # engine activates costumes by exact name (unfiltered).
-                    "kind": "story",
-                }
-    except Exception as e:
-        logger.warning(f"[STORY] dynamic monolith read failed: {e}")
+    for who in acting.people():
+        try:
+            with acting.as_(who, 'house'):
+                for chat, row in _cs().get_all_chats(K_MONO).items():
+                    if isinstance(row, dict) and row.get("name"):
+                        out[row["name"]] = {
+                            "content": row.get("content", ""),
+                            "privacy_required": bool(row.get("privacy_required")),
+                            # kind 'story': hidden from every prompt picker; the
+                            # engine activates costumes by exact name (unfiltered).
+                            "kind": "story",
+                        }
+        except Exception as e:              # one person's unreadable store never costs the others their costumes
+            logger.warning(f"[STORY] dynamic monolith read failed: {e}")
     return out
 
 

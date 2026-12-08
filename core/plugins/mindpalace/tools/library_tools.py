@@ -405,6 +405,7 @@ def execute(function_name, arguments, config):
 # later (app settled), any import jobs that survived a restart pick back up,
 # and the coexistence migration runs ONCE (marker-gated no-op forever after;
 # Admin's re-migrate button forces a fresh sweep). Failure-isolated.
+@acting.each('boot')              # the house's timer: every person's library, each as that person
 def _boot_resume():
     try:
         _lib().resume_pending()

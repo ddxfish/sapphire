@@ -730,22 +730,28 @@ def _boot():
     not held yet. The repair for a night that failed or ran with the palace
     off (a compact with nothing new publishes no event to retry on)."""
     import time
-    sm = None
+    up = False
     for _ in range(60):
         if _stopping:
             return
         try:
-            sm = _session_manager()
+            from core.api_fastapi import get_system
+            up = get_system() is not None
             break
         except Exception:
             time.sleep(5)
-    if sm is None:
+    if not up:
         return
     time.sleep(20)                          # let the boot settle; nothing here is urgent
     if _stopping:
         return
+    _catch_up()
+
+
+@acting.each('boot')                        # the house's thread: every person's chats and palace, each as that person
+def _catch_up():
     try:
-        out = sweep(None, sm)
+        out = sweep(None, _session_manager())
         with _pt()._get_connection() as conn:
             kept = conn.execute("SELECT 1 FROM chunks WHERE layer = 'daily' LIMIT 1").fetchone()
         if kept:

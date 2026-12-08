@@ -1263,3 +1263,17 @@ def test_done_with_import_is_reopened_when_the_engine_changes(palace_env, monkey
     monkeypatch.setattr(routes, 'patch_plugin_settings', lambda name, patch: writes.append(patch))
     it.reopen(env.config)
     assert writes == [] and nudged == [False, False]                       # nothing to put back: nothing is written
+
+
+def test_the_boot_nudge_looks_in_every_persons_palace_as_them(palace_env, monkeypatch):
+    """v3 rung 4-11a: the loader's ready call is made with nobody acting."""
+    from core import acting
+    env = palace_env
+    seen = []
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    monkeypatch.setattr(env.import_tools, 'import_finished', lambda: False)
+    monkeypatch.setattr(env.import_tools, 'preview',
+                        lambda config: seen.append((acting.person(), acting.who().door)) or
+                        {'pending': 0, 'stores': {}})
+    assert acting.nobody(env.import_tools.nudge_if_pending)(env.config) is None
+    assert seen == [('alice', 'boot'), ('bob', 'boot')]

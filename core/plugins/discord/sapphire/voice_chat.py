@@ -161,16 +161,20 @@ def reap_voice_chats(system, *, live=None) -> list:
     """Delete VC chats idle past their TTL via core's guarded reaper (only
     chats carrying our marker; never the active chat; never one in `live` —
     a conversation longer than the TTL must not lose its chat mid-sentence)."""
+    from core import acting
     llm = getattr(system, 'llm_chat', None)
-    sm = getattr(llm, 'session_manager', None) if llm else None
-    reap = getattr(sm, 'reap_ephemeral_chats', None)
-    if not callable(reap):
-        return []
-    try:
-        return list(reap(time.time(), source=CHAT_PREFIX, exclude=set(live or ())) or [])
-    except Exception as exc:
-        logger.debug('Discord voice chat reap skipped: %s', exc)
-        return []
+    gone = []
+    for who in acting.people():             # the bot's loop is the house's: every person's voice chats, each as them
+        with acting.as_(who, 'discord'):
+            sm = getattr(llm, 'session_manager', None) if llm else None
+            reap = getattr(sm, 'reap_ephemeral_chats', None)
+            if not callable(reap):
+                continue
+            try:
+                gone += list(reap(time.time(), source=CHAT_PREFIX, exclude=set(live or ())) or [])
+            except Exception as exc:
+                logger.debug('Discord voice chat reap skipped: %s', exc)
+    return gone
 
 
 def sanitize_chat_name(chat_name: str) -> str:

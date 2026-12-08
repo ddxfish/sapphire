@@ -82,3 +82,24 @@ def test_journal_meta_tracks_freshness():
     st.append("goblin-den", "c", {"event": "started", "room": 1, "turn": 0})
     meta = st.journal_meta("goblin-den", "c")
     assert meta and meta["rows"] == 1 and meta["updated_at"]
+
+
+def test_the_costume_pack_reads_every_persons_chats_each_as_them(monkeypatch):
+    """v3 rung 4-11a: the pack is one for the install and is rebuilt on a boot
+    thread that names nobody, or inside one person's story action."""
+    from core import acting
+    seen = []
+
+    class Store:
+        def get_all_chats(self, key):
+            me = acting.who()
+            seen.append((me.person, me.door))
+            return {"c": {"name": f"story_of_{me.person}", "content": "x"}}
+
+    monkeypatch.setattr(st, "_cs", lambda: Store())
+    monkeypatch.setattr(acting, "_people", {"a" * 32: "alice", "b" * 32: "bob"})
+    assert set(acting.nobody(st.get_dynamic)()) == {"story_of_alice", "story_of_bob"}
+    with acting.as_("bob", "browser"):                  # asked inside Bob's turn: still everyone's, and Bob again after
+        assert set(st.get_dynamic()) == {"story_of_alice", "story_of_bob"}
+        assert (acting.who().person, acting.who().door) == ("bob", "browser")
+    assert seen == [("alice", "house"), ("bob", "house")] * 2

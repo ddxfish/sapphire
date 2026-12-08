@@ -302,9 +302,14 @@ def _run():
         # it. That was the race. Scout race #1/#2.
         start_prov = _state.start_prov
 
-        counts = _count_pending(embedder)
+        # The switch is the house's and this thread names nobody: every
+        # person's documents are counted and walked, each as that person.
+        total = 0
+        for who in acting.people():
+            with acting.as_(who, 'house'):
+                total += _count_pending(embedder)['knowledge_entries']
         with _state.lock:
-            _state.total = counts['knowledge_entries']
+            _state.total = total
         _publish()
 
         if _state.total == 0:
@@ -325,9 +330,11 @@ def _run():
                 return True
             return False
 
-        _process_knowledge_entries(embedder)
-        if _cancel_check() or _provenance_changed():
-            return
+        for who in acting.people():
+            with acting.as_(who, 'house'):
+                _process_knowledge_entries(embedder)
+            if _cancel_check() or _provenance_changed():
+                return
 
         logger.info(f"Re-embed complete: {_state.done}/{_state.total} rows processed, "
                     f"{_state.errors} errors")

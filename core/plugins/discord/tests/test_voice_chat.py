@@ -233,3 +233,23 @@ def test_ensure_voice_chat_passes_keep_history_through():
     ensure_voice_chat(system, '111', '222', keep_history=True)
     payload = sm.set_named_chat_settings.call_args[0][1]
     assert payload['ephemeral_source'] == ''
+
+
+def test_the_reaper_goes_through_every_persons_voice_chats_as_them(monkeypatch):
+    """v3 rung 4-11a: the bot's loop is the house's and names nobody."""
+    from types import SimpleNamespace
+    from core import acting
+    from plugins.discord.sapphire.voice_chat import reap_voice_chats
+    seen = []
+
+    class Llm:
+        @property
+        def session_manager(self):
+            me = acting.who()
+            return SimpleNamespace(reap_ephemeral_chats=lambda now, source=None, exclude=None:
+                                   seen.append((me.person, me.door)) or [f"discord_of_{me.person}"])
+
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    gone = acting.nobody(reap_voice_chats)(SimpleNamespace(llm_chat=Llm()), live=set())
+    assert seen == [('alice', 'discord'), ('bob', 'discord')]
+    assert gone == ['discord_of_alice', 'discord_of_bob']

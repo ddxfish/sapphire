@@ -310,3 +310,24 @@ def test_cancel_stops_at_a_batch_boundary(docs, monkeypatch):
     assert stamps.count('test:NEW') == reembed.BATCH_SIZE, "the batch in hand is finished, the next is not begun"
     assert stamps.count('test:OLD') == 40 - reembed.BATCH_SIZE
     assert reembed.get_status()['current_table'] == 'cancelled' and new.embed.call_count == 1
+
+
+def test_the_job_counts_and_walks_every_persons_documents_as_them(monkeypatch):
+    """v3 rung 4-11a: a voice-of-meaning switch is the house's, and the job's
+    thread names nobody. The knowledge file is a person's."""
+    from core import acting
+    from core.embeddings import reembed
+    seen = []
+    e = _embedder(dim=64, pid='test:NEW')
+    _active(monkeypatch, e)
+    _reset_state()
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    monkeypatch.setattr(reembed, '_count_pending',
+                        lambda emb: seen.append(('count', acting.person())) or {'knowledge_entries': 2})
+    monkeypatch.setattr(reembed, '_process_knowledge_entries', lambda emb: seen.append(('walk', acting.person())))
+    with reembed._state.lock:
+        from core.embeddings import current_provenance
+        reembed._state.start_prov, reembed._state.running = current_provenance(), True
+    acting.nobody(reembed._run)()
+    assert seen == [('count', 'alice'), ('count', 'bob'), ('walk', 'alice'), ('walk', 'bob')]
+    assert reembed._state.total == 4 and reembed._state.running is False

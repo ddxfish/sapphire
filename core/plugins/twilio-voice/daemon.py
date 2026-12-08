@@ -161,11 +161,15 @@ def _reap_ephemeral():
         from core.api_fastapi import get_system
         system = get_system()
         live = set((getattr(system, "_twilio_active_calls", None) or {}).keys())
-        for who in acting.people():                 # each person's own call chats, as them (the house's loop names nobody)
-            with acting.as_(who, 'phone'):
-                system.llm_chat.session_manager.reap_ephemeral_chats(time.time(), exclude=live)
     except Exception as e:
         logger.debug(f"[TWILIO] reap skipped: {e}")
+        return
+    for who in acting.people():                     # each person's own call chats, as them (the house's loop names nobody)
+        try:
+            with acting.as_(who, 'phone'):
+                system.llm_chat.session_manager.reap_ephemeral_chats(time.time(), exclude=live)
+        except Exception as e:
+            logger.debug(f"[TWILIO] reap skipped: {e}")
 
 
 def _reconcile_once():
@@ -554,15 +558,19 @@ def _heal_holds():
         from core.api_fastapi import get_system
         system = get_system()
         live = set((getattr(system, "_twilio_active_calls", None) or {}).keys())
-        for who in acting.people():
+    except Exception as e:
+        logger.warning(f"[TWILIO] start-up check of call chats skipped: {e}")
+        return
+    for who in acting.people():
+        try:
             with acting.as_(who, 'phone'):
                 for c in system.llm_chat.list_chats():
                     name = c.get("name")
                     if name and name not in live and _restore_hold(system, name):
                         logger.warning(f"[TWILIO] chat '{name}' was left as a call had it (a restart "
                                        "mid-call) - put back to its own tools")
-    except Exception as e:
-        logger.warning(f"[TWILIO] start-up check of call chats skipped: {e}")
+        except Exception as e:
+            logger.warning(f"[TWILIO] start-up check of call chats skipped: {e}")
 
 
 def _digits(s):
