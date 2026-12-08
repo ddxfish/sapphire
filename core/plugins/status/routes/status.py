@@ -14,6 +14,13 @@ from core import paths
 
 logger = logging.getLogger(__name__)
 
+
+def _theirs(tasks):
+    """The acting person's tasks: what she and the status page say of "your schedule"."""
+    from core import acting
+    me = acting.person()
+    return [t for t in tasks if me is None or acting.task_owner(t) == me]
+
 _boot_time = time.time()
 
 
@@ -254,7 +261,7 @@ def _get_upcoming_tasks(scheduler, hours: int = 4) -> list:
         except Exception:
             now = datetime.now()
         cutoff = now + timedelta(hours=hours)
-        for t in scheduler.list_tasks():
+        for t in _theirs(scheduler.list_tasks()):
             if not t.get("enabled"):
                 continue
             cron_expr = t.get("schedule") or t.get("cron")
@@ -685,7 +692,7 @@ def get_full_status_sync(scope=_FROM_CHAT):
         try:
             if hasattr(system, 'continuity_scheduler') and system.continuity_scheduler:
                 sched = system.continuity_scheduler
-                all_tasks = sched.list_tasks()
+                all_tasks = _theirs(sched.list_tasks())
                 tasks_info["total"] = len(all_tasks)
                 tasks_info["enabled"] = sum(1 for t in all_tasks if t.get("enabled"))
                 tasks_info["running"] = sum(1 for t in all_tasks if t.get("running"))

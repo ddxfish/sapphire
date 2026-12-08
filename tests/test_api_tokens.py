@@ -434,3 +434,30 @@ def test_the_route_binds_a_real_persona_and_refuses_one_that_is_not(temp_tokens_
         _create_through_the_route({"name": "typo", "persona": "cluade"})
     assert refused.value.status_code == 400
     assert [t["name"] for t in api_tokens.list_safe()] == ["claude-code", "plain"]     # the typo made no token
+
+
+# ── whose a key is (v3 rung 4, the tail, T-c) ────────────────────────────────
+
+def test_a_person_sees_and_handles_only_their_own_keys(temp_tokens_file, monkeypatch):
+    """A key has carried its owner since rung 4-8. Nothing asked it: everyone
+    saw every key's name and last four characters and could revoke or re-tick it."""
+    from core import acting
+    from core.api_tokens import api_tokens as mgr
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    with acting.as_('alice', 'browser'):
+        hers = mgr.create('alice home assistant', permissions=['talk'])
+        her_persona = mgr.create('alice desk', persona='sapphire')
+    with acting.as_('bob', 'browser'):
+        his = mgr.create('bob script', permissions=['talk'])
+        his_persona = mgr.create('bob desk', persona='sapphire')
+        assert sorted(r['name'] for r in mgr.list_safe()) == ['bob desk', 'bob script']
+        assert mgr.revoke(hers['id']) is False                          # hers: not found for him
+        assert mgr.set_permissions(hers['id'], ['talk', 'machine']) is None
+        assert mgr.repoint_persona('sapphire', 'sapph') == ['bob desk']     # HIS persona of that name was renamed
+    assert mgr.get(hers['id'])['permissions'] == ['talk']               # untouched
+    assert mgr.get(her_persona['id'])['persona'] == 'sapphire' and mgr.get(his_persona['id'])['persona'] == 'sapph'
+    with acting.as_('alice', 'browser'):
+        assert sorted(r['name'] for r in mgr.list_safe()) == ['alice desk', 'alice home assistant']
+        assert mgr.revoke(hers['id']) is True
+    assert len(acting.nobody(mgr.list_safe)()) == 3                     # the house: every key (the door, the boot notices)
+    assert mgr.verify(secret_of(his)) is not None                       # and the door still knows each key, whoever asks

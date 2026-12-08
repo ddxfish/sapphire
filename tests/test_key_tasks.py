@@ -348,3 +348,49 @@ def test_an_event_a_key_emitted_runs_the_tasks_that_hear_it_as_that_keys(schedul
     gate.set()
     assert done.wait(5)
     assert seen == [('kOut', '"first"'), (None, '"the daemons own"'), ('kOut', '"third"')]
+
+
+# ── whose a task is (v3 rung 4, the tail, T-c) ───────────────────────────────
+
+def test_a_person_sees_and_handles_only_their_own_tasks(scheduler, monkeypatch):
+    """A task has carried its owner since rung 4-8, and the pages never asked."""
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core import acting
+    from core.routes import system as routes
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    scheduler._activity, scheduler._task_progress = [], {}
+    monkeypatch.setattr(scheduler, '_save_activity', lambda: None, raising=False)
+    monkeypatch.setattr(scheduler, '_publish_activity', lambda *a, **k: None, raising=False)
+    with acting.as_('alice', 'browser'):
+        hers = scheduler.create_task({'name': 'alice morning', 'schedule': '0 7 * * *'})
+        scheduler._log_activity(hers['id'], 'alice morning', 'complete')
+    with acting.as_('bob', 'browser'):
+        his = scheduler.create_task({'name': 'bob evening', 'schedule': '0 19 * * *'})
+        scheduler._log_activity(his['id'], 'bob evening', 'complete')
+    assert scheduler.get_task(hers['id'])['person'] == 'a' * 32
+    system = types.SimpleNamespace(continuity_scheduler=scheduler)
+    browser = types.SimpleNamespace(state=types.SimpleNamespace(api_token=False), headers={})
+    with acting.as_('bob', 'browser'):
+        names = [t['name'] for t in scheduler.list_tasks(mine=True)]
+        assert 'bob evening' in names and 'alice morning' not in names
+        assert routes._kept_task(system, scheduler.get_task(hers['id']), browser) is True     # 404 by id, for edit, delete, run
+        assert routes._kept_task(system, scheduler.get_task(his['id']), browser) is False
+        assert [e['task_name'] for e in scheduler.get_activity()] == ['bob evening']
+        assert all('person' not in e for e in scheduler.get_activity())
+        assert 'alice morning' not in str(scheduler.get_merged_timeline(12, 12))
+    with acting.as_('alice', 'browser'):
+        assert [e['task_name'] for e in scheduler.get_activity()] == ['alice morning']
+    everything = acting.nobody(lambda: [t for t in scheduler._tasks.values() if scheduler.theirs(t)])()
+    assert {'alice morning', 'bob evening'} <= {t['name'] for t in everything}      # the house's own loops: every task
+    assert len(acting.nobody(scheduler.get_activity)()) == 2
+
+
+def test_with_one_person_nothing_is_written_and_nothing_is_hidden(scheduler):
+    from core import acting
+    scheduler._activity, scheduler._task_progress, scheduler._save_activity = [], {}, lambda: None
+    made = scheduler.create_task({'name': 'the one persons', 'schedule': '0 7 * * *'})
+    scheduler._log_activity(made['id'], 'the one persons', 'complete')
+    assert 'person' not in scheduler.get_task(made['id']) and 'person' not in scheduler._activity[-1]
+    assert scheduler.theirs(scheduler.get_task(made['id']))
+    assert len(scheduler.list_tasks(mine=True)) == len(scheduler.list_tasks())

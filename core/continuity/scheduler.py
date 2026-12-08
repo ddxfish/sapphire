@@ -337,6 +337,11 @@ class ContinuityScheduler:
             "status": status,
             "details": details or {}
         }
+        # whose task it was, written as every owner is (nothing for the one
+        # person): the list is one file, read back per person (get_activity)
+        pid = acting.stamp(acting.task_owner(self._tasks.get(task_id)))
+        if pid:
+            entry[acting.PERSON_KEY] = pid
         self._activity.append(entry)
         self._activity = self._activity[-50:]  # Trim
         self._save_activity()
@@ -433,11 +438,23 @@ class ContinuityScheduler:
 
     # =========================================================================
 
-    def list_tasks(self) -> List[Dict]:
-        """Get all tasks, with live progress info merged in."""
+    @staticmethod
+    def theirs(task) -> bool:
+        """Is this task the acting person's? A task has had an owner since rung
+        4-8, and nothing a person looks at asked it: Bob's Schedule page listed
+        Alice's tasks, and he could edit, delete or run them (hunt, v3 rung 4).
+        The house (nobody acting: the scheduler's own loops) sees every task."""
+        me = acting.person()
+        return me is None or acting.task_owner(task) == me
+
+    def list_tasks(self, mine: bool = False) -> List[Dict]:
+        """Get all tasks, with live progress info merged in. `mine`: only the
+        acting person's (the pages and her tools; see theirs)."""
         with self._lock:
             tasks = []
             for t in self._tasks.values():
+                if mine and not self.theirs(t):
+                    continue
                 task = dict(t)  # shallow copy so we don't persist transient fields
                 task["running"] = self._task_running.get(t["id"], False)
                 _ev = self._cancel_events().get(t["id"])
@@ -1630,9 +1647,16 @@ class ContinuityScheduler:
         
         return next_task
     
+    def _my_activity(self) -> List[Dict]:
+        """The activity of the acting person's tasks (all of it for the house),
+        without the owner mark."""
+        me = acting.person()
+        return [{k: v for k, v in e.items() if k != acting.PERSON_KEY} for e in self._activity
+                if me is None or acting.owner_of(e.get(acting.PERSON_KEY)) == me]
+
     def get_activity(self, limit: int = 50) -> List[Dict]:
-        """Get recent activity log."""
-        return self._activity[-limit:]
+        """Get recent activity log (the acting person's)."""
+        return self._my_activity()[-limit:]
     
     def get_timeline(self, hours: int = 24) -> List[Dict]:
         """Get timeline of scheduled tasks for next N hours."""
@@ -1644,7 +1668,7 @@ class ContinuityScheduler:
 
         with self._lock:
             for task in self._tasks.values():
-                if not task.get("enabled"):
+                if not task.get("enabled") or not self.theirs(task):
                     continue
                 if task_type(task) in EVENT_TYPES:
                     continue
@@ -1702,7 +1726,7 @@ class ContinuityScheduler:
         past = []
         with self._lock:
             task_map = {t["id"]: t for t in self._tasks.values()}
-        for entry in self._activity:
+        for entry in self._my_activity():
             try:
                 ts = datetime.fromisoformat(entry["timestamp"])
                 if ts.tzinfo is None:

@@ -165,7 +165,10 @@ def execute(function_name, arguments, config_obj=None):
         scheduler = system.continuity_scheduler
 
         # Rate limit: count existing AI-scheduled tasks
-        ai_tasks = [t for t in scheduler.list_tasks() if t.get("source") == "ai_scheduled"]
+        from core import acting
+        me = acting.person()                # the cap is each person's: another person's tasks never fill it
+        ai_tasks = [t for t in scheduler.list_tasks() if t.get("source") == "ai_scheduled"
+                    and (me is None or acting.task_owner(t) == me)]
         if len(ai_tasks) >= MAX_AI_TASKS:
             return f"Maximum AI-scheduled tasks reached ({MAX_AI_TASKS}). Delete some in Schedule before creating more.", False
 

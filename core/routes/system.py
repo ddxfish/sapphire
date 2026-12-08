@@ -655,8 +655,15 @@ def _task_private(system, task) -> bool:
 def _kept_task(system, task, request) -> bool:
     """A private task does not exist for an API token: not in the list, and 404
     by id. Running one was refused first (R4-3); its message could still be
-    read, rewritten or deleted (4T-0)."""
-    return bool(task) and token_caller(request) and _task_private(system, task)
+    read, rewritten or deleted (4T-0). And another person's task does not
+    exist for anyone but its owner (the tail of rung 4): the same answer on
+    the list, by id, and for an edit, a delete or a run."""
+    if not task:
+        return False
+    me = acting.person()
+    if me is not None and acting.task_owner(task) != me:
+        return True
+    return token_caller(request) and _task_private(system, task)
 
 
 def _by_key(task: dict) -> dict:

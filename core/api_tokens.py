@@ -218,11 +218,22 @@ class ApiTokensManager:
             logger.info(f"API token '{name}' created (id={entry['id'][:8]})")
             return entry
 
+    @staticmethod
+    def _theirs(t) -> bool:
+        """Is this key the acting person's? A key has had an owner since rung
+        4-8 and the page never asked: everyone saw everyone's keys and could
+        revoke or re-tick them (hunt, v3 rung 4). The house (nobody acting)
+        sees every key: the checks at the door, the notices at boot."""
+        from core import acting
+        me = acting.person()
+        return me is None or acting.token_owner(t) == me
+
     def revoke(self, token_id: str) -> bool:
-        """Revoke by ID. Returns True if found and removed."""
+        """Revoke by ID. Returns True if found and removed. Another person's
+        key is not found."""
         with self._lock:
             for i, t in enumerate(self._tokens):
-                if t.get('id') == token_id:
+                if t.get('id') == token_id and self._theirs(t):
                     name = t.get('name', '?')
                     del self._tokens[i]
                     if not self._save():
@@ -242,7 +253,7 @@ class ApiTokensManager:
         from core import token_perms
         with self._lock:
             for t in self._tokens:
-                if t.get('id') == token_id:
+                if t.get('id') == token_id and self._theirs(t):
                     before = dict(t)
                     t['permissions'] = token_perms.clean(permissions)
                     if t.get('persona'):
@@ -269,7 +280,9 @@ class ApiTokensManager:
         next persona to take over, memory scope and all (hunt 2026-11-08).
         Returns the touched token names."""
         with self._lock:
-            hit = [t for t in self._tokens if t.get('persona') == old]
+            # the acting person's keys: a persona is a name in ONE person's layer,
+            # and another person's keys point at THEIR persona of that name
+            hit = [t for t in self._tokens if t.get('persona') == old and self._theirs(t)]
             if not hit:
                 return []
             before = [dict(t) for t in hit]
@@ -356,9 +369,10 @@ class ApiTokensManager:
         }
 
     def list_safe(self) -> List[dict]:
-        """List tokens with the secret MASKED. For UI display."""
+        """List tokens with the secret MASKED. For UI display: the acting
+        person's keys (every key for the house)."""
         with self._lock:
-            return [self._row(t) for t in self._tokens]
+            return [self._row(t) for t in self._tokens if self._theirs(t)]
 
     def count(self) -> int:
         with self._lock:
