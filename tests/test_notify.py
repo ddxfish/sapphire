@@ -552,6 +552,29 @@ class TestOwners:
         assert [(e['type'], e.owner) for e in seen] == [('notifications_read', acting.EVERYONE),
                                                         ('notifications_cleared', acting.EVERYONE)]
 
+    def test_a_row_made_from_an_event_is_the_events_persons(self, n, people, two_people, bus):
+        """A voice session's own error and a plugin's warning about one
+        person's thing arrive on the bus with their owner (v3 rung 4 tail,
+        T-d): the row is theirs. An event that is the house's makes a house row."""
+        from core.event_bus import Events
+        n.init()
+        bus.publish(Events.STT_ERROR, {'message': 'The chat you were talking in is closed'}, owner='alice')
+        bus.publish(Events.PLUGIN_NOTICE, {'plugin': 'game', 'severity': 'warning', 'message': 'Your save is full'},
+                    owner='alice')
+        bus.publish(Events.STT_ERROR, {'message': 'Wakeword heard, but the mic is busy'})
+        with two_people.bob():
+            assert [r['title'] for r in n.rows()] == ['Wakeword heard, but the mic is busy']
+        with two_people.alice():
+            assert sorted(r['title'] for r in n.rows()) == [
+                'The chat you were talking in is closed', 'Wakeword heard, but the mic is busy', 'Your save is full']
+
+    def test_a_progress_row_can_be_a_persons(self, n, people, two_people):
+        with n.progress('Importing her memories', owner='alice'):
+            with two_people.bob():
+                assert n.rows() == []
+        with two_people.alice():
+            assert [(r['title'], r['state']) for r in n.rows()] == [('Importing her memories', 'done')]
+
     def test_a_rows_events_go_to_its_owners_tabs(self, n, people, two_people, seen):
         rid = n.begin('Her download', owner='alice')
         n.tick(rid, done=1, total=2)

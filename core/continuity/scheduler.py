@@ -277,7 +277,8 @@ class ContinuityScheduler:
                     body = ("Its passphrase is kept in the encrypted store, which could not give it back on this "
                             "computer. Callers cannot unlock tools until you set the passphrase again on the rule.")
                 notify.notify(title, 'warning', body, source='continuity', key=f"task-secret-locked:{task_id}:{field}",
-                              go={'view': 'webhooks'} if field == 'secret' else None)
+                              go={'view': 'webhooks'} if field == 'secret' else None,
+                              owner=acting.task_owner(self._tasks.get(task_id)))
             except Exception as e:
                 logger.warning(f"[Continuity] could not post the notice for {name}.{field}: {e}")
 

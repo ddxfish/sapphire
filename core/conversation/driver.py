@@ -215,7 +215,8 @@ class ConversationDriver:
         if getattr(self, '_session_over', False):
             try:
                 from core.event_bus import publish, Events
-                publish(Events.STT_ERROR, {"message": VOICE_SESSION_OVER_MSG})
+                publish(Events.STT_ERROR, {"message": VOICE_SESSION_OVER_MSG},
+                        owner=acting.person() or acting.EVERYONE)       # this session's person
             except Exception:
                 pass
             self._cue("error")
@@ -343,7 +344,8 @@ class ConversationDriver:
                 if voice_moved(self.system, _spoken_in):
                     logger.warning("[CONV] the chat changed while the person was speaking — utterance dropped")
                     try:
-                        publish(Events.STT_ERROR, {"message": VOICE_MOVED_MSG})
+                        publish(Events.STT_ERROR, {"message": VOICE_MOVED_MSG},
+                                owner=acting.person() or acting.EVERYONE)
                     except Exception:
                         pass
                     self._cue("error")

@@ -11,7 +11,7 @@ import config
 from core.auth import require_login, require_browser
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT, reapply_if_active
 from core.event_bus import publish, Events
-from core import prompts, prompt_vault
+from core import acting, prompts, prompt_vault
 from core import paths
 
 logger = logging.getLogger(__name__)
@@ -639,7 +639,8 @@ async def activate_toolset(toolset_name: str, request: Request, _=Depends(requir
                                    expected_active=_active):
         raise HTTPException(status_code=409,
                             detail="Active chat changed — toolset not applied")
-    publish(Events.TOOLSET_CHANGED, {"name": toolset_name})
+    publish(Events.TOOLSET_CHANGED, {"name": toolset_name},
+            owner=acting.person() or acting.EVERYONE)       # put on THIS person's chat
     return {"status": "success", "toolset": toolset_name}
 
 
@@ -1675,7 +1676,8 @@ async def activate_spice_set(set_name: str, request: Request, _=Depends(require_
         raise HTTPException(status_code=409,
                             detail="Active chat changed — spice set not applied")
 
-    publish(Events.SPICE_CHANGED, {"spice_set": set_name})
+    publish(Events.SPICE_CHANGED, {"spice_set": set_name},
+            owner=acting.person() or acting.EVERYONE)       # put on THIS person's chat
     return {"status": "success", "spice_set": set_name}
 
 

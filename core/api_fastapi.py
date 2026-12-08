@@ -24,7 +24,7 @@ from core.auth import (
 )
 from core.setup import get_password_hash, save_password_hash, verify_password, is_setup_complete
 from core.event_bus import publish, Events
-from core import prompts
+from core import acting, prompts
 from core.fs_utils import replace_with_retry
 from core import paths
 
@@ -889,7 +889,8 @@ def _apply_prompt_setting(system, settings: dict):
     # open tab receives it): the pages only need to know to look again.
     from core.brain import may_name
     said = '' if (prompts.is_vault_prompt(prompt_name) or not may_name(prompt_name)) else prompt_name
-    publish(Events.PROMPT_CHANGED, {"name": said, "action": "loaded"})
+    publish(Events.PROMPT_CHANGED, {"name": said, "action": "loaded"},
+            owner=acting.person() or acting.EVERYONE)       # put on THIS person's chat
 
 
 def _apply_chat_settings_rest(system, settings: dict):
@@ -911,7 +912,8 @@ def _apply_chat_settings_rest(system, settings: dict):
     try:
         toolset_key = "toolset" if "toolset" in settings else "ability" if "ability" in settings else None
         if toolset_key:
-            publish(Events.TOOLSET_CHANGED, {"name": settings[toolset_key]})
+            publish(Events.TOOLSET_CHANGED, {"name": settings[toolset_key]},
+                    owner=acting.person() or acting.EVERYONE)       # this person's chat, their pages
     except Exception as e:
         logger.error(f"Error announcing the toolset: {e}")
 
@@ -963,7 +965,13 @@ def tools_changed(system, action=None):
                 "function_count": shown["function_count"]}
         if action:
             data["action"] = action
-        publish(Events.TOOLSET_CHANGED, data)
+        # The name and the count are the chat on THIS person's screen: theirs.
+        # A plugin that came or went is everyone's news: the others are told
+        # to look again, with nobody's chat in it.
+        me = acting.person()
+        publish(Events.TOOLSET_CHANGED, data, owner=me or acting.EVERYONE)
+        if me is not None and len(acting.people()) > 1:
+            publish(Events.TOOLSET_CHANGED, {"action": action} if action else {})
     except Exception as e:
         logger.debug(f"tools_changed not announced: {e}")
 
@@ -995,7 +1003,8 @@ def reapply_if_active(system, domain: str, name: str, changed=None):
         if chat_settings.get(domain) != name:
             return
         if domain == 'toolset':
-            publish(Events.TOOLSET_CHANGED, {"name": name})
+            publish(Events.TOOLSET_CHANGED, {"name": name},
+                    owner=acting.person() or acting.EVERYONE)       # the chat on this person's screen wears it
         elif domain == 'prompt':
             # Existence is "it is there", not "its content is truthy": the
             # 'blank' prompt is empty on purpose (2026-04-27 fix).

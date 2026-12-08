@@ -831,3 +831,147 @@ def test_a_notice_is_kept_for_the_person_whose_turn_made_it(two_people):
         llm.pending_notices = []
     with two_people.bob():
         assert llm.pending_notices == [{'message': 'his'}]
+
+
+# ── v3 rung 4 tail, T-d: a person's rows and events that went out as the house's ──
+
+def _sent(monkeypatch, *modules):
+    """What is published, and to whom ('the house': no owner was named)."""
+    sent = []
+    def publish(name, data=None, ephemeral=False, **kw):
+        sent.append((name, dict(data or {}), kw.get('owner', 'the house')))
+    for m in modules:
+        monkeypatch.setattr(m, publish)
+    return sent
+
+
+def test_what_is_put_on_alices_chat_is_told_to_her_pages_alone(two_people, monkeypatch):
+    """The chat page's toolset pill takes the name from the event. Sent to
+    everyone, Alice opening a chat showed her toolset on Bob's page."""
+    import core.api_fastapi as api
+    from core import acting
+    sent = _sent(monkeypatch, 'core.api_fastapi.publish', 'core.event_bus.publish')
+    monkeypatch.setattr('core.prompt_state.drop_vault_pieces', lambda: False)
+    # on the CLASS: a stand-in set on the one manager stays on it as its own attribute after the undo
+    monkeypatch.setattr(type(api.prompts.prompt_manager), 'full_scenario_presets', lambda self: {})
+    monkeypatch.setattr(api.prompts, 'is_vault_prompt', lambda name: False)
+    monkeypatch.setattr('core.brain.may_name', lambda name: True)
+    with two_people.alice():
+        api._apply_chat_settings(None, {'prompt': 'hers', 'toolset': 'work'})
+    assert [(n, d.get('name'), who) for n, d, who in sent] == [
+        ('prompt_changed', 'hers', 'alice'), ('toolset_changed', 'work', 'alice')]
+    del sent[:]
+    acting.nobody(api._apply_chat_settings_rest)(None, {'toolset': 'all'})      # nobody acting: as its name says
+    assert [who for _, _, who in sent] == [acting.EVERYONE]
+
+
+def test_a_plugin_that_came_or_went_is_everyones_news_without_anyones_chat_in_it(two_people, monkeypatch):
+    import core.api_fastapi as api
+    from core import acting
+    from unittest.mock import MagicMock
+    sent = _sent(monkeypatch, 'core.api_fastapi.publish')
+    monkeypatch.setattr('core.brain.tools_shown', lambda fm, built: {'function_count': 7})
+    monkeypatch.setattr('core.brain.open_brain', lambda llm: None)
+    monkeypatch.setattr('core.brain.toolset_setting', lambda settings: 'work')
+    system = MagicMock()
+    with two_people.alice():                                    # one person in the house: one event, as it always was
+        api.tools_changed(system, 'plugin_toggle')
+    assert sent == [('toolset_changed', {'name': 'work', 'function_count': 7, 'action': 'plugin_toggle'}, 'alice')]
+    del sent[:]
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    with two_people.alice():
+        api.tools_changed(system, 'plugin_toggle')
+    assert sent == [('toolset_changed', {'name': 'work', 'function_count': 7, 'action': 'plugin_toggle'}, 'alice'),
+                    ('toolset_changed', {'action': 'plugin_toggle'}, 'the house')]
+
+
+def test_a_repaired_toolset_is_not_announced_as_the_one_a_chat_wears(monkeypatch):
+    """The pill took the name: after Repair it showed the last toolset repaired, on every page."""
+    from core.toolsets import engine_drift, toolset_manager
+    sent = _sent(monkeypatch, 'core.event_bus.publish', 'core.api_fastapi.publish')
+    monkeypatch.setattr(engine_drift, '_engine', lambda: next(iter(engine_drift.SWAPS)))
+    monkeypatch.setattr(toolset_manager, 'repair_engine_drift', lambda engine: ['work', 'home'])
+    monkeypatch.setattr('core.api_fastapi.get_system', lambda: None)
+    engine_drift.repair()
+    assert [(n, d) for n, d, _ in sent] == [('toolset_changed', {'action': 'repaired'})]
+
+
+def test_a_spice_set_put_on_alices_chat_is_told_to_her_pages(two_people):
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / 'core/routes/content.py').read_text(encoding='utf-8')
+    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.AsyncFunctionDef) and n.name == 'activate_spice_set')
+    calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, 'id', '') == 'publish']
+    assert len(calls) == 1 and any(k.arg == 'owner' for k in calls[0].keywords)
+
+
+def test_a_voice_sessions_own_error_goes_to_its_person(two_people, monkeypatch):
+    from core.conversation.driver import ConversationDriver
+    sent = _sent(monkeypatch, 'core.event_bus.publish', 'core.conversation.driver.publish')
+    monkeypatch.setattr('core.voice_privacy.voice_lands', lambda system: ('default', False))
+    d = ConversationDriver.__new__(ConversationDriver)
+    d.system, d._chat_name, d._session_over, d._cue = None, '', True, lambda name: None
+    with two_people.bob():
+        assert d._voice_gone()
+    assert [(n, who) for n, _, who in sent] == [('stt_error', 'bob')]
+
+
+def test_a_locked_task_secret_is_told_to_the_tasks_owner(two_people, monkeypatch):
+    from core import acting
+    from core.continuity.scheduler import ContinuityScheduler
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    rows = []
+    monkeypatch.setattr('core.notify.notify', lambda title, *a, **kw: rows.append((kw['key'], kw['owner'])))
+    s = ContinuityScheduler.__new__(ContinuityScheduler)
+    s._tasks = {'t1': {'name': 'hook', 'person': 'b' * 32}, 't2': {'name': 'old'}}
+    acting.nobody(s._say_locked)([('t1', 'hook', 'secret'), ('t2', 'old', 'passphrase')])    # the scheduler loads as the house
+    assert rows == [('task-secret-locked:t1:secret', 'bob'), ('task-secret-locked:t2:passphrase', acting.ONE)]
+
+
+# A row about one person's own work (their memory scope, their chat's days,
+# their import, their voice session) names its owner: `owner=` at the call.
+# (file, words that are in that call and no other)
+_PERSON_ROWS = [
+    ('core/plugins/mindpalace/tools/librarian.py', 'librarian:'),
+    ('core/plugins/mindpalace/tools/librarian.py', 'librarian-run:'),
+    ('core/plugins/mindpalace/tools/daily.py', 'daily-intro'),
+    ('core/plugins/mindpalace/tools/daily.py', 'daily-full'),
+    ('core/plugins/mindpalace/tools/daily.py', 'daily-cap-80'),
+    ('core/plugins/mindpalace/tools/daily.py', 'daily-record'),
+    ('core/plugins/mindpalace/tools/import_tools.py', 'Classic memories are waiting to be imported'),
+    ('core/plugins/mindpalace/tools/import_tools.py', 'Importing classic memories'),
+    ('core/continuity/scheduler.py', 'task-secret-locked:'),
+    ('core/conversation/manager.py', 'conversation-no-stt'),
+    ('core/chat/compress.py', 'compress'),
+    ('core/notify.py', "'stt'"),
+    ('core/plugins/bitcoin/send.py', 'btc-send-'),
+    ('core/auth.py', 'api-key-never-ticked:'),
+    ('core/devices/health.py', 'device:'),
+    ('core/commands.py', "'commands'"),
+    ('core/documents.py', 'document-'),
+]
+
+
+def _row_calls(src, words):
+    """The notify/begin/progress calls in `src` with `words` in them: a whole
+    string, or part of one when it is long enough to be nobody else's."""
+    import ast
+    want = words.strip("'")
+    def said(call):
+        return any(v == want or (len(want) > 8 and want in v) for v in
+                   (n.value for n in ast.walk(call) if isinstance(n, ast.Constant) and isinstance(n.value, str)))
+    return [c for c in ast.walk(ast.parse(src)) if isinstance(c, ast.Call)
+            and getattr(c.func, 'attr', getattr(c.func, 'id', '')) in ('notify', 'begin', 'progress') and said(c)]
+
+
+@pytest.mark.parametrize('path,words', _PERSON_ROWS, ids=[w for _, w in _PERSON_ROWS])
+def test_a_persons_row_names_its_owner(path, words):
+    from pathlib import Path
+    calls = _row_calls((Path(__file__).resolve().parent.parent / path).read_text(encoding='utf-8'), words)
+    assert len(calls) == 1, f"{path}: {len(calls)} notify calls with {words!r} in them"
+    assert any(k.arg == 'owner' for k in calls[0].keywords), f"{path}: the row with {words!r} is posted as the house's"
+
+
+def test_the_owner_check_sees_a_row_with_no_owner():
+    src = "notify.notify('x', key=f\"librarian:{scope}\")\n_notify.begin('y', key='compress', owner=me)\n"
+    assert [any(k.arg == 'owner' for k in c.keywords) for w in ('librarian:', 'compress') for c in _row_calls(src, w)] == [False, True]

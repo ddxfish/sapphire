@@ -210,8 +210,9 @@ def _tell_user(row, title, level='info'):
     """A notification: the record a person sees even when the chat lost it
     (a reply stopped mid-send says 'cancelled' in the chat)."""
     try:
-        from core import notify
+        from core import acting, notify
         notify.notify(title, level=level, source='bitcoin', key=f"btc-send-{row['id']}",
+                      owner=acting.person(),          # the person whose turn sent it: an amount and an address
                       body=f"{btc(row['sat'])} BTC from wallet '{row['scope']}' to {row['to']}. "
                            f"Transaction {row['txid']}")
     except Exception as e:

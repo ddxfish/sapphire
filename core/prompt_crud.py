@@ -1134,8 +1134,10 @@ def activate_prompt(name: str, system) -> tuple[bool, str]:
             return False, (f"Preset '{name}' failed validation — activation "
                            f"aborted, previous prompt kept")
     try:
+        from core import acting
         from core.event_bus import publish, Events
-        publish(Events.PROMPT_CHANGED, {"name": name, "action": "loaded"})
+        publish(Events.PROMPT_CHANGED, {"name": name, "action": "loaded"},
+                owner=acting.person() or acting.EVERYONE)       # put on THIS person's chat
     except Exception:
         pass
     return True, f"Activated '{name}'"

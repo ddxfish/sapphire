@@ -8,7 +8,7 @@
     "qr.py": "sha256:350de4c1468f12d15db8fed0639e409ed36ffc427462498cbbb791265ecf287c",
     "routes/qr.py": "sha256:29aef4bdd6a632128b02786801bb5f5f8b1e44d923cb9398765611350a96fb1a",
     "routes/wallets.py": "sha256:72392b552215fe126ce15945eb97c7b861c17df9cecf2a5444024cbd09a466ae",
-    "send.py": "sha256:eef034ed20a09db1dbe2b86cc9f17e4f093638c11792a035d35efb20bde82090",
+    "send.py": "sha256:2e8066b587bc7ba6cb4a24217476b4ac0c97d12a00bc6eb12fec45be4554814f",
     "tests/test_bitcoin_qr.py": "sha256:a3c8d48e7c4174ea7f48ac088cf838d7bc2a7fa2d7f94ccec87a18c561251c8c",
     "tests/test_bitcoin_send.py": "sha256:05f7b3c5f7f6fdc695edd19ca13e27527eab909fbe906e08ff7b8a52cd329089",
     "tests/test_bitcoin_wallets.py": "sha256:c875b673087dd12224b1c0d1fece94c18c0d79fbd34c3944973015dda757d014",
@@ -16,5 +16,5 @@
     "wallets.py": "sha256:ecd4f6be6472370a49018208b7573634307d6d6e888483e7e6e52fae780ed265",
     "web/index.js": "sha256:6194aa2c89dc570191d2f754cf9356a1d8441317aea9a0c71a94e9f0054b60a5"
   },
-  "signature": "qcwnk6PTG6Ud1F9/kiQdtRz4OXPd0I5Dg1kbEZoZYdLlYoAWFStP2pTEmDynX24VlqqwTgnsCKA7ZjEY2wp9AQ=="
+  "signature": "aljs3U8F7OM9yU42PnZilIZLLOhp1dIHXy+5m9v2RMHpyZLq7lv29muUn4snw1VZVakmoOlCdP1BJ7hL/0H6Ag=="
 }

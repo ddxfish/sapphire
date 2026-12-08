@@ -1110,7 +1110,7 @@ def _claim(scope, what, kind='sort', chat=None, batch=None):
             from core import notify as _notify
             nid = _notify.begin(f"Librarian: {_PASS_LABELS.get(kind, kind)} on '{scope}'",
                                 source='mindpalace', key=f"librarian:{scope}:{kind}",
-                                go={'view': 'self'})
+                                go={'view': 'self'}, owner=acting.person())
             with _state_lock:
                 _state['nid'] = nid
         except Exception as e:
@@ -1472,7 +1472,7 @@ def run_begin(scope, label):
     try:
         from core import notify as _notify
         nid = _notify.begin(f"Librarian: {label} on '{scope}'", source='mindpalace',
-                            key=f"librarian-run:{scope}", go={'view': 'self'})
+                            key=f"librarian-run:{scope}", go={'view': 'self'}, owner=acting.person())
     except Exception as e:
         logger.debug(f"[LIBRARIAN] run row not opened: {e}")
     with _runs_lock:

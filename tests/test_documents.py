@@ -83,6 +83,28 @@ def test_add_list_remove(store):
     assert docs.remove('c', 'a.txt') is False
 
 
+def test_a_big_files_progress_row_is_the_uploaders_and_never_names_a_private_chats_file(store, monkeypatch):
+    """The row was the house's and named the file: every person saw it, and a
+    private chat's file name was kept in the plain notifications file, which
+    stays readable while the vault is locked (v3 rung 4 tail, T-d)."""
+    from contextlib import contextmanager
+    from core import acting
+    rows = []
+    @contextmanager
+    def progress(title, **kw):
+        rows.append((title, kw.get('key'), kw.get('done_title'), kw.get('owner')))
+        yield type('H', (), {'update': lambda self, *a, **k: None})()
+    monkeypatch.setattr('core.notify.progress', progress)
+    monkeypatch.setattr(docs, 'EMBED_BATCH', 2)
+    private = {'vaulted': True, 'c': False}
+    monkeypatch.setattr(docs, '_chat_private', lambda chat: private[chat])
+    with acting.as_('alice', 'browser'):
+        docs.add('c', 'taxes.txt', _long_text(20))
+        docs.add('vaulted', 'diagnosis.txt', _long_text(20))
+    assert rows == [('Reading taxes.txt', 'document-taxes.txt', 'taxes.txt is ready', 'alice'),
+                    ('Reading a document', None, 'The document is ready', 'alice')]
+
+
 def test_path_in_a_name_is_dropped(store):
     assert docs.add('c', '..\\..\\evil/x.txt', b'hi')['filename'] == 'x.txt'
 

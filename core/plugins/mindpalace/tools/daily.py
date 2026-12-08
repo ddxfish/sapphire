@@ -429,7 +429,7 @@ def _tell_first():
     try:
         from core import notify
         notify.notify('Day summaries are now kept in memory', level='info', source='mindpalace',
-                      key='daily-intro', once=True, go={'view': 'layer-daily'},
+                      key='daily-intro', once=True, go={'view': 'layer-daily'}, owner=acting.person(),
                       body="Each finished day that /compact-daily summarized is also saved to that chat's "
                            'memory scope, where every chat on the same scope can find it. See them in '
                            "Mind > Daily. The switch is Mind > Settings > Memories > Keep each day's summary.")
@@ -444,12 +444,13 @@ def _tell_cap(scope, held, full):
         from core import notify
         if full:
             notify.notify(f"Day summaries are full in scope '{scope}'", level='warning', source='mindpalace',
-                          key='daily-full', go={'view': 'layer-daily'},
+                          key='daily-full', go={'view': 'layer-daily'}, owner=acting.person(),
                           body=f"New days are not being saved there. Delete old days in Mind > Daily "
                                f"(scope '{scope}') to make room.")
         else:
             notify.notify(f"Day summaries are 80% full in scope '{scope}'", level='warning',
                           source='mindpalace', key='daily-cap-80', once=True, go={'view': 'layer-daily'},
+                          owner=acting.person(),
                           body='When it is full, new days stop being saved there. Old days can be deleted '
                                f"in Mind > Daily (scope '{scope}').")
     except Exception as e:
@@ -709,7 +710,7 @@ def sweep(chats=None, sm=None) -> dict:
         try:
             from core import notify
             notify.notify('Some day summaries were not saved to memory', level='warning',
-                          source='mindpalace', key='daily-record',
+                          source='mindpalace', key='daily-record', owner=acting.person(),
                           body='They stay in their chat and are tried again at the next start and the next '
                                'daily compact, until they roll off the chat. The reason is in the log '
                                '(search for [DAILY]).')

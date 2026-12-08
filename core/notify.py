@@ -501,7 +501,7 @@ class _Handle:
 
 @contextmanager
 def progress(title, source='core', go=None, key=None, body='', done_title=None, failed_title=None, lazy=False,
-             words=str, stall=None, hosts=(), retry=None):
+             words=str, stall=None, hosts=(), retry=None, owner=None):
     """with progress("Downloading voice Amy", source="piper") as p: p.update(done, total)
     Leaves done (done_title names the finished thing); an exception leaves
     failed with its words (failed_title names that) and is re-raised. words:
@@ -510,9 +510,10 @@ def progress(title, source='core', go=None, key=None, body='', done_title=None, 
     that is often already done. stall: seconds without a tick before the row
     says it is not moving (watch()); hosts: where it downloads from, so it can
     say why. retry: the repair a failed row offers as "Try again" (a name
-    given to register_repair(), with its argument: 'switch:STT_PROVIDER=x')."""
+    given to register_repair(), with its argument: 'switch:STT_PROVIDER=x').
+    owner: whose row it is (see notify())."""
     def born():
-        rid = begin(title, source, go, key, body)
+        rid = begin(title, source, go, key, body, owner=owner)
         if stall:
             watch(rid, stall, hosts)
         return rid
@@ -782,7 +783,7 @@ def _on_plugin_notice(event):
     if not msg:
         return
     if sev in ('warning', 'error', 'critical'):
-        notify(msg, sev, source=plugin, go=_PLUGINS)
+        notify(msg, sev, source=plugin, go=_PLUGINS, owner=_theirs(event))
     else:
         flash(msg, 'success' if sev == 'success' else 'info')
 
@@ -856,7 +857,7 @@ def _on_task_done(event):
 def _on_stt_error(event):
     msg = (event.get('data') or {}).get('message')
     if msg:
-        notify(msg, 'error', key='stt', go={'view': 'settings', 'tab': 'stt'})
+        notify(msg, 'error', key='stt', go={'view': 'settings', 'tab': 'stt'}, owner=_theirs(event))
 
 
 def _api_keys_notice():

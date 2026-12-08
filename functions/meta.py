@@ -1306,7 +1306,9 @@ def _switch_toolset(args):
     if not system.llm_chat.session_manager.update_chat_settings(
             {"toolset": match}, expected_active=_intended):
         return "Active chat changed mid-switch — toolset not saved.", False
-    publish(Events.TOOLSET_CHANGED, {"name": match})
+    from core import acting
+    publish(Events.TOOLSET_CHANGED, {"name": match},
+            owner=acting.person() or acting.EVERYONE)       # the chat of the person whose turn this is
     logger.info(f"AI switched toolset to: {match}")
 
     # what the chat's turns are given now, built from the settings just saved

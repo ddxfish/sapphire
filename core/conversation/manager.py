@@ -171,7 +171,8 @@ class ConversationManager:
         try:
             from core import notify
             notify.notify("Conversation mode did not start", 'warning', self.refused, source='conversation',
-                          key='conversation-no-stt', go={'view': 'settings', 'tab': 'stt'})
+                          key='conversation-no-stt', go={'view': 'settings', 'tab': 'stt'},
+                          owner=acting.person())          # whoever tried to start it
         except Exception as e:
             logger.debug(f"[CONV] notice skipped: {e}")
         return True

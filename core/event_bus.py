@@ -43,6 +43,10 @@ EVERYONE_EVENTS = frozenset({
     "system_warning", "wakeword_maker.job",
     # the layer everyone shares: prompts, pieces, toolsets, spices, settings.
     # A person's own layer (rung 6) names its owner at the site.
+    # What is put ON a chat (a chat switch, Activate, her own switch tool) is that
+    # person's and names them: `owner=acting.person() or acting.EVERYONE`.
+    # The pill in the chat page takes the name from the event: sent to everyone,
+    # one person's switch showed their toolset on another's page.
     "prompt_changed", "prompt_deleted", "components_changed", "toolset_changed", "spice_changed",
     "settings_changed",
 })

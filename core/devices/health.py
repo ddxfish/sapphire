@@ -136,7 +136,8 @@ def _tell(device_id, online):
         specs = [_engine()._registry().get_driver(p.get('driver')) or {} for p in row.get('parts', [])]
         ordinary = bool(specs) and all(s.get('comes_and_goes') for s in specs)
         notify.notify(f"{name} is {'online' if online else 'offline'}", 'info' if online or ordinary else 'warning',
-                      key=f"device:{device_id}", go={'view': 'settings', 'tab': 'devices'})
+                      key=f"device:{device_id}", go={'view': 'settings', 'tab': 'devices'},
+                      owner=acting.device_owner(row))         # as the device is listed: to its owner
     except Exception as e:
         logger.debug(f"[DEVICES] notify for {device_id} failed: {e}")
 

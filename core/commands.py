@@ -135,7 +135,8 @@ def _tell(chat, title, level='info'):
         private = settings is None or bool(settings.get('private_chat'))   # unreadable: assume sealed
     except Exception:
         private = True
-    notify.notify(title, level, source='commands', private=private)
+    from core import acting
+    notify.notify(title, level, source='commands', private=private, owner=acting.person())    # after THEIR turn
 
 
 def _unreadable(sm, chat):

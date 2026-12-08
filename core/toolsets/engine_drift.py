@@ -155,7 +155,10 @@ def repair():
         for name in changed:
             if system is not None:
                 reapply_if_active(system, 'toolset', name)
-            publish(Events.TOOLSET_CHANGED, {"name": name})
+        # Everyone's pages read the toolsets again. No name: the chat page's
+        # pill takes a name from this event as the toolset its chat wears, and
+        # a repaired toolset is not that (it showed the last one repaired).
+        publish(Events.TOOLSET_CHANGED, {"action": "repaired"})
     except Exception as e:
         logger.warning(f"[TOOLSETS] repaired, but the live toolset did not reload: {e}")
     return f"{len(changed)} toolset{'s' if len(changed) != 1 else ''} now match {_LABEL.get(engine, engine)}."

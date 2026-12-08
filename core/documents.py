@@ -233,7 +233,13 @@ def add(chat, filename, raw, still_there=None) -> dict:
     chunks = kb.chunk_text(text, overlap_tokens=0) if text else []
     if len(chunks) > EMBED_BATCH:
         from core.notify import progress
-        with progress(f"Reading {name}", source='core', key=f'document-{name}', done_title=f"{name} is ready") as p:
+        # The row is the uploader's. A private chat's file is not named: the
+        # row is kept in a plain file that stays readable when the vault is locked.
+        private = _chat_private(chat)
+        with progress("Reading a document" if private else f"Reading {name}", source='core',
+                      key=None if private else f'document-{name}',
+                      done_title="The document is ready" if private else f"{name} is ready",
+                      owner=acting.person()) as p:
             with _for_chat(chat):
                 stamps = _embed(chunks, p.update)
     else:

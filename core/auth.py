@@ -277,7 +277,8 @@ def _say_never_ticked(record, what):
                       key=f"api-key-never-ticked:{record.get('id')}", once=True,
                       body=(f"It asked for {what}. It was made before API keys had permissions, so it can read and "
                             f"nothing more until you tick what it needs: Settings > System > API Keys."),
-                      go={'view': 'settings', 'tab': 'system'})
+                      go={'view': 'settings', 'tab': 'system'},
+                      owner=acting.token_owner(record))       # a key is listed to its owner alone: so is its name
     except Exception as e:
         logger.debug(f"[AUTH] refusal notice not posted: {e}")
 

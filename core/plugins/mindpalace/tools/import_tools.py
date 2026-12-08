@@ -1281,7 +1281,7 @@ def nudge_if_pending(config):
         f"{', '.join(bits)} from Memory (legacy) are not in the Mind Palace "
         f"yet. Mind › Import shows what will come across and brings it in; "
         f"the old databases are never changed.",
-        source='mindpalace', key=NUDGE_KEY, go={'view': 'import'})
+        source='mindpalace', key=NUDGE_KEY, go={'view': 'import'}, owner=acting.person())
 
 
 def _dismiss_nudge(notify):
@@ -1366,7 +1366,7 @@ def _run_import(what: str, config, scope=None, include_removed=False) -> str:
         try:
             from core import notify as _notify
             with _notify.progress("Importing classic memories", source='mindpalace',
-                                  go={'view': 'import'},
+                                  go={'view': 'import'}, owner=acting.person(),
                                   done_title="Classic memories imported",
                                   failed_title="Import of classic memories failed") as h:
                 text = _run_import_locked(what, config, progress=h, scope=scope,
