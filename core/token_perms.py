@@ -25,14 +25,55 @@
 # hand: core/auth.require_login, and for plugin routes the dispatcher in
 # core/routes/plugins.py. A signed-in browser is never asked.
 #
-# NOT here yet (the turn engine's, after the brain work): what a key may do at
-# the MCP door, and a cap on her tools inside a token's own chat turn. A token
-# that may `talk` can still ask her to do what that chat's tools allow.
+# NOT here yet (4T-3, in steps): what a key may do at the MCP door, and a cap on
+# her tools inside a token's own chat turn. A token that may `talk` can still
+# ask her to do what that chat's tools allow. The first step is below: the key
+# that started something can be asked for (`started_by`).
 import json
 import logging
+from contextvars import ContextVar
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# ── The key a request came in with (v3 rung 4T-3) ──
+# A key's record used to end with its request: the MCP door was handed a
+# persona's NAME, and a turn of hers knew only whose key it was (core/acting).
+# So nothing past the route could ask "which key started this, and what may it
+# do". The id is kept here for the rest of the context, set at the proof
+# (core/auth.require_login), and everything that carries a context on carries
+# it: asyncio.to_thread, the chat inbox (an item runs in the context it was
+# put from, so a `tell` that runs after its request has ended still has it),
+# a Turn, an agent's thread and the report it sends back later.
+# What it does NOT follow: a scheduled task made in such a turn (it runs from
+# the scheduler, days later), a room's own loop.
+_caller = ContextVar('api_key_caller', default=None)
+
+
+def arrive(record):
+    """A request proved it holds this key (core/auth.require_login only)."""
+    _caller.set(str(record.get('id') or '?') if isinstance(record, dict) else None)
+
+
+def started_by():
+    """The API key that started what is running now, or None when no key did
+    (the person at a browser, the house's own work). Read from the store AT
+    THE ASK: its ticks as they are now, and a key revoked since is answered
+    {'gone': True} with no ticks, never None (None is the person). The secret
+    is not in the answer."""
+    key_id = _caller.get()
+    if key_id is None:
+        return None
+    try:
+        from core.api_tokens import api_tokens
+        record = api_tokens.get(key_id)
+    except Exception as e:
+        logger.error(f"the key that started this could not be looked up ({type(e).__name__}): it holds nothing")
+        record = None
+    if not isinstance(record, dict):
+        return {'id': key_id, 'name': '', 'persona': None, 'permissions': [], 'gone': True}
+    return {'id': key_id, 'name': record.get('name') or '', 'persona': record.get('persona') or None,
+            'permissions': sorted(held(record)), 'gone': False}
 
 # (id, the words on the page, one line under them). Order is the page's.
 TICKS = (

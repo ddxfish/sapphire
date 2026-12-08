@@ -321,3 +321,76 @@ def test_the_person_is_told_once_how_many_keys_now_only_read(tokens, monkeypatch
     said.clear()
     notify._api_keys_notice()
     assert not [s for s in said if s[2].get('key') == 'api-keys-permissions'], "nothing to say once each key has been looked at"
+
+
+# ── the key that started something (4T-3a) ──
+
+def _login(monkeypatch, record, session=None):
+    """What a request sees after require_login, asked INSIDE that request's
+    context: (started_by() there, started_by() on a worker thread)."""
+    import core.setup as setup
+    from core.api_tokens import api_tokens
+    stored = '$2b$12$' + 'A' * 53
+    monkeypatch.setattr(setup, 'get_password_hash', lambda: stored)
+    monkeypatch.setattr(api_tokens, 'verify', lambda c: record)
+    monkeypatch.setattr(api_tokens, 'get', lambda key_id: record if record and record.get('id') == key_id else None)
+    req = _request('POST /mcp' if (record or {}).get('persona') else 'GET /api/status')
+    if session is not None:
+        req.session = session if session != 'live' else {'logged_in': True, 'pw': stored[:29]}
+
+    async def go():
+        assert await auth.require_login(req) is True
+        return token_perms.started_by(), await asyncio.to_thread(token_perms.started_by), req
+    return asyncio.run(go())
+
+
+def test_the_key_that_started_a_request_can_be_asked_for_past_the_route(monkeypatch):
+    """The record used to end with the request object: the MCP door and a
+    turn of hers could not ask which key started them."""
+    record = {'id': 'k1', 'name': 'desk script', 'key': 'sk_secret_not_real', 'permissions': ['talk', 'shape', 'nonsense']}
+    here, on_a_thread, _ = _login(monkeypatch, record)
+    assert here == {'id': 'k1', 'name': 'desk script', 'persona': None, 'permissions': ['shape', 'talk'], 'gone': False}
+    assert on_a_thread == here, "a worker thread (asyncio.to_thread copies the context) is asked the same"
+    assert 'sk_secret_not_real' not in json.dumps(here), "the answer never carries the secret"
+    assert token_perms.started_by() is None, "and outside that request nobody's key is here"
+
+
+def test_it_is_read_from_the_store_at_the_ask_so_a_change_or_a_revoke_is_seen(monkeypatch):
+    from core.api_tokens import api_tokens
+    record = {'id': 'k1', 'name': 't', 'permissions': ['talk']}
+    monkeypatch.setattr(api_tokens, 'get', lambda key_id: record if key_id == 'k1' else None)
+
+    def later():
+        token_perms.arrive(record)
+        first = token_perms.started_by()['permissions']
+        record['permissions'] = []                                     # unticked on the page meanwhile
+        second = token_perms.started_by()['permissions']
+        monkeypatch.setattr(api_tokens, 'get', lambda key_id: None)    # and then revoked
+        return first, second, token_perms.started_by()
+    import contextvars
+    first, second, gone = contextvars.copy_context().run(later)
+    assert first == ['talk'] and second == []
+    assert gone == {'id': 'k1', 'name': '', 'persona': None, 'permissions': [], 'gone': True}, \
+        "a revoked key holds nothing; it is never answered None, which is the person"
+
+
+def test_a_persona_key_is_named_with_its_persona_and_a_browser_is_nobodys_key(monkeypatch):
+    persona_key = {'id': 'k2', 'name': 'p', 'persona': 'claude', 'permissions': []}
+    here, _, req = _login(monkeypatch, persona_key)
+    assert here['persona'] == 'claude' and here['id'] == 'k2' and req.state.token is persona_key
+    # a signed-in browser that also sends a key's Bearer is the person: no key started it
+    here, on_a_thread, req = _login(monkeypatch, persona_key, session='live')
+    assert here is None and on_a_thread is None and not hasattr(req.state, 'token')
+    from core.routes import mcp as route
+    assert route._persona(req) is None, "and the MCP door gives it no persona's tools"
+
+
+def test_a_lookup_that_fails_holds_nothing(monkeypatch):
+    from core.api_tokens import api_tokens
+    monkeypatch.setattr(api_tokens, 'get', lambda key_id: (_ for _ in ()).throw(RuntimeError('store')))
+    import contextvars
+
+    def ask():
+        token_perms.arrive({'id': 'k9'})
+        return token_perms.started_by()
+    assert contextvars.copy_context().run(ask)['gone'] is True

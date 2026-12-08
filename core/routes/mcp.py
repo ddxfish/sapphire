@@ -29,13 +29,13 @@ def _server():
 
 
 def _persona(request):
-    """The persona the caller's API token speaks as, or None: a plain token,
-    or the browser's own session."""
-    auth = request.headers.get('Authorization') or ''
-    if not auth.startswith('Bearer '):
-        return None
-    from core.api_tokens import api_tokens
-    return api_tokens.persona_of(auth[len('Bearer '):].strip())
+    """The persona the caller's API key speaks as, or None: a plain key, or
+    the browser's own session. From the record require_login PROVED and kept
+    (request.state.token), never from the header a second time: a signed-in
+    browser that also sent a persona key's Bearer was the person for every
+    check and that persona for the tools (v3 rung 4T-3 recon)."""
+    record = getattr(getattr(request, 'state', None), 'token', None)
+    return (record.get('persona') or None) if isinstance(record, dict) else None
 
 
 @router.post("/mcp")

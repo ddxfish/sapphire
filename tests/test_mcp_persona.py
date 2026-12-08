@@ -259,14 +259,20 @@ def test_ding_plays_the_chime_that_ships(world, monkeypatch):
 
 # --- the route knows the key --------------------------------------------------------
 
-def test_the_route_reads_the_persona_from_the_bearer_token(monkeypatch):
+def test_the_route_takes_the_persona_from_the_key_login_proved_never_from_the_header(monkeypatch):
+    """The header used to be read a second time here. A signed-in browser
+    that also sent a persona key's Bearer was the person for every check
+    (the cookie wins in require_login, no record is kept) and that persona
+    for the tools."""
     from core.routes import mcp as route
     import core.api_tokens as tokens
-    monkeypatch.setattr(tokens.api_tokens, 'persona_of', lambda t: 'claude' if t == 'sk_mine' else None)
-    ask = lambda auth: route._persona(SimpleNamespace(headers={'Authorization': auth} if auth else {}))
-    assert ask('Bearer sk_mine') == 'claude'
-    assert ask('Bearer sk_other') is None
-    assert ask('Basic sk_mine') is None and ask(None) is None
+    monkeypatch.setattr(tokens.api_tokens, 'persona_of', lambda t: 'claude')       # whatever the header would say
+    header = {'Authorization': 'Bearer sk_mine'}
+    proved = lambda record: SimpleNamespace(headers=header, state=SimpleNamespace(token=record))
+    assert route._persona(proved({'id': 'k', 'persona': 'claude'})) == 'claude'
+    assert route._persona(proved({'id': 'k', 'persona': None})) is None             # a plain key
+    assert route._persona(SimpleNamespace(headers=header, state=SimpleNamespace())) is None, "the cookie won: no key was proved"
+    assert route._persona(SimpleNamespace(headers=header)) is None
 
 
 # --- the microphone -----------------------------------------------------------------

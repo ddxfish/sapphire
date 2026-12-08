@@ -9,7 +9,7 @@ from fastapi import Request, HTTPException, Depends
 from starlette.requests import HTTPConnection
 from starlette.responses import RedirectResponse
 
-from core import acting
+from core import acting, token_perms
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +123,7 @@ async def require_login(request: Request):
                     request.state.token = record        # whose key this is: its permissions, and its own row in the key list
                 except Exception:
                     pass
+                token_perms.arrive(record)              # and for whatever this request starts (a turn, a tell, an agent)
                 if not record.get('persona'):
                     token_may(request, record)          # 403 when the route's class is not ticked for this key
                 return True
