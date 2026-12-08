@@ -463,3 +463,120 @@ class TestRetry:
         assert n.repair(rid) == (True, "Trying again.")
         row = n.get(rid)
         assert row['state'] == 'active' and row['title'] == "Downloading"
+
+
+# ── whose a row is (v3 rung 4-10b) ──
+
+class TestOwners:
+    """A row was nobody's: every person saw every row, one key was one row for
+    everyone, and Clear all emptied everyone's list. A row is the house's
+    unless its caller says whose it is."""
+
+    @pytest.fixture
+    def people(self, monkeypatch):
+        from core import acting
+        monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+        monkeypatch.setattr(acting, '_strangers', set())
+        return acting
+
+    @staticmethod
+    def house(fn):
+        """fn as the house's own code runs it: with nobody acting (a test acts as the one person otherwise)."""
+        from core import acting
+        return acting.nobody(fn)()
+
+    def test_nothing_is_written_for_a_house_row_or_on_a_one_person_install(self, n):
+        from core import acting
+        n.notify('Backup made', 'success')
+        with acting.as_(acting.ONE, 'browser'):
+            n.notify('A toast of my own', 'info', owner=acting.person())
+        assert all('person' not in row for row in _saved(n)), "the file is what it always was"
+
+    def test_a_persons_row_is_theirs_and_the_houses_is_everyones(self, n, people, two_people):
+        mine = n.notify('Your task "Morning" failed', 'error', key='task:Morning', owner='alice')
+        house = n.notify('Backup made', 'success', key='backup')
+        assert _saved(n)[0]['person'] == 'a' * 32 and 'person' not in _saved(n)[1]
+        with two_people.alice():
+            assert {r['id'] for r in n.rows()} == {mine, house} and n.counts()['red'] == 1
+            assert 'person' not in n.get(mine), "the owner's id never leaves"
+        with two_people.bob():
+            assert [r['id'] for r in n.rows()] == [house] and n.counts()['red'] == 0
+            assert n.get(mine) is None and n.mark_read(mine) is False and n.dismiss(mine) is False
+            with pytest.raises(LookupError):
+                n.repair(mine)
+        assert self.house(lambda: {r['id'] for r in n.rows()}) == {mine, house}, "the house's own code (nobody acting) sees them all"
+
+    def test_one_key_is_one_row_for_each_owner(self, n, people, two_people):
+        """Bob's "Morning" failure wrote over Alice's row of the same name."""
+        a = n.notify('failed', 'error', 'hers', key='task:Morning', owner='alice')
+        b = n.notify('failed', 'error', 'his', key='task:Morning', owner='bob')
+        h = n.notify('failed', 'error', "the house's", key='task:Morning')
+        assert len({a, b, h}) == 3
+        assert n.notify('failed again', 'error', 'hers, again', key='task:Morning', owner='alice') == a
+        with two_people.alice():
+            assert {r['body'] for r in n.rows()} == {'hers, again', "the house's"}
+
+    def test_once_is_once_for_each_owner(self, n, people):
+        assert n.notify('Welcome', 'info', key='welcome', once=True, owner='alice')
+        assert n.notify('Welcome', 'info', key='welcome', once=True, owner='bob'), "said to Alice is not said to Bob"
+        self.house(n.clear)
+        assert n.notify('Welcome', 'info', key='welcome', once=True, owner='alice') is None
+        assert n.notify('Boot result', 'info', key='boot', once=True) and n.notify('Boot result', 'info', key='boot', once=True)
+
+    def test_clear_and_read_all_are_yours_and_the_houses_never_another_persons(self, n, people, two_people, seen):
+        hers = n.notify('hers', 'error', owner='alice')
+        his = n.notify('his', 'error', owner='bob')
+        house = n.notify("the house's", 'warning')
+        del seen[:]
+        with two_people.bob():
+            assert n.mark_all_read() == 2
+        assert [(e['type'], e.owner, e['data'].get('id')) for e in seen] == [
+            ('notification_read', people.EVERYONE, house),         # on other people's screens too: said by itself
+            ('notifications_read', 'bob', None)]                   # "all of it", to his own tabs only
+        with two_people.alice():
+            assert n.counts()['red'] == 1, "hers is still unread"
+        del seen[:]
+        with two_people.bob():
+            assert n.clear() == 2
+        assert [(e['type'], e.owner, e['data'].get('id')) for e in seen] == [
+            ('notification_gone', people.EVERYONE, house), ('notifications_cleared', 'bob', None)]
+        assert self.house(lambda: [r['id'] for r in n.rows()]) == [hers]
+
+    def test_with_one_person_all_of_it_is_one_event_to_everyone_as_before(self, n, seen):
+        from core import acting
+        n.notify('one', 'error')
+        n.notify('two', 'warning')
+        del seen[:]
+        with acting.as_(acting.ONE, 'browser'):
+            assert n.mark_all_read() == 2 and n.clear() == 2
+        assert [(e['type'], e.owner) for e in seen] == [('notifications_read', acting.EVERYONE),
+                                                        ('notifications_cleared', acting.EVERYONE)]
+
+    def test_a_rows_events_go_to_its_owners_tabs(self, n, people, two_people, seen):
+        rid = n.begin('Her download', owner='alice')
+        n.tick(rid, done=1, total=2)
+        n.finish(rid)
+        with two_people.alice():
+            n.mark_read(rid)
+            n.dismiss(rid)
+        assert {e.owner for e in seen} == {'alice'} and len(seen) == 5
+        assert all('person' not in e['data'] for e in seen)
+
+    def test_a_flash_is_the_actors_and_a_private_rows_words_never_reach_another_person(self, n, people, two_people, seen):
+        """notify(private=True) turns the row into a flash: title and body on a
+        toast. It went to every tab."""
+        with two_people.alice():
+            assert n.notify('Saved in the private chat', 'success', 'what she wrote', private=True) is None
+        self.house(lambda: n.flash('the house says so'))
+        assert [(e['type'], e.owner) for e in seen] == [('notification_flash', 'alice'), ('notification_flash', people.EVERYONE)]
+
+    def test_a_persons_task_ending_is_their_row(self, n, people, two_people, bus):
+        """The old task events become rows here: the event's owner is the task's."""
+        n.init()
+        bus.publish('continuity_task_error', {'task': 'Morning', 'error': 'no model'}, owner='alice')
+        bus.publish('continuity_task_error', {'task': 'Morning', 'error': 'no voice'}, owner='bob')
+        bus.publish('continuity_task_error', {'task': 'Nightly', 'error': 'disk'}, owner=people.EVERYONE)
+        with two_people.alice():
+            assert sorted(r['body'] for r in n.rows(level='error')) == ['disk', 'no model']
+        with two_people.bob():
+            assert sorted(r['body'] for r in n.rows(level='error')) == ['disk', 'no voice']

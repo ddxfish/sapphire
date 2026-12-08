@@ -59,10 +59,49 @@ _loaded = False
 _hooked = False
 
 
-def _publish(event, data):
+# ── Whose a row is (v3 rung 4-10b) ──
+# A row was nobody's: every person saw every row, a key like `task:Morning`
+# was one row for everyone (one person's failure wrote over another's), and
+# Clear all emptied everyone's list. A row is the HOUSE'S unless its caller
+# says whose it is (`owner=`): a toast a person's own tab posted, the fate of
+# a person's own task. Stored as every other owner is (core/acting.py): the
+# key `person` holding a plain id, and NO KEY = the house's, which is every
+# row written before this and every row a one-person install writes.
+#   - a person sees and handles their own rows and the house's; never another's
+#   - the house's own code (nobody acting) sees them all
+#   - a row's events go to its owner's tabs (the house's: to everyone's)
+# The id never leaves: what a caller, a tab or the bus is given has no `person`.
+
+def _stored(owner):
+    """The id to write for `owner` (a person), or None: the house's row."""
+    return None if owner is None else acting.stamp(owner)
+
+
+def _mine(row, me):
+    """May `me` see and handle this row? `me` None: the house's own code."""
+    if me is None or acting.PERSON_KEY not in row:
+        return True
+    return acting.owner_of(row.get(acting.PERSON_KEY)) == me
+
+
+def _whose(row):
+    """Whose tabs hear about this row: its person's, or everyone's."""
+    return acting.owner_of(row[acting.PERSON_KEY]) if acting.PERSON_KEY in row else acting.EVERYONE
+
+
+def _out(row):
+    """The row as it is handed out: a copy, without the owner's id."""
+    out = dict(row)
+    out.pop(acting.PERSON_KEY, None)
+    return out
+
+
+def _publish(event, data, owner=None):
+    """`owner`: whose tabs this goes to (a person, acting.EVERYONE). None: everyone's."""
     try:
         from core.event_bus import publish
-        publish(event, data, ephemeral=True)     # tabs fetch the list on connect; no replay
+        publish(event, data, ephemeral=True,     # tabs fetch the list on connect; no replay
+                owner=acting.EVERYONE if owner is None else owner)
     except Exception as e:
         logger.debug(f"[NOTIFY] publish {event} failed: {e}")
 
@@ -167,7 +206,7 @@ def _prune_locked():
 
 def notify(title, level='info', body='', source='core', go=None, key=None,
            private=False, origin=None, state='open', progress=None, once=False, action=None,
-           phase=None):
+           phase=None, owner=None):
     """A row, and the toast its level earns. Returns the row id, or None for a
     flash (private=True). A key makes the row re-fire instead of piling up:
     the row with that key is updated, marked unread and moved to the front.
@@ -178,7 +217,10 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
     action: a one-click fix the row wears as a button - a name given to
     register_repair(), or {repair, label}. See repair().
     phase: 'waiting' for an active row whose work has not started (it is in
-    line behind another); the stall watch sets 'stalled' (watch())."""
+    line behind another); the stall watch sets 'stalled' (watch()).
+    owner: whose row it is (a person): theirs alone to see and handle, and a
+    key is theirs too (two people's `task:Morning` are two rows). None: the
+    house's, which everyone sees."""
     level = level if level in LEVELS else 'info'
     phase = phase if phase in PHASES and state == 'active' else None
     title = _text(title, TITLE_MAX).strip() or 'Notification'
@@ -188,15 +230,17 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
         return None
     _load()
     now = time.time()
+    pid = _stored(owner)
     with _lock:
         row = None
         if key:
             key = _text(key, KEY_MAX)
-            row = next((r for r in _rows.values() if r.get('key') == key), None)
+            row = next((r for r in _rows.values() if r.get('key') == key and r.get(acting.PERSON_KEY) == pid), None)
             if once:
-                if key in _once:
+                said = key if pid is None else f"{key}|{pid}"     # one time ever, for each owner
+                if said in _once:
                     return row['id'] if row else None
-                _once.append(key)
+                _once.append(said)
                 del _once[:-RING]
                 _write_locked(_once_path(), list(_once))
                 if row is not None:                   # said before the ledger existed: on the ledger now, not said again
@@ -216,27 +260,31 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
                    'state': state if state in STATES else 'open', 'progress': progress,
                    'go': _clean_go(go), 'key': key or None, 'read': False,
                    'action': _clean_action(action), 'phase': phase}
+            if pid is not None:
+                row[acting.PERSON_KEY] = pid
         _rows[row['id']] = row
         _prune_locked()
         _save_locked()
-        out = dict(row)
-    _publish('notification', dict(out, origin=origin))
+        out, whose = _out(row), _whose(row)
+    _publish('notification', dict(out, origin=origin), whose)
     return out['id']
 
 
 def flash(message, level='info', seconds=None, origin=None):
     """A toast with no row: the passthrough for click feedback and for words
-    not worth the log."""
+    not worth the log. It is what YOU did: it goes to the tabs of whoever is
+    acting (a private context's words, which notify() turns into a flash,
+    never reach another person's screen), and to everyone's when nobody is."""
     _publish('notification_flash', {'message': _text(message, 500),
                                     'level': level if level in LEVELS else 'info',
-                                    'seconds': seconds, 'origin': origin})
+                                    'seconds': seconds, 'origin': origin}, acting.person())
 
 
 # ── progress rows ──────────────────────────────────────────────────────────
 
-def begin(title, source='core', go=None, key=None, body='', phase=None):
+def begin(title, source='core', go=None, key=None, body='', phase=None, owner=None):
     """Start an active row. Returns its id; move it with tick(), end it with finish()."""
-    return notify(title, 'info', body, source, go, key, state='active', phase=phase,
+    return notify(title, 'info', body, source, go, key, state='active', phase=phase, owner=owner,
                   progress={'done': 0, 'total': 0, 'percent': None, 'indeterminate': True})
 
 
@@ -278,7 +326,8 @@ def tick(rid, done=None, total=None, percent=None, text=None, phase=_KEEP):
         _last_tick[rid] = now
         row['updated'] = now
         out = {'id': rid, 'progress': dict(p), 'body': row['body'], 'updated': now, 'phase': row.get('phase')}
-    _publish('notification_progress', out)
+        whose = _whose(row)
+    _publish('notification_progress', out, whose)
 
 
 def finish(rid, failed=False, body=None, title=None, origin=None, action=None):
@@ -305,8 +354,8 @@ def finish(rid, failed=False, body=None, title=None, origin=None, action=None):
         for d in (_last_tick, _moved, _watch):
             d.pop(rid, None)
         _save_locked()
-        out = dict(row)
-    _publish('notification', dict(out, origin=origin))
+        out, whose = _out(row), _whose(row)
+    _publish('notification', dict(out, origin=origin), whose)
 
 
 # ── the stall watch ────────────────────────────────────────────────────────
@@ -528,16 +577,19 @@ def restarting(why):
 
 def get(rid):
     _load()
+    me = acting.person()
     with _lock:
         r = _rows.get(rid)
-        return dict(r) if r else None
+        return _out(r) if r and _mine(r, me) else None
 
 
 def rows(level=None, source=None, unread=None, limit=RING):
-    """Active first, then newest first. level: one name, or several comma-joined."""
+    """Active first, then newest first. level: one name, or several comma-joined.
+    The rows of whoever is asking and the house's (see _mine)."""
     _load()
+    me = acting.person()
     with _lock:
-        out = list(_rows.values())
+        out = [r for r in _rows.values() if _mine(r, me)]
     if level:
         want = {l.strip() for l in str(level).split(',') if l.strip()}
         out = [r for r in out if r['level'] in want]
@@ -546,16 +598,19 @@ def rows(level=None, source=None, unread=None, limit=RING):
     if unread is not None:
         out = [r for r in out if (not r['read']) == bool(unread)]
     out.sort(key=lambda r: (r['state'] != 'active', -r['updated']))
-    return [dict(r) for r in out[:max(1, int(limit))]]
+    return [_out(r) for r in out[:max(1, int(limit))]]
 
 
 def counts():
     """What the sidebar wears: red = unread error + critical, yellow = unread
     warning, active = rows in flight. Info and success never count."""
     _load()
+    me = acting.person()
     with _lock:
         red = yellow = active = 0
         for r in _rows.values():
+            if not _mine(r, me):
+                continue
             if r['state'] == 'active':
                 active += 1
             elif not r['read']:
@@ -568,42 +623,62 @@ def counts():
 
 def mark_read(rid, origin=None):
     _load()
+    me = acting.person()
     with _lock:
         r = _rows.get(rid)
-        if not r:
+        if not r or not _mine(r, me):
             return False
         if not r['read']:
             r['read'] = True
             _save_locked()
-    _publish('notification_read', {'id': rid, 'origin': origin})
+        whose = _whose(r)
+    _publish('notification_read', {'id': rid, 'origin': origin}, whose)
     return True
 
 
+def _tell_the_others(event, house_rows, me, origin):
+    """A person read or cleared everything: their own tabs get the one event
+    for "all of it". The HOUSE'S rows among them are on other people's screens
+    too, and "all of it" would be wrong there (their own rows stand): each
+    such row is said by itself, to everyone. With one person (or the house's
+    own code) there is nobody else, and the one event goes to everyone."""
+    if me is None or acting.stamp(me) is None:
+        return acting.EVERYONE
+    for rid in house_rows:
+        _publish(event, {'id': rid, 'origin': origin}, acting.EVERYONE)
+    return me
+
+
 def mark_all_read(origin=None):
-    """Opening the Notifications page: everything read, the counts go to zero."""
+    """Opening the Notifications page: everything read, the counts go to zero.
+    Everything of whoever is asking, and the house's."""
     _load()
+    me = acting.person()
     with _lock:
-        changed = [r for r in _rows.values() if not r['read']]
+        changed = [r for r in _rows.values() if not r['read'] and _mine(r, me)]
         for r in changed:
             r['read'] = True
         if changed:
             _save_locked()
-    _publish('notifications_read', {'origin': origin})
+        house = [r['id'] for r in changed if acting.PERSON_KEY not in r]
+    _publish('notifications_read', {'origin': origin}, _tell_the_others('notification_read', house, me, origin))
     return len(changed)
 
 
 def dismiss(rid, origin=None):
     """Remove one row. An active row refuses (ValueError): it goes when its work ends."""
     _load()
+    me = acting.person()
     with _lock:
         r = _rows.get(rid)
-        if not r:
+        if not r or not _mine(r, me):
             return False
         if r['state'] == 'active':
             raise ValueError('still active')
+        whose = _whose(r)
         del _rows[rid]
         _save_locked()
-    _publish('notification_gone', {'id': rid, 'origin': origin})
+    _publish('notification_gone', {'id': rid, 'origin': origin}, whose)
     return True
 
 
@@ -615,15 +690,18 @@ def forget(key):
 
 
 def clear(origin=None):
-    """Remove every row that is not active."""
+    """Remove every row that is not active: of whoever is asking, and the
+    house's. Another person's rows are theirs to clear."""
     _load()
+    me = acting.person()
     with _lock:
-        gone = [k for k, r in _rows.items() if r['state'] != 'active']
+        gone = [k for k, r in _rows.items() if r['state'] != 'active' and _mine(r, me)]
+        house = [k for k in gone if acting.PERSON_KEY not in _rows[k]]
         for k in gone:
             del _rows[k]
         if gone:
             _save_locked()
-    _publish('notifications_cleared', {'origin': origin})
+    _publish('notifications_cleared', {'origin': origin}, _tell_the_others('notification_gone', house, me, origin))
     return len(gone)
 
 
@@ -684,11 +762,11 @@ def repair(rid, origin=None):
                 r.update(level='error', body=_text(f"The repair failed: {words}", BODY_MAX))
             r.update(updated=time.time(), read=False)
             _save_locked()
-            out = dict(r)
+            out, whose = _out(r), _whose(r)
         else:
             out = None
     if out:
-        _publish('notification', dict(out, origin=origin))
+        _publish('notification', dict(out, origin=origin), whose)
     logger.info(f"[NOTIFY] repair '{name}': {'ok' if ok else 'failed'} - {words}")
     return ok, words
 
@@ -726,11 +804,17 @@ def _on_plugin_reloaded(event):
            key=f"plugin-reload:{plugin}", go=_PLUGINS)
 
 
+def _theirs(event):
+    """The person an event is about (its owner on the bus), or None: the house's."""
+    who = getattr(event, 'owner', None)
+    return None if who is None or who is acting.EVERYONE else who
+
+
 def _on_task_error(event):
     d = event.get('data') or {}
     task = d.get('task') or 'Unknown'
     notify(f'Task "{task}" failed', 'error', d.get('error') or 'failed',
-           key=f"task:{task}", go={'view': 'scheduled'})
+           key=f"task:{task}", go={'view': 'scheduled'}, owner=_theirs(event))
 
 
 def _on_health_alert(event):
@@ -753,7 +837,7 @@ def _on_webhook(event):
     """The log: a webhook hit, by path and task. Never the payload."""
     d = event.get('data') or {}
     notify(f"Webhook fired: /{d.get('path') or '?'}", 'info',
-           f"{d.get('method') or ''} task {d.get('task_id') or '?'}".strip())
+           f"{d.get('method') or ''} task {d.get('task_id') or '?'}".strip(), owner=_theirs(event))
 
 
 def _on_task_done(event):
@@ -766,7 +850,7 @@ def _on_task_done(event):
     status = d.get('status') or 'complete'
     if status == 'complete' and not (d.get('details') or {}).get('responses'):
         return
-    notify(f'Task "{d.get("task_name") or "Unknown"}" {status}', 'info', go={'view': 'scheduled'})
+    notify(f'Task "{d.get("task_name") or "Unknown"}" {status}', 'info', go={'view': 'scheduled'}, owner=_theirs(event))
 
 
 def _on_stt_error(event):

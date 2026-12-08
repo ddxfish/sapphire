@@ -34,7 +34,8 @@ EVERYONE_EVENTS = frozenset({
     # the machine: its speakers, mic and screens
     "stt_recording_start", "stt_recording_end", "stt_processing", "stt_error", "wakeword_detected",
     "tts_chunk_playing", "conversation_mode_changed", "avatar_state", "avatar_config", "plugin_notice",
-    # notification rows (they carry no owner yet)
+    # notification rows: the house's BY NAME (a plugin's own publish of one goes to
+    # everyone), and core/notify.py names the owner on each of its publishes
     "notification", "notification_progress", "notification_flash", "notification_read",
     "notifications_read", "notification_gone", "notifications_cleared",
     # the install's plumbing

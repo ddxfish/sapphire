@@ -64,13 +64,13 @@
   "captioning_chunk": "PERSON acting; carries her spoken words (was classed the house's: they went to every tab)",
   "captioning_end": "PERSON acting; the reply being spoken",
   "game_state_changed": "PERSON chat:session (the game's session is a chat; a lock or shutdown ending every game has nobody acting: the chat's owner)",
-  "notification": "HOUSE the rows have no owner today (4F fork 4 gives them one)",
-  "notification_progress": "HOUSE the rows have no owner today",
-  "notification_flash": "HOUSE the rows have no owner today",
-  "notification_read": "HOUSE the rows have no owner today",
-  "notifications_read": "HOUSE the rows have no owner today",
-  "notification_gone": "HOUSE the rows have no owner today",
-  "notifications_cleared": "HOUSE the rows have no owner today",
+  "notification": "HOUSE by its name; core/notify.py names the owner on every publish: a row's person (v3 rung 4-10b), else everyone (a house row)",
+  "notification_progress": "HOUSE by its name; published to the row's owner (core/notify.py)",
+  "notification_flash": "HOUSE by its name; published to whoever is acting (a toast is what YOU did), to everyone when nobody is",
+  "notification_read": "HOUSE by its name; published to the row's owner (core/notify.py)",
+  "notifications_read": "HOUSE by its name; published to the person who read everything (to everyone with one person)",
+  "notification_gone": "HOUSE by its name; published to the row's owner (core/notify.py)",
+  "notifications_cleared": "HOUSE by its name; published to the person who cleared (to everyone with one person)",
   "plugin_notice": "HOUSE becomes a notification row; from the proxy, an LLM provider and the game room",
   "plugin_reloaded": "SYSTEM",
   "plugin_load_error": "SYSTEM",
@@ -92,6 +92,7 @@
  "indirect": {
   "core/continuity/scheduler.py::ContinuityScheduler._log_activity": "continuity_task_starting continuity_task_complete continuity_task_skipped continuity_task_error",
   "sapphire.py::VoiceChatSystem.__init__": "system_warning",
+  "core/notify.py::_tell_the_others": "notification_read notification_gone",
   "core/plugins/social/engine.py::_images_for": "not the bus: drop.publish uploads a picture for a post"
  }
 }

@@ -40,9 +40,11 @@ async def post_notification(request: Request, _=Depends(require_login)):
     title = str(body.get('title') or '').strip()
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
+    from core import acting
     rid = notify.notify(title, level=str(body.get('level') or 'info'), body=body.get('body') or '',
                         source=str(body.get('source') or 'web'), go=body.get('go'),
-                        key=body.get('key'), origin=session_origin.get())
+                        key=body.get('key'), origin=session_origin.get(),
+                        owner=acting.person())              # a toast this person's own tab painted: their row
     return {"id": rid, "row": notify.get(rid), "counts": notify.counts()}
 
 
