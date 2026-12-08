@@ -46,12 +46,12 @@ _ONE_DAY = {"type": "string",
             "description": "Repeating event only: YYYY-MM-DD of the one occurrence to act on. Left out = the whole series."}
 
 TOOLS = [
-    {"type": "function", "is_local": True, "network": True,
+    {"type": "function", "class": "personal", "is_local": True, "network": True,
      "function": {
          "name": "calendar_today",
          "description": "Today's events with their ids, what is on now, guests and hours scheduled.",
          "parameters": {"type": "object", "properties": {}, "required": []}}},
-    {"type": "function", "is_local": True, "network": True,
+    {"type": "function", "class": "personal", "is_local": True, "network": True,
      "function": {
          "name": "calendar_range",
          "description": "Events for a range of days, with their ids. Default: today and the next 7 days.",
@@ -60,7 +60,7 @@ TOOLS = [
              "end_date": {"type": "string", "description": "Last day, YYYY-MM-DD. Default start + 7 days."},
              "query": {"type": "string", "description": "Only events with this text in the title, place or notes."},
          }, "required": []}}},
-    {"type": "function", "is_local": True, "network": True, "writes": True,
+    {"type": "function", "class": "outbound", "is_local": True, "network": True, "writes": True,
      "function": {
          "name": "calendar_add",
          "description": "Add an event. Times are local: no Z, no offset.",
@@ -78,7 +78,7 @@ TOOLS = [
                          "description": "Optional: 'local' or a linked calendar's name. Default: where this calendar's new events go."},
              **_REPEAT,
          }, "required": ["title", "start"]}}},
-    {"type": "function", "is_local": True, "network": True, "writes": True,
+    {"type": "function", "class": "outbound", "is_local": True, "network": True, "writes": True,
      "function": {
          "name": "calendar_update",
          "description": "Change an event by id. Send only what changes. A new start keeps the event's length.",
@@ -98,7 +98,7 @@ TOOLS = [
                       "description": "Answer an invitation this calendar's owner was sent (events marked 'your answer')."},
              **_REPEAT,
          }, "required": ["id"]}}},
-    {"type": "function", "is_local": True, "network": True, "writes": True,
+    {"type": "function", "class": "outbound", "is_local": True, "network": True, "writes": True,
      "function": {
          "name": "calendar_delete",
          "description": "Delete an event by id. Cannot be undone.",

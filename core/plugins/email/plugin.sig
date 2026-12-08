@@ -27,9 +27,9 @@
     "tests/test_email_search.py": "sha256:4718564859c5641b300743ecaf24ac3562be187d8d8caacc889565083281a7e9",
     "tests/test_email_setup.py": "sha256:8a84aead7a554dcf15c667639e54b9efa0caf66478c34f0f4959619470443ee7",
     "tests/test_email_tools.py": "sha256:c174a6bc360e6317e1fd3f42d5103feb7cd0398f06fef76e0e0b504425462cbe",
-    "tools/email_tool.py": "sha256:0748a6a7ccd53b524c53dcb10396ff6837c223ee71f9019d076f904b74a6b29b",
+    "tools/email_tool.py": "sha256:0b530de804ce0cea8108cdd53df81812b6a231ed025fe80192460b8935006444",
     "unattended.py": "sha256:98a38acf7c55fba2c38749b451369c022765b2d1e2b165e21c54d0b9089a147f",
     "web/index.js": "sha256:a1746977db3e6d1fc8017c5168b36c95d7f9a47fcbfbad0e49d46f901d8a27e3"
   },
-  "signature": "8lK+Q8FlU+NcY9pNWMxX/NXzcilFKn4J7WCB8IaTVb7SUSQb7xVXOxNYFTW0UDoYYVcpG9miKZDPJBKz0hEKBw=="
+  "signature": "nN76CMKo28+RAEBl+EvsiAgQdNHfM8LuSTOzd/JNCVx8baOnDs45bfd15mXpIhLs858aNNF2s5sknBMPK649DA=="
 }

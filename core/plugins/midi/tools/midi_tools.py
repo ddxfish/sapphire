@@ -45,6 +45,7 @@ _NOTATION = ("Notation: tokens separated by spaces. A token is note[:beats], "
 TOOLS = [
     {
         "type": "function",
+        "class": "devices",
         "writes": True,
         "is_local": True,
         "function": {
@@ -70,6 +71,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "devices",
         "is_local": True,
         "function": {
             "name": "midi_listen",
@@ -92,6 +94,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "devices",
         "writes": True,
         "is_local": True,
         "function": {
@@ -114,6 +117,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "devices",
         "writes": True,
         "is_local": True,
         "function": {
@@ -124,6 +128,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {

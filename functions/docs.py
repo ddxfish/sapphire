@@ -319,6 +319,7 @@ AVAILABLE_FUNCTIONS = ['search_help_docs']
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "search_help_docs",

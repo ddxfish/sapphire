@@ -49,6 +49,7 @@ AVAILABLE_FUNCTIONS = ['get_screenshot']
 TOOLS = [
     {
         "type": "function",
+        "class": "devices",
         "is_local": True,
         "function": {
             "name": "get_screenshot",

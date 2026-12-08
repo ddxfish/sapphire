@@ -40,6 +40,7 @@ AVAILABLE_FUNCTIONS = [
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "get_time",
@@ -49,6 +50,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {
@@ -67,6 +69,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {
@@ -84,6 +87,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {

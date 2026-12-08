@@ -25,6 +25,7 @@ MAX_FILES = 4
 TOOLS = [
     {
         "type": "function",
+        "class": "jobs",
         "writes": True,
         "is_local": True,
         "function": {
@@ -67,6 +68,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "comfy_list_workflows",

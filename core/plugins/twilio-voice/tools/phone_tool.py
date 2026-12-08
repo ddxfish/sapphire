@@ -23,6 +23,7 @@ AVAILABLE_FUNCTIONS = [
 TOOLS = [
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "is_local": False,
         "function": {

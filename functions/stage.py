@@ -22,6 +22,7 @@ AVAILABLE_FUNCTIONS = ['open_stage']
 TOOLS = [
     {
         "type": "function",
+        "class": "chat",
         "is_local": True,
         "function": {
             "name": "open_stage",

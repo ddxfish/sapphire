@@ -19,6 +19,7 @@ _NOT_RUNNING = ("Blender isn't reachable — it's not running, or the Sapphire L
 TOOLS = [
     {
         "type": "function",
+        "class": "devices",
         "writes": True,
         "is_local": True,
         "function": {
@@ -38,6 +39,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "is_local": True,
         "function": {
@@ -57,6 +59,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "devices",
         "is_local": True,
         "function": {
             "name": "blender_see",

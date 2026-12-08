@@ -33,6 +33,7 @@ AVAILABLE_FUNCTIONS = [
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "notepad_read",
@@ -46,6 +47,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {
@@ -65,6 +67,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {
@@ -85,6 +88,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {

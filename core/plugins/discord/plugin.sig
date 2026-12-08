@@ -123,7 +123,7 @@
     "tests/test_voice_workers.py": "sha256:be19f7c05f58474bd0ddb26839529001b91a3c32f3d89ad58e2766c6ba8fd29b",
     "tests/test_web_contracts.py": "sha256:a5b4043cd48507fa9aba31800afdcd0b29977ad17704900d18745181a77ee40a",
     "tools/__init__.py": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "tools/discord_tools.py": "sha256:0948369646b82891141b4d635ed8eb15aff6038bc6e54844c8b676f57c5c087b",
+    "tools/discord_tools.py": "sha256:052dac5a8a02a0ed2849a7ed4147dd18fc8b62415990e23f710a7fa03563bc79",
     "transport/__init__.py": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "transport/activity_parser.py": "sha256:bb757874d8b1b0e61059e4ffc95e47a5630f77162d0c2c284bc931d01e79a3a1",
     "transport/discord_audio.py": "sha256:236cb7baa138b701ac8c8e7e1ca5a1dcb814d78fc860d1405c8aaa6dad7c304b",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "7A50m+5MhUdT5YdR3jYT9BwgQVtw1SH2rSZbg9YZexBdBr1bIbz/2DSSSAH8l4x4pq99fMQTV/6ZWvRiuZWkBQ=="
+  "signature": "jHjR2mUXILOgb+f8ABjtwPPl5OBKR+VwfzhYuppWrPOzySIp+Bd3NLmWiO11ScaTuxGioCrFH3Wj5wAwcY3KCg=="
 }

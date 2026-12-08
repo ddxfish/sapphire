@@ -26,6 +26,7 @@ AVAILABLE_FUNCTIONS = [
 TOOLS = [
     {
         "type": "function",
+        "class": "system",
         "is_local": True,
         "function": {
             "name": "ssh_get_servers",
@@ -43,6 +44,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "is_local": True,
         "function": {

@@ -43,6 +43,7 @@ AVAILABLE_FUNCTIONS = ['create_goal', 'list_goals', 'update_goal', 'delete_goal'
 TOOLS = [
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {
@@ -65,6 +66,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "list_goals",
@@ -80,6 +82,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {
@@ -103,6 +106,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {

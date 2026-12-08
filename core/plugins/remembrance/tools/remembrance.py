@@ -11,7 +11,7 @@ TOOL_CATEGORY = 'system'
 AVAILABLE_FUNCTIONS = ["remembrance_backup"]
 
 TOOLS = [
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "backup", "writes": True, "is_local": False, "network": True, "function": {
         "name": "remembrance_backup",
         "description": (
             "Offsite encrypted backup vault. No comment = vault status (storage, quota, recent backups). With a "

@@ -64,8 +64,8 @@
     "tests/test_tool_fence.py": "sha256:546729f75067b1cc302e4cfdac702d9a602d17bc8dda7b25ac40f26b1568f1cc",
     "tests/test_vault_gates_p3.py": "sha256:d15fd0d300cf23800e2cf24785be267d2636b3a01d7297d686004860412deabd",
     "tests/test_vault_reader_rule.py": "sha256:ea7e660d2e59e44237678a0f0885781ce304cbf6156d920a9d8175942b48f49e",
-    "tools/story_info.py": "sha256:a8a036ae2c3b309c1d646e545b49b4f2bd55451d342f261aec2de41db1cf3850",
-    "tools/story_tools.py": "sha256:364e3e3cdb5f190485f7512424111031cceb4a2cf356477af150871609cbd0ed"
+    "tools/story_info.py": "sha256:cad8e2c7787a5225c4c8a5957daebc3e8b5da9aa32a41a680024d0663fca5ed1",
+    "tools/story_tools.py": "sha256:a77e584e936ec54837dc0ce1030baef7a3bbf9fc6d7a346815aae0c2c3399a9a"
   },
-  "signature": "jYUnyyzM4E72B10wWFL83t+J1zKzfGwCwkawPhPlgIlzrsLz/zDidCaQzC3Wxbsh5L896N1CplqktIhQO95hAw=="
+  "signature": "hh+sAg0NyNg3AGSK9yFTvREcFwMVNPfo8eXDRGxTAGcG9m/WBT3irzoaFq7vPbqhK67IBzL5hYEndFvhU9vzAg=="
 }

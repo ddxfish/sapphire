@@ -41,6 +41,7 @@ AVAILABLE_FUNCTIONS = ['import_v2']
 TOOLS = [
     {
         "type": "function",
+        "class": "data",
         "writes": True,
         "is_local": True,
         "function": {

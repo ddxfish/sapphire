@@ -16,6 +16,7 @@ TOOL_CATEGORY = 'comms'
 TOOLS = [
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "network": True,
         "is_local": False,
@@ -39,6 +40,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "network": True,
         "is_local": False,
         "function": {
@@ -59,6 +61,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "network": True,
         "is_local": False,
         "function": {
@@ -83,6 +86,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "network": True,
         "is_local": False,
@@ -110,6 +114,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "network": True,
         "is_local": False,
@@ -133,6 +138,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "accounts",
         "writes": True,
         "network": True,
         "is_local": False,

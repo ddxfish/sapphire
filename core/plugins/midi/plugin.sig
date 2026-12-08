@@ -19,7 +19,7 @@
     "tests/test_keyboard.py": "sha256:c73dfe6a624bfd23d900c3da011c270157ea40e6beca58ee38c37bb7f72c0737",
     "tests/test_synth_driver.py": "sha256:a31db5813dcab60e9716bffc0ff2f7a082e22da9af39a3768f0dd0751ee7a4a1",
     "tests/test_tap.py": "sha256:a3ef6ac2a7b193b8d33777f7122bdf1a51cec119c832beac648ab9f7e41d442b",
-    "tools/midi_tools.py": "sha256:1863c96d4c0cb491f5c6e7e22a9986a1a870cc1e4f0035c658ce6407baf98de3"
+    "tools/midi_tools.py": "sha256:32a7a435cce097edca6c755fc86f7b9d92ffccfafe2b763f42821e9ba28446b4"
   },
-  "signature": "WJwZxJZYiZgr4ZBczrYHKenLxgZ1DL1DhgVr3WnDRwxsz9MBtYLRDmMZ+ufjZPnPViRA+eIszitdIRLwJ5a1CQ=="
+  "signature": "Zo+ixph8iIA9lJ+A5JsbGNr2fiRNeM9L/TWZYp/4K3zdIGnnbEQrPBcobA/Luzr/m+c7llEuOs6tAQ6bSL2jCg=="
 }

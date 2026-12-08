@@ -26,6 +26,7 @@ TOOL_CATEGORY = 'devices'
 TOOLS = [
     {
         "type": "function",
+        "class": "devices",
         "is_local": True,
         "function": {
             "name": "capture_webcam",

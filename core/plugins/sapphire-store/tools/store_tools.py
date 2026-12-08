@@ -22,6 +22,7 @@ DEFAULT_STORE_URL = "https://sapphireblue.dev/wp-json/sapphire-store/v1/"
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": False,
         "function": {
             "name": "store_browse",
@@ -49,6 +50,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "is_local": False,
         "function": {

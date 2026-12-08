@@ -12,9 +12,9 @@
     "tests/test_bitcoin_qr.py": "sha256:a3c8d48e7c4174ea7f48ac088cf838d7bc2a7fa2d7f94ccec87a18c561251c8c",
     "tests/test_bitcoin_send.py": "sha256:05f7b3c5f7f6fdc695edd19ca13e27527eab909fbe906e08ff7b8a52cd329089",
     "tests/test_bitcoin_wallets.py": "sha256:c875b673087dd12224b1c0d1fece94c18c0d79fbd34c3944973015dda757d014",
-    "tools/bitcoin_tool.py": "sha256:00bc72752322aab9117045749d2206598c1d3b854c7175ad09b5f61e910bf141",
+    "tools/bitcoin_tool.py": "sha256:66c23b2d785389259a0e3538c34f5dfe3bb77d4d2ce68e65286d74aff6b45bc4",
     "wallets.py": "sha256:ecd4f6be6472370a49018208b7573634307d6d6e888483e7e6e52fae780ed265",
     "web/index.js": "sha256:6194aa2c89dc570191d2f754cf9356a1d8441317aea9a0c71a94e9f0054b60a5"
   },
-  "signature": "9VapvFiuslNsS0lP3V0jLVKMMFfFKiSivwDq8xZajqEbHK4vIhUkTil7NZfmA3ZmMWpZIxjj0xIwJA16mfOEBA=="
+  "signature": "qcwnk6PTG6Ud1F9/kiQdtRz4OXPd0I5Dg1kbEZoZYdLlYoAWFStP2pTEmDynX24VlqqwTgnsCKA7ZjEY2wp9AQ=="
 }

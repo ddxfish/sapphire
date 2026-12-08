@@ -13,6 +13,26 @@
 #   bulk      Backups and bulk data        backup create and download, exports, imports
 #   browser   Logged-in browser lane       (a persona key's browser signed in to this Sapphire: arrives with the MCP step)
 #
+# HER TOOLS carry a class too (4T-3b), the same vocabulary: `"class"` on the
+# tool's entry, read by the function manager (`fm.tool_class(name)`). For a
+# tool the classes mean:
+#   read      looks, lists, searches: her own things and the open web
+#   chat      part of the conversation: a card, the stage, a scene, a story move, a timer
+#   memory    saves or changes what she remembers (memories, goals, library, self-sheet, notepad)
+#   chats     a chat's history
+#   shape     who she is and what she will do: prompt, voice, model, toolset, a scheduled task
+#   config    a setting of the app's
+#   accounts  an account or a contact at an outside service
+#   outbound  sends, posts or acts in the outside world as her (money included)
+#   personal  reads an outside account's own contents: mail, calendar, a wallet, a browser's pages
+#   devices   devices, the camera, the screen, an app running on this machine
+#   jobs      long work on this machine: an agent, a picture made on the GPU
+#   files     files on this machine
+#   system    code and commands on this machine, or one it reaches
+#   backup, data   a backup; a bulk import
+# NOTHING ENFORCES A TOOL'S CLASS YET: the cap on a key's turn and the MCP
+# door's per-tool check are the next steps.
+#
 # Every route a token can reach has a CLASS, finer than the ticks, so a tick can
 # be split later without reading a single route again. Core routes: the table
 # core/token_classes.json, keyed by method and path template. A plugin's routes:
@@ -139,6 +159,17 @@ def plugin_class(method, declared):
     if declared in CLASSES:
         return declared
     return 'read' if str(method).upper() == 'GET' else 'plugin'
+
+
+def tool_class(declared, dynamic=False):
+    """The class of one of HER tools: what its entry declares (`"class"` beside
+    `"function"` in the module's TOOLS). One that declares none: `plugin`
+    (tick: machine), as a plugin's unclassed write route; a tool that came
+    from an outside MCP server at run time (`dynamic`): `outbound`, it runs
+    over there. Every shipped tool declares one (tests/test_tool_classes.py)."""
+    if declared in CLASSES:
+        return declared
+    return 'outbound' if dynamic else 'plugin'
 
 
 def held(record):

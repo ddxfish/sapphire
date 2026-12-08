@@ -26,6 +26,7 @@ AVAILABLE_FUNCTIONS = ['device_list', 'device_status', 'device_action']
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "device_list",
@@ -35,6 +36,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "device_status",
@@ -50,6 +52,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "devices",
         "writes": True,
         "is_local": True,
         "function": {

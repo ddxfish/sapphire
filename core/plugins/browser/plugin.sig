@@ -26,8 +26,8 @@
     "screen.py": "sha256:c8657dfc0bfc3021bd0021673ee8af43210e8d334e1b0b96d5b06d413af6d924",
     "tests/test_browser_bridge.py": "sha256:d6e628f53e7141d85744edb2bb1e29da53dab1bb7772a14c2d1a8618cff5ebc2",
     "tests/test_browser_plugin.py": "sha256:73e3c83d56c7131e2c8829df8838835ef4ce77aa53e952db9f98f11531598ca3",
-    "tools/browser.py": "sha256:90bac24cf7879a581c5f50f00f2f05af7a66efda8b38a021a0e07251ae5846fa",
+    "tools/browser.py": "sha256:3b72edee3cc469c094a0ee2d49a2da1cdb08bde02d3253433eb12f8d2efa5b44",
     "web/main.js": "sha256:c69ff67480e83c26396147bfd2710a095d78fedf3384f88f53889ff492d4e352"
   },
-  "signature": "xTnPteno9DM+yuDiEibMTf3S336qr7QjMg25IlVGTJFZ8+P9aTCioIgiPhl51cKNOYVunaYW5nZkPCdiCd1+AQ=="
+  "signature": "2jTkIglem+HbxIm/ivu5JSlZUE1Skomdtshp7N6dw/Vem/3yQgAToQt46TsHkwkmDsTDhDAarfWjcioZbhPBCA=="
 }

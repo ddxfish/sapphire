@@ -26,6 +26,7 @@ AVAILABLE_FUNCTIONS = ['github_repo', 'github_file', 'github_issue', 'github_sea
 TOOLS = [
     {
         "type": "function",
+        "class": "outbound",
         "is_local": False,
         "network": True,
         "function": {
@@ -50,6 +51,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "is_local": False,
         "network": True,
         "function": {
@@ -78,6 +80,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "is_local": False,
         "network": True,
         "function": {
@@ -103,6 +106,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "network": True,
         "function": {

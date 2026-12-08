@@ -35,6 +35,7 @@ def _valid_reply_message_id(message_id) -> str | None:
 TOOLS = [
     {
         'type': 'function',
+        'class': 'personal',
         'is_local': 'endpoint',
         'network': True,
         'function': {
@@ -55,6 +56,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'personal',
         'is_local': 'endpoint',
         'network': True,
         'function': {
@@ -65,6 +67,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'personal',
         'is_local': 'endpoint',
         'network': True,
         'function': {
@@ -84,6 +87,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'writes': True,
         'is_local': 'endpoint',
         'network': True,
@@ -105,6 +109,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'writes': True,
         'is_local': 'endpoint',
         'network': True,
@@ -126,6 +131,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'writes': True,
         'is_local': 'endpoint',
         'network': True,
@@ -144,6 +150,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'writes': True,
         'is_local': 'endpoint',
         'network': True,
@@ -161,6 +168,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'writes': True,
         'is_local': 'endpoint',
         'network': True,
@@ -178,6 +186,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'is_local': 'endpoint',
         'network': True,
         'function': {
@@ -196,6 +205,7 @@ TOOLS = [
     },
     {
         'type': 'function',
+        'class': 'outbound',
         'is_local': 'endpoint',
         'network': True,
         'function': {

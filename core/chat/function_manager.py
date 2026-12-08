@@ -988,7 +988,7 @@ class FunctionManager:
                 'emoji': emoji,
                 '_plugin': plugin_name,
             }
-            self._record_tool_meta(tools, module_name, None, plugin_name)
+            self._record_tool_meta(tools, module_name, None, plugin_name, dynamic=True)
 
             for tool in tools:
                 fname = tool['function']['name']
@@ -996,6 +996,14 @@ class FunctionManager:
                 self._function_module_map[fname] = module_name
                 if tool.get('hidden', False):
                     self._hidden_tools.add(fname)
+                # What a file's tool says about itself was never read here: a
+                # far MCP server's tool declares is_local False, came out
+                # "unflagged", and ran in a private chat wherever unflagged
+                # tools are allowed (4T-3 recon).
+                if 'is_local' in tool:
+                    self._is_local_map[fname] = tool['is_local']
+                if tool.get('network', False):
+                    self._network_functions.add(fname)
                 lw = self._parse_loop_warn(tool)
                 if lw:
                     self._loop_warn_map[fname] = lw
@@ -1017,6 +1025,8 @@ class FunctionManager:
                 self._function_module_map.pop(fname, None)
                 self._loop_warn_map.pop(fname, None)
                 self._hidden_tools.discard(fname)
+                self._is_local_map.pop(fname, None)
+                self._network_functions.discard(fname)
                 self._meta().pop(fname, None)
 
             self.all_possible_tools = [t for t in self.all_possible_tools
@@ -1108,7 +1118,7 @@ class FunctionManager:
             return dict(self.execution_map)
 
     # ── tool metadata: category, writes, scope ──────────────────────────────
-    def _record_tool_meta(self, tools, module_name, category=None, plugin_name='', expires=None):
+    def _record_tool_meta(self, tools, module_name, category=None, plugin_name='', expires=None, dynamic=False):
         meta = self.__dict__.setdefault('_tool_meta', {})    # fixtures build the manager bare
         for tool in tools:
             if not isinstance(tool, dict) or not isinstance(tool.get('function'), dict):
@@ -1119,6 +1129,8 @@ class FunctionManager:
             cat = str(tool.get('category') or category or plugin_name or module_name)
             meta[name] = {'category': cat, 'writes': bool(tool.get('writes')),
                           'module': module_name, 'plugin': plugin_name or '',
+                          'class': tool.get('class') if isinstance(tool.get('class'), str) else None,
+                          'dynamic': bool(dynamic),
                           'expires': self.parse_expires(tool['expires'] if 'expires' in tool else expires, name)}
 
     @staticmethod
@@ -1152,6 +1164,16 @@ class FunctionManager:
 
     def tool_meta(self, name):
         return self._meta().get(name)
+
+    def tool_class(self, name):
+        """The token class of a loaded tool (core/token_perms.py tool_class:
+        what it declares, else the default for where it came from), or '' for
+        a name that is no tool here: an unknown class, which no key holds."""
+        m = self._meta().get(name)
+        if m is None:
+            return ''
+        from core import token_perms
+        return token_perms.tool_class(m.get('class'), dynamic=m.get('dynamic'))
 
     def categories(self):
         """{category: [function names]} for every tool loaded, hidden ones out

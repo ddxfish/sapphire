@@ -17,6 +17,7 @@ AVAILABLE_FUNCTIONS = ['chatroom_join']
 
 TOOLS = [{
     'type': 'function',
+    'class': 'chat',
     'is_local': True,
     'function': {
         'name': 'chatroom_join',

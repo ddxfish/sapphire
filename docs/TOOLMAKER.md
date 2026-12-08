@@ -272,6 +272,7 @@ def execute(function_name, arguments, config):
 | `EMOJI` | `str` | — | Display icon (e.g. `'🌤️'`) |
 | `is_local` | `bool` or `str` | unset | `True` = fully local, `False` = needs network, `"endpoint"` = calls external API. Unset counts as non-local: private chats refuse the tool (fail-closed) |
 | `network` | `bool` | `False` | Mark as network-dependent — a UI badge only; it does not affect routing or the privacy gate |
+| `class` | `str` | `plugin` | What an API key needs to use the tool (through her, or at the MCP door): `read`, `chat`, `memory`, `outbound`, `personal`, `devices`, `files`, `system` and the rest ([tools.md](plugin-author/tools.md#schema-flags)). Unset = `plugin`: only a key ticked *Devices and this machine* may use it. You at your own screen are never asked |
 
 ```python
 EMOJI = '🌤️'

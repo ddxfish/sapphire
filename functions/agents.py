@@ -27,6 +27,7 @@ AVAILABLE_FUNCTIONS = ['agent_list', 'agent_peek', 'agent_spawn', 'agent_action'
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "agent_list",
@@ -36,6 +37,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "agent_peek",
@@ -53,6 +55,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "jobs",
         "writes": True,
         "is_local": True,
         "function": {
@@ -77,6 +80,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "jobs",
         "writes": True,
         "is_local": True,
         "function": {

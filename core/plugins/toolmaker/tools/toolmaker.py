@@ -59,6 +59,7 @@ from core.code_validator import validate_code
 TOOLS = [
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "is_local": True,
         "function": {
@@ -73,6 +74,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "files",
         "is_local": True,
         "function": {
             "name": "tool_read",
@@ -91,6 +93,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "is_local": True,
         "function": {

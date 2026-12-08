@@ -148,6 +148,7 @@ def _tool_schema(description):
     return [
         {
             "type": "function",
+            "class": "jobs",
             "writes": True,
             # Loop guard (core feature): warn after 2 calls in one turn. Top-level
             # flag, read into function_manager and stripped from the wire. ASCII only.

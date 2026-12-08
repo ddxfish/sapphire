@@ -40,7 +40,7 @@ _REF = {'type': 'string', 'description': 'An element\'s ref from the latest page
 
 TOOLS = [
     {
-        "type": "function", "is_local": False,
+        "type": "function", "class": "personal", "is_local": False,
         "expires": {"after": "superseded", "group": "browser-view", "hint": "browser_look to read the page again"},
         "function": {
             "name": "browser_open",
@@ -61,7 +61,7 @@ TOOLS = [
         },
     },
     {
-        "type": "function", "is_local": False,
+        "type": "function", "class": "personal", "is_local": False,
         "expires": {"after": "superseded", "group": "browser-view", "hint": "browser_look to read the page again"},
         "function": {
             "name": "browser_look",
@@ -81,7 +81,7 @@ TOOLS = [
         },
     },
     {
-        "type": "function", "is_local": False,
+        "type": "function", "class": "outbound", "is_local": False,
         "expires": {"after": "superseded", "group": "browser-view", "hint": "browser_look to read the page again"},
         "function": {
             "name": "browser_act",
@@ -104,7 +104,7 @@ TOOLS = [
         },
     },
     {
-        "type": "function", "is_local": False,
+        "type": "function", "class": "personal", "is_local": False,
         "expires": {"after": "superseded", "hint": "browser_tabs to list them again"},
         "function": {
             "name": "browser_tabs",
@@ -129,7 +129,7 @@ TOOLS = [
         },
     },
     {
-        "type": "function", "is_local": False,
+        "type": "function", "class": "personal", "is_local": False,
         "expires": {"after": 3, "hint": "browser_console all=true to read it again"},
         "function": {
             "name": "browser_console",
@@ -142,7 +142,7 @@ TOOLS = [
         },
     },
     {
-        "type": "function", "is_local": False,
+        "type": "function", "class": "outbound", "is_local": False,
         "expires": {"after": 3},
         "function": {
             "name": "browser_js",

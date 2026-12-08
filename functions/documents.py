@@ -19,6 +19,7 @@ AVAILABLE_FUNCTIONS = ['read_attachment', 'search_attachments']
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "read_attachment",
@@ -37,6 +38,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "search_attachments",

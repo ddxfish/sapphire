@@ -45,6 +45,7 @@ def _build_description():
 def _tool_schema(description):
     return [{
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {

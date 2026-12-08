@@ -55,6 +55,7 @@ _PEOPLE = {"type": "array", "items": {"type": "string"}}
 TOOLS = [
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "function": {
             "name": "get_inbox",
@@ -72,6 +73,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "function": {
             "name": "read_email",
@@ -89,6 +91,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "function": {
             "name": "search_emails",
@@ -115,6 +118,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "writes": True,
         "is_local": False,
         "function": {
@@ -136,6 +140,7 @@ TOOLS = [
     # otherwise lose archive and delete without a word.
     {
         "type": "function",
+        "class": "personal",
         "writes": True,
         "is_local": False,
         "function": {
@@ -146,6 +151,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "writes": True,
         "is_local": False,
         "function": {
@@ -156,6 +162,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "writes": True,
         "is_local": False,
         "function": {
@@ -173,6 +180,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "is_local": False,
         "function": {
@@ -200,6 +208,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "is_local": False,
         "function": {
@@ -219,6 +228,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "function": {
             "name": "get_recipients",

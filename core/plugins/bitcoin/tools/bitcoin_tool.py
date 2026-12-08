@@ -67,11 +67,13 @@ _TRANSACTIONS = {
 TOOLS = [
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "function": {"name": "bitcoin_wallet", **_WALLET}
     },
     {
         "type": "function",
+        "class": "personal",
         "is_local": True,
         "function": {
             "name": "bitcoin_receive",
@@ -90,6 +92,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "outbound",
         "writes": True,
         "is_local": False,
         "expires": "never",        # the transaction id is the only receipt: it never leaves her view
@@ -97,18 +100,21 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "is_local": False,
         "function": {"name": "bitcoin_transactions", **_TRANSACTIONS}
     },
     # the old names (see OLD_NAMES): same tools, same flags, hidden
     {
         "type": "function",
+        "class": "personal",
         "hidden": True,
         "is_local": False,
         "function": {"name": "get_wallet", **_WALLET}
     },
     {
         "type": "function",
+        "class": "outbound",
         "hidden": True,
         "writes": True,
         "is_local": False,
@@ -117,6 +123,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "personal",
         "hidden": True,
         "is_local": False,
         "function": {"name": "get_transactions", **_TRANSACTIONS}

@@ -17,6 +17,7 @@ TOOL_CATEGORY = 'agents'
 TOOLS = [
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {

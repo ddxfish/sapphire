@@ -50,6 +50,7 @@ SKIP_DIRS = {'.git', '__pycache__', 'node_modules', '.venv', 'venv'}
 TOOLS = [
     {
         "type": "function",
+        "class": "files",
         "is_local": True,
         "function": {
             "name": "read_file",
@@ -68,6 +69,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "files",
         "writes": True,
         "is_local": True,
         "function": {
@@ -86,6 +88,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "files",
         "writes": True,
         "is_local": True,
         "function": {
@@ -105,6 +108,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "files",
         "is_local": True,
         "function": {
             "name": "list_files",
@@ -121,6 +125,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "files",
         "is_local": True,
         "function": {
             "name": "search_files",
@@ -139,6 +144,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "category": "system",
         "is_local": True,

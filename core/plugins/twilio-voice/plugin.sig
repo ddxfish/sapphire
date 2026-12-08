@@ -17,10 +17,10 @@
     "tests/test_inbound_isolation.py": "sha256:0d3c3993d559be8b62ab3f456717e42a7cabaaa8945d1f73a37850b047e63a5b",
     "tests/test_key_tool.py": "sha256:b1a61d0dccbd867a1070dd9f15049619e797da4420be7ac0bd61e3ab28cd1aa4",
     "tests/test_phone_context.py": "sha256:d9eb6bc75288066f74a47b92039fa340db5cd0bef4d49dd9d59bd28dad63505a",
-    "tools/elevate_tool.py": "sha256:cab320420b9f5bcd4a7d7975438763121436e4d5878f29bf3cc1603d7b2397b3",
-    "tools/phone_tool.py": "sha256:4c9e959413c4051d3a60f8193fcf07d29350380cf832d9ceab4a8062b06fa34d",
+    "tools/elevate_tool.py": "sha256:b00a94121deb6465de437eae46dee6accf31f7001f6be40ca5e50eaf905a72d5",
+    "tools/phone_tool.py": "sha256:15f860a99bde1f1596a1129d99857999d263f4f4276e04d3d2368dc0bf2f99a7",
     "twilio_source.py": "sha256:14150e3d1ac9acff08bc9d834723ecf79d08f5a6f041b9f137b3785c28fee89c",
     "web/index.js": "sha256:1d18a283e31e3e186fb8b734f2b61979338c8ed71341f894d75dce1379eef12b"
   },
-  "signature": "MLyohW0lWfZHyvj7ylSTadSzzfgiGCjYLuFjVmju5O/qYaK5tE01HitrmGW+ZCfLRSZdh2D08YMplVzlSWiLDw=="
+  "signature": "vXwGiaTNxYvz0kgZCfFM39eQKaOGBKvQk+4VbM0rfVdfK4Dk5sgtbYMIWFfZP/hXu3u7qrOnMpKafjNaVmglAg=="
 }

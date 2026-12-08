@@ -17,6 +17,7 @@ AVAILABLE_FUNCTIONS = ['ask_user']
 TOOLS = [
     {
         "type": "function",
+        "class": "chat",
         "is_local": True,
         "function": {
             "name": "ask_user",

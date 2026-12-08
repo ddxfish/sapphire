@@ -38,7 +38,7 @@ _PIN_HELP = ("Required only for destructive actions (permanent delete, user dele
              "it (shown in the WordPress site selector), then call again with pin set.")
 
 TOOLS = [
-    {"type": "function", "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "personal", "is_local": False, "network": True, "function": {
         "name": "wp_get_blog",
         "description": "List blog posts, or read one in full with id.",
         "parameters": {"type": "object", "properties": {
@@ -46,7 +46,7 @@ TOOLS = [
             "search": {"type": "string", "description": "Keyword filter for the list (title/content)"},
             "page": {"type": "integer", "description": "List page (50 per page)"}
         }, "required": []}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_create_blog",
         "description": "Create a blog post, or update one with id. Revisions are kept.",
         "parameters": {"type": "object", "properties": {
@@ -56,7 +56,7 @@ TOOLS = [
             "status": {"type": "string", "description": "'draft' (default) or 'publish'"},
             "category": {"type": "string", "description": "Category name (wp_get_blog lists them at the top)"}
         }, "required": []}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_delete_blog",
         "description": "Delete a blog post: to Trash by default (recoverable). force=true is permanent and needs the PIN.",
         "parameters": {"type": "object", "properties": {
@@ -64,7 +64,7 @@ TOOLS = [
             "force": {"type": "boolean"},
             "pin": {"type": "string", "description": _PIN_HELP}
         }, "required": ["id"]}}},
-    {"type": "function", "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "personal", "is_local": False, "network": True, "function": {
         "name": "wp_get_page",
         "description": "List pages, or read one in full with id.",
         "parameters": {"type": "object", "properties": {
@@ -72,7 +72,7 @@ TOOLS = [
             "search": {"type": "string", "description": "Keyword filter for the list (title/content)"},
             "page": {"type": "integer", "description": "List page (50 per page)"}
         }, "required": []}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_create_page",
         "description": "Create a page, or update one with id. Overwriting a page-builder page flattens its layout - use this"
                        " for plain pages.",
@@ -82,7 +82,7 @@ TOOLS = [
             "content": {"type": "string", "description": "HTML or plain text"},
             "status": {"type": "string", "description": "'draft' (default) or 'publish'"}
         }, "required": []}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_delete_page",
         "description": "Delete a page: to Trash by default (recoverable). force=true is permanent and needs the PIN.",
         "parameters": {"type": "object", "properties": {
@@ -90,7 +90,7 @@ TOOLS = [
             "force": {"type": "boolean"},
             "pin": {"type": "string", "description": _PIN_HELP}
         }, "required": ["id"]}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_settings",
         "description": "List site settings, or change one (name + value; needs the PIN). Site URL and admin email cannot be "
                        "changed here.",
@@ -99,14 +99,14 @@ TOOLS = [
             "value": {"type": "string"},
             "pin": {"type": "string", "description": _PIN_HELP}
         }, "required": []}}},
-    {"type": "function", "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "personal", "is_local": False, "network": True, "function": {
         "name": "wp_get_user",
         "description": "List users (id, name, email, roles), or find some with search.",
         "parameters": {"type": "object", "properties": {
             "search": {"type": "string", "description": "Matches name, login and email"},
             "page": {"type": "integer", "description": "100 per page"}
         }, "required": []}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_delete_user",
         "description": "Permanently delete a user (e.g. a spam account); their content goes to admin. No Trash - needs the "
                        "PIN.",
@@ -114,7 +114,7 @@ TOOLS = [
             "id": {"type": "string", "description": "From wp_get_user"},
             "pin": {"type": "string", "description": _PIN_HELP}
         }, "required": ["id"]}}},
-    {"type": "function", "writes": True, "is_local": False, "network": True, "function": {
+    {"type": "function", "class": "outbound", "writes": True, "is_local": False, "network": True, "function": {
         "name": "wp_plugin",
         "description": "List installed plugins, or enable/disable one (needs the PIN).",
         "parameters": {"type": "object", "properties": {

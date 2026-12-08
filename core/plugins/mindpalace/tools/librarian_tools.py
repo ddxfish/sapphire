@@ -48,6 +48,7 @@ AVAILABLE_FUNCTIONS = [
 TOOLS = [
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -72,6 +73,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -110,6 +112,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -133,6 +136,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -160,6 +164,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -182,6 +187,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -216,6 +222,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {
@@ -243,6 +250,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,
@@ -278,6 +286,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "hidden": True,

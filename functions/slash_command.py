@@ -17,6 +17,7 @@ _MENU = '; '.join(f"/{n} {c['args']}: {c['description']}" for n, c in sorted(com
 TOOLS = [
     {
         "type": "function",
+        "class": "chats",
         "is_local": True,
         "function": {
             "name": "slash_command",

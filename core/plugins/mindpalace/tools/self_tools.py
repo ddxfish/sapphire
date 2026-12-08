@@ -109,6 +109,7 @@ AVAILABLE_FUNCTIONS = ['read_self', 'update_self', 'read_ledger',
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "read_self",
@@ -139,6 +140,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {
@@ -166,6 +168,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "read_ledger",
@@ -194,6 +197,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {

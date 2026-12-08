@@ -39,6 +39,7 @@ AVAILABLE_FUNCTIONS = ['library', 'read_document', 'memory_view_image',
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "library",
@@ -49,6 +50,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "read_document",
@@ -70,6 +72,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "category": "memory",
         "is_local": True,
         "function": {
@@ -91,6 +94,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "files",
         "category": "files",
         "is_local": True,
         "function": {
@@ -111,6 +115,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "category": "memory",
         "network": True,
@@ -133,6 +138,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "memory",
         "writes": True,
         "is_local": True,
         "function": {

@@ -16,6 +16,7 @@ TOOL_CATEGORY = 'game-room'
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "story_status",

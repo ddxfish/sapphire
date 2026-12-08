@@ -23,6 +23,7 @@ AVAILABLE_FUNCTIONS = ['activate_plugin']
 TOOLS = [
     {
         "type": "function",
+        "class": "system",
         "writes": True,
         "is_local": True,
         "function": {

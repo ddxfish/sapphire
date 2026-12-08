@@ -33,6 +33,7 @@ AVAILABLE_FUNCTIONS = [
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "network": True,
         "is_local": False,
         "function": {
@@ -49,6 +50,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "network": True,
         "is_local": False,
         "function": {
@@ -67,6 +69,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "network": True,
         "is_local": False,
         "function": {
@@ -83,6 +86,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "network": True,
         "is_local": False,
         "function": {
@@ -99,6 +103,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "network": True,
         "is_local": False,
         "function": {
@@ -116,6 +121,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "network": True,
         "is_local": False,
         "function": {

@@ -29,8 +29,8 @@
     "tests/test_calendar_caldav.py": "sha256:3bb40528dd804cb82b1e2d589ba46c302ac0fa04418af4cee0d0ccc051351a9c",
     "tests/test_calendar_links.py": "sha256:7b76e85bfc53c18272cd8df97814e939c2d54a713dadee0fb9c45095e8ffd3d8",
     "tests/test_calendar_plugin.py": "sha256:67ec941fa5779316bd4140d03204bfd65e58bcbed17367c5343cfd1773fa8197",
-    "tools/calendar_tools.py": "sha256:966598c048db787ffd01f752cc8b6bbff0563a4dcfe5942d83daadd73836f74f",
+    "tools/calendar_tools.py": "sha256:60a11762fe82d160e3698a399f0ae98c5a1fa5e5d4b2efb4f3ccc13710945aaa",
     "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
   },
-  "signature": "8jqMRgNCqVQ1F8wVPFN4KMoBG/4FI0Dfz8mTZsba3TX2ELYdU3YgfzyduIT6VR3DpPdiMzgrBywb8EqHaMY2Aw=="
+  "signature": "3Q3QYTBwNwzFOOGBgnDFeqaWSHsGwahVSVaaMHusVSeRY9hfBCXInptaYqJjZjN1HGBsh216b1Kea59F3hf9DQ=="
 }

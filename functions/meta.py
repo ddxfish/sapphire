@@ -59,6 +59,7 @@ PITCH_MIN, PITCH_MAX = 0.5, 1.5
 TOOLS = [
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "prompt_view",
@@ -74,6 +75,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
@@ -90,6 +92,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
@@ -109,6 +112,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
@@ -127,6 +131,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "is_local": True,
         "function": {
             "name": "prompt_pieces",
@@ -155,6 +160,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
@@ -173,6 +179,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chats",
         "writes": True,
         "is_local": True,
         "function": {
@@ -190,6 +197,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "config",
         "writes": True,
         "is_local": True,
         "function": {
@@ -206,6 +214,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
         "is_local": True,
         "function": {
             "name": "list_tools",
@@ -224,6 +233,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
@@ -240,6 +250,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {
@@ -257,6 +268,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {

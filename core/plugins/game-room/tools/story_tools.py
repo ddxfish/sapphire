@@ -19,6 +19,7 @@ GROUP = "Story Engine"
 TOOLS = [
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {
@@ -40,6 +41,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {
@@ -63,6 +65,7 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "chat",
         "writes": True,
         "is_local": True,
         "function": {
