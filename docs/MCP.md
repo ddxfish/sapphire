@@ -25,7 +25,7 @@ Give each client its own key, so you can revoke one without touching the others.
 | the tools you ticked | Run as if she called them |
 | `room_invite`, `room_reset`, `room_update` | Only while chat-room invites are on (`MCP_ROOM_INVITES`): invite her into a room on your side, reset it, update it |
 
-A key with no persona needs the **Talk to her** permission to come through this door at all (Settings > System > API Keys); a persona key does not. Of the tools you ticked, such a key is listed and may call only those its own permissions cover (a device action needs *Devices and this machine*, her browser needs *Accounts and the outside world*), and a turn it starts with `ask` or `tell` gives her only those tools too. A persona key is not narrowed this way yet.
+**Every key is held to its permissions here** (Settings > System > API Keys). Any key comes through the door and may ask what it offers; each tool then needs its own tick. With none a key only reads a persona's memory (`memory_search`, `memory_recent`). **Talk to her** opens the rest of the door's own tools: `ask`, `tell`, the room tools, and a persona's `speak`, `ding`, `listen`, `memory_save`, `memory_delete`. Of the tools you ticked for the door, a key is listed and may call only those its permissions cover (a device action needs *Devices and this machine*, her browser needs *Accounts and the outside world*), and in a turn it starts with `ask` or `tell` she has only those tools too. A persona key is made with **Talk to her**; one made before 2.18 keeps it until you set its ticks (a notification says so once). Your own signed-in browser at this door is never asked. `room_reset` and `room_update`, and a second `room_invite` for a room she already sits in, are taken only from the key the first invitation came through; if that key is revoked, the next host to act is the host.
 
 **A key bound to a persona** also gets, as that persona (its voice, its memory scope; the client can't pick another):
 
@@ -84,6 +84,8 @@ Streamable HTTP, tools only: one `POST /mcp`, JSON answers, no session. Methods 
 |---|---|
 | `/mcp` answers 404 | Turn the door on: Settings → MCP Server |
 | 401 everywhere but `/mcp` with a persona key | Expected: persona keys only work at `/mcp`. Use a plain key for the API |
+| 401 at `/mcp` | The key is unknown or was revoked. Make a new one |
+| A tool is missing from the list, or answers "needs the permission ..." | The key lacks that tick: Settings > System > API Keys, open the key |
 | Claude Code won't connect over HTTP | Use the stdio bridge (self-signed certificate) |
 | `speak` / `memory_*` missing | The key has no persona, or the persona has no memory scope of its own |
 | `listen` missing | Turn on Let persona keys listen |
@@ -95,6 +97,7 @@ Streamable HTTP, tools only: one `POST /mcp`, JSON answers, no session. Methods 
 MCP SERVER (core/mcp_server.py, core/mcp_persona.py, routes/mcp.py): door at POST /mcp, off by default (MCP_SERVER_ENABLED; off = 404). Auth = API key from Settings → System → API Keys (or a browser session). Streamable HTTP, tools only, protocol 2025-06-18.
 
 TOOLS OFFERED: ask(text, chat, from) waits ≤300 s in that chat's inbox (chat created if missing; private chats refused); tell = no wait; plus MCP_SERVER_TOOLS (never hidden tools or tools of scope-registering plugins). Persona-bound key adds speak (persona voice, 2000 chars), ding, listen (only MCP_SERVER_MIC; 3-60 s; refused in private chat with cloud STT), memory_save/search/recent/delete (persona's own memory_scope, not default/global/none), room_read/room_wait(≤120 s)/room_post for a door seat. MCP_ROOM_INVITES adds room_invite/room_reset/room_update. Persona keys 401 outside /mcp.
+PER KEY: every tool at this door has a permission class and a key gets only what its ticks cover (none = a persona's memory reads; Talk to her = ask, tell, voice, memory writes, room seats, the room host's invite/reset/update, which are taken only from the key that invited; ticked tools by their own class). A persona key is made with Talk to her. A refusal reads "The tool 'x' needs the permission ...". In a turn a key started YOU have only the tools its ticks cover, and a line at the top of the turn says which key and what it may do.
 
 LOOP GUARD: a question that came from another Sapphire can't ask one back.
 

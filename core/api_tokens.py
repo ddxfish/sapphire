@@ -195,6 +195,8 @@ class ApiTokensManager:
 
             from core import token_perms
             from core import acting
+            if persona and permissions is None:
+                permissions = token_perms.PERSONA_FIRST     # what a persona key is for; the person ticks more
             # Whose token it is: whoever mints it (the route is browser-only).
             # Nothing is written for the one person (acting.stamp).
             entry = acting.stamped({
@@ -206,6 +208,8 @@ class ApiTokensManager:
                 "created_at": _now_iso(),
                 "last_used_at": None,
             })
+            if persona:
+                entry[token_perms.DOOR_TICKS] = True        # its ticks are exactly what is written (token_perms.held)
             self._tokens.append(entry)
             if not self._save():
                 # Roll back in-memory state to keep parity with disk
@@ -241,6 +245,8 @@ class ApiTokensManager:
                 if t.get('id') == token_id:
                     before = dict(t)
                     t['permissions'] = token_perms.clean(permissions)
+                    if t.get('persona'):
+                        t[token_perms.DOOR_TICKS] = True    # set by the person: from now on exactly these
                     if t.get('token') and not t.get('key'):
                         t['key'] = t.pop('token')
                     if not self._save():
@@ -266,11 +272,20 @@ class ApiTokensManager:
             hit = [t for t in self._tokens if t.get('persona') == old]
             if not hit:
                 return []
+            before = [dict(t) for t in hit]
             for t in hit:
                 t['persona'] = new or None
+                if not new:
+                    # The persona is gone and the key is a plain one now, good
+                    # on every route. What it was ticked for was ticked for a
+                    # key walled to the MCP door: it keeps none of it.
+                    t['permissions'] = []
+                    if t.get('token') and not t.get('key'):
+                        t['key'] = t.pop('token')           # as set_permissions does: see secret_of
             if not self._save():
-                for t in hit:
-                    t['persona'] = old
+                for t, was in zip(hit, before):
+                    t.clear()
+                    t.update(was)
                 raise RuntimeError("Failed to persist token persona change")
         return [t.get('name', '?') for t in hit]
 
@@ -336,7 +351,8 @@ class ApiTokensManager:
             "last_used_at": t.get("last_used_at"),
             # the ticks in force, and whether they were ever set for this key
             "permissions": [p for p in token_perms.TICK_IDS if p in token_perms.held(t)],
-            "permissions_set": t.get("permissions") is not None,
+            # a persona key: were its ticks set since the MCP door asks for them (else it holds the first ones)
+            "permissions_set": bool(t.get(token_perms.DOOR_TICKS)) if t.get("persona") else t.get("permissions") is not None,
         }
 
     def list_safe(self) -> List[dict]:
@@ -347,6 +363,13 @@ class ApiTokensManager:
     def count(self) -> int:
         with self._lock:
             return len(self._tokens)
+
+    def unasked_persona_count(self) -> int:
+        """Persona keys from before the MCP door asked for ticks: each holds
+        the first ones (token_perms.PERSONA_FIRST) until the person sets its own."""
+        from core import token_perms
+        with self._lock:
+            return sum(1 for t in self._tokens if t.get('persona') and not t.get(token_perms.DOOR_TICKS))
 
     def unset_count(self) -> int:
         """Plain keys whose permissions were never set: made before the page."""

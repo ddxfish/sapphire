@@ -175,7 +175,7 @@ def test_login_keeps_the_record_and_asks(monkeypatch):
     assert asyncio.run(auth.require_login(_request('POST /api/chat'))) is True
     persona_key = {'id': 'k2', 'name': 'p', 'persona': 'claude', 'permissions': []}
     monkeypatch.setattr(api_tokens, 'verify', lambda c: persona_key)
-    assert asyncio.run(auth.require_login(_request('POST /mcp'))) is True, "a persona key's door is the MCP door; the ticks are not asked there yet"
+    assert asyncio.run(auth.require_login(_request('POST /mcp'))) is True, "a persona key's door is the MCP door: every key comes through it (class read), and each tool there asks for its own tick"
 
 
 def test_a_plugin_route_is_checked_by_the_class_its_manifest_gives_it():
@@ -349,7 +349,7 @@ def test_the_key_that_started_a_request_can_be_asked_for_past_the_route(monkeypa
     turn of hers could not ask which key started them."""
     record = {'id': 'k1', 'name': 'desk script', 'key': 'sk_secret_not_real', 'permissions': ['talk', 'shape', 'nonsense']}
     here, on_a_thread, _ = _login(monkeypatch, record)
-    assert here == {'id': 'k1', 'name': 'desk script', 'persona': None, 'permissions': ['shape', 'talk'], 'gone': False}
+    assert here == {'id': 'k1', 'name': 'desk script', 'persona': None, 'permissions': ['shape', 'talk'], 'gone': False, 'door_ticks': True}
     assert on_a_thread == here, "a worker thread (asyncio.to_thread copies the context) is asked the same"
     assert 'sk_secret_not_real' not in json.dumps(here), "the answer never carries the secret"
     assert token_perms.started_by() is None, "and outside that request nobody's key is here"
@@ -370,7 +370,7 @@ def test_it_is_read_from_the_store_at_the_ask_so_a_change_or_a_revoke_is_seen(mo
     import contextvars
     first, second, gone = contextvars.copy_context().run(later)
     assert first == ['talk'] and second == []
-    assert gone == {'id': 'k1', 'name': '', 'persona': None, 'permissions': [], 'gone': True}, \
+    assert gone == {'id': 'k1', 'name': '', 'persona': None, 'permissions': [], 'gone': True, 'door_ticks': True}, \
         "a revoked key holds nothing; it is never answered None, which is the person"
 
 

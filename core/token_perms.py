@@ -30,8 +30,8 @@
 #   files     files on this machine
 #   system    code and commands on this machine, or one it reaches
 #   backup, data   a backup; a bulk import
-# A PLAIN key's turn is capped by it (turn_cap, below). A persona key's turn
-# and the MCP door's own tools are the next step.
+# What a key started is capped by it (turn_cap, below), and the MCP door asks
+# each of its own tools the same way (core/mcp_server.py DOOR_CLASS).
 #
 # Every route a token can reach has a CLASS, finer than the ticks, so a tick can
 # be split later without reading a single route again. Core routes: the table
@@ -45,9 +45,10 @@
 # hand: core/auth.require_login, and for plugin routes the dispatcher in
 # core/routes/plugins.py. A signed-in browser is never asked.
 #
-# NOT here yet (4T-3, in steps): what a PERSONA key may do, at the MCP door and
-# through her. A plain key is capped: at the routes (above), and in what it
-# starts (her tools in its turn, `turn_cap` below).
+# A key is held to its ticks in three places: at the routes (above), at the
+# MCP door (every tool there has a class too), and in what it starts (her
+# tools in its turn, `turn_cap` below). A persona key works at the MCP door
+# only and carries ticks like any other.
 import json
 import logging
 from contextlib import contextmanager
@@ -117,9 +118,13 @@ def started_by():
         logger.error(f"the key that started this could not be looked up ({type(e).__name__}): it holds nothing")
         record = None
     if not isinstance(record, dict):
-        return {'id': key_id, 'name': '', 'persona': None, 'permissions': [], 'gone': True}
+        return {'id': key_id, 'name': '', 'persona': None, 'permissions': [], 'gone': True, DOOR_TICKS: True}
+    # `permissions` here is what the key HOLDS (held() has already given a
+    # persona key from before its first ticks); DOOR_TICKS says so, or held()
+    # asked again about this answer would add them a second time to a persona
+    # key the person has unticked.
     return {'id': key_id, 'name': record.get('name') or '', 'persona': record.get('persona') or None,
-            'permissions': sorted(held(record)), 'gone': False}
+            'permissions': sorted(held(record)), 'gone': False, DOOR_TICKS: True}
 
 # (id, the words on the page, one line under them). Order is the page's.
 TICKS = (
@@ -194,13 +199,9 @@ def plugin_class(method, declared):
 
 def turn_cap():
     """The key whose ticks cap her tools in what is running now, or None when
-    nothing is capped. A PERSONA key is not capped yet: its ticks arrive with
-    the MCP door's own step (it holds none today, and the page draws it none),
-    and capping it first would take every tool from every persona client."""
-    record = started_by()
-    if record is None or record.get('persona'):
-        return None
-    return record
+    nothing is capped (no key started it). A persona key is a key like any
+    other here (4T-3d)."""
+    return started_by()
 
 
 def tool_refusal(tool, missing, key):
@@ -243,12 +244,28 @@ def tool_class(declared, dynamic=False):
     return 'outbound' if dynamic else 'plugin'
 
 
+# A PERSONA KEY from before the MCP door asked for ticks (4T-3d). Such a key
+# was asked nothing there: ask, tell, the persona's voice and memory, every
+# tool ticked for the door. It keeps what a persona key is FOR, `talk`, until
+# the person sets its ticks (Krem, 2026-12-07: "default perms and let users
+# tick more"). Read here, never written: the record is marked `door_ticks`
+# when the person saves its ticks, or when a key is made by this version.
+PERSONA_FIRST = ('talk',)
+DOOR_TICKS = 'door_ticks'
+
+
 def held(record):
     """The ticks a token record carries, as a set."""
-    perms = record.get('permissions') if isinstance(record, dict) else None
-    if perms is None:
+    if not isinstance(record, dict):
         return set(ABSENT)
-    return {p for p in perms if p in TICK_IDS} if isinstance(perms, (list, tuple, set)) else set()
+    perms = record.get('permissions')
+    if perms is None:
+        out = set(ABSENT)
+    else:
+        out = {p for p in perms if p in TICK_IDS} if isinstance(perms, (list, tuple, set)) else set()
+    if record.get('persona') and not record.get(DOOR_TICKS):
+        out |= set(PERSONA_FIRST)
+    return out
 
 
 def clean(perms):

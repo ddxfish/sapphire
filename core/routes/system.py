@@ -1362,12 +1362,17 @@ async def create_api_token(request: Request, _=Depends(require_browser)):
         if not persona_manager.exists(persona):
             raise HTTPException(status_code=400, detail=f"There is no persona named '{persona}'")
     # What the key may do (core/token_perms.py). A persona key works at the MCP
-    # door only, where these do not apply yet, so it carries none.
+    # door only, where its ticks say which tools it may use; given none here it
+    # is made with "Talk to her", what a persona key is for.
     permissions = data.get('permissions')
     if permissions is not None and not isinstance(permissions, list):
         raise HTTPException(status_code=400, detail="permissions is a list of ticks")
+    from core import token_perms
+    unknown = sorted(str(p) for p in (permissions or []) if p not in token_perms.TICK_IDS)
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown permission: {', '.join(unknown)}")
     try:
-        entry = api_tokens.create(name, persona=persona, permissions=None if persona else permissions)
+        entry = api_tokens.create(name, persona=persona, permissions=permissions)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:

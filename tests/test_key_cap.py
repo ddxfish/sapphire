@@ -4,8 +4,8 @@ A key that may only talk could have her do anything her tools can: the turn's
 tools never depended on who started it. Now a turn, a task or an agent a PLAIN
 key started is given the tools the key's own ticks cover (each tool's class,
 core/token_perms.py), and a call to any other is refused where every tool
-call lands. The person is never capped. A persona key is not capped YET (its
-ticks arrive with the MCP door's step).
+call lands. The person is never capped. A persona key is a key like any other
+(4T-3d; one from before the door asked keeps "Talk to her").
 
 Driven through the real engine (tests/turn_rig.py: what the model is SENT is
 what is asserted), with the rig's tools given classes.
@@ -151,13 +151,30 @@ def test_a_task_run_by_a_key_and_an_agent_its_turn_spawned_are_capped(rig, key):
     assert tools == [TALKING] and 'API key: this turn was started' in _said_to_her(calls[0])
 
 
-def test_a_persona_key_is_not_capped_yet(rig, key):
-    """Its ticks arrive with the MCP door's step: it holds none today, and the
-    page draws it none. Capping it first would take every tool from every
-    persona client."""
+def test_a_persona_key_is_capped_like_any_key_and_one_from_before_keeps_talking(rig, key, monkeypatch):
+    """4T-3d. A persona key was asked nothing. One made before the MCP door
+    asked (no `door_ticks` on its record) holds "Talk to her" until the person
+    sets its ticks; after that it holds exactly what is written."""
     key([], persona='claude')(lambda: rig.web('hello'))
     calls, tools = _sent(rig)
-    assert tools == [ALL] and 'API key' not in _said_to_her(calls[0])
+    assert tools == [TALKING] and 'Its permissions: "Talk to her"' in _said_to_her(calls[0])
+    key(['machine'], persona='claude')(lambda: rig.web('hello'))
+    assert _sent(rig)[1] == [TALKING], "from before, ticked machine through the API: talk is still its first tick"
+
+    def set_by_the_person(ticks):
+        record = {'id': 'k1', 'name': 'p', 'persona': 'claude', 'permissions': ticks, 'door_ticks': True}
+        monkeypatch.setattr(tokens_mod.api_tokens, 'get', lambda key_id: record)
+
+        def run(fn):
+            def inner():
+                token_perms.arrive(record)
+                return fn()
+            return contextvars.copy_context().run(inner)
+        return run
+    set_by_the_person([])(lambda: rig.web('hello'))
+    assert _sent(rig)[1] == [READING], "unticked by the person: it reads"
+    set_by_the_person(['talk', 'outside', 'shape'])(lambda: rig.web('hello'))
+    assert _sent(rig)[1] == [ALL]
 
 
 def test_a_key_revoked_while_its_message_waited_reads_and_nothing_more(rig, key):
@@ -213,7 +230,7 @@ def test_her_line_is_built_into_the_ghost_row_only_when_a_key_started_the_turn(k
     assert ghost_messages.build_ghost_message(None, {'spice_enabled': False}, '', chat_name=None) is None
     text = key(['talk', 'machine'])(lambda: ghost_messages.build_ghost_message(None, {'spice_enabled': False}, '', chat_name=None))
     assert '"Talk to her", "Devices and this machine"' in text and 'say the key lacks that permission' in text
-    assert key([], persona='claude')(lambda: ghost_messages.build_ghost_message(None, {'spice_enabled': False}, '')) is None
+    assert 'Its permissions: "Talk to her"' in key([], persona='claude')(lambda: ghost_messages.build_ghost_message(None, {'spice_enabled': False}, ''))
 
 
 # ── the hunt's finds (an Opus scout, before the commit) ──

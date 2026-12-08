@@ -63,13 +63,17 @@ function _mayWords(t, ticks) {
     return held.length ? `Reads, and: ${held.join(', ')}` : 'Reads only';
 }
 
-// What one key may do: a row that opens onto its ticks. A persona key has none:
-// it works at the MCP door only, where these do not apply yet.
+// What one key may do: a row that opens onto its ticks. A persona key carries
+// them too (v3 rung 4T-3d): it works at the MCP door only, where they say which
+// of the door's tools it may use and what her tools may do in a turn it starts.
 function _permissionsHtml(t, ticks) {
-    if (t.persona) return '';
-    const before = t.permissions_set === false
-        ? '<div class="text-muted" style="font-size:var(--font-xs);margin:0 0 6px">Made before keys had permissions: it reads, and nothing more until you tick it.</div>'
-        : '';
+    const before = t.permissions_set !== false ? ''
+        : t.persona
+            ? '<div class="text-muted" data-from-before style="font-size:var(--font-xs);margin:0 0 6px">Made before persona keys had permissions: it keeps "Talk to her" (ask, tell, the persona\u2019s voice and memory) until you set its ticks here.</div>'
+            : '<div class="text-muted" data-from-before style="font-size:var(--font-xs);margin:0 0 6px">Made before keys had permissions: it reads, and nothing more until you tick it.</div>';
+    const every = t.persona
+        ? 'Every persona key can come through the MCP door, ask what it offers, and read its persona\u2019s memory.'
+        : 'Every key can read: chats that are not private, her memory, lists and status.';
     const rows = ticks.map(k => {
         const later = k.id === 'browser';       // the browser lane's login arrives with the MCP step
         return `
@@ -83,7 +87,7 @@ function _permissionsHtml(t, ticks) {
             <summary style="cursor:pointer;font-size:var(--font-xs)"><span data-may-words>${_escapeHtml(_mayWords(t, ticks))}</span></summary>
             <div style="padding:8px 0 2px 4px">
                 ${before}
-                <div class="text-muted" style="font-size:var(--font-xs);margin:0 0 4px">Every key can read: chats that are not private, her memory, lists and status.</div>
+                <div class="text-muted" style="font-size:var(--font-xs);margin:0 0 4px">${every}</div>
                 ${rows}
             </div>
         </details>`;
@@ -182,7 +186,8 @@ export default {
                     Some things no key may do, whatever is ticked (installing plugins, reading stored passwords,
                     making keys): those take your signed-in browser.
                     Give a key a persona and it opens the MCP door only: an MCP client that uses it
-                    speaks in that persona's voice and keeps that persona's memory.
+                    speaks in that persona's voice and keeps that persona's memory. It is made with
+                    "Talk to her"; tick more for the door's other tools (a device, her browser).
                 </p>
 
                 <div style="display:flex;gap:8px;margin-bottom:12px">
@@ -412,6 +417,7 @@ export default {
                 row.dataset.permissions = (saved.permissions || []).join(',');
                 const words = row.querySelector('[data-may-words]');
                 if (words) words.textContent = _mayWords(saved, _ticks);
+                row.querySelector('[data-from-before]')?.remove();      // its ticks are set now: exactly what is checked
             } catch (e) {
                 box.checked = !box.checked;
                 ui.showToast(`Couldn't save the key's permissions. ${e.message}`, 'error');

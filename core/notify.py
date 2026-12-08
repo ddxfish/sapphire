@@ -787,10 +787,30 @@ def _api_keys_notice():
                    'warning',
                    f"API keys have permissions as of this version. {old} key{'s' if old != 1 else ''} made before it "
                    f"can still read, and nothing more until you tick what {'each needs' if old != 1 else 'it needs'}: "
-                   "Settings > System > API Keys. Persona keys at the MCP door are not affected.",
+                   "Settings > System > API Keys.",
                    key='api-keys-permissions', once=True, go={'view': 'settings', 'tab': 'system'})
     except Exception as e:
         logger.debug(f"[NOTIFY] API key notice not posted: {e}")
+
+
+def _persona_keys_notice():
+    """Persona keys were asked nothing at the MCP door. They carry permissions
+    now (v3 rung 4T-3d): each one from before keeps "Talk to her", and the
+    tools ticked for the door that need more wait for a tick on the key. Said
+    once, with how many."""
+    try:
+        from core.api_tokens import api_tokens
+        old = api_tokens.unasked_persona_count()
+        if old:
+            notify("Your persona keys carry permissions now",
+                   'warning',
+                   f"{old} persona key{'s' if old != 1 else ''} at the MCP door {'keep' if old != 1 else 'keeps'} "
+                   "\"Talk to her\": ask, tell, the persona's voice and memory, a seat in a room. A tool you ticked for "
+                   "the door that does more (a device, her browser, mail) now needs its permission ticked on the key "
+                   "too, and so do her own tools in a turn the key starts: Settings > System > API Keys.",
+                   key='persona-keys-permissions', once=True, go={'view': 'settings', 'tab': 'system'})
+    except Exception as e:
+        logger.debug(f"[NOTIFY] persona key notice not posted: {e}")
 
 
 SQLITE_DEADLOCKS = ((3, 51, 0), (3, 51, 1))
@@ -879,6 +899,7 @@ def _boot_results():
     except Exception as e:
         logger.debug(f"[NOTIFY] restore result not read: {e}")
     _api_keys_notice()
+    _persona_keys_notice()
     _sqlite_notice()
 
 

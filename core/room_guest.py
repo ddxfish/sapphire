@@ -366,6 +366,30 @@ def _room_chat_name(sm, inv):
         name = f"{base}-{n}"
 
 
+def _not_the_host(tag):
+    """Why the caller may not speak for this room's host, or ''. The host's
+    word (the room was cleared, closed, changed) was taken from ANY caller at
+    the MCP door who knew the room's and the host's names: another key could
+    archive a guest's room chat, or rewrite the block she reads there. It is
+    taken from the key the invitation came through. A chat joined before the
+    key was kept, and the person's own browser, are as before."""
+    from core import token_perms
+    mine, theirs = token_perms.caller_id(), (tag or {}).get('key')
+    if not mine or not theirs or mine == theirs:
+        return ''
+    try:
+        from core.api_tokens import api_tokens
+        if api_tokens.get(theirs) is None:
+            # The key it was joined through is gone (revoked: the host's
+            # device was given a new one). Nobody can speak with it again, so
+            # the room is not locked for good: the next host to act is the host.
+            return ''
+    except Exception:
+        pass
+    return ("This room was joined here through another API key, and that key still exists: only its holder "
+            "speaks for the room's host. (Over here: revoke that key, or delete the room's chat.)")
+
+
 def reset(system, args, where=''):
     """The host's word that the room over there was cleared (closed=False) or
     closed (True). The room's chat here is renamed `<name>-<stamp>` and
@@ -383,6 +407,9 @@ def reset(system, args, where=''):
     if not tagged:
         return f"There is no chat here for the room '{room}' on {host}.", False
     st = dict(sm.get_settings_for(name) or {})
+    why = _not_the_host(st.get(TAG) if isinstance(st.get(TAG), dict) else {})
+    if why:
+        return why, False
     try:                                             # her turn on the last cue may still be running
         if sm.is_streaming(name):
             sm.chat_idle_event(name).wait(timeout=60)
@@ -402,6 +429,9 @@ def reset(system, args, where=''):
     fresh = {k: v for k, v in st.items() if k != 'archived'}
     tag = dict(fresh.get(TAG) or {}) if isinstance(fresh.get(TAG), dict) else {}
     tag.update(host=host, room=room, since=datetime.now().isoformat(timespec='seconds'))
+    from core import token_perms
+    if token_perms.caller_id():
+        tag['key'] = token_perms.caller_id()          # the key that speaks for the host now (the old one may be gone)
     if where:
         tag['where'] = where
     fresh[TAG] = tag
@@ -430,6 +460,9 @@ def update(system, args, where=''):
         return f"There is no chat here for the room '{inv['room']}' on {inv['host']}.", False
     st = dict(sm.get_settings_for(name) or {})
     tag = dict(st.get(TAG) or {}) if isinstance(st.get(TAG), dict) else {}
+    why = _not_the_host(tag)
+    if why:
+        return why, False
     block = _preamble(inv, tag.get('shown') or inv['name'] or _me(), tag.get('mine') or '', bool(tag.get('has_self')))
     cc = str(st.get('custom_context') or '')
     old = tag.get('block')
@@ -438,6 +471,9 @@ def update(system, args, where=''):
     else:
         cc = '\n\n'.join(t for t in (cc.strip(), block) if t)
     tag.update(block=block, changed=datetime.now().isoformat(timespec='seconds'))
+    from core import token_perms
+    if token_perms.caller_id():
+        tag['key'] = token_perms.caller_id()
     if not sm.set_named_chat_settings(name, {'custom_context': cc, TAG: tag}):
         return f"The chat '{name}' could not take the room's new words.", False
     logger.info(f"[ROOM GUEST] the room '{inv['room']}' on {inv['host']} changed: '{name}' carries the new words")
@@ -470,12 +506,25 @@ def join(args):
                    for t in (fm.resolve_tools(st.get('toolset') or 'none', st.get('extra_toolsets')) or []))
     block = _preamble(inv, shown, mine, has_self)
     st['custom_context'] = '\n\n'.join(t for t in (own, block) if t)
+    from core import token_perms
     st[TAG] = {'host': inv['host'], 'room': inv['room'], 'where': inv['where'],
                'since': datetime.now().isoformat(timespec='seconds'),
+               # the API key the invitation came through (this turn runs as what it started): only that
+               # key's holder is the host for room_reset and room_update (_not_the_host)
+               'key': token_perms.caller_id(),
                # what room_update swaps and what only she knew: the block as written, her name there,
                # her own instructions to herself, whether she was asked to read her sheet
                'block': block, 'shown': shown, 'mine': mine, 'has_self': has_self}
     name, again = _room_chat_name(sm, inv)
+    if again:
+        # A second invitation for a room she already sits in rewrites that
+        # chat's dressing and its tag: it is the host's word too.
+        was = (sm.get_settings_for(name) or {}).get(TAG)
+        why = _not_the_host(was if isinstance(was, dict) else {})
+        if why:
+            inv['decision'] = {'joined': False, 'reason': 'that room is already joined here through another key'}
+            return ("Declined: you already sit in that room here, invited through another API key, and this "
+                    "invitation came through a different one. The host is told."), True
     if again and bool((sm.get_settings_for(name) or {}).get('private_chat')):
         inv['decision'] = {'joined': False, 'reason': 'the chat for that room here is private now'}
         return (f"Declined: the chat for that room here, '{name}', has been made private, and a room's chat "

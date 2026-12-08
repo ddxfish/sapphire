@@ -30,6 +30,42 @@ RESET = 'room_reset'           # the fourth, with it: the host's word that a roo
 UPDATE = 'room_update'         # the fifth, with them: the host's word that a room she sits in changed (purpose, people, her brief)
 SEAT = ('room_read', 'room_wait', 'room_post')   # a persona key's seat AT a chat room's door here (core/rooms.py DOOR): offered to every persona key
 
+# WHAT A KEY NEEDS FOR EACH OF THIS DOOR'S OWN TOOLS (v3 rung 4T-3d): a class
+# of core/token_perms.py, as every route and every tool of hers has. A key is
+# listed, and may call, the ones its ticks cover; the person's own browser at
+# this door is never asked. (The tools ticked under Settings > MCP Server
+# carry their own class: fm.tool_class.) Every tool the door or a persona
+# offers is on this table: tests/test_mcp_door_per_key.py holds it both ways.
+DOOR_CLASS = {
+    'ask': 'chat', 'tell': 'chat',                          # a turn of hers (a chat of that name is made if there is none:
+                                                            # on purpose, it is how a client gets a chat of its own)
+    # A room's HOST, speaking for a room she joined: her own turn decides the
+    # invitation; a reset sets her room chat aside whole; an update swaps the
+    # room's block in it. All three need only `talk`, because each is taken
+    # ONLY from the key the invitation came through (core/room_guest.py
+    # _not_the_host). Asking a host for "Manage chats" and "Shape her" would
+    # hand a plain key every chat and every setting on the REST side.
+    INVITE: 'chat', RESET: 'chat', UPDATE: 'chat',
+    # a seat at a room's door: reading it marks the seat present and the room
+    # then waits for its line, so reading is part of taking the seat
+    'room_read': 'chat', 'room_wait': 'chat', 'room_post': 'chat',
+    'speak': 'chat', 'ding': 'chat', 'listen': 'chat',      # her voice and hearing, on this machine
+    'memory_search': 'read', 'memory_recent': 'read',
+    'memory_save': 'memory', 'memory_delete': 'memory',
+}
+
+
+def _key_lacks(name):
+    """For an API key at this door: the tick it lacks for one of the door's
+    own tools, as (id, words), or None when it may (and for the person's
+    browser, which no table asks)."""
+    from core import token_perms
+    key = token_perms.started_by()
+    if key is None:
+        return None
+    return token_perms.lacks(key, DOOR_CLASS.get(name, ''))
+
+
 # True while a turn that came in through `ask` or `tell` runs: a tool that
 # would ask another Sapphire checks it and says "answer in your message"
 # instead, so two Sapphires can never ask each other round and round.
@@ -228,11 +264,13 @@ def exposed(system, persona=None, capped=True):
     [{name, description, inputSchema}]. Own two first, then what the caller's
     persona gives it, then the ticked ones that are still here and not scoped.
     `capped`: of the ticked ones, only those the calling key's own permissions
-    cover (fm.cap_tools; a plain key so far). call() asks uncapped, so a tool
-    the key may not use is refused in words that say why, not as "no such
-    tool"."""
+    cover (fm.cap_tools), and of the door's own, the persona's and the seat's
+    the same (DOOR_CLASS). call() asks uncapped, so a tool the key may not use
+    is refused in words that say why, not as "no such tool"."""
     from core import mcp_persona
     tools = [dict(_TOOLS[n]) for n in own()] + mcp_persona.offered(persona) + seat_tools(persona)
+    if capped:
+        tools = [t for t in tools if _key_lacks(t['name']) is None]
     fm = getattr(getattr(system, 'llm_chat', None), 'function_manager', None)
     if fm is None:
         return tools
@@ -415,6 +453,12 @@ def call(system, name, args, where='', persona=None):
     """Run one tool. (text, ok). Never raises for a tool's own failure.
     `persona` is the one the caller's token speaks as, or None."""
     args = args if isinstance(args, dict) else {}
+    from core import mcp_persona
+    if name in DOOR_CLASS or name in _TOOLS or name in mcp_persona.NAMES:
+        missing = _key_lacks(name)                 # before anything is dispatched by name
+        if missing is not None:
+            from core import token_perms
+            return token_perms.refusal(missing, f"The tool '{name}'"), False
     if name == 'ask':
         return ask(system, args, where, persona)
     if name == 'tell':
@@ -514,7 +558,8 @@ def handle(system, message, where='', persona=None):
             'serverInfo': {'name': 'Sapphire', 'version': _version()},
             'instructions': "Sapphire, a local AI. `ask` her something in a named chat and get her "
                             "answer; `tell` her without waiting. Other tools are the ones her user chose to share."
-                            + _persona_line(persona),
+                            # the persona's voice, memory and seat are said only to a key that may use them
+                            + (_persona_line(persona) if _key_lacks('speak') is None else ''),
         })
     if method == 'ping':
         return _result(ident, {})

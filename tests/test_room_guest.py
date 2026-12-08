@@ -72,6 +72,11 @@ class FakePersonas:
 
 @pytest.fixture
 def world(monkeypatch):
+    return make_world(monkeypatch)
+
+
+def make_world(monkeypatch):
+    """The guest's world, for another test file too (tests/test_mcp_door_per_key.py)."""
     sm = FakeSM()
     system = SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm, function_manager=FakeFM()))
     monkeypatch.setattr(rg, '_system', lambda: system)

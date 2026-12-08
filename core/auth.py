@@ -124,12 +124,15 @@ async def require_login(request: Request):
                 except Exception:
                     pass
                 token_perms.arrive(record)              # and for whatever this request starts (a turn, a tell, an agent)
-                if not record.get('persona'):
-                    token_may(request, record)          # 403 when the route's class is not ticked for this key
+                # 403 when the route's class is not ticked for this key. (The
+                # MCP door is class `read`: every key comes through, and each
+                # tool there is asked for by its own class, core/mcp_server.py.)
+                token_may(request, record)
                 return True
 
-    # Not authenticated
-    if request.url.path.startswith('/api/'):
+    # Not authenticated. The MCP door is a client's, like the API: 401, never
+    # the login page (an MCP client followed the redirect to an HTML page).
+    if request.url.path.startswith('/api/') or request.url.path == '/mcp':
         raise HTTPException(status_code=401, detail="Unauthorized")
     raise HTTPException(status_code=307, headers={"Location": "/login"})
 

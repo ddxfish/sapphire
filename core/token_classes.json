@@ -344,7 +344,7 @@
   "POST /logout": "read",
   "DELETE /mcp": "read",
   "GET /mcp": "read",
-  "POST /mcp": "chat",
+  "POST /mcp": "read",
   "GET /plugin-web/{plugin_name}/{path:path}": "read"
  }
 }

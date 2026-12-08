@@ -244,7 +244,8 @@ def invite(device, config, secrets, card):
     out = _rpc('tools/list', {}, config, secrets)
     names = {t.get('name') for t in (out.get('tools') or []) if isinstance(t, dict)}
     if 'room_invite' not in names:
-        raise Problem("She does not take chat-room invitations. Over there: Settings > MCP Server > Chat rooms.")
+        raise Problem("She does not take chat-room invitations from this device. Over there: Settings > MCP Server > "
+                      "Chat rooms must be on, and this device's key needs \"Talk to her\" (Settings > System > API Keys).")
     text, ok = _call('room_invite', card, config, secrets, INVITE_WAIT)
     if not ok:
         raise Problem(text)
