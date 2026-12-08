@@ -51,6 +51,12 @@ async def conversation_ws(websocket: WebSocket):
     # the server noticed its old socket was dead). Never stop+start: no flap.
     src = None
     if system.conversation_mode_enabled:
+        if mgr.anothers_browser():
+            # another person's tab has the one browser session: it is not this socket's to adopt or to end
+            await websocket.accept()
+            await websocket.send_json({"type": "error", "msg": mgr.ANOTHERS})
+            await websocket.close(code=4409)
+            return
         if getattr(system, "conversation_source", None) == "browser":
             src = mgr.adopt_browser(send_fn)
             if src is None:

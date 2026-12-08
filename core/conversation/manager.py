@@ -215,6 +215,21 @@ class ConversationManager:
         logger.info(f"[CONV] start_browser -> {'ON' if ok else 'failed'}")
         return src if ok else None
 
+    def anothers_browser(self) -> bool:
+        """Is a BROWSER session running that is another person's? One browser
+        session runs at a time, on one tab's microphone. Any logged-in socket
+        used to adopt it: a second person's tab took the first one's session,
+        spoke into their chat as them and was sent their replies (hunt, v3
+        rung 4). The local microphone's session is the house's: never
+        another's."""
+        if not self.active or getattr(self.system, "conversation_source", None) != "browser":
+            return False
+        me, owner = acting.person(), getattr(self.system, "conversation_owner", None)
+        return me is not None and owner is not None and owner != me
+
+    ANOTHERS = ("Someone else is using voice mode in their browser. One browser voice session runs at a time: "
+                "try again when they have switched it off.")
+
     def park_browser(self, src):
         """The browser WS dropped without an Off: keep the mode, hold `src` for
         BROWSER_GRACE_S. False if src no longer owns the mode (already replaced/off)."""

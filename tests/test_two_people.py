@@ -691,3 +691,143 @@ def test_the_compress_job_is_one_persons_to_see_and_to_stop(two_people, monkeypa
         assert compress.get_job_status() == {"running": False, "done": False, "someone_elses": False}   # her result is not his
     with two_people.alice():
         assert compress.get_job_status()['done'] is True
+
+
+# ── one slot where two are needed (v3 rung 4, the tail, T-b) ─────────────────
+
+def _voice_house(owner, source='browser'):
+    import types
+    from core.conversation.manager import ConversationManager
+    system = types.SimpleNamespace(conversation_mode_enabled=True, conversation_source=source,
+                                   conversation_owner=owner, conversation_session=object())
+    mgr = ConversationManager.__new__(ConversationManager)
+    mgr.system = system
+    return mgr, system
+
+
+def test_the_browser_voice_session_is_its_own_persons(two_people):
+    """Any logged-in socket adopted it: Bob's tab took Alice's session, his
+    words became turns in her chat as her, and her replies streamed to him."""
+    mgr, system = _voice_house('alice')
+    with two_people.alice():
+        assert not mgr.anothers_browser()                       # her own second tab still adopts it
+    with two_people.bob():
+        assert mgr.anothers_browser()
+    system.conversation_source, system.conversation_owner = 'local', None
+    with two_people.bob():
+        assert not mgr.anothers_browser()                       # the house's own mic is nobody's to be kept from
+    system.conversation_mode_enabled = False
+    with two_people.bob():
+        assert not mgr.anothers_browser()
+
+
+def test_another_persons_socket_is_turned_away_not_handed_the_session(two_people, monkeypatch):
+    import asyncio
+    import core.api_fastapi as api
+    from core.routes import conversation as route
+    mgr, system = _voice_house('alice')
+    system.get_conversation_manager = lambda: mgr
+    adopted = []
+    mgr.adopt_browser = lambda send_fn: adopted.append(send_fn)
+    monkeypatch.setattr(route, 'get_system', lambda: system)
+
+    async def let_in(ws):
+        return True
+    monkeypatch.setattr(route, 'require_login_ws', let_in)
+
+    class Socket:
+        def __init__(self):
+            self.sent, self.closed = [], None
+
+        async def accept(self):
+            pass
+
+        async def send_json(self, msg):
+            self.sent.append(msg)
+
+        async def close(self, code=1000):
+            self.closed = code
+
+    ws = Socket()
+    with two_people.bob():
+        asyncio.run(route.conversation_ws(ws))
+    assert ws.closed == 4409 and 'Someone else' in ws.sent[0]['msg'] and adopted == []
+
+
+def test_the_switch_reads_off_for_another_person_and_cannot_end_the_session(two_people):
+    import asyncio
+    import types
+    import core.api_fastapi  # noqa: F401
+    from core.routes import system as routes
+    mgr, system = _voice_house('alice')
+    system.get_conversation_manager = lambda: mgr
+    stopped = []
+    mgr.stop = lambda: stopped.append(1)
+    mgr.start_local = lambda: stopped.append('local') or True
+
+    class Req:
+        def __init__(self, body):
+            self.body = body
+
+        async def json(self):
+            return self.body
+
+    with two_people.bob():
+        assert asyncio.run(routes.get_true_speech(system=system)) == {"enabled": False, "source": None, "last_mode": "off", "busy": True}
+        for body in ({"enabled": False}, {"enabled": True}):
+            r = asyncio.run(routes.toggle_true_speech(Req(body), system=system))
+            assert r.status_code == 409 and b'Someone else' in r.body
+    assert stopped == []
+    with two_people.alice():
+        assert asyncio.run(routes.get_true_speech(system=system))["enabled"] is True
+
+
+def test_a_browser_session_is_announced_to_its_person_and_the_local_mic_to_the_house(two_people, monkeypatch):
+    import sapphire
+    from sapphire import VoiceChatSystem
+    from core import acting
+    sent = []
+    monkeypatch.setattr('core.event_bus.publish', lambda name, data=None, **kw: sent.append((data, kw.get('owner', 'the house'))))
+    s = VoiceChatSystem.__new__(VoiceChatSystem)
+    s.conversation_mode_enabled, s.conversation_session, s.conversation_source, s.conversation_owner = False, None, None, None
+    s._restore_wakeword = lambda: None
+    from core.wakeword.wakeword_null import NullWakeWordDetector
+    s.wake_detector = NullWakeWordDetector(None)
+    with two_people.alice():
+        assert s.enter_conversation_mode_external(lambda: object(), source_label='browser')
+    assert s.conversation_owner == 'alice'
+    acting.nobody(s.exit_conversation_mode)()                   # ended by the house (a park that ran out)
+    assert s.conversation_owner is None
+    assert [(d['enabled'], who) for d, who in sent] == [(True, 'alice'), (False, 'alice')]
+
+
+def test_one_blocking_turn_at_a_time_for_each_person_not_for_the_house(two_people):
+    import threading
+    from unittest.mock import MagicMock
+    from sapphire import VoiceChatSystem
+    s = VoiceChatSystem.__new__(VoiceChatSystem)
+    s._processing_locks, s._processing_guard = {'alice': threading.Lock()}, threading.Lock()
+    s._processing_locks['alice'].acquire()                      # Alice's turn is running
+    s.llm_chat = MagicMock()
+    s.llm_chat.get_active_chat.return_value = 'default'
+    s.llm_chat.chat.return_value = 'hi Bob'
+    with two_people.alice():
+        assert s.process_llm_query('again', True) is None       # her own second turn waits, as before
+    with two_people.bob():
+        s.process_llm_query('hello', True)
+    s.llm_chat.chat.assert_called_once()                        # Bob's ran: it used to come back empty
+
+
+def test_a_notice_is_kept_for_the_person_whose_turn_made_it(two_people):
+    from core.chat.chat import LLMChat
+    llm = LLMChat.__new__(LLMChat)
+    with two_people.alice():
+        llm.pending_notices.append({'message': 'your toolset "work" is missing'})
+    with two_people.bob():
+        assert llm.pending_notices == []                        # the next turn to end used to take them
+        llm.pending_notices = [{'message': 'his'}]
+    with two_people.alice():
+        assert [n['message'] for n in llm.pending_notices] == ['your toolset "work" is missing']
+        llm.pending_notices = []
+    with two_people.bob():
+        assert llm.pending_notices == [{'message': 'his'}]

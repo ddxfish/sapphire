@@ -168,6 +168,19 @@ class LLMChat:
         return self._session_manager
 
     @property
+    def pending_notices(self) -> list:
+        """The acting person's notices. It was one list, drained by whichever
+        door turn ended next: Bob got Alice's toasts, which can name her
+        toolset (hunt, v3 rung 4). Read, appended to and reset as a plain
+        list, as before."""
+        table = self.__dict__.setdefault('_notices', {})
+        return table.setdefault(acting.person(), [])
+
+    @pending_notices.setter
+    def pending_notices(self, value):
+        self.__dict__.setdefault('_notices', {})[acting.person()] = value
+
+    @property
     def session_manager(self):
         # Asked with nobody acting, it still answers (the one store), and the
         # place is noted: a house loop that reads a chat store must name its
@@ -216,7 +229,7 @@ class LLMChat:
         # Notices to surface to the user as toasts (e.g. dangling toolset
         # detected, empty-content fallback). Populated by chat() and the
         # streaming generator; consumed + cleared by the API route layer.
-        self.pending_notices: list = []
+        self._notices = {}       # person -> their list (pending_notices, below)
         
         self.tool_engine = ToolCallingEngine(self.function_manager)
 

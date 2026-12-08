@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Request, Depends, HTTPException, UploadFile, File, Form
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 import config
 from core.http_words import server_error
@@ -1567,6 +1567,9 @@ async def toggle_true_speech(request: Request, _=Depends(require_login), system=
     data = await request.json()
     enabled = bool(data.get("enabled", False))
     mgr = system.get_conversation_manager()
+    if mgr.anothers_browser():
+        # on or off: both would end another person's browser session
+        return JSONResponse({"status": "failed", "active": False, "note": mgr.ANOTHERS}, status_code=409)
     if enabled:
         # Switching endpoints: an active BROWSER session yields to local (its
         # source close sends "bye" so the tab shuts down cleanly). Browser mode
@@ -1595,6 +1598,9 @@ async def toggle_true_speech(request: Request, _=Depends(require_login), system=
 async def get_true_speech(_=Depends(require_login), system=Depends(get_system)):
     """Current true speech mode state (system-level) — for UI load-state.
     `last_mode` is the switch's remembered choice: a tab that chose Browser resumes from it."""
+    if system.get_conversation_manager().anothers_browser():
+        # another person's browser session: this tab's switch reads off, and is told why it cannot be used now
+        return {"enabled": False, "source": None, "last_mode": "off", "busy": True}
     return {"enabled": bool(getattr(system, "conversation_mode_enabled", False)),
             "source": getattr(system, "conversation_source", None),
             "last_mode": getattr(config, "CONVERSATION_LAST_MODE", "off")}

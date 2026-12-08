@@ -421,7 +421,7 @@ class TestVoiceChatSystemInit:
         # Check that __init__ actually contains the init code (not web_active_dec)
         source = inspect.getsource(VoiceChatSystem.__init__)
         assert "self.history" in source or "ConversationHistory" in source
-        assert "self._processing_lock" in source
+        assert "self._processing_locks" in source
 
     def test_web_active_dec_is_simple(self):
         """web_active_dec should only decrement counter, not contain init code."""

@@ -162,7 +162,11 @@ class VoiceChatSystem:
         start_time = time.time()
         self.is_listening = False
         self.current_session = None
-        self._processing_lock = threading.Lock()
+        # One blocking turn at a time PER PERSON (the REST and wake-word doors).
+        # It was one lock for the house: a second person's turn came back empty
+        # and silent while the first one's ran (hunt, v3 rung 4).
+        self._processing_locks = {}
+        self._processing_guard = threading.Lock()
         self._web_active_count = 0  # Ref-counted wakeword suppression during web UI activity
         self._web_active_stamp = 0.0  # last inc time -- TTL guard against stranded counts (N3)
         # Conversation mode (v3): live flag + audio-session handle. The switch's
@@ -170,6 +174,10 @@ class VoiceChatSystem:
         self.conversation_mode_enabled = False
         self.conversation_session = None
         self.conversation_source = None      # "local" | "browser" | None
+        # Whose a BROWSER session is: a tab's own microphone, so one person's.
+        # (The local mic's is the house's.) One browser session runs at a time;
+        # only its person's socket may adopt it or switch it off.
+        self.conversation_owner = None
         self._conversation_manager = None  # lazy ConversationManager (true speech mode)
 
         self.history = ConversationHistory(max_history=config.LLM_MAX_HISTORY)
@@ -860,7 +868,10 @@ class VoiceChatSystem:
         self.conversation_session = session
         self.conversation_mode_enabled = True
         self.conversation_source = source_label
-        publish(Events.CONVERSATION_MODE_CHANGED, {"enabled": True, "source": source_label})
+        self.conversation_owner = acting.person() if source_label == "browser" else None
+        # a browser session is told to its person's tabs alone; the event is the house's by name otherwise
+        publish(Events.CONVERSATION_MODE_CHANGED, {"enabled": True, "source": source_label},
+                **({"owner": self.conversation_owner} if self.conversation_owner is not None else {}))
         logger.info(f"[CONV] {source_label} conversation mode ON")
         return True
 
@@ -871,6 +882,7 @@ class VoiceChatSystem:
         if not self.conversation_mode_enabled:
             return
         session = self.conversation_session
+        owner, self.conversation_owner = getattr(self, "conversation_owner", None), None
         self.conversation_session = None
         self.conversation_mode_enabled = False
         self.conversation_source = None
@@ -882,7 +894,8 @@ class VoiceChatSystem:
             except Exception as e:
                 logger.warning(f"[CONV] conversation session close error: {e}")
         self._restore_wakeword()
-        publish(Events.CONVERSATION_MODE_CHANGED, {"enabled": False, "source": None})
+        publish(Events.CONVERSATION_MODE_CHANGED, {"enabled": False, "source": None},
+                **({"owner": owner} if owner is not None else {}))
         logger.info("[CONV] conversation mode OFF — wakeword restored")
 
     def _restore_wakeword(self):
@@ -1383,7 +1396,9 @@ class VoiceChatSystem:
         blob engine had no events to publish, which is why wake turns never
         streamed ("2 systems" bug).
         """
-        if not self._processing_lock.acquire(timeout=0.5):
+        with self._processing_guard:
+            _turn_lock = self._processing_locks.setdefault(acting.person(), threading.Lock())
+        if not _turn_lock.acquire(timeout=0.5):
             logger.warning("process_llm_query: already processing, skipping duplicate")
             return None
         on_event = None
@@ -1482,7 +1497,7 @@ class VoiceChatSystem:
             # web → stale "missing" toast fires). In finally so the drain
             # still runs if chat() raised mid-turn. 2026-05-16.
             self.llm_chat.pending_notices = []
-            self._processing_lock.release()
+            _turn_lock.release()
 
         return None
 

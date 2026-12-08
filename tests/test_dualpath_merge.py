@@ -198,7 +198,7 @@ def _bare_system(chat_side_effect):
     import threading as _threading
     from sapphire import VoiceChatSystem
     sys_obj = VoiceChatSystem.__new__(VoiceChatSystem)
-    sys_obj._processing_lock = _threading.Lock()
+    sys_obj._processing_locks, sys_obj._processing_guard = {}, _threading.Lock()
     sys_obj.llm_chat = MagicMock()
     sys_obj.llm_chat.get_active_chat.return_value = "default"
     sys_obj.llm_chat.chat.side_effect = chat_side_effect

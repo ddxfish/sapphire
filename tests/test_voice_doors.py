@@ -122,7 +122,7 @@ def _wake_system(active='default', landing=None, reply='Hello'):
     """VoiceChatSystem with the blocking turn's own code and nothing else."""
     from sapphire import VoiceChatSystem
     s = VoiceChatSystem.__new__(VoiceChatSystem)
-    s._processing_lock = threading.Lock()
+    s._processing_locks, s._processing_guard = {}, threading.Lock()
     s.llm_chat = MagicMock()
     s.llm_chat.get_active_chat.return_value = active
     sm = s.llm_chat.session_manager
@@ -222,9 +222,11 @@ def test_the_blocking_door_queues_on_the_landing_chat():
 
 def test_a_blocking_turn_asked_for_while_another_runs_answers_nothing():
     """REST /api/chat during a wake turn: half a second, then None (the route
-    answers {"response": null}). Pinned as it is; the lock is one for the house."""
+    answers {"response": null}). One blocking turn at a time for each PERSON
+    (it was one lock for the house: v3 rung 4, the tail)."""
     s = _wake_system()
-    s._processing_lock.acquire()
+    s._processing_locks[acting.ONE] = threading.Lock()
+    s._processing_locks[acting.ONE].acquire()
     out, pub = _published('sapphire.publish')
     with pub:
         assert s.process_llm_query('hi', True) is None

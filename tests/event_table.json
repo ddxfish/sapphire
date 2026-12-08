@@ -54,7 +54,7 @@
   "stt_processing": "HOUSE the machine's mic",
   "stt_error": "HOUSE the machine's mic and wake word",
   "wakeword_detected": "HOUSE the machine's mic",
-  "conversation_mode_changed": "HOUSE hands-free on the machine's mic today; 4D lands it in a person's chat",
+  "conversation_mode_changed": "HOUSE by name: hands-free on the machine's mic. A BROWSER session names its person at the publish (sapphire.py conversation_owner): only their tabs are told",
   "avatar_config": "HOUSE",
   "avatar_mouth": "PERSON acting; the mouth curve of one reply",
   "avatar_state": "HOUSE",

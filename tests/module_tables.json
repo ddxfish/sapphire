@@ -56,7 +56,7 @@
   "core/chat/chat.py::LLMChat._provider_cache": "PURE dead: assigned once, never read (scout-read 2026-12-04, not re-read by Claude)",
   "core/chat/chat.py::LLMChat._streams_by_chat": "PERSON keyed (person, chat name) since rung 4-5 (acting.key); a stream's end reads the person off the registration",
   "core/chat/chat.py::LLMChat._streams_by_id": "RANDOM stream id; the stream knows its chat",
-  "core/chat/chat.py::LLMChat.pending_notices": "PERSON notices for whoever has the open chat",
+  "core/chat/chat.py::LLMChat._notices": "PERSON person -> their notices (read through the `pending_notices` property)",
   "core/chat/compress.py::_day_keeper": "HOUSE the palace callback registered as day keeper; each call passes sm and chat (scout-read 2026-12-05)",
   "core/chat/compress.py::_job": "PERSON the one compress/extract job for the house; whose it is sits beside it (_job_owner): status, stop and its row are that person's",
   "core/chat/compress.py::_job_owner": "PERSON whose the job in the one slot is (kept beside the job: the job is served as JSON)",
@@ -499,6 +499,7 @@
   "main.py::_child_started": "HOUSE time the child was spawned (scout-read 2026-12-05)",
   "main.py::_runner_stopping": "HOUSE runner stop flag (scout-read 2026-12-05)",
   "sapphire.py::VoiceChatSystem._missing_essential_plugins": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
+  "sapphire.py::VoiceChatSystem._processing_locks": "PERSON person -> the lock of their one blocking turn (the REST and wake-word doors)",
   "sapphire.py::_restart_requested": "HOUSE app restart flag (scout-read 2026-12-05)",
   "sapphire.py::_shutdown_requested": "HOUSE app shutdown flag (scout-read 2026-12-05)"
  }
