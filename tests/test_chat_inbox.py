@@ -184,6 +184,35 @@ def test_typed_turns_standing_together_fold_through_run_folded(fast):
     assert c.reply.result(timeout=3) == 'sat' and d.reply.result(timeout=3) == 'd'
 
 
+def test_an_api_keys_typed_turn_never_folds_with_the_persons_or_another_keys(fast):
+    """A folded turn runs in its first item's context. A key's message that
+    stood behind the person's ran as the person; the person's behind a
+    key's ran as that key."""
+    import contextvars
+    from core import token_perms
+    ran = []
+
+    def typed(text, key_id=None):
+        def body(others=()):
+            ran.append((text, [o.payload['text'] for o in others], token_perms.caller_id()))
+            return text
+        item = inbox.Item(run=body, run_folded=body, fold_key='web', source='web', lane='now', payload={'text': text})
+
+        def put():
+            if key_id:
+                token_perms.arrive({'id': key_id})
+            return inbox.put('desk', item)
+        return contextvars.copy_context().run(put)
+    gate = threading.Event()
+    inbox.put('desk', inbox.Item(run=lambda: gate.wait(2) and 'first', source='web', lane='now'))   # the live one
+    items = [typed('mine 1'), typed('mine 2'), typed('key A 1', 'kA'), typed('key A 2', 'kA'),
+             typed('key B', 'kB'), typed('mine 3')]
+    gate.set()
+    for it in items:
+        it.reply.result(timeout=3)
+    assert ran == [('mine 1', ['mine 2'], None), ('key A 1', ['key A 2'], 'kA'), ('key B', [], 'kB'), ('mine 3', [], None)]
+
+
 def test_a_stale_item_is_dropped_and_its_source_told(fast, monkeypatch):
     monkeypatch.setattr(inbox, '_idle_hint', lambda c: False)
     told = []

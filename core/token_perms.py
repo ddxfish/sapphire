@@ -55,6 +55,12 @@ def arrive(record):
     _caller.set(str(record.get('id') or '?') if isinstance(record, dict) else None)
 
 
+def caller_id():
+    """The id of the key that started what is running now, or None. No look
+    at the store: for a place that only needs to tell callers apart."""
+    return _caller.get()
+
+
 def started_by():
     """The API key that started what is running now, or None when no key did
     (the person at a browser, the house's own work). Read from the store AT

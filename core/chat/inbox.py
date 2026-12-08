@@ -183,6 +183,17 @@ def put(chat, item):
         raise InboxRefused('An item needs text, images or a run().')
     if item.ctx is None:
         item.ctx = contextvars.copy_context()
+    # ONE TURN, ONE CALLER. A folded turn runs in its FIRST item's context,
+    # and "who typed this" was not part of the kind: an API key's typed
+    # message standing behind the person's ran as the person, and the
+    # person's behind a key's ran as that key (v3 rung 4T-3 recon). Items
+    # fold only with items the same key started; the person's, with each
+    # other.
+    if item.fold_key and '|key:' not in item.fold_key:
+        from core import token_perms
+        key_id = item.ctx.run(token_perms.caller_id)
+        if key_id:
+            item.fold_key += f"|key:{key_id}"
     item.private_at_put = _chat_private(chat)
     if item.run is not None and item.source != 'room' and _is_room(chat):
         # a room takes LINES (text items, handed to core/rooms.py take_line),
