@@ -288,10 +288,11 @@ def test_a_token_minted_by_the_one_person_carries_no_owner_and_a_second_persons_
     assert acting.token_owner(by_name['home-script']) is acting.ONE, "a token from before owners"
 
 
-def test_the_source_stamps_an_owner_at_the_three_places_that_build_a_record_and_nowhere_else():
-    """`api_tokens.create`, `create_task` and `engine.add` build a record from
-    a list of keys. Every other writer keeps the whole record. A fourth
-    stamping place would be a place that can put the wrong person on a record."""
+def test_the_source_stamps_an_owner_at_the_four_places_that_build_a_record_and_nowhere_else():
+    """`api_tokens.create`, `create_task`, a device's `engine.add` and an
+    agent's `spawn` (since the tail of rung 4) build a record from a list of
+    keys. Every other writer keeps the whole record. A fifth stamping place
+    would be a place that can put the wrong person on a record."""
     root = Path(__file__).resolve().parent.parent
     found = {}
     for path in [root / 'sapphire.py', *(root / 'core').rglob('*.py'), *(root / 'functions').rglob('*.py')]:
@@ -301,7 +302,8 @@ def test_the_source_stamps_an_owner_at_the_three_places_that_build_a_record_and_
         n = path.read_text(encoding='utf-8', errors='replace').count('acting.stamped(')
         if n:
             found[rel] = n
-    assert found == {'core/api_tokens.py': 1, 'core/continuity/scheduler.py': 1, 'core/devices/engine.py': 1}
+    assert found == {'core/api_tokens.py': 1, 'core/continuity/scheduler.py': 1, 'core/devices/engine.py': 1,
+                     'core/agents/engine.py': 1}
 
 
 def test_a_request_cannot_say_whose_task_it_is():

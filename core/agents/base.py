@@ -39,6 +39,11 @@ class Agent:
         self.name = row['name']
         self.kind = row['kind']
         self.chat = row.get('chat') or ''
+        # Whose agent it is: the owner on its row (written at the spawn as every
+        # owner is: nothing for the one person). Its thread acts as them, and
+        # only they find it by chat or by id (core/agents/engine.py).
+        from core import acting
+        self.person = acting.owner_of(row.get(acting.PERSON_KEY))
         self.mission = row.get('mission') or ''
         self.options = dict(row.get('options') or {})
         self.privacy = bool(row.get('privacy'))       # the spawning chat was private: local only
@@ -108,7 +113,7 @@ class Agent:
         # below, and as a task: the copied context brings the event data, not
         # the person.
         from core import acting
-        acting.arrive(acting.chat_owner(self.chat), 'agent')           # this thread is its own context
+        acting.arrive(getattr(self, 'person', None) or acting.chat_owner(self.chat), 'agent')     # this thread is its own context
         # The chat's stream-brain override, from the ROW (never from whoever
         # woke us): hooks fired on this thread resolve privacy and settings
         # through it (vault hunt H2; scout C M5, 2026-10-06).

@@ -160,7 +160,7 @@ async def agent_chats(request: Request, _=Depends(require_login)):
     names = {}
     for a in mgr.check_all():
         names.setdefault(a['chat_name'], {'live': 0, 'rows': 0})['live'] += 1
-    for r in mgr._load_rows():
+    for r in mgr.rows_mine():
         names.setdefault(r.get('chat', ''), {'live': 0, 'rows': 0})['rows'] += 1
     out = []
     for name, n in names.items():

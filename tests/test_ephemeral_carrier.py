@@ -310,11 +310,12 @@ class TestFalsySentinelSeams:
         from core.agents.engine import AgentManager
         m = AgentManager.__new__(AgentManager)
         m._lock = threading.RLock()
+        from core import acting
         a1 = MagicMock()
-        a1.chat = "pub"
+        a1.chat, a1.person = "pub", acting.ONE          # an agent has a person (v3 rung 4): the one person's here
         a1.to_dict.return_value = {"chat_name": "pub"}
         a2 = MagicMock()
-        a2.chat = ""
+        a2.chat, a2.person = "", acting.ONE
         a2.to_dict.return_value = {"chat_name": ""}
         m._agents = {"1": a1, "2": a2}
         return m

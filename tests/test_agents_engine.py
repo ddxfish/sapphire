@@ -601,3 +601,50 @@ def test_legacy_rows_move_to_the_core_store_once(agent_world, monkeypatch):
     rows = w.mgr._load_rows()
     assert [r['id'] for r in rows] == ['old1'] and legacy['rows'] == []      # moved, not copied
     assert w.store['rows'][0]['id'] == 'old1'
+
+
+# --- whose an agent is (v3 rung 4, the tail, T-c2) -----------------------------------------------
+
+def test_an_agent_is_found_listed_and_handled_only_by_its_own_person(agent_world, monkeypatch):
+    """Agents were found by a bare chat name and by id with no owner asked:
+    from his own `desk` Bob listed Alice's agents, talked to them, stopped
+    them and read their reports."""
+    from core import acting
+    w = agent_world
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    with acting.as_('alice', 'browser'):
+        hers = w.mgr.spawn('probe', 'her errand', chat='desk')
+    with acting.as_('bob', 'browser'):
+        his = w.mgr.spawn('probe', 'his errand', chat='desk')
+    a, b = w.mgr._agents[hers['id']], w.mgr._agents[his['id']]
+    assert (a.person, b.person) == ('alice', 'bob')
+    rows = {r['id']: r for r in w.store['rows']}
+    assert rows[hers['id']]['person'] == 'a' * 32 and rows[his['id']]['person'] == 'b' * 32
+    with acting.as_('bob', 'browser'):
+        assert [x.id for x in w.mgr._live_in('desk')] == [his['id']]            # his chat of that name: his agents
+        assert [x['id'] for x in w.mgr.check_all()] == [his['id']]
+        assert [r['id'] for r in w.mgr.rows_mine()] == [his['id']]
+        with pytest.raises(AgentError):
+            w.mgr._resolve('desk', a.name)                                       # hers is not "here"
+        assert 'not found' in w.mgr.recall(hers['id'])['error']
+        assert 'not found' in w.mgr.dismiss(hers['id'])['error']
+        w.mgr.chat_renamed('desk', 'den')                                        # he renames HIS desk
+    assert a.chat == 'desk' and b.chat == 'den'
+    assert a.status == 'running'                                                 # untouched by any of it
+    assert len(acting.nobody(w.mgr.check_all)()) == 2                            # the house (a report arriving, shutdown): every one
+    for x in (a, b):
+        x.finish()
+    assert w.wait_for(lambda: not w.mgr._agents)
+
+
+def test_an_agents_thread_acts_as_its_own_person_and_one_persons_row_carries_no_owner(agent_world, monkeypatch):
+    from core import acting
+    w = agent_world
+    r = w.mgr.spawn('probe', 'the one persons', chat='desk')
+    assert 'person' not in [x for x in w.store['rows'] if x['id'] == r['id']][0]     # nothing is written for the one person
+    assert w.mgr._agents[r['id']].person is acting.ONE
+    w.mgr._agents[r['id']].finish()
+    assert w.wait_for(lambda: not w.mgr._agents)
+    import inspect
+    from core.agents import base
+    assert "acting.arrive(getattr(self, 'person', None) or acting.chat_owner(self.chat), 'agent')" in inspect.getsource(base)

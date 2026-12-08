@@ -6,7 +6,7 @@
   "core/acting.py::_people": "HOUSE the people this install knows, by id (empty on a one-person install; rung 6 fills it): how a stored owner is read (v3 rung 4-8)",
   "core/acting.py::_strangers": "HOUSE a diagnostic: stored owner ids this install does not know, said once each (v3 rung 4-8)",
   "core/acting.py::_told": "HOUSE the doors whose refusal has left its notice, and when (one row per door, re-said at most every ten minutes)",
-  "core/agents/engine.py::AgentManager._agents": "PERSON saved rows are filtered by a bare chat name; agent names are unique across the house",
+  "core/agents/engine.py::AgentManager._agents": "PERSON agent id -> Agent; each keeps its person (from its stored row) and every lookup by chat or by id asks it (_mine)",
   "core/agents/engine.py::AgentManager._last_event_at": "RANDOM agent id (uuid hex8); a throttle time (scout-read 2026-12-04, not re-read by Claude)",
   "core/agents/engine.py::AgentManager._modules": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/agents/engine.py::AgentManager._name_counters": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",

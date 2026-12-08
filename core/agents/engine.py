@@ -26,6 +26,7 @@ import threading
 import time
 import uuid
 
+from core import acting
 from core.event_bus import publish, Events
 
 logger = logging.getLogger(__name__)
@@ -301,15 +302,33 @@ class AgentManager:
 
     # --- lookups, chat-local ---------------------------------------------------------
 
+    @staticmethod
+    def _mine(thing) -> bool:
+        """Is this agent (a live one, or a stored row) the acting person's?
+        Agents were found by a bare chat name and by id with no owner asked:
+        Bob's `default` listed Alice's agents, and he could talk to them, stop
+        them and read their work (hunt, v3 rung 4). The house (nobody acting:
+        a report arriving, shutdown) finds every one."""
+        me = acting.person()
+        if me is None:
+            return True
+        if isinstance(thing, dict):
+            return acting.owner_of(thing.get(acting.PERSON_KEY)) == me
+        return getattr(thing, 'person', acting.ONE) == me
+
     def _live_by_id(self, agent_id):
         return self._agents.get(agent_id)
 
     def _live_in(self, chat):
         with self._lock:
-            return [a for a in self._agents.values() if a.chat == chat]
+            return [a for a in self._agents.values() if a.chat == chat and self._mine(a)]
 
     def _rows_in(self, chat):
-        return [r for r in self._load_rows() if r.get('chat') == chat]
+        return [r for r in self._load_rows() if r.get('chat') == chat and self._mine(r)]
+
+    def rows_mine(self):
+        """Every stored row of the acting person's (the Agents page's list of chats)."""
+        return [r for r in self._load_rows() if self._mine(r)]
 
     def _resolve(self, chat, name):
         """(live Agent or None, row) for `name` in `chat` - by name (case
@@ -408,13 +427,13 @@ class AgentManager:
                 running = sum(1 for a in self._agents.values() if a.status == 'running')
                 if running >= self.max_concurrent:
                     return {'error': f"Agent limit reached ({self.max_concurrent} running). Wait, or stop one."}
-                row = {
+                row = acting.stamped({
                     'id': uuid.uuid4().hex[:8], 'name': self._next_name(spec), 'kind': spec['kind'],
                     'plugin': spec['plugin_name'], 'chat': chat, 'status': 'pending',
                     'started': _now(), 'ended': None, 'resume_token': None,
                     'privacy': self._private(chat), 'conversational': spec.get('conversational', False),
                     'mission': mission, 'options': dict(options or {}),
-                }
+                })                  # whose it is: the rows are one file for the house
                 agent = mod.Agent(row, self)
                 self._agents[agent.id] = agent
                 agent.status = 'running'
@@ -571,7 +590,8 @@ class AgentManager:
                 from core.notify import notify as _notify
                 _notify(f"Agent {agent.name} {status}", 'error',
                         _short(agent.error or ('its process vanished' if status == 'lost' else 'unknown error'), 300),
-                        source='agents', key=f"agent:{agent.id}", go={'view': 'chat'})
+                        source='agents', key=f"agent:{agent.id}", go={'view': 'chat'},
+                        owner=getattr(agent, 'person', None))      # the person's row, not the house's
             except Exception as e:
                 logger.debug(f"[AGENTS] notification for {agent.name} not posted: {e}")
         if not self._hidden(agent.chat):
@@ -597,11 +617,11 @@ class AgentManager:
             return
         with self._lock:
             for a in self._agents.values():
-                if a.chat == old:
+                if a.chat == old and self._mine(a):         # the renamer's own chat of that name
                     a.chat = new
             changed = False
             for r in self._load_rows():
-                if r.get('chat') == old:
+                if r.get('chat') == old and self._mine(r):
                     r['chat'] = new
                     changed = True
             if changed:
@@ -617,7 +637,7 @@ class AgentManager:
             self.dismiss(a.id)
         with self._lock:
             rows = self._load_rows()
-            keep = [r for r in rows if r.get('chat') != chat]
+            keep = [r for r in rows if not (r.get('chat') == chat and self._mine(r))]
             if len(keep) != len(rows):
                 self._rows = keep
                 self._save_rows()
@@ -628,7 +648,7 @@ class AgentManager:
         """LIVE agents as dicts. None = every chat (UI); '' = chatless only
         (the ephemeral lane); a name = that chat."""
         with self._lock:
-            agents = list(self._agents.values())
+            agents = [a for a in self._agents.values() if self._mine(a)]
         if chat_name is not None:
             agents = [a for a in agents if a.chat == chat_name]
         return [a.to_dict() for a in agents]
@@ -636,9 +656,11 @@ class AgentManager:
     def recall(self, agent_id):
         with self._lock:
             a = self._agents.get(agent_id)
+        if a is not None and not self._mine(a):
+            return {'error': f'Agent {agent_id} not found.'}         # another person's: not found by id either
         if a is None:
             row = self._row(agent_id)
-            if row is None:
+            if row is None or not self._mine(row):
                 return {'error': f'Agent {agent_id} not found.'}
             content = self._content_get(row.get('chat', ''), agent_id)
             return {'name': row.get('name'), 'status': row.get('status'),
@@ -651,6 +673,8 @@ class AgentManager:
     def dismiss(self, agent_id):
         with self._lock:
             a = self._agents.get(agent_id)
+            if a is not None and not self._mine(a):
+                return {'error': f'Agent {agent_id} not found.'}
             # a finished object still lingering (its thread is gone) leaves now;
             # a LIVE one stays registered until finished() - its thread is still
             # winding the CLI down, and `say` must see it (incarnation fence)
@@ -658,7 +682,7 @@ class AgentManager:
                 self._agents.pop(agent_id, None)
         if a is None:
             row = self._row(agent_id)
-            if row is None:
+            if row is None or not self._mine(row):
                 return {'error': f'Agent {agent_id} not found.'}
             self._row_update(agent_id, status='stopped', ended=_now())
             publish(Events.AGENT_DISMISSED, {'id': agent_id, 'name': row.get('name')})
@@ -765,7 +789,7 @@ class AgentManager:
         out = []
         cut = _now() - RECENT_S
         for r in self._load_rows():
-            if r.get('chat') == chat or (r.get('ended') or 0) < cut:
+            if r.get('chat') == chat or (r.get('ended') or 0) < cut or not self._mine(r):
                 continue
             if r.get('privacy') or self._chat_private(r.get('chat', '')):
                 continue
