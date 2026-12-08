@@ -195,12 +195,13 @@ def _run():
         _stop_event.wait(60)  # poll interval
 ```
 
-**`emit_daemon_event(source_name, event_data)`**
+**`emit_daemon_event(source_name, event_data, owner=None)`**
 
 | Param | Type | Description |
 |-------|------|-------------|
 | `source_name` | `str` | Must match an `event_sources[].name` from your manifest |
 | `event_data` | `str` | JSON string — the event payload passed to matching tasks |
+| `owner` | a person | Optional. Whose event it is. When given, only that person's tasks hear it. Leave it out today: every task on the source hears the event. It is passed beside the payload, never inside it (the payload is what the outside world sent). |
 
 The payload keys should include anything declared in your `filter_fields` so the scheduler can match filters. Include enough context for the LLM to understand what happened.
 

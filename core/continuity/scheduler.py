@@ -659,6 +659,10 @@ class ContinuityScheduler:
             raise ValueError(f"Invalid cron schedule: {e}")
         
         with self._lock:
+            if ttype == "webhook" and task.get("enabled", True):
+                clash = self._webhook_clash(task.get("trigger_config"))
+                if clash:
+                    raise ValueError(clash)
             self._tasks[task["id"]] = task
             self._save_tasks()
 
@@ -695,7 +699,22 @@ class ContinuityScheduler:
                     _get_croniter()(data["schedule"], _user_now())
                 except Exception as e:
                     raise ValueError(f"Invalid cron schedule: {e}")
-            
+
+            # A webhook's address is its own. Asked only when this edit is
+            # what would make two answer one address (its type, its switch,
+            # its path or method): a pair saved before this rule can still
+            # be edited apart.
+            def _address(t_type, enabled, tc):
+                tc = tc if isinstance(tc, dict) else {}
+                return (t_type == "webhook" and bool(enabled), tc.get("path"), tc.get("method", "POST"))
+            was = _address(task.get("type"), task.get("enabled", True), task.get("trigger_config"))
+            now = _address(data.get("type", task.get("type")), data.get("enabled", task.get("enabled", True)),
+                           data.get("trigger_config", task.get("trigger_config")))
+            if now[0] and now != was:
+                clash = self._webhook_clash(data.get("trigger_config", task.get("trigger_config")), but=task_id)
+                if clash:
+                    raise ValueError(clash)
+
             # Update allowed fields. Scope keys are pulled dynamically from SCOPE_REGISTRY
             # so new plugin scopes can be updated on tasks without touching this set.
             from core.chat.function_manager import scope_setting_keys
@@ -1341,6 +1360,27 @@ class ContinuityScheduler:
                 if isinstance(filt, dict) and filt.get("account"):
                     accounts.add(filt["account"])
         return accounts
+
+    def _webhook_clash(self, trigger_config, but=None) -> str:
+        """Words when another switched-on webhook already answers this path
+        and method, else ''. (Callers hold the lock.) The address space is
+        the install's, one for everybody: find_webhook_task takes the FIRST
+        match, so of two on one address the second never ran, and a caller
+        holding the second one's secret got a 403. Refused at save now. The
+        words name the address, never the other task: it may be someone
+        else's."""
+        tc = trigger_config if isinstance(trigger_config, dict) else {}
+        path, method = tc.get("path"), tc.get("method", "POST")
+        if path is None:
+            return ''          # no path at all answers nothing; a BLANK one is an address (/api/events/webhook/)
+        for tid, other in self._tasks.items():
+            if tid == but or other.get("type") != "webhook" or not other.get("enabled", True):
+                continue
+            otc = other.get("trigger_config", {})
+            if otc.get("path") == path and otc.get("method", "POST") == method:
+                return (f"Another webhook already answers {method} /{path}. Give this one a path of its own, "
+                        "or switch the other one off.")
+        return ''
 
     def find_webhook_task(self, path: str, method: str = "POST") -> Optional[Dict]:
         """Find an enabled webhook task matching path and method."""

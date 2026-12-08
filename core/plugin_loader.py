@@ -3248,12 +3248,18 @@ class PluginLoader:
             handler = self._reply_handlers.get(owner)
         return self._scheduler.fire_event_task(task_id, data, reply_callback=handler, skip_filter=True)
 
-    def emit_daemon_event(self, source_name: str, event_data: str):
+    def emit_daemon_event(self, source_name: str, event_data: str, owner=None):
         """Emit an event from a daemon plugin, triggering matching tasks.
 
         Args:
             source_name: The event source name (matches trigger_config.source)
             event_data: String payload to pass to the task
+            owner: whose event it is (a person: acting.person(), an account's
+                owner). Named, only THAT person's tasks hear it. It rides
+                beside the payload and never inside it: the payload is what
+                the outside world sent. Not named (every daemon today: whose
+                an account is comes with rung 6), every task on the source
+                hears it, as before.
         """
         if not self._scheduler:
             logger.warning(f"[PLUGINS] Cannot emit event '{source_name}': no scheduler")
@@ -3267,6 +3273,8 @@ class PluginLoader:
             return
 
         tasks = self._scheduler.find_tasks_by_event(source_name)
+        if owner is not None and owner is not acting.EVERYONE:
+            tasks = [t for t in tasks if acting.task_owner(t) == owner]
         if not tasks:
             logger.debug(f"[PLUGINS] No tasks listening for event source '{source_name}'")
             return
@@ -3441,9 +3449,10 @@ class PluginLoader:
             return self._chat_state_cache[name]
 
     def get_credentials(self):
-        """Get the credentials manager singleton. Convenience for plugins."""
-        from core.credentials_manager import credentials
-        return credentials
+        """The credentials of whoever is acting: what a plugin's route is
+        handed as `credentials`. With one person that is the one manager."""
+        from core import credentials_manager
+        return credentials_manager.of()
 
     # ── File watcher (dev mode) ──
 

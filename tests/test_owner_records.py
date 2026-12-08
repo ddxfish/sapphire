@@ -28,6 +28,7 @@ import json
 import shutil
 import threading
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -484,3 +485,138 @@ def test_with_one_person_a_persons_schedule_runs_once_as_them_and_returns_what_t
     executor = ContinuityExecutor.__new__(ContinuityExecutor)
     assert executor.run({'name': 'nightly', 'source': 'plugin:mindpalace', 'for': 'person'}) is result
     assert seen == [acting.Who(acting.ONE, 'task')]
+
+
+# ── routing: whose event, whose address (v3 rung 4-9e) ──
+
+def _daemon(scheduler, name, person=None, source='mail'):
+    task = {'id': name, 'name': name, 'type': 'daemon', 'enabled': True, 'trigger_config': {'source': source}}
+    if person:
+        task['person'] = person
+    scheduler._tasks[name] = task
+    return task
+
+
+def _emitter(scheduler, fired):
+    """The plugin loader's real emit over this scheduler, with the run itself stood in for."""
+    from core.plugin_loader import PluginLoader
+    loader = PluginLoader.__new__(PluginLoader)
+    loader._scheduler = scheduler
+    loader._is_realtime_source = lambda name: False
+    loader._get_reply_handler = lambda name: None
+    scheduler.fire_event_task = lambda task_id, data, reply_callback=None, **kw: fired.append(task_id) or {'success': True}
+    return loader
+
+
+def test_an_event_with_no_owner_named_is_heard_by_every_task_on_the_source_as_before(scheduler, people):
+    fired = []
+    loader = _emitter(scheduler, fired)
+    for name, person in (('mine', None), ('alices', 'a' * 32), ('bobs', 'b' * 32)):
+        _daemon(scheduler, name, person)
+    _daemon(scheduler, 'elsewhere', source='telegram')
+    with patch('core.notify.notify'):
+        assert loader.emit_daemon_event('mail', '{}') is True
+    assert sorted(fired) == ['alices', 'bobs', 'mine']
+
+
+def test_an_event_that_names_its_owner_is_heard_only_by_that_persons_tasks(scheduler, people):
+    fired = []
+    loader = _emitter(scheduler, fired)
+    for name, person in (('mine', None), ('alices', 'a' * 32), ('bobs', 'b' * 32)):
+        _daemon(scheduler, name, person)
+    with patch('core.notify.notify'):
+        loader.emit_daemon_event('mail', '{"account": "default"}', owner='bob')
+        assert fired == ['bobs']
+        loader.emit_daemon_event('mail', '{}', owner=acting.ONE)
+        assert fired == ['bobs', 'mine'], "a task with no owner written is the first person's"
+        loader.emit_daemon_event('mail', '{}', owner=acting.EVERYONE)
+        assert sorted(fired[2:]) == ['alices', 'bobs', 'mine'], "the house's event is everyone's"
+        assert loader.emit_daemon_event('mail', '{}', owner='carol') is None and len(fired) == 5
+
+
+def test_with_one_person_naming_the_owner_changes_nothing(scheduler):
+    fired = []
+    loader = _emitter(scheduler, fired)
+    _daemon(scheduler, 'one')
+    _daemon(scheduler, 'two', person='an-id-from-another-install')
+    with patch('core.notify.notify'):
+        loader.emit_daemon_event('mail', '{}', owner=acting.ONE)
+        loader.emit_daemon_event('mail', '{}')
+    assert fired == ['one', 'two', 'one', 'two']
+
+
+def test_the_emit_route_names_its_caller(client, mock_system):
+    """Anyone signed in chooses the payload there, the account in it too: it
+    is their event, so only their own tasks hear it."""
+    from core.plugin_loader import plugin_loader
+    c, csrf = client
+    seen = []
+    with patch.object(plugin_loader, 'emit_daemon_event', lambda source, data, owner=None: seen.append((source, data, owner))):
+        r = c.post('/api/events/emit/mail', json={'account': 'default'}, headers={'X-CSRF-Token': csrf})
+    assert r.status_code == 200, r.text[:200]
+    assert seen == [('mail', '{"account": "default"}', acting.person())] and seen[0][2] is not None
+
+
+def _hook(path='orders', method='POST', **more):
+    return {'name': 'hook', 'type': 'webhook', 'schedule': '0 9 * * *',
+            'trigger_config': {'path': path, 'method': method}, **more}
+
+
+@pytest.fixture
+def hooks(scheduler, monkeypatch):
+    monkeypatch.setattr(scheduler, '_check_llm_provider', lambda data: None, raising=False)
+    monkeypatch.setattr(scheduler, '_check_device_action', lambda data: None, raising=False)
+    monkeypatch.setattr(scheduler, '_prompt_requires_privacy', lambda prompt: False, raising=False)
+    monkeypatch.setattr(scheduler, '_prompt_known_public', lambda prompt: True, raising=False)
+    monkeypatch.setattr(scheduler, '_vault_ref_sync', lambda *a, **k: None, raising=False)
+    scheduler._task_pending, scheduler._task_last_matched, scheduler._task_running, scheduler._cancel_events = {}, {}, {}, {}
+    for tid in [tid for tid, t in scheduler._tasks.items() if t.get('type') == 'webhook']:
+        del scheduler._tasks[tid]
+    return scheduler
+
+
+def test_a_second_webhook_on_a_taken_address_is_refused_at_save(hooks):
+    """The first match answers, so the second never ran and its caller got a
+    403 with the right secret. Refused where it is made, with words that name
+    the address and not the other task (it may be someone else's)."""
+    first = hooks.create_task(_hook())
+    with pytest.raises(ValueError) as e:
+        hooks.create_task(_hook(name='the-other-one'))
+    assert 'POST /orders' in str(e.value) and first['name'] not in str(e.value).replace('webhook', '')
+    assert [t['name'] for t in hooks._tasks.values() if t.get('type') == 'webhook'] == ['hook']
+    # another method, another path, or switched off: each is an address of its own
+    get = hooks.create_task(_hook(method='GET'))
+    other = hooks.create_task(_hook(path='returns'))
+    off = hooks.create_task(_hook(enabled=False))
+    assert hooks.find_webhook_task('orders', 'POST')['id'] == first['id']
+
+    # an edit that would make two answer one address
+    for change in ({'enabled': True}, ):
+        with pytest.raises(ValueError):
+            hooks.update_task(off['id'], change)
+    with pytest.raises(ValueError):
+        hooks.update_task(other['id'], {'trigger_config': {'path': 'orders', 'method': 'POST'}})
+    with pytest.raises(ValueError):
+        hooks.update_task(get['id'], {'trigger_config': {'path': 'orders'}})
+    assert hooks._tasks[other['id']]['trigger_config']['path'] == 'returns', "a refused edit changed the task"
+    # edits that do not: its own fields, its own address said again, switching off
+    assert hooks.update_task(first['id'], {'name': 'renamed', 'trigger_config': dict(hooks._tasks[first['id']]['trigger_config'])})
+    assert hooks.update_task(first['id'], {'enabled': False}) and hooks.update_task(off['id'], {'enabled': True})
+    # a path left blank is an address too (/api/events/webhook/); a task with no path at all answers nothing
+    assert hooks.create_task(_hook(path=''))
+    with pytest.raises(ValueError):
+        hooks.create_task(_hook(path=''))
+    for _ in range(2):
+        assert hooks.create_task({'name': 'unfinished', 'type': 'webhook', 'schedule': '0 9 * * *', 'trigger_config': {}})
+
+
+def test_two_webhooks_already_on_one_address_can_still_be_edited_apart(hooks):
+    """A pair saved before the rule: neither is refused an edit that leaves
+    its address alone, and either can be moved or switched off."""
+    for tid in ('one', 'two'):
+        hooks._tasks[tid] = {'id': tid, 'name': tid, 'type': 'webhook', 'enabled': True, 'schedule': '0 9 * * *',
+                             'trigger_config': {'path': 'orders', 'method': 'POST', 'secret': 's'}}
+    assert hooks.update_task('two', {'name': 'two, renamed'})
+    assert hooks.update_task('two', {'trigger_config': {'path': 'orders-2', 'method': 'POST', 'secret': 's'}})
+    with pytest.raises(ValueError):
+        hooks.update_task('two', {'trigger_config': {'path': 'orders', 'method': 'POST', 'secret': 's'}})

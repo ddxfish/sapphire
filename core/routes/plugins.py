@@ -2174,12 +2174,10 @@ async def set_email_account(scope: str, request: Request, _=Depends(require_brow
     if not app_password:
         from core.credentials_manager import DecryptionError
         try:
-            raw = existing.get('_app_password_raw') or existing.get('app_password', '')
             # `existing` was already unscrambled by get_email_account —
             # check the underlying stored value via a strict decrypt to
             # distinguish "user has no password set" from "decrypt failed".
-            stored = credentials._credentials.get('email_accounts', {}).get(scope, {}).get('app_password', '')
-            credentials._unscramble_strict(stored)
+            credentials.check_stored('email_accounts', scope, 'app_password')
         except DecryptionError:
             raise HTTPException(
                 status_code=500,
@@ -2450,8 +2448,7 @@ async def set_gcal_account(scope: str, request: Request, _=Depends(require_login
     from core.credentials_manager import DecryptionError
     if not client_secret:
         try:
-            stored_cs = credentials._credentials.get('gcal_accounts', {}).get(scope, {}).get('client_secret', '')
-            credentials._unscramble_strict(stored_cs)
+            credentials.check_stored('gcal_accounts', scope, 'client_secret')
         except DecryptionError:
             raise HTTPException(
                 status_code=500,
@@ -2471,8 +2468,7 @@ async def set_gcal_account(scope: str, request: Request, _=Depends(require_login
     # the same wipe scenario as above. Refresh tokens are EVEN more painful
     # to lose because Google only issues one per `prompt=consent` flow.
     try:
-        stored_rt = credentials._credentials.get('gcal_accounts', {}).get(scope, {}).get('refresh_token', '')
-        credentials._unscramble_strict(stored_rt)
+        credentials.check_stored('gcal_accounts', scope, 'refresh_token')
     except DecryptionError:
         raise HTTPException(
             status_code=500,

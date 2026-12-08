@@ -40,7 +40,8 @@ def execute(function_name, arguments, config, plugin_settings=None, credentials=
     The function manager inspects your signature and passes what you accept:
     3 args (function_name, arguments, config), or add a 4th (plugin_settings —
     this plugin's stored settings dict) and/or a 5th (credentials — the
-    credentials manager). Declare only what you need; 3-arg is the minimum.
+    credentials manager of the person the call is made for). Declare only
+    what you need; 3-arg is the minimum.
 
     Args:
         function_name: Which function was called

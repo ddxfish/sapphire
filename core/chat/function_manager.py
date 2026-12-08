@@ -1565,10 +1565,10 @@ class FunctionManager:
             return _ret(result, False)
 
         def _call():
-            # For plugin tools, inject plugin settings (4th arg) + credentials (5th arg)
+            # For plugin tools, inject plugin settings (4th arg) + credentials (5th arg):
+            # the credentials of the person this call is made for.
             plugin_settings = self._get_plugin_settings_for(function_name)
             if plugin_settings is not None:
-                from core.credentials_manager import credentials
                 import inspect
                 try:
                     sig = inspect.signature(executor)
@@ -1576,7 +1576,8 @@ class FunctionManager:
                 except (ValueError, TypeError):
                     nparams = 5  # assume full signature
                 if nparams >= 5:
-                    return executor(function_name, arguments, config, plugin_settings, credentials)
+                    from core import credentials_manager
+                    return executor(function_name, arguments, config, plugin_settings, credentials_manager.of())
                 if nparams >= 4:
                     return executor(function_name, arguments, config, plugin_settings)
             return executor(function_name, arguments, config)

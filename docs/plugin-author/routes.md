@@ -46,7 +46,7 @@ def handle_item(item_id, body=None, settings=None, **_) -> dict:
         body:        parsed JSON body (POST/PUT/DELETE — yes, DELETE bodies
                      are parsed; empty dict for GET, multipart, or non-object JSON)
         settings:    plugin settings from user/webui/plugins/{name}.json
-        credentials: the credentials manager (resolve secrets server-side)
+        credentials: the credentials manager of whoever is asking (resolve secrets server-side)
         query:       dict of URL query-string params
         request:     the raw Starlette Request object
 

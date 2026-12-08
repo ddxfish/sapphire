@@ -451,7 +451,7 @@ Chat privacy is per-chat: `PUT /api/chats/{name}/settings` with `private_chat`. 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/events/sources` | List daemon event sources from loaded plugins |
-| POST | `/api/events/emit/{source}` | Emit a daemon event to trigger matching tasks |
+| POST | `/api/events/emit/{source}` | Emit a daemon event to trigger matching tasks. It is the caller's event: only the caller's own tasks hear it |
 | GET/POST/PUT | `/api/events/webhook/{path}` | **No login.** Fires the webhook task matching path + method. A task with a secret needs `X-Webhook-Secret` or `X-Hub-Signature-256` (403 otherwise); 1 MB cap (413); 404 no such webhook → `{status:"triggered", task, queued}`. See [DAEMONS-WEBHOOKS.md](DAEMONS-WEBHOOKS.md) |
 
 ### Notifications

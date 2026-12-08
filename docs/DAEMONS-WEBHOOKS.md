@@ -231,7 +231,7 @@ Webhooks let external services trigger Sapphire via HTTP. Any service that can s
 
 ### How It Works
 
-1. You create a webhook task with a path and method
+1. You create a webhook task with a path and method. The pair is that webhook's own address: a second switched-on webhook on the same path and method is refused when you save it ("Another webhook already answers POST /path")
 2. Sapphire listens at `https://your-sapphire/api/events/webhook/{path}`
 3. When a request arrives, the payload is sent to the AI along with your prompt
 4. Sapphire processes it and returns `{"status": "triggered"}` to the caller

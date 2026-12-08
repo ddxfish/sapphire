@@ -14,7 +14,7 @@ import config
 from core.http_words import server_error
 from core.auth import require_login, require_browser, token_caller
 from core.api_fastapi import get_system
-from core import paths
+from core import acting, paths
 
 logger = logging.getLogger(__name__)
 
@@ -1084,14 +1084,17 @@ async def get_event_sources(request: Request, _=Depends(require_login)):
 
 @router.post("/api/events/emit/{source_name}")
 async def emit_event(source_name: str, request: Request, _=Depends(require_login), system=Depends(get_system)):
-    """Emit a daemon event to trigger matching tasks. Used by daemon plugins."""
+    """Emit a daemon event to trigger matching tasks. Used by daemon plugins.
+    It is the caller's event: only the caller's own tasks hear it (the caller
+    chooses the payload, the account in it too, so nobody fires another
+    person's tasks from here)."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         raise HTTPException(status_code=503, detail="Scheduler not available")
     data = await request.json()
     event_data = json.dumps(data) if isinstance(data, dict) else str(data)
 
     from core.plugin_loader import plugin_loader
-    plugin_loader.emit_daemon_event(source_name, event_data)
+    plugin_loader.emit_daemon_event(source_name, event_data, owner=acting.person())
     return {"status": "emitted", "source": source_name}
 
 
@@ -1160,7 +1163,7 @@ async def webhook_endpoint(path: str, request: Request, system=Depends(get_syste
     result = system.continuity_scheduler.fire_event_task(task["id"], event_data)
 
     from core.event_bus import publish, Events
-    from core import acting                      # no login at this door: the task's owner
+    # no login at this door: the task's owner
     publish(Events.WEBHOOK_FIRED, {"path": path, "method": method, "task_id": task["id"]},
             owner=acting.task_owner(task))
 

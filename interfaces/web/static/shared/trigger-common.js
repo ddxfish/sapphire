@@ -602,7 +602,12 @@ export function bindActions(rootEl, getAll, refresh) {
                 if (item.enabled && item.running) ui.showToast(`Stopping: ${item.name}`, 'success');
                 await refresh();
             }
-            catch { ui.showToast('Toggle failed', 'error'); }
+            catch (err) {
+                // the server's own words when it has them (a webhook switched
+                // on at an address another one answers), and the row put back
+                ui.showToast(err?.message || 'Toggle failed', 'error');
+                await refresh().catch(() => {});
+            }
         }
     });
 }

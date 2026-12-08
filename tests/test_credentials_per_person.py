@@ -352,3 +352,100 @@ def test_a_salt_that_is_there_is_read_and_left_exactly_as_it_is(files):
         path.write_bytes(existing)
         same_file = file_sig(path)
         assert cm._salt() == existing and file_sig(path) == same_file
+
+
+# ── the doors that hand out a whole manager (v3 rung 4-9d) ──
+# Three places give a plugin the manager itself: a tool's fifth argument, a
+# plugin route's `credentials=`, and plugin_loader.get_credentials() behind
+# it. They hand out the credentials of the person the work is FOR. The many
+# places in core that import `credentials` by name still read the first
+# person's file: the account pages and daemons wait for rung 6, and whose the
+# provider keys are (LLM, speech, proxy) is decided there too.
+
+def test_a_plugins_route_is_handed_the_credentials_of_whoever_is_acting(first, files, people):
+    from core.plugin_loader import PluginLoader
+    door = PluginLoader.get_credentials
+    with acting.as_(acting.ONE, 'browser'):
+        assert door(None) is first
+    with acting.as_('bob', 'token'):
+        assert door(None) is cm.of('bob') and door(None) is not first
+    with acting.as_('alice', 'browser'):
+        assert door(None) is cm.of('alice')
+
+
+def test_a_tools_fifth_argument_is_the_same_door(first, files, people, tmp_path, monkeypatch):
+    """Through the real executor: a plugin tool that takes five arguments is
+    handed the credentials of the person its call is made for."""
+    import turn_rig
+    from core.plugin_loader import plugin_loader
+    (tmp_path / 'rig').mkdir()
+    rig = turn_rig.Rig(tmp_path / 'rig', monkeypatch)
+    try:
+        monkeypatch.setattr(cm, 'credentials', first)           # the rig's own setup may have stood another in
+        fm = rig.chat.function_manager
+        got = []
+        fm.function_modules[fm._function_module_map['core_time']]['_plugin'] = 'rigplug'
+        fm.execution_map['core_time'] = lambda name, args, config, settings, credentials: got.append(credentials) or ('ok', True)
+        monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: {})
+        with acting.as_(acting.ONE, 'browser'):
+            assert 'ok' in str(fm.execute_function('core_time', {'what': 'now'}, allowed_tools={'core_time'}))
+        with acting.as_('bob', 'task'):
+            assert 'ok' in str(fm.execute_function('core_time', {'what': 'now'}, allowed_tools={'core_time'}))
+        assert got == [first, cm.of('bob')] and got[1] is not first
+        with acting.as_('carol', 'task'):                        # nobody this install knows: the tool does not run
+            said = str(fm.execute_function('core_time', {'what': 'now'}, allowed_tools={'core_time'}))
+        assert len(got) == 2 and 'not a person this install knows' in said
+    finally:
+        rig.close()
+
+
+@pytest.mark.nobody_acting
+def test_asking_for_whoever_is_acting_with_nobody_acting_is_noted_and_answered(first, monkeypatch):
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_CHECKING', True)
+    assert cm.of() is first
+    assert [k.split(' <- ')[0] for k in acting.missing()] == ['credentials.of']
+    assert cm.of(acting.ONE) is first and cm.of(acting.EVERYONE) is first
+    assert sum(acting.missing().values()) == 1, "a person named is not a missing one"
+
+
+def test_a_stored_secret_can_be_checked_without_reaching_into_the_manager(files):
+    m = cm.CredentialsManager()
+    assert m.set_email_account('default', 'one@example.com', 'app-pass-not-real')
+    assert m.check_stored('email_accounts', 'default', 'app_password') is None
+    assert m.check_stored('email_accounts', 'nobody', 'app_password') is None
+    assert m.check_stored('no_such_section', 'x', 'y') is None and m.check_stored('socks', 'username', 'x') is None
+    path = files / 'credentials.json'
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['email_accounts']['default']['app_password'] = 'enc:this-will-not-decrypt'
+    path.write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(cm.DecryptionError):
+        m.check_stored('email_accounts', 'default', 'app_password')
+
+
+def test_an_account_page_never_saves_blank_over_a_secret_it_cannot_read(first, files, client):
+    """The mail and calendar pages send a blank secret for "keep it". Their
+    routes check the stored one first, through the manager's public check
+    (they used to reach into its table), and refuse the save."""
+    c, csrf = client
+    path = files / 'credentials.json'
+    h = {'X-CSRF-Token': csrf}
+    mail = {'address': 'one@example.com', 'imap_server': 'imap.example.com', 'smtp_server': 'smtp.example.com'}
+    assert c.put('/api/email/accounts/default', json=mail, headers=h).status_code == 200
+    assert first.get_email_account('default')['app_password'] == 'app-pass-not-real', "a readable one is kept"
+    assert c.put('/api/gcal/accounts/default', json={'client_id': 'gcal-client', 'label': 'Mine'}, headers=h).status_code == 200
+    kept = first.get_gcal_account('default')
+    assert (kept['client_secret'], kept['refresh_token']) == ('gcal-secret-not-real', 'gcal-refresh-not-real')
+
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['email_accounts']['default']['app_password'] = 'enc:will-not-decrypt'
+    data['gcal_accounts']['default']['client_secret'] = 'enc:will-not-decrypt'
+    data['gcal_accounts']['work']['refresh_token'] = 'enc:will-not-decrypt'
+    path.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    broken = path.read_bytes()
+    for url, body in (('/api/email/accounts/default', mail),
+                      ('/api/gcal/accounts/default', {'client_id': 'gcal-client'}),
+                      ('/api/gcal/accounts/work', {'client_id': 'gcal-client-2', 'client_secret': 'typed-again-not-real'})):
+        r = c.put(url, json=body, headers=h)
+        assert r.status_code == 500 and 'Cannot read existing' in r.json()['detail'], (url, r.status_code, r.text[:200])
+        assert path.read_bytes() == broken, f"{url} saved over a secret it could not read"

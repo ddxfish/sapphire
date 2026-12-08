@@ -787,6 +787,15 @@ class CredentialsManager:
                 "(salt file may be missing or rotated)"
             ) from e
 
+    def check_stored(self, section: str, name: str, field: str) -> None:
+        """Raise DecryptionError when the secret stored at
+        [section][name][field] is there and will not decrypt; nothing when it
+        reads or is not there. For a route that keeps a secret the person did
+        not retype: the lenient getters answer '' for one that will not
+        decrypt, and saving that back would be the loss."""
+        entry = (self._credentials.get(section) or {}).get(name) or {}
+        self._unscramble_strict(entry.get(field, '') if isinstance(entry, dict) else '')
+
     def scramble(self, value: str) -> str:
         """Public door to the machine-bound scramble (core/devices/secret_store)."""
         return self._scramble(value)
@@ -1826,6 +1835,8 @@ def of(person=None) -> CredentialsManager:
     that this install does not know is refused: a wrong name must never be
     answered with someone else's keys. `person` is a person (acting.person(),
     acting.owner_of(a stored id)), never the stored id itself."""
+    if person is None:
+        acting.expect('credentials.of')         # asked for "whoever is acting" with nobody acting: noted
     who = acting.person() if person is None else person
     if who is None or who is acting.ONE or who is acting.EVERYONE:
         return credentials
