@@ -692,7 +692,7 @@ class ContinuityScheduler:
             task["for"] = data.get("for") if data.get("for") in ("person", "house") else "person"
         else:
             acting.stamped(task)
-        self._keep_key(task)
+            self._keep_key(task)        # not a manifest schedule's: capped by whichever key switched the plugin on, until a restart
 
         # Privacy carrier (2026-08-09, vault phase 0c): privacy is part of the
         # task's CONTRACT, not a lookup side-effect. Stamped here from the
@@ -850,6 +850,8 @@ class ContinuityScheduler:
                 if clash:
                     raise ValueError(clash)
 
+            # WHEN it runs, before the edit: see the reset of the cron match below
+            when_before = {k: task.get(k) for k in ('schedule', 'enabled', 'type', 'heartbeat', 'trigger_config')}
             # Update allowed fields. Scope keys are pulled dynamically from SCOPE_REGISTRY
             # so new plugin scopes can be updated on tasks without touching this set.
             from core.chat.function_manager import scope_setting_keys
@@ -898,9 +900,12 @@ class ContinuityScheduler:
                     task["run_count"] = 0
                     logger.info(f"[Continuity] Reset run count for re-enabled task '{task.get('name')}'")
 
-            # Reset run state — clears pending queue and allows fresh cron match
+            # Reset run state — clears pending queue and allows fresh cron match.
+            # The match is forgotten only when WHEN it runs changed: forgotten on
+            # every save, a task saved in the minute it fired fired again (pass 3).
             self._task_pending[task_id] = []
-            self._task_last_matched.pop(task_id, None)
+            if any(task.get(k) != v for k, v in when_before.items()):
+                self._task_last_matched.pop(task_id, None)
 
             # Toggling OFF a running task cancels its in-flight run. Before
             # this the drain loop only stopped BETWEEN runs — a daemon in a
@@ -1276,6 +1281,29 @@ class ContinuityScheduler:
             with self._lock:
                 self._task_running[task_id] = False
                 self._task_progress.pop(task_id, None)
+                waiting, self._task_pending[task_id] = self._task_pending.get(task_id, []), []
+                stopped = ev.is_set()
+            self._after_manual_run(task_id, task_name, waiting, stopped)
+
+    def _after_manual_run(self, task_id, task_name, waiting, stopped):
+        """What queued up behind a manual run. The cron and event paths drain
+        their own queue when a run ends; this one cleared the running flag
+        and left the queue: a message that arrived meanwhile was answered
+        only when the NEXT one came, and a cron tick queued then made the
+        task fire twice at its next due time (hunt, pass 3). An event is
+        fired now, under the key that emitted it; a cron tick is dropped (the
+        task just ran); a stopped run takes its queue with it, as elsewhere."""
+        events = [row for row in waiting if row and (row[0] is not None or row[1] is not None)]
+        if stopped or not events:
+            if waiting:
+                logger.info(f"[Continuity] '{task_name}': {len(waiting)} queued fire(s) dropped after the manual run")
+            return
+        for row in events:
+            try:
+                with token_perms.as_caller(row[2] if len(row) > 2 else None):
+                    self.fire_event_task(task_id, row[0], row[1])
+            except Exception as e:
+                logger.error(f"[Continuity] '{task_name}': a queued event could not be run after the manual run: {e}")
     
     # =========================================================================
     # EVENT-TRIGGERED EXECUTION

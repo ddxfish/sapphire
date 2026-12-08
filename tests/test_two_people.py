@@ -975,3 +975,33 @@ def test_a_persons_row_names_its_owner(path, words):
 def test_the_owner_check_sees_a_row_with_no_owner():
     src = "notify.notify('x', key=f\"librarian:{scope}\")\n_notify.begin('y', key='compress', owner=me)\n"
     assert [any(k.arg == 'owner' for k in c.keywords) for w in ('librarian:', 'compress') for c in _row_calls(src, w)] == [False, True]
+
+
+# ── pass 3 of the rung 4 hunt: the two tables that asked the raw person ──
+
+@pytest.mark.nobody_acting
+@pytest.mark.noting_only
+def test_a_turn_with_nobody_acting_and_the_persons_page_read_one_table(monkeypatch):
+    """Her notices and a chat's spice were keyed by `acting.person()`: nobody
+    acting wrote under None, the page read the one person's, and the two never
+    met. Every other per-person table asks acting.key (nobody is the one
+    person, and the place is noted)."""
+    from core import acting
+    from core.chat import turn_spice
+    from core.chat.chat import LLMChat
+    llm = LLMChat.__new__(LLMChat)
+    llm.pending_notices.append({'message': 'made by a house thread'})
+    monkeypatch.setattr(turn_spice, '_held', {})
+    monkeypatch.setattr(turn_spice, '_pick', lambda *a, **k: 'paprika', raising=False)
+    turn_spice._held[acting.key('default', 'test')] = {'spice': 'paprika', 'next': ''}
+    with acting.as_(acting.ONE, 'browser'):
+        assert [n['message'] for n in llm.pending_notices] == ['made by a house thread']
+        assert turn_spice.held('default')['spice'] == 'paprika'
+    assert set(llm._notices) == {acting.ONE} and set(turn_spice._held) == {(acting.ONE, 'default')}
+
+
+def test_a_manifest_schedule_keeps_no_key_whoever_switches_the_plugin_on():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / 'core/continuity/scheduler.py').read_text(encoding='utf-8')
+    block = src.split('if str(task.get("source") or "").startswith("plugin:") and not task["runtime"]:')[1][:400]
+    assert 'else:\n            acting.stamped(task)\n            self._keep_key(task)' in block

@@ -485,13 +485,30 @@ def test_the_first_time_saved_keys_move_the_owner_is_told_what_follows(monkeypat
     from core import plugin_settings
     said = []
     monkeypatch.setattr(notify, 'notify', lambda title, **kw: said.append((title, kw)))
-    plugin_settings.say_moved(3)
+    plugin_settings.say_moved(3, names=['weather', 'mailer'])
     (title, kw), = said
     assert kw['key'] == 'saved-keys-moved' and kw['once'] is True
     assert 'older than this one will not find them' in kw['body'] and 'Download my keys' in kw['body']
+    # a WARNING (an info row neither toasts nor counts, and nothing else says backups stopped carrying these),
+    # and it names the plugins: one that reads its own settings file for a key finds it empty now (pass 3)
+    assert kw['level'] == 'warning' and 'backups' in title.lower()
+    assert 'Moved for: mailer, weather.' in kw['body'] and 'tell its author' in kw['body']
     from core.paths import PROJECT_ROOT
     src = (PROJECT_ROOT / 'core' / 'plugin_loader.py').read_text(encoding='utf-8')
-    assert 'plugin_settings.say_moved(len(moved))' in src           # said only when something really moved
+    assert 'plugin_settings.say_moved(len(moved), names=moved)' in src           # said only when something really moved
+
+
+def test_an_old_key_refused_at_the_mcp_door_gets_its_one_row_as_at_the_rest_door(monkeypatch):
+    """Only the REST door said which key was refused: once the boot row was
+    dismissed nothing named a stalled MCP client (hunt, pass 3)."""
+    from core import mcp_server, token_perms
+    told = []
+    monkeypatch.setattr('core.auth._say_never_ticked', lambda record, what: told.append((record, what)))
+    monkeypatch.setattr(mcp_server, '_key_lacks', lambda name: ('talk', 'Talk to her'))
+    monkeypatch.setattr(token_perms, 'started_by', lambda: {'id': 'k1', 'permissions': None})
+    text, ok = mcp_server.call(None, 'ask', {'text': 'hi'})
+    assert ok is False and 'Talk to her' in text
+    assert told == [({'id': 'k1', 'permissions': None}, "the tool 'ask' at the MCP door")]
 
 
 def test_two_plugin_routes_no_longer_understate_themselves():

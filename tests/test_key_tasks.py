@@ -394,3 +394,36 @@ def test_with_one_person_nothing_is_written_and_nothing_is_hidden(scheduler):
     assert 'person' not in scheduler.get_task(made['id']) and 'person' not in scheduler._activity[-1]
     assert scheduler.theirs(scheduler.get_task(made['id']))
     assert len(scheduler.list_tasks(mine=True)) == len(scheduler.list_tasks())
+
+
+# ── pass 3 of the rung 4 hunt: the scheduler's two older bugs ──
+
+def test_what_queued_behind_a_manual_run_is_run_after_it_not_at_the_next_event(scheduler, monkeypatch):
+    """Run Now cleared the running flag and left the queue: a message that
+    arrived meanwhile was answered only when the next one came, and a cron
+    tick queued then made the task fire twice at its next due time."""
+    from core import token_perms
+    tid = next(iter(scheduler._tasks))
+    fired = []
+    monkeypatch.setattr(scheduler, 'fire_event_task',
+                        lambda task_id, data, cb=None, **kw: fired.append((task_id, data, token_perms.caller_id())))
+    scheduler._after_manual_run(tid, 'x', [('{"text": "hi"}', None, 'kA'), (None, None), ('{"text": "again"}', None)], False)
+    assert fired == [(tid, '{"text": "hi"}', 'kA'), (tid, '{"text": "again"}', None)]      # each under its own key; the cron tick dropped
+    del fired[:]
+    scheduler._after_manual_run(tid, 'x', [('{"text": "hi"}', None, 'kA')], True)             # a stopped run takes its queue with it
+    scheduler._after_manual_run(tid, 'x', [(None, None)], False)
+    assert fired == []
+    from pathlib import Path
+    src = Path(scheduler.__class__.__module__.replace('.', '/') + '.py').read_text(encoding='utf-8')
+    body = src.split('    def run_task_now(')[1].split('    def _after_manual_run(')[0]
+    assert 'waiting, self._task_pending[task_id] = self._task_pending.get(task_id, []), []' in body
+    assert 'self._after_manual_run(task_id, task_name, waiting, stopped)' in body
+
+
+def test_saving_a_task_in_the_minute_it_fired_does_not_fire_it_again(scheduler):
+    tid, task = next((k, t) for k, t in scheduler._tasks.items() if t.get('schedule'))
+    scheduler._task_last_matched[tid] = '2026-12-08 09:00'
+    _person(lambda: scheduler.update_task(tid, {'name': 'renamed', 'schedule': task['schedule'], 'enabled': task.get('enabled', True)}))
+    assert scheduler._task_last_matched.get(tid) == '2026-12-08 09:00', "nothing about WHEN it runs changed"
+    _person(lambda: scheduler.update_task(tid, {'schedule': '5 9 * * *'}))
+    assert tid not in scheduler._task_last_matched, "a new schedule may match this minute afresh"

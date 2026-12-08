@@ -224,6 +224,11 @@ class TTSClient:
             f"tts.{what}() sets nothing: the client holds no voice (v3). A chat's "
             f"voice is its saved setting (voice / speed / pitch); one line in a "
             f"voice of its own is speak(text, voice={{...}}).")
+        try:
+            from core import notify
+            notify.retired_call(f'tts.{what}', "a chat's voice, speed and pitch are its own saved settings.")
+        except Exception:
+            pass
         return False
 
     def set_voice(self, voice_name):

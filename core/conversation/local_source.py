@@ -38,6 +38,7 @@ class LocalMicSource:
         self._stream = None
         self._thread = None
         self._running = False
+        self.on_lost = None         # called (on a thread of its own) when the mic stops answering
 
     def start(self):
         """Open the mic stream and start the capture->resample->VAD->driver loop.
@@ -75,6 +76,11 @@ class LocalMicSource:
                 data, _ = self._stream.read(self._blocksize)
             except Exception as e:
                 logger.error(f"[CONV] mic read failed: {e}")
+                # The loop ended and nobody was told: conversation mode stayed ON
+                # with no ears, and the wake word was never brought back (pass 3).
+                # Not from this thread: ending the mode joins it.
+                if self._running and callable(self.on_lost):
+                    acting.house(target=self.on_lost, args=(str(e),), daemon=True, name='conv-mic-lost').start()
                 break
             chunk = convert_to_mono(np.asarray(data))       # -> 1D int16 (downmix if stereo)
             if self._rate != _RATE_16K:

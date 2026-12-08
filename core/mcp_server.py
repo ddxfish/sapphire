@@ -458,6 +458,11 @@ def call(system, name, args, where='', persona=None):
         missing = _key_lacks(name)                 # before anything is dispatched by name
         if missing is not None:
             from core import token_perms
+            try:
+                from core.auth import _say_never_ticked
+                _say_never_ticked(token_perms.started_by(), f"the tool '{name}' at the MCP door")
+            except Exception:
+                pass
             return token_perms.refusal(missing, f"The tool '{name}'"), False
     if name == 'ask':
         return ask(system, args, where, persona)

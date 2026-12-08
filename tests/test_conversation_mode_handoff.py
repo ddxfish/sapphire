@@ -10,12 +10,21 @@ unavailable," never a deaf Sapphire. That's exactly why we can build without
 testing Windows first.
 """
 import sys
+import pytest
 from pathlib import Path
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sapphire import VoiceChatSystem
+
+
+@pytest.fixture(autouse=True)
+def _wake_word_is_on(monkeypatch):
+    """These are the handoffs of an install whose wake word is ON (the restore
+    leaves a switched-off mic closed: its own test turns it off)."""
+    import config
+    monkeypatch.setattr(config, 'WAKE_WORD_ENABLED', True, raising=False)
 
 
 def _fake_system():
@@ -99,3 +108,45 @@ def test_exit_when_inactive_is_noop():
     s = _fake_system()
     s.exit_conversation_mode()  # should not raise / not touch wakeword
     s.wake_word_recorder.start_recording.assert_not_called()
+
+
+def test_ending_conversation_mode_does_not_reopen_a_mic_the_person_switched_off(monkeypatch):
+    """Wake word switched OFF at runtime keeps the real detector, stopped. The
+    restore asked only "is it the null one" and reopened the microphone (the
+    mic light back on) with detection still off (hunt, pass 3)."""
+    import config
+    s = _fake_system()
+    monkeypatch.setattr(config, 'WAKE_WORD_ENABLED', False, raising=False)
+    s._restore_wakeword()
+    s.wake_word_recorder.start_recording.assert_not_called()
+    s.wake_detector.start_listening.assert_not_called()
+    monkeypatch.setattr(config, 'WAKE_WORD_ENABLED', True, raising=False)
+    s._restore_wakeword()
+    s.wake_word_recorder.start_recording.assert_called()
+    s.wake_detector.start_listening.assert_called()
+
+
+def test_a_mic_that_stops_answering_ends_conversation_mode_and_says_so(monkeypatch):
+    """The capture loop broke out on a read error and told nobody: the mode
+    stayed ON with no ears and the wake word never came back."""
+    import threading
+    from unittest.mock import MagicMock
+    from core.conversation.local_source import LocalMicSource
+    from core.conversation.manager import ConversationManager
+    src = LocalMicSource(MagicMock(), MagicMock(), device=0)
+    src._stream = MagicMock()
+    src._stream.read.side_effect = OSError("device unplugged")
+    lost = threading.Event()
+    why = []
+    src.on_lost = lambda reason: (why.append(reason), lost.set())
+    src._running = True
+    src._loop()
+    assert lost.wait(2) and why == ["device unplugged"]
+
+    m = ConversationManager.__new__(ConversationManager)
+    m.stop = MagicMock()
+    rows = []
+    monkeypatch.setattr('core.notify.notify', lambda title, *a, **kw: rows.append((title, kw.get('key'))))
+    m._mic_lost("device unplugged")
+    m.stop.assert_called_once()
+    assert rows == [("Conversation mode stopped: the microphone stopped answering", 'conversation-mic-lost')]

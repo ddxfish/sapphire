@@ -285,7 +285,7 @@ def stop(sid=""):
     if sid:
         return avatar_door.sees(me, _whose(sid)) and bool(h.stop_source(sid))
     from core.tts import stream_pump
-    return any([h.stop_source(s) for s in stream_pump.of(me)])
+    return any([h.stop_source(s) for s in stream_pump.reach(me)])
 
 
 def _mine(name):

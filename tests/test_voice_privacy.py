@@ -146,9 +146,12 @@ class TestDoors:
         d.system = type('S', (), {'llm_chat': type('L', (), {'session_manager': _SM()})()})()
         d._transcribe_fn = lambda pcm: (_ for _ in ()).throw(_Boom())
         d._cue_fn = None
+        from unittest.mock import MagicMock
+        d.engine = MagicMock()                    # the refused turn gives the floor back (hunt, pass 3)
         monkeypatch.setattr(vp, 'stt_gate_reason', lambda s: 'blocked')
-        d._run_turn(b'\x00\x00')   # returns silently — _Boom never raised
+        d._run_turn(b'\x00\x00')   # refused before the transcriber: _Boom never raised
         assert d._privacy_gate_logged is True
+        d.engine.turn_finished.assert_called_once()
         d._run_turn(b'\x00\x00')   # second turn: no double logging path blowup
 
     def test_tts_speak_skipped(self, monkeypatch):

@@ -777,6 +777,29 @@ def repair(rid, origin=None):
 _PLUGINS = {'view': 'settings', 'tab': 'plugins'}
 
 
+def retired_call(what, instead):
+    """A call kept so an old plugin still loads, which does NOTHING now (v3:
+    no process-wide voice, tool list or prompt is left to set). The log said
+    so and nobody reads the log: the plugin spoke in the house voice, or left
+    the tools and prompt as they were, with nothing in the notification center
+    (hunt, v3 rung 4 pass 3). One row per call and plugin, once. The plugin is
+    read off the stack (a file under .../plugins/<name>/). Never raises."""
+    try:
+        import sys
+        plugin, f = '', sys._getframe(2)
+        while f is not None and not plugin:
+            parts = f.f_code.co_filename.replace('\\', '/').split('/plugins/')
+            plugin = parts[-1].split('/')[0] if len(parts) > 1 else ''
+            f = f.f_back
+        who = f"The plugin '{plugin}' uses" if plugin else "Something uses"
+        notify(f"{who} {what}(), which does nothing now", 'warning',
+               f"The call is kept so old plugins still load, but there is nothing left for it to change: {instead} "
+               f"What the plugin meant to change stays as it was. Its author needs to update it.",
+               source=plugin or 'core', key=f"retired-call:{what}:{plugin}", once=True, go=_PLUGINS)
+    except Exception as e:
+        logger.debug(f"[NOTIFY] retired-call notice not posted: {e}")
+
+
 def _on_plugin_notice(event):
     d = event.get('data') or {}
     msg, sev, plugin = d.get('message'), d.get('severity'), d.get('plugin') or 'plugin'

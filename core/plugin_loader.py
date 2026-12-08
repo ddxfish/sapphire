@@ -541,7 +541,7 @@ class PluginLoader:
         # in its file just the same.
         moved = [name for name in list(self._plugins) if self._move_secret_settings(name)]
         if moved:
-            plugin_settings.say_moved(len(moved))
+            plugin_settings.say_moved(len(moved), names=moved)
 
         # plugins_ready: fires once per scan, after every enabled plugin has
         # registered (tools, hooks, prompt packs, games). The "after my own

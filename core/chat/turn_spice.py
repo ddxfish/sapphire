@@ -75,7 +75,8 @@ def held(chat) -> dict:
     Reads only: a page, the prompt preview. Nothing turns over."""
     from core import acting
     with _lock:
-        return dict(_held.get((acting.person(), str(chat or ''))) or {'spice': '', 'next': ''})
+        return dict(_held.get(acting.key(str(chat or ''), "a chat's spice (core/chat/turn_spice.py)"))
+                    or {'spice': '', 'next': ''})
 
 
 def shown(chat, settings) -> dict:
@@ -92,7 +93,7 @@ def line_for(chat, settings, turn_count) -> str:
     own rhythm (every `spice_turns` of ITS turns)."""
     from core import acting
     settings = settings or {}
-    key = (acting.person(), str(chat or ''))
+    key = acting.key(str(chat or ''), "a chat's spice (core/chat/turn_spice.py)")
     if not settings.get('spice_enabled', True):
         with _lock:
             _held.pop(key, None)

@@ -77,7 +77,7 @@ Any field can have a `confirm` object that shows a danger dialog when a specific
 
 ### Storage
 
-Settings are stored at `user/webui/plugins/{name}.json` and read via `plugin_loader.get_plugin_settings(name)` (stored values merged over manifest defaults).
+Settings are stored at `user/webui/plugins/{name}.json` and read via `plugin_loader.get_plugin_settings(name)` (stored values merged over manifest defaults). Secret fields are the exception: they are not in that file (see above), so always read through `get_plugin_settings`, never the file itself. A plugin that opens its own settings file for a key gets an empty value.
 
 **Seeding happens once.** The first time the plugin loads with no settings file, every manifest default is written to that file. From then on stored values win: changing a key's `default` in a later version never reaches anyone who already ran the plugin. A key you *add* later isn't in their file, so it gets its default. To move existing users to a new value, migrate it in code (or use a fresh key name).
 
@@ -198,6 +198,6 @@ PLUGIN SETTINGS:
 - `confirm` on any field: {values: [...], title, warnings: [...], buttonLabel} — danger dialog when a listed value is selected.
 - Seeding: on first load with no settings file, all manifest defaults are written to user/webui/plugins/{name}.json; stored values win afterwards, so a changed default never reaches existing users (a newly added key does get its default).
 - `capabilities.browser_only_settings` = [keys]: a PUT carrying one of them is 403 for an API token (nothing written); a signed-in browser saves as usual. For a setting that names a program to run, lifts a sandbox or permission, or opens a door.
-- Storage: user/webui/plugins/{name}.json. Python read: `plugin_loader.get_plugin_settings(name)` (stored values merged over manifest defaults). REST: GET/PUT/DELETE `/api/webui/plugins/{name}/settings` (DELETE = reset to defaults).
+- Storage: user/webui/plugins/{name}.json. Python read: `plugin_loader.get_plugin_settings(name)` (stored values merged over manifest defaults). Secret fields (password type or widget, secret textarea) are NOT in the file: read them only through `get_plugin_settings`. REST: GET/PUT/DELETE `/api/webui/plugins/{name}/settings` (DELETE = reset to defaults).
 - Custom JS settings UI: `web/index.js` (auto-detected), or explicit TOP-LEVEL `"settingsUI": "plugin"` (`capabilities.web` is never read; settingsUI values auto|plugin|manifest|core|none|null); served at /plugin-web/{name}/index.js; `export default {name, init(container), destroy()}` calling registerPluginSettings({id, name, icon, helpText, render(container, settings), load, save, getSettings(container)}).
 - Global Save contract: getSettings+save wire the panel to the Settings view's global Save button. Panels that persist through their OWN buttons must OMIT both (the global button then hides for that tab). NEVER register stub getSettings/save — it reports "saved" while writing nothing.

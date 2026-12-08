@@ -126,3 +126,18 @@ def test_a_device_that_comes_and_goes_is_never_an_offline_warning():
         health._tell('desk', True)
     assert said == [('brave is offline', 'info'), ('desk is offline', 'warning'),
                     ('both is offline', 'warning'), ('desk is online', 'info')]
+
+
+def test_a_device_that_checks_itself_back_in_clears_its_offline_row():
+    """seen() flipped it online and said nothing; the probe that followed found
+    it online already, so no flip and no word either: "X is offline" stayed a
+    yellow row over a working device (hunt, pass 3)."""
+    told = []
+    e = types.SimpleNamespace(retell=lambda: None)
+    with patch.object(health, '_engine', lambda: e), patch.object(health, '_tell', lambda d, on: told.append((d, on))), \
+         patch.object(health, '_persist_locked', lambda: None):
+        with health._lock:
+            health._entry_locked('sat')['online'] = False
+        health.seen('sat')
+        health.seen('sat')                              # already online: nothing more to say
+    assert told == [('sat', True)]

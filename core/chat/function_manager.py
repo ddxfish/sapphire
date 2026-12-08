@@ -1377,6 +1377,11 @@ class FunctionManager:
         logger.warning("update_enabled_functions() does nothing since v3: save the chat's `toolset` setting instead "
                        "(session_manager.update_chat_settings / set_named_chat_settings). "
                        f"Asked for: {list(enabled_names or [])[:5]}")
+        try:
+            from core import notify
+            notify.retired_call('update_enabled_functions', "a chat's tools follow its own saved toolset.")
+        except Exception:
+            pass
 
     def is_valid_toolset(self, ability_name: str) -> bool:
         """Check if a toolset name is valid (exists in toolsets, modules, or is special)."""

@@ -1205,3 +1205,22 @@ def test_an_unnamed_stop_is_about_a_persons_newest_reply_and_every_live_one(owne
     for i in range(owners._OWNERS_MAX + 5):
         owners._remember(f"x{i}", "carol")
     assert owners.whose("a6") is None and len(owners._OWNERS) == owners._OWNERS_MAX
+
+
+def test_a_persons_unnamed_stop_reaches_the_houses_reply_too(owners, monkeypatch, two_people):
+    """A reply started with nobody acting (a plugin's own thread speaking) is
+    the house's. theirs() lets a person stop it; the list their stop named
+    left it out, so the hook's `streams` was [] and a face went on talking
+    (hunt, v3 rung 4 pass 3: two scouts)."""
+    from core import acting
+    owners._remember("house1", None)                                    # nobody acting: the house's
+    assert owners.whose("house1") is acting.EVERYONE
+    with two_people.alice():
+        assert owners.theirs("house1")
+        assert owners.stopped() == ["house1"]
+    owners._remember("a1", "alice")
+    owners._remember("b1", "bob")
+    with two_people.alice():
+        assert owners.stopped() == ["a1", "house1"]                     # her own first, then the house's; never Bob's
+    assert owners.of("alice") == ["a1"]                                 # of() itself is still one person's
+    assert acting.nobody(owners.stopped)() is None                      # the house's stop is still every reply

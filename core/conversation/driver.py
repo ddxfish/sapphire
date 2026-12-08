@@ -234,7 +234,13 @@ class ConversationDriver:
             return self._run_turn_as_owner(pcm)
 
     def _run_turn_as_owner(self, pcm):
+        # A turn refused HERE (before the try below, whose finally gives the
+        # floor back) must give it back itself: the engine went to RESPONDING
+        # with barge-in off when the utterance ended, and in that state every
+        # later frame is dropped. One refusal and conversation mode was deaf
+        # for good, the switch still reading ON (hunt, pass 3).
         if self._voice_gone():
+            self.engine.turn_finished()
             return
         _spoken_in = getattr(self, '_heard_in', None)
         # ONE chat for the whole turn: a call's own, else where the person's
@@ -270,8 +276,17 @@ class ConversationDriver:
             _gate = "voice privacy could not be checked"
         if _gate:
             if not self._privacy_gate_logged:
-                logger.warning(f"[CONV] {_gate} — voice turns disabled for this session")
+                logger.warning(f"[CONV] {_gate} — this voice turn is refused (said once per session here)")
                 self._privacy_gate_logged = True
+            # Said to the person every time, and the floor given back: the next
+            # utterance is judged afresh (they may have moved to an ordinary chat).
+            try:
+                publish(Events.STT_ERROR, {"message": _gate[:1].upper() + _gate[1:]},
+                        owner=acting.person() or acting.EVERYONE)
+            except Exception:
+                pass
+            self._cue("error")
+            self.engine.turn_finished()
             return
 
         message_id = uuid.uuid4().hex

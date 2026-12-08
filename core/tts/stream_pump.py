@@ -101,6 +101,16 @@ def of(person) -> list:
     return mine[:1] + [sid for sid in mine[1:] if sid in _LIVE]
 
 
+def reach(person) -> list:
+    """The replies an unnamed stop of that person's is about: their own (of)
+    and the HOUSE's, which theirs() already lets them stop. A reply started
+    with nobody acting (a plugin's own thread speaking, a door that names
+    nobody) is the house's: left out, the person's stop named no reply and a
+    face went on talking (hunt, v3 rung 4 pass 3)."""
+    mine = of(person)
+    return mine + [sid for sid in of(acting.EVERYONE) if sid not in mine]
+
+
 def theirs(stream_id) -> bool:
     """May whoever is acting stop that reply? Their own, the house's, and one
     no pump here started (nobody's to protect). The house (nobody acting) may
@@ -112,12 +122,12 @@ def theirs(stream_id) -> bool:
 
 def stopped(stream_id=None):
     """The replies a stop is about, for the `tts_stop` hook's `streams`: the
-    one named, else the acting person's own (of): the wake word's stop is the
+    one named, else the acting person's own and the house's (reach): the wake word's stop is the
     microphone's owner's. None = every reply: a stop with nobody acting."""
     if stream_id:
         return [str(stream_id)]
     me = acting.person()
-    return None if me is None or me is acting.EVERYONE else of(me)
+    return None if me is None or me is acting.EVERYONE else reach(me)
 
 
 def stop_stream(stream_id) -> bool:

@@ -458,7 +458,7 @@ def move_state_plaintext(name: str, spec, state) -> dict:
     return report
 
 
-def say_moved(count: int, what: str = "plugin"):
+def say_moved(count: int, what: str = "plugin", names=()):
     """Said ONCE per install, the first time saved keys leave their files for
     the credential store: what that means for going back to an older version
     and for backups. The move itself is safe; what nobody was told is that an
@@ -466,13 +466,19 @@ def say_moved(count: int, what: str = "plugin"):
     the nightly archive stopped carrying them (hunt, v3 rung 4)."""
     try:
         from core import notify
-        notify.notify("Saved keys moved to the encrypted store", level='info', source='core',
+        # A WARNING: an info row neither toasts nor counts, and this is the only
+        # place that says backups stopped carrying these (hunt, pass 3). It
+        # names the plugins: one that reads its OWN settings file for a key
+        # (not through get_plugin_settings) finds it empty from now on.
+        named = ', '.join(sorted(str(n) for n in names)[:12])
+        notify.notify("Your backups no longer include saved keys", level='warning', source='core',
                       key='saved-keys-moved', once=True,
-                      body=("Plugin keys, account tokens and webhook secrets that were kept in settings files are now "
-                            "in this computer's encrypted credential store. Two things follow. Backups no longer "
-                            "carry them, and a version of Sapphire older than this one will not find them. Before "
-                            "moving to another computer or going back to an older version: Settings > Backups > "
-                            "Download my keys."),
+                      body=("Plugin keys, account tokens and webhook secrets that were kept in settings files now "
+                            "live in this computer's encrypted store. Backups no longer carry them, and a Sapphire "
+                            "older than this one will not find them. Before moving computers or going back a "
+                            "version: Settings > Backups > Download my keys."
+                            + (f" Moved for: {named}. If one of these stops working, it reads its own settings "
+                               f"file for the key: tell its author." if named else "")),
                       go={'view': 'settings', 'tab': 'backup'})
     except Exception as e:
         logger.debug(f"[PLUGIN-SETTINGS] the moved-keys notice was not posted: {e}")

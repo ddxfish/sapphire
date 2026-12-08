@@ -174,11 +174,19 @@ class LLMChat:
         toolset (hunt, v3 rung 4). Read, appended to and reset as a plain
         list, as before."""
         table = self.__dict__.setdefault('_notices', {})
-        return table.setdefault(acting.person(), [])
+        return table.setdefault(self._notices_of(), [])
 
     @pending_notices.setter
     def pending_notices(self, value):
-        self.__dict__.setdefault('_notices', {})[acting.person()] = value
+        self.__dict__.setdefault('_notices', {})[self._notices_of()] = value
+
+    @staticmethod
+    def _notices_of():
+        """Whose notices: as every per-person table asks (acting.key), so a
+        turn with nobody acting and the page that reads its notices agree.
+        Keyed by the raw person, such a turn's notices went to a list of
+        their own that nothing ever drained."""
+        return acting.key('', 'her notices for the page (LLMChat.pending_notices)')[0]
 
     @property
     def session_manager(self):
@@ -567,6 +575,11 @@ class LLMChat:
         `prompt` setting (core.prompts.activate_prompt, or the chat settings)."""
         logger.warning("set_system_prompt() does nothing since v3: put a prompt on a chat with "
                        "core.prompts.activate_prompt(name, system) or its `prompt` setting.")
+        try:
+            from core import notify
+            notify.retired_call('set_system_prompt', "a chat's prompt is its own saved setting.")
+        except Exception:
+            pass
         return False
 
     def refresh_spice_if_needed(self):

@@ -309,3 +309,48 @@ def test_call_driver_stamps_its_chat_and_lane(pub):
         hook_runner.unregister_plugin(PLUGIN)
     assert lanes == [("phone-call", "call")]
     assert stamps and stamps[0][0] == "phone-call" and stamps[0][1]
+
+
+# ── pass 3 of the rung 4 hunt: a refused voice turn gives the floor back ──
+
+@patch("core.conversation.driver.publish")
+def test_a_turn_the_privacy_gate_refuses_does_not_leave_the_session_deaf(pub, monkeypatch):
+    """The refusal returned before the try whose finally gives the floor back:
+    the engine stayed RESPONDING with barge-in off, where every later frame
+    is dropped. One private-chat refusal and conversation mode heard nothing
+    again, the switch still reading ON. The person was told nothing either."""
+    d, system, fs, sink = _driver()
+    gate = ["speech recognition is a cloud service and this chat is private"]
+    monkeypatch.setattr("core.voice_privacy.stt_gate_reason", lambda settings: gate[0])
+    monkeypatch.setattr("core.voice_privacy.tts_gate_reason", lambda settings: "")
+    cues = []
+    d._cue = cues.append
+    d.push_frame(*frame(150, True))
+    for _ in range(3):
+        d.push_frame(*frame(100, False))            # the utterance ends: refused
+    system.llm_chat.begin_stream.assert_not_called()
+    assert d.engine.state == IDLE, "the floor is given back"
+    said = [c for c in pub.call_args_list if c.args and c.args[0] == Events.STT_ERROR]
+    assert len(said) == 1 and said[0].args[1]["message"].startswith("Speech recognition is a cloud service")
+    assert cues == ["error"]
+
+    gate[0] = ""                                    # they moved to an ordinary chat
+    d.push_frame(*frame(150, True))
+    for _ in range(3):
+        d.push_frame(*frame(100, False))
+    system.llm_chat.begin_stream.assert_called_once()        # and are heard
+
+
+@patch("core.conversation.driver.publish")
+def test_a_session_that_is_over_says_so_at_every_utterance(pub, monkeypatch):
+    d, system, fs, sink = _driver()
+    d._session_over = True
+    monkeypatch.setattr("core.voice_privacy.voice_lands", lambda system: ("default", False))
+    monkeypatch.setattr("core.event_bus.publish", pub)
+    d._cue = lambda name: None
+    for _ in range(2):
+        d.push_frame(*frame(150, True))
+        for _ in range(3):
+            d.push_frame(*frame(100, False))
+        assert d.engine.state == IDLE
+    assert len([c for c in pub.call_args_list if c.args and c.args[0] == Events.STT_ERROR]) == 2

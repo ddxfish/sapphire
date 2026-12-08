@@ -68,6 +68,7 @@ class ConversationManager:
         # headphone tier (default, dtln=none): input-only mic, no DTLN, no model dependency
         from core.conversation.local_source import LocalMicSource
         src = LocalMicSource(driver, gate)
+        src.on_lost = self._mic_lost
         src.start()                                # raises on failure -> handoff restores wakeword
         return src
 
@@ -156,6 +157,22 @@ class ConversationManager:
                               getattr(config, "CONVERSATION_BARGE_HOLD_MS", 90)),
             **kw,
         )
+
+    def _mic_lost(self, why=''):
+        """The local microphone stopped answering mid-session (unplugged, the
+        sound server restarted): conversation mode ends, the wake word comes
+        back if it can, and the person is told. Never raises."""
+        try:
+            with acting.unless_someone(acting.mic_owner(), 'voice'):
+                logger.error(f"[CONV] the microphone stopped answering ({why}): conversation mode ended")
+                self.stop()
+                from core import notify
+                notify.notify("Conversation mode stopped: the microphone stopped answering", 'warning',
+                              "Check that it is plugged in and picked in Settings > Audio, then start "
+                              "conversation mode again.", source='conversation', key='conversation-mic-lost',
+                              go={'view': 'settings', 'tab': 'audio'}, owner=acting.person())
+        except Exception as e:
+            logger.error(f"[CONV] could not end conversation mode after the microphone was lost: {e}")
 
     def _refuse_without_stt(self):
         """Conversation mode is speech in, speech out: with speech recognition

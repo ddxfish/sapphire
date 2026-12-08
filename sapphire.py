@@ -905,6 +905,10 @@ class VoiceChatSystem:
         from core.wakeword.wakeword_null import NullWakeWordDetector
         if isinstance(self.wake_detector, NullWakeWordDetector):
             return
+        if not config.WAKE_WORD_ENABLED:
+            # Switched off while running: the real detector is kept, stopped. Its
+            # mic stays closed (it was reopened here: the mic light back on, pass 3).
+            return
         try:
             # Settled: the conversation's stream may still be releasing the
             # device. A False here used to pass as success - deaf, shown ON.

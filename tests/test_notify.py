@@ -568,6 +568,20 @@ class TestOwners:
             assert sorted(r['title'] for r in n.rows()) == [
                 'The chat you were talking in is closed', 'Wakeword heard, but the mic is busy', 'Your save is full']
 
+    def test_a_call_that_does_nothing_now_says_so_once_and_names_the_plugin(self, n):
+        """set_voice, update_enabled_functions and set_system_prompt are kept
+        so old plugins load, and do nothing. Only the log said so (pass 3)."""
+        from core.chat.function_manager import FunctionManager
+        fm = FunctionManager.__new__(FunctionManager)
+        ns = {'fm': fm}
+        exec(compile("def tick():\n    fm.update_enabled_functions(['a'])\n", '/x/user/plugins/oldie/daemon.py', 'exec'), ns)
+        ns['tick'](); ns['tick']()
+        rows = [r for r in n.rows() if (r.get('key') or '').startswith('retired-call:')]
+        assert [(r['key'], r['level'], r['source']) for r in rows] == [
+            ('retired-call:update_enabled_functions:oldie', 'warning', 'oldie')]
+        assert rows[0]['title'] == "The plugin 'oldie' uses update_enabled_functions(), which does nothing now"
+        assert 'toolset' in rows[0]['body']
+
     def test_a_progress_row_can_be_a_persons(self, n, people, two_people):
         with n.progress('Importing her memories', owner='alice'):
             with two_people.bob():

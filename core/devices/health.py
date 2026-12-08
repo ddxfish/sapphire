@@ -171,6 +171,7 @@ def seen(device_id):
             logger.info(f"[DEVICES] {device_id}: online (it checked in)")
             _wake.set()
             _engine().retell()
+            _tell(device_id, True)      # the probe that follows finds it online already and says nothing
     except Exception as e:
         logger.warning(f"[DEVICES] health: seen({device_id}) failed: {e}")
 
