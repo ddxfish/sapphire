@@ -669,6 +669,75 @@ async def get_credentials(request: Request, _=Depends(require_login)):
     return credentials.get_masked_summary()
 
 
+@router.post("/api/credentials/download")
+async def download_credentials(request: Request, _=Depends(require_browser)):
+    """Every key and password, readable, as ONE file for the person to keep
+    (core/keys_export.py; v3 rung 4-9i): no backup holds them, and the store
+    opens on no other computer. A signed-in browser is not enough: the login
+    password is typed again, behind the limiter the password change uses, so
+    a tab left open does not hand out every account. POST: neither secret may
+    ride in an address. Body {"password", "passphrase"}; with a passphrase
+    the file is sealed with it. Nothing is written to disk, and no upload
+    reads the file back."""
+    from fastapi.responses import Response
+    from core.auth import check_endpoint_rate, get_client_ip, LOGIN_PASSWORD_TRIES
+    from core.setup import get_password_hash, verify_password
+    from core import keys_export
+    # ONE bucket for every guess at the login password, whoever makes it and
+    # through which door (LOGIN_PASSWORD_TRIES): a bucket per session was
+    # emptied by asking for a new session.
+    check_endpoint_rate(request, 'password', max_calls=5, window=60, identity=LOGIN_PASSWORD_TRIES)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    password, passphrase = data.get('password'), data.get('passphrase', '')
+    passphrase = '' if passphrase is None else passphrase
+    if not isinstance(password, str) or not isinstance(passphrase, str):
+        raise HTTPException(status_code=400, detail="password and passphrase must be text")
+    if passphrase and len(passphrase) < keys_export.MIN_PASSPHRASE:
+        raise HTTPException(status_code=400, detail=f"A passphrase needs {keys_export.MIN_PASSPHRASE} characters or more: "
+                                                    "a short one can be guessed by whoever holds the file.")
+    stored = get_password_hash()
+    if not stored:
+        raise HTTPException(status_code=409, detail="No password is set — run setup first")
+    if not verify_password(password, stored):
+        logger.warning(f"Keys download refused: login password wrong (from {get_client_ip(request)})")
+        raise HTTPException(status_code=403, detail="Login password is incorrect")
+
+    def _make():
+        try:
+            sched = getattr(get_system(), 'continuity_scheduler', None)
+            names = {t.get('id'): t.get('name') for t in sched.list_tasks()} if sched else {}
+        except Exception:
+            names = {}                          # the secrets are listed by task id then
+        doc, summary = keys_export.build(names)
+        return keys_export.as_file(doc, passphrase) + (summary,)
+    try:
+        blob, filename, summary = await asyncio.to_thread(_make)
+    except Exception as e:
+        # the kind only: an error's words here could carry a value
+        logger.error(f"Keys download failed ({type(e).__name__})")
+        raise HTTPException(status_code=500, detail="The keys file could not be made. Nothing was downloaded.")
+    logger.warning(f"Keys and passwords were downloaded ({'sealed' if passphrase else 'NOT sealed'}; "
+                   f"{summary['values']} entries, {summary['unreadable']} unreadable) from {get_client_ip(request)}")
+    if passphrase:
+        # the opener beside the backups is the one the page points at: bring it up to date now, not at the next backup
+        try:
+            from core.backup import backup_manager
+            await asyncio.to_thread(backup_manager.ensure_openers)
+        except Exception:
+            pass
+    return Response(content=blob, media_type='application/octet-stream', headers={
+        'Content-Disposition': f'attachment; filename="{filename}"',
+        'Cache-Control': 'no-store',
+        'X-Keys-Unreadable': str(summary['unreadable']),
+        'X-Keys-Problems': str(summary['problems']),
+    })
+
+
 @router.put("/api/credentials/llm/{provider}")
 async def set_llm_credential(provider: str, request: Request, _=Depends(require_browser)):
     """Set LLM API key for a provider."""

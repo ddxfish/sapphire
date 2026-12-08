@@ -76,7 +76,7 @@ A browser session sends `X-CSRF-Token` on every POST/PUT/PATCH/DELETE. It must e
 | `/api/tts`, `/api/tts/stream`, `/api/tts/preview` (shared) | 30 |
 | `/api/transcribe` | 20 |
 | `/api/stt/vad-test` | 10 |
-| `/api/system/password` | 5 |
+| `/api/system/password` + `/api/credentials/download` (shared; ONE bucket for every session: both check the login password) | 5 |
 | Devices (login routes) | 240 reads, 60 writes, 1200 glass frames |
 | IR codes, wake word library | 60 writes |
 | Device doors | 30 per door per caller address; `text` reads and `history` 600 |
@@ -260,6 +260,7 @@ Provider switches are jobs. `STT_PROVIDER`, `TTS_PROVIDER`, `EMBEDDING_PROVIDER`
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/credentials` | List configured credential keys |
+| POST | `/api/credentials/download` | `{password, passphrase?}`: every stored key and password in ONE readable file, as a download (JSON; with a passphrase of 10+ characters, sealed in the backup format as `.sapphirekeys`). `password` is the login password, typed again (wrong = 403; 5 tries a minute, counted together with the password change and across every session). Headers `X-Keys-Unreadable` and `X-Keys-Problems` count what the file names as not readable. Nothing reads the file back in. Browser session only: an API token gets 403 |
 | PUT | `/api/credentials/llm/{provider}` | Set LLM API key. Browser session only: an API token gets 403 |
 | DELETE | `/api/credentials/llm/{provider}` | Remove LLM API key. Browser session only: an API token gets 403 |
 | GET | `/api/credentials/socks` | Get SOCKS proxy config |

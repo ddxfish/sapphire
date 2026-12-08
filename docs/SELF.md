@@ -137,6 +137,7 @@ Sealed backups option
 One-click restore
 Login API tokens
 Encrypted credentials
+Keys download
 Core integrity check
 ### UI
 Web UI :8073

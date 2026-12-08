@@ -69,6 +69,8 @@ BROWSER_ONLY = {
     ('POST', '/api/backup/restore-upload'),
     ('DELETE', '/api/backup/delete/{filename}'),
     ('PUT', '/api/backup/password'),
+    # every key and password in the clear, in one file (and the login password typed again)
+    ('POST', '/api/credentials/download'),
     ('DELETE', '/api/plugins/{plugin_name}/uninstall'),
     ('POST', '/api/plugins/{plugin_name}/purge'),
     ('POST', '/api/settings/reset'),

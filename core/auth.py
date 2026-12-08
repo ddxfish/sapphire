@@ -465,6 +465,12 @@ def get_client_ip(request: Request) -> str:
 
 _endpoint_limits: dict = defaultdict(list)
 
+# The `identity` of every door that checks the LOGIN password again (the
+# password change, the keys download): one bucket for all of them and for
+# every session. The default bucket is the session's own, and a caller who
+# asks for a new session gets a new bucket: five tries, again and again.
+LOGIN_PASSWORD_TRIES = 'the-login-password'
+
 
 def check_endpoint_rate(request: Request, endpoint: str, max_calls: int,
                         window: int = 60, identity: str = None) -> None:

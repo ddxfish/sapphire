@@ -344,6 +344,25 @@ def resolve(device_id):
     return Secrets(device_id, values)
 
 
+def readable():
+    """({device id: {field: value}}, [(device id, field)] that will not
+    unscramble on this machine, why the file can't be read or None). Every
+    device's secrets in the clear, for the person's own download
+    (core/keys_export.py), the only caller. Changes nothing."""
+    from core.credentials_manager import UNREADABLE
+    with _lock:
+        held = {d: (dict(row) if isinstance(row, dict) else None) for d, row in _load()['devices'].items()}
+        why = broken_error
+    # Unscrambled as the credentials are (their manager's readable(): no salt
+    # is made, a salt put back by hand is tried), in one pass.
+    rows, lost = _crypto().readable_of(held)
+    for device_id, row in list(rows.items()):
+        if row is None:                 # a row of a shape this version does not know: said, never dropped
+            rows[device_id] = UNREADABLE
+            lost.append((device_id, '(all of it)'))
+    return rows, [tuple(p) for p in lost], why
+
+
 def reload():
     """Drop the in-memory copy; the next call reads the file again."""
     global _data, _seen, broken_error

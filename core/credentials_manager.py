@@ -37,6 +37,9 @@ except ImportError:
     InvalidToken = Exception
 
 
+UNREADABLE = '(stored, but it cannot be read on this computer)'     # in a download, in place of such a value
+
+
 class DecryptionError(Exception):
     """Raised by `_unscramble_strict` when an encrypted credential field
     can't be decrypted. Signals 'this value exists on disk and is encrypted
@@ -806,6 +809,58 @@ class CredentialsManager:
     def unscramble_strict(self, value: str) -> str:
         """Public door to the strict decrypt - raises DecryptionError."""
         return self._unscramble_strict(value)
+
+    def readable(self) -> tuple:
+        """(table, unreadable): a COPY of everything this manager holds with
+        every scrambled value in the clear, and the path of each one that
+        will not unscramble on this machine. For the person's own download
+        (core/keys_export.py), the only caller. Such a value is replaced by
+        UNREADABLE, never by '': an empty field in the download would say
+        "nothing was set" for a password that is there and lost. Nothing
+        held is changed and nothing is written: NO SALT IS MADE HERE (the
+        key this process already uses is tried, then one made from the salt
+        file as it is now: a salt put back by hand since the start opens
+        what it opens without a restart)."""
+        with self._lock:
+            table = copy.deepcopy(self._held or {})
+        return self.readable_of(table)
+
+    def readable_of(self, table) -> tuple:
+        """readable() for a table of the caller's own (core/devices/secret_store
+        scrambles with this manager's key): unscrambled IN PLACE, so hand it a
+        copy. Returns (table, unreadable paths)."""
+        keys = [self._scramble_key] if self._scramble_key else []
+        try:
+            on_disk = self._key_from(_read_salt())
+            if on_disk not in keys:
+                keys.append(on_disk)
+        except Exception as e:
+            if not keys:
+                logger.error(f"[CREDENTIALS] no key to unscramble with ({type(e).__name__}): every scrambled value reads as unreadable")
+        fernets = [Fernet(k) for k in keys] if Fernet is not None else []
+        unreadable = []
+
+        def clear(value):
+            for f in fernets:
+                try:
+                    return f.decrypt(value[4:].encode()).decode()
+                except Exception:
+                    pass
+            return None
+
+        def walk(node, path):
+            for k, v in (node.items() if isinstance(node, dict) else enumerate(node)):
+                if isinstance(v, (dict, list)):
+                    walk(v, path + (str(k),))
+                elif isinstance(v, str) and v.startswith('enc:'):
+                    got = clear(v)
+                    if got is None:
+                        node[k] = UNREADABLE
+                        unreadable.append(path + (str(k),))
+                    else:
+                        node[k] = got
+        walk(table, ())
+        return table, unreadable
 
     # =========================================================================
     # LLM API Keys

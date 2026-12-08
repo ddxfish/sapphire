@@ -2,6 +2,7 @@
 import * as ui from '../../ui.js';
 import { showDangerConfirm } from '../../shared/danger-confirm.js';
 import { responseError, errorText } from '../../shared/fetch.js';
+import { saveBlob } from '../../shared/download.js';
 
 let backups = { daily: [], weekly: [], monthly: [], manual: [], update: [] };
 let expanded = {};
@@ -58,10 +59,11 @@ export default {
                 <div style="color:var(--text-muted)" id="backup-keys-note">
                     Your keys and passwords: API keys, account passwords, wallets, SSH servers,
                     the keys and tokens typed into plugin pages, webhook secrets, device passwords
-                    and API tokens. They are kept in an encrypted store that no backup takes
-                    (Sapphire's config folder: ~/.config/sapphire/ on Linux, %APPDATA%\\Sapphire on
-                    Windows, ~/Library/Application Support/Sapphire on macOS, or the config volume in
-                    Docker). A backup restored on another computer brings none of them: you type them again
+                    and API tokens. They are kept in Sapphire's config folder, which no backup takes
+                    (~/.config/sapphire/ on Linux, %APPDATA%\\Sapphire on Windows,
+                    ~/Library/Application Support/Sapphire on macOS, or the config volume in Docker);
+                    the keys and passwords in it are in an encrypted store. A backup restored on another
+                    computer brings none of them: you type them again, from the file you download below
                 </div>
                 <div style="margin:10px 0 4px"><strong>Still inside a backup:</strong></div>
                 <div style="color:var(--text-muted)">
@@ -73,6 +75,16 @@ export default {
                     before plugin keys moved to the encrypted store still hold what they held then.
                     A restore never changes your login or your saved keys
                 </div>
+            </div>
+
+            <div class="backup-section-divider" style="margin-top:16px">
+                <h4 style="margin:0 0 8px;font-size:var(--font-sm)">Your keys and passwords</h4>
+                <div style="font-size:var(--font-xs);color:var(--text-muted);margin-bottom:8px;line-height:1.6">
+                    No backup holds them, and the store they are kept in opens on this computer only. Download them as
+                    one readable file and keep it somewhere offline: on a new computer you type them in again from it.
+                    <strong>Whoever holds that file holds every account in it.</strong>
+                </div>
+                <button class="btn-sm" id="backup-keys-download">Download my keys…</button>
             </div>
 
             <div class="backup-section-divider" style="margin-top:16px">
@@ -259,6 +271,33 @@ export default {
                 ui.showToast('Restoring… Sapphire is restarting. This page will reconnect shortly.', 'success', 9000);
             } catch (e) { ui.showToast(`Restore failed: ${e.message}`, 'error'); }
             finally { upInput.value = ''; }
+        });
+
+        // Download my keys (v3 rung 4-9i): the login password again, an
+        // optional passphrase to seal the file. POST, then saved from here
+        // (shared/download.js): neither secret rides in an address.
+        el.querySelector('#backup-keys-download')?.addEventListener('click', async () => {
+            const ask = await keysPrompt();
+            if (!ask) return;
+            try {
+                const res = await fetch('/api/credentials/download', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
+                    body: JSON.stringify(ask)
+                });
+                if (!res.ok) throw await responseError(res);
+                const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'sapphire-keys.json';
+                const lost = +res.headers.get('X-Keys-Unreadable') || 0;
+                const problems = +res.headers.get('X-Keys-Problems') || 0;
+                saveBlob(await res.blob(), name);
+                if (lost || problems) {
+                    const why = [lost ? `${lost} value(s) could not be read on this computer` : '',
+                                 problems ? `${problems} problem(s) are listed` : ''].filter(Boolean).join(', and ');
+                    ui.showToast(`Downloaded ${name}, but it is NOT complete: ${why}. The top of the file says which.`, 'warning', 0);
+                } else {
+                    ui.showToast(`Downloaded ${name}. Keep it offline.`, 'success', 8000);
+                }
+            } catch (e) { ui.showToast(`Keys not downloaded. ${e.message}`, 'error'); }
         });
 
         el.querySelector('#backup-now')?.addEventListener('click', async () => {
@@ -559,11 +598,64 @@ function passwordPrompt(message) {
         const done = (val) => { document.removeEventListener('keydown', onKey); overlay.remove(); resolve(val); };
         const onKey = (e) => {
             if (e.key === 'Escape') done(null);
-            else if (e.key === 'Enter') done(input.value);
+            else if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') done(input.value);   // Enter on Cancel cancels
         };
         document.addEventListener('keydown', onKey);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
         overlay.querySelector('#pwp-cancel').addEventListener('click', () => done(null));
         overlay.querySelector('#pwp-ok').addEventListener('click', () => done(input.value));
+    });
+}
+
+const KEYS_MIN_PASSPHRASE = 10;      // core/keys_export.py MIN_PASSPHRASE: the server refuses a shorter one
+
+// The two questions before a keys download. Resolves {password, passphrase}
+// ('' = not sealed), or null if cancelled.
+function keysPrompt() {
+    return new Promise((resolve) => {
+        const box = 'width:100%;padding:8px 10px;background:var(--bg-tertiary);border:1px solid var(--border);border-radius:6px;color:var(--text-bright);box-sizing:border-box;margin:4px 0 12px';
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay active';
+        overlay.innerHTML = `
+            <div class="modal-base" style="max-width:460px;width:92vw;padding:18px;font-size:var(--font-sm);line-height:1.5">
+                <div style="font-weight:600;margin-bottom:10px">Download my keys</div>
+                <label for="kp-login">Your login password</label>
+                <input type="password" id="kp-login" autocomplete="current-password" style="${box}">
+                <label for="kp-pass">Seal the file with a passphrase <span style="color:var(--text-muted)">(optional, ${KEYS_MIN_PASSPHRASE} characters or more)</span></label>
+                <input type="password" id="kp-pass" autocomplete="off" style="${box}">
+                <label for="kp-again">The passphrase again</label>
+                <input type="password" id="kp-again" autocomplete="off" style="${box}">
+                <div style="font-size:var(--font-xs);color:var(--text-muted);margin-bottom:10px">
+                    With no passphrase the file is plain text: anyone who opens it reads every key.
+                    Sealed, it opens with that passphrase and <code>decrypt_backup.py</code> (beside your backups
+                    and in Sapphire's <code>tools</code> folder). Make it long: whoever holds the file can try
+                    passphrases for as long as they like. Write it down: nothing else opens the file.
+                </div>
+                <div id="kp-msg" style="font-size:var(--font-xs);color:var(--error, #e66);min-height:1.2em;margin-bottom:8px"></div>
+                <div class="modal-actions" style="display:flex;gap:8px;justify-content:flex-end">
+                    <button class="btn-sm" id="kp-cancel">Cancel</button>
+                    <button class="btn-sm" id="kp-ok">Download</button>
+                </div>
+            </div>`;
+        document.body.appendChild(overlay);
+        const q = (id) => overlay.querySelector(id);
+        q('#kp-login').focus();
+        const done = (val) => { document.removeEventListener('keydown', onKey); overlay.remove(); resolve(val); };
+        const submit = () => {
+            const password = q('#kp-login').value, passphrase = q('#kp-pass').value;
+            if (!password) { q('#kp-msg').textContent = 'Enter your login password.'; return; }
+            if (passphrase !== q('#kp-again').value) { q('#kp-msg').textContent = 'The two passphrases are not the same.'; return; }
+            if (passphrase && passphrase.length < KEYS_MIN_PASSPHRASE) { q('#kp-msg').textContent = `A passphrase needs ${KEYS_MIN_PASSPHRASE} characters or more.`; return; }
+            done({ password, passphrase });
+        };
+        // Enter on a button is that button's own click (Enter on Cancel
+        // must cancel). No close on a click outside: three typed fields.
+        const onKey = (e) => {
+            if (e.key === 'Escape') done(null);
+            else if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') { e.preventDefault(); submit(); }
+        };
+        document.addEventListener('keydown', onKey);
+        q('#kp-cancel').addEventListener('click', () => done(null));
+        q('#kp-ok').addEventListener('click', submit);
     });
 }

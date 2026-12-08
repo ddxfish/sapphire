@@ -149,6 +149,19 @@ A restore never touches your login, API keys and passwords: they belong to the m
 
 **In Docker** the in-app restore works only when the data folder is NOT itself the mounted volume. With the usual layout (a volume mounted at `/app/user`) a mounted folder cannot be swapped while the container runs: Sapphire says so when you click Restore, and you restore by hand with the container stopped (below).
 
+### Download your keys
+
+No backup holds your API keys and passwords, and the encrypted store they sit in opens on this computer only (its key is made from this machine's name and your OS user). If the computer dies, they are gone with it, a bitcoin wallet's key included. So keep your own copy: **Settings > Backup > Your keys and passwords > Download my keys**.
+
+- It asks for your **login password** again, so a browser left open does not hand them out.
+- You get one file with everything readable: LLM and service keys, mail, calendar and other accounts, wallets, the keys typed into plugin pages, webhook secrets, device passwords. A value Sapphire cannot read on this computer is named at the top of the file and marked where it sits, never left blank.
+- **Passphrase (optional).** Left empty, the file is plain text (`sapphire-keys-<date>.json`): anyone who opens it reads every key. With a passphrase (10 characters or more) it is sealed (`sapphire-keys-<date>.sapphirekeys`) and opens with that passphrase: `python decrypt_backup.py sapphire-keys-<date>.sapphirekeys` (the script sits beside your backups and in Sapphire's `tools/` folder; it needs Python with the `cryptography` package, not Sapphire; a copy from before this feature does not know keys files, so take the current one). Make the passphrase long: whoever holds a sealed file can try passphrases for as long as they like. Write it down, nothing else opens the file.
+- Nothing reads the file back in. On a new install you type the keys in again from it.
+- Not in the file: your login password (only its hash is kept), API tokens (make new ones), and the things a backup already holds (see the next section).
+- Download again after you add an account. Keep the file offline, and delete copies you no longer need.
+
+Only a signed-in browser can do this. An API token is refused.
+
 ### What a backup can still let someone do
 
 A backup is your data, so treat the file accordingly. Beyond chats and memories, it still holds a few things that work like keys:
@@ -284,7 +297,7 @@ Any `KEEP` value set to `0` pauses that tier: nothing new is created, existing b
 
 **Newest backup is days old / scheduler not running** — the health strip flags both. A dead scheduler thread needs a restart of Sapphire; a failed run shows the failing tier in the strip.
 
-**Restored on a new machine and the AI has amnesia about API keys** — expected: credentials live outside `user/` and are not in the backup. Re-enter them in Settings, and each plugin's keys on its own page (see [What a backup can still let someone do](#what-a-backup-can-still-let-someone-do)).
+**Restored on a new machine and the AI has amnesia about API keys** — expected: credentials live outside `user/` and are not in the backup. Re-enter them in Settings, and each plugin's keys on its own page, from the file you made with [Download your keys](#download-your-keys) (see also [What a backup can still let someone do](#what-a-backup-can-still-let-someone-do)).
 
 ## See also
 
@@ -304,6 +317,8 @@ SETTINGS KEYS (defaults): BACKUPS_ENABLED=true, BACKUPS_HOUR=3, BACKUPS_KEEP_DAI
 WHAT IS IN ONE: user/ → sapphire_{YYYY-MM-DD}_{HHMMSS}_{type}.tar.gz (.sapphirebak when sealed, listed with 🔒); types daily/weekly/monthly/manual/pre_update. Databases are snapshotted, never copied live; one that is busy is OMITTED from that backup (log "DB snapshot failed … OMITTED") and caught next run.
 NEVER IN ONE: credentials (API keys, passwords, and what plugins and tasks keep secret: plugin keys and tokens, webhook secrets; they live in the encrypted store in the config folder outside user/, filed per install under the id in user/person-id.json, which IS always in a backup), user/models/ (re-downloaded), user/browser/ (browser logins: a restore starts her browser logged out), user/game-room/library/ (uploaded game files), user/comfyui/outputs/ unless the ComfyUI plugin's switch is on, MCP keys, the health token, the MCP bridge token (user/mcp-persona.token), symlinks.
 STILL IN ONE (treat the file like keys): Telegram session files, phone-pairing and TLS keys, worker-door client keys, the plugin signing key; a secret written into an ordinary setting (an LLM provider's extra headers, a URL with a password, the speech server's pairing string); archives from before version 3 hold plugin keys, bot tokens and webhook secrets in plain text; an archive made on the managed image before version 3 also holds its config folder (keys + the salt); newer ones leave user/.config out, and a restore always keeps the live user/.config (login, keys), whatever the archive holds.
+
+THE USER'S OWN COPY OF THE KEYS: Settings > Backup > "Download my keys" (browser only; asks the login password again). One readable file of everything the store holds; an optional passphrase of 10+ characters seals it (.sapphirekeys, opened with decrypt_backup.py; only as strong as the passphrase is long). Nothing reads it back in: keys are typed again on a new install. YOU cannot make or read this file. Suggest it when the user sets up a new key, moves computers or asks how to keep keys safe.
 
 WHEN: daily at BACKUPS_HOUR; and 5 minutes after start when the newest backup is older than 26 h (a machine that was off at 3 AM). A database check runs first every day (VACUUM on Sundays).
 

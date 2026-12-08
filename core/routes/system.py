@@ -1411,9 +1411,9 @@ async def change_password(request: Request, _=Depends(require_browser)):
     logged out (require_login compares the cookie's salt stamp to the live
     hash); this tab re-stamps and stays in. Bearer tokens (API Keys, right
     below this card) are unaffected. 2026-09-08."""
-    from core.auth import check_endpoint_rate, get_client_ip
+    from core.auth import check_endpoint_rate, get_client_ip, LOGIN_PASSWORD_TRIES
     from core.setup import get_password_hash, verify_password, save_password_hash
-    check_endpoint_rate(request, 'password', max_calls=5, window=60)
+    check_endpoint_rate(request, 'password', max_calls=5, window=60, identity=LOGIN_PASSWORD_TRIES)
     try:
         data = await request.json()
     except Exception:
