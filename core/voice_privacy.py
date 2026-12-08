@@ -17,6 +17,8 @@ is the exact contradiction the gate exists to stop.
 """
 import logging
 
+from core import acting
+
 logger = logging.getLogger(__name__)
 
 
@@ -62,6 +64,11 @@ def tts_gate_reason(chat_settings=None) -> str:
         try:
             from core.api_fastapi import get_system
             chat_settings = get_system().llm_chat.session_manager.get_chat_settings()
+        except acting.NobodyActing:
+            # Whose chat this is could not be asked: the gate has nothing to
+            # judge, and "proceed" would speak a private chat's words through
+            # a cloud voice. A refusal stays a refusal (hunt, v3 rung 4-11b).
+            return "Speech was refused: it was asked for with nobody acting, so its chat's privacy could not be checked."
         except Exception:
             return ''   # no system yet (boot/tests) — don't mute
     def _reg():

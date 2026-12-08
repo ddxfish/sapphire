@@ -168,7 +168,7 @@ def put(chat, item):
     # The item runs later in a copy of THIS context, so whoever is acting here
     # is who the turn acts as. Asked here, where the stack still says which
     # door queued it; at the turn itself the stack is only the drainer's.
-    acting.expect('a turn queued (inbox.put)')
+    acting.expect('a turn queued (inbox.put)', refusal=InboxRefused)    # refused as every other "no" of this door is
     chat = str(chat or '').strip()
     if not chat:
         raise InboxRefused('The inbox needs a chat name.')

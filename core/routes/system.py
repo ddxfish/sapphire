@@ -55,6 +55,29 @@ async def extras_install(name: str, request: Request, _=Depends(require_browser)
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.get("/api/system/acting")
+async def acting_state(_=Depends(require_login)):
+    """Where work reached a turn, a tool or a person's data with nobody acting
+    since this process started ({place: times}), and whether that is refused."""
+    from core import acting
+    return {"refusing": acting.refusing(), "places": acting.missing()}
+
+
+@router.put("/api/system/acting")
+async def acting_refuse(request: Request, _=Depends(require_browser)):
+    """{"refusing": true|false}: refuse work that names nobody, for this
+    process only (a restart always comes back off). A person at their screen:
+    it can stop a house loop nobody has named yet."""
+    from core import acting
+    try:
+        data = await request.json()
+    except Exception:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("refusing"), bool):
+        raise HTTPException(status_code=422, detail='Send {"refusing": true} or {"refusing": false}.')
+    return {"refusing": acting.refuse(data["refusing"]), "places": acting.missing()}
+
+
 @router.get("/api/system/gpu")
 async def gpu_state(request: Request, refresh: bool = False, _=Depends(require_login)):
     """Whether this torch can use the NVIDIA card: the boot probe's verdict,

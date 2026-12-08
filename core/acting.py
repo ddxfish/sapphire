@@ -391,13 +391,31 @@ def house_timer(interval, function, args=None, kwargs=None) -> threading.Timer:
     return threading.Timer(interval, nobody(function), **_given(args=args, kwargs=kwargs))
 
 
-# ── The check: where a turn or a tool ran with nobody acting, and how it got
-# there. It refuses nothing. Each place is counted, and logged once, so a
-# running install's log is the list of doors still to be named.
+# ── The check: where a turn, a tool or a person's data was reached with nobody
+# acting, and how it got there. Each place is counted, and logged once, so a
+# running install's log is the list of doors still to be named (missing()).
+#
+# RULE 1 is the refusal: with nobody acting, the place refuses, and never
+# falls back to someone. It is built and OFF (v3 rung 4-11b). It is switched on
+# for a running process only (refuse(True), a browser-only route), and a
+# restart always comes back off: a switch that persisted could refuse a boot
+# step nobody had named yet. It goes on for good, in code, after the list has
+# stayed empty through every real door. A refusal always leaves a notice: the
+# callers that swallow a refused turn (a phone report, an agent's tell) would
+# otherwise drop it in silence.
+
+class NobodyActing(Exception):
+    """Reached with nobody acting while the install refuses that (refusing()).
+    Not a RuntimeError on purpose: code that reads RuntimeError as "there is no
+    store here" (the library beside a palace) must not read a refusal so."""
+
 
 _CHECKING = True             # a test turns it off to prove that it can be
+_REFUSING = False            # see above: for this process only, never saved
 _LOUD = bool(os.environ.get('SAPPHIRE_DEV')) or 'pytest' in sys.modules
 _missing = {}                # "where <- how it got there" -> how many times
+_told = {}                   # "where <- how" -> when its refusal last left a notice (one row per door, re-said at most every TELL_S)
+TELL_S = 600.0
 _missing_lock = threading.Lock()
 _HERE = os.path.normcase(__file__)
 
@@ -420,22 +438,32 @@ def _came_from(depth=4, inside=()) -> str:
     return ' < '.join(out[1:]) or '?'       # the first one is the place itself, already named by `where`
 
 
-def expect(where: str, inside=()) -> bool:
-    """Called at the places every turn and tool passes. True when somebody is
-    acting. With nobody, the place and how it was reached are noted.
+def expect(where: str, inside=(), refusal=None) -> bool:
+    """Called at the places every turn and tool passes, and where a person's
+    data is found. True when somebody is acting. With nobody, the place and
+    how it was reached are noted; while the install refuses (refusing()) a
+    notice is left and it raises: `refusal` (an exception class the place's
+    callers already handle, given the words) or NobodyActing.
     `inside`: file names that ARE the place (a per-person view and the module
     it serves, core/prompt_state.py): the note then names who came to the
     place, not the dozen ways the place reads its own table."""
     if _acting.get() is not None:
         return True
+    key = where
     if _CHECKING:
         key = f"{where} <- {_came_from(inside=inside)}"
         with _missing_lock:
             first = key not in _missing
             _missing[key] = _missing.get(key, 0) + 1
         if first:
-            logger.log(logging.WARNING if _LOUD else logging.INFO,
-                       f"[ACTING] nobody is acting at {key} (noted once; it refuses nothing yet)")
+            logger.log(logging.WARNING if _LOUD or _REFUSING else logging.INFO,
+                       f"[ACTING] nobody is acting at {key} "
+                       f"({'REFUSED' if _REFUSING else 'noted once; it refuses nothing yet'})")
+    if _REFUSING:
+        _say_refused(where, key)
+        raise (refusal or NobodyActing)(
+            f"Refused: {where} was reached with nobody acting. Nothing was done; "
+            f"the notice in the notification center says where it came from.")
     return False
 
 
@@ -443,3 +471,41 @@ def missing() -> dict:
     """{place: times} seen with nobody acting since the process started."""
     with _missing_lock:
         return dict(_missing)
+
+
+def refusing() -> bool:
+    return _REFUSING
+
+
+def refuse(on: bool) -> bool:
+    """Switch rule 1 on or off for THIS process. Returns what it is now."""
+    global _REFUSING
+    _REFUSING = bool(on)
+    with _missing_lock:
+        _told.clear()                        # a new window says its refusals again
+    logger.warning(f"[ACTING] nobody acting is now {'REFUSED' if _REFUSING else 'noted only'} (until the next restart)")
+    return _REFUSING
+
+
+def _say_refused(where: str, key: str):
+    """The notice a refusal leaves: one row per door (the place and how it was
+    reached), the house's, said again at most every TELL_S while it keeps
+    happening: a loop refused every second writes it once, and a row someone
+    dismissed comes back if the door is still being refused. Never raises."""
+    import time
+    now = time.monotonic()
+    with _missing_lock:
+        last = _told.get(key)
+        if last is not None and now - last < TELL_S:
+            return
+        _told[key] = now
+    try:
+        from core import notify
+        notify.notify("Something was refused: it ran for nobody", level='warning',
+                      body=f"{key}. Every turn, tool and read of a person's data has to be done for "
+                           f"someone. This one named nobody, so nothing was done.",
+                      source='core', key=f"nobody-acting:{key}")
+    except Exception as e:
+        with _missing_lock:
+            _told.pop(key, None)             # not said: the next refusal tries again
+        logger.warning(f"[ACTING] the notice of a refusal could not be left: {e}")

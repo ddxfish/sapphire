@@ -279,6 +279,7 @@
   "DELETE /api/spices/{category}/{index}": "shape",
   "PUT /api/spices/{category}/{index}": "shape",
   "GET /api/status": "read",
+  "GET /api/system/acting": "read",
   "GET /api/store/categories": "read",
   "GET /api/store/personas/categories": "read",
   "GET /api/store/personas/list": "read",

@@ -60,6 +60,8 @@ BROWSER_ONLY = {
     # the folder it serves from is a plugin setting a token can change, so a
     # token could point it anywhere and read any file (hunt, 2026-12-01)
     ('GET', '/workspace/{project}/{path:path}'),
+    # can stop the house's own loops (rule 1's switch, v3 rung 4-11b)
+    ('PUT', '/api/system/acting'),
     # who can get in
     ('POST', '/api/system/api-tokens'),
     ('DELETE', '/api/system/api-tokens/{token_id}'),

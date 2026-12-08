@@ -822,3 +822,151 @@ def test_every_start_names_one_or_the_other():
     """Nothing is left to guess: every start is spawn, house, or on the short
     list above with its reason."""
     assert _bare_starts() == BARE_FOR_GOOD and BARE_STILL == {}
+
+
+# ── rule 1, the refusal: built, and off (v3 rung 4-11b) ──────────────────────
+
+@pytest.fixture
+def refused(monkeypatch):
+    """The install refuses work that names nobody; the notices it leaves."""
+    import core.notify as notify
+    told = []
+    monkeypatch.setattr(acting, '_missing', {})
+    monkeypatch.setattr(acting, '_told', {})
+    monkeypatch.setattr(acting, '_REFUSING', True)
+    monkeypatch.setattr(notify, 'notify', lambda title, **kw: told.append((title, kw)))
+    return told
+
+
+@pytest.mark.nobody_acting
+def test_it_is_off_until_someone_switches_it_on_and_a_restart_is_off_again():
+    assert acting._REFUSING is False and acting.refusing() is False     # what every process starts with
+    assert acting.expect('a turn starting') is False                    # noted, nothing refused
+    src = (__import__('pathlib').Path(acting.__file__)).read_text(encoding='utf-8')
+    assert 'settings' not in src.split('def refuse(')[1].split('def _say_refused')[0], \
+        "the switch is this process's: a saved one could refuse a boot step nobody had named"
+
+
+@pytest.mark.nobody_acting
+def test_switched_on_a_place_reached_by_nobody_refuses_and_leaves_one_notice(refused):
+    with pytest.raises(acting.NobodyActing) as e:
+        acting.expect('a tool call (execute_function)')
+    assert 'nobody acting' in str(e.value) and 'Nothing was done' in str(e.value)
+    with pytest.raises(acting.NobodyActing):
+        acting.expect('a tool call (execute_function)')
+    (title, kw), = refused                                              # the second refusal by that door writes no second row
+    assert kw['key'].startswith('nobody-acting:a tool call (execute_function) <- ') and kw['level'] == 'warning'
+    assert 'a tool call (execute_function) <- ' in kw['body'] and 'owner' not in kw
+    assert sum(acting.missing().values()) == 2                          # and both are counted
+    with pytest.raises(acting.NobodyActing):
+        acting.expect('the chat store (llm_chat.session_manager)')
+    assert len(refused) == 2                                            # another place: its own row
+
+    def another_door():
+        return acting.expect('a tool call (execute_function)')
+    with pytest.raises(acting.NobodyActing):
+        another_door()
+    assert len(refused) == 3                                            # the same place by another door: said, not hidden behind the first
+    for k in list(acting._told):
+        acting._told[k] -= acting.TELL_S + 1                            # ten minutes on, still being refused
+    with pytest.raises(acting.NobodyActing):
+        acting.expect('the chat store (llm_chat.session_manager)')
+    assert len(refused) == 4                                            # said again: a dismissed row is not the end of it
+    acting.refuse(True)
+    assert acting._told == {}                                           # and a new window starts clean
+
+
+def test_with_somebody_acting_nothing_is_refused(refused):
+    assert acting.expect('a tool call (execute_function)') is True
+    assert refused == [] and acting.missing() == {}
+
+
+@pytest.mark.nobody_acting
+def test_a_place_can_refuse_in_the_words_its_callers_already_handle(refused):
+    from core.chat import inbox
+    with pytest.raises(inbox.InboxRefused) as e:
+        inbox.put('default', inbox.Item(text='a report nobody sent'))
+    assert 'nobody acting' in str(e.value)
+    assert [kw['key'].split(' <- ')[0] for _, kw in refused] == ['nobody-acting:a turn queued (inbox.put)']
+
+
+@pytest.mark.nobody_acting
+def test_a_notice_that_cannot_be_left_never_hides_the_refusal(refused, monkeypatch):
+    import core.notify as notify
+    monkeypatch.setattr(notify, 'notify', lambda *a, **k: 1 / 0)
+    with pytest.raises(acting.NobodyActing):
+        acting.expect('a turn starting (begin_stream)')
+    assert acting._told == {}                                           # not said: the next refusal tries again
+
+
+def test_a_refusal_is_not_read_as_there_is_no_store():
+    """The library reads RuntimeError as "no palace beside this library" and
+    then numbers a document by itself. A refusal must never look like that."""
+    assert not issubclass(acting.NobodyActing, RuntimeError)
+
+
+@pytest.mark.nobody_acting
+def test_speech_asked_for_by_nobody_is_refused_not_waved_through(refused, monkeypatch):
+    """The hunt before the commit: the voice gate asked the chat store whose
+    chat it was, read ANY failure as "no system yet", and said proceed: a
+    refusal became "speak it anyway", on a cloud voice too."""
+    import types
+    import core.api_fastapi as api
+    from core import voice_privacy
+    from core.chat.chat import LLMChat
+    llm = LLMChat.__new__(LLMChat)
+    llm._session_manager = types.SimpleNamespace(get_chat_settings=lambda: {})
+    monkeypatch.setattr(api, 'get_system', lambda: types.SimpleNamespace(llm_chat=llm))
+    assert 'nobody acting' in voice_privacy.tts_gate_reason(None)
+    monkeypatch.setattr(api, 'get_system', lambda: 1 / 0)               # no system yet (boot): as before, not muted
+    assert voice_privacy.tts_gate_reason(None) == ''
+
+
+@pytest.mark.nobody_acting
+def test_switched_on_a_persons_data_is_not_handed_to_nobody(refused, monkeypatch):
+    """The stores: with nobody acting they answered the one store there is.
+    Refusing, they answer nobody: the chat store, the documents, the keys."""
+    import core.api_fastapi  # noqa: F401
+    from core.chat.chat import LLMChat
+    from core import knowledge_db
+    from core.credentials_manager import of
+    llm = LLMChat.__new__(LLMChat)
+    llm._session_manager = object()
+    with pytest.raises(acting.NobodyActing):
+        llm.session_manager
+    with pytest.raises(acting.NobodyActing):
+        knowledge_db.path()
+    with pytest.raises(acting.NobodyActing):
+        of()
+    with acting.as_(acting.ONE, 'boot'):
+        assert llm.session_manager is llm._session_manager
+
+
+@pytest.mark.nobody_acting
+def test_the_switch_and_the_list_are_served(monkeypatch):
+    import asyncio
+    import core.api_fastapi  # noqa: F401
+    from core.routes import system as routes
+    monkeypatch.setattr(acting, '_missing', {'a place <- a caller': 3})
+    monkeypatch.setattr(acting, '_REFUSING', False)
+    assert asyncio.run(routes.acting_state()) == {'refusing': False, 'places': {'a place <- a caller': 3}}
+
+    class Req:
+        def __init__(self, body):
+            self.body = body
+
+        async def json(self):
+            return self.body
+
+    assert asyncio.run(routes.acting_refuse(Req({'refusing': True})))['refusing'] is True and acting.refusing()
+    assert asyncio.run(routes.acting_refuse(Req({'refusing': False})))['refusing'] is False
+    class NotJson:
+        async def json(self):
+            raise ValueError('not json')
+    with pytest.raises(Exception) as e:
+        asyncio.run(routes.acting_refuse(NotJson()))
+    assert getattr(e.value, 'status_code', None) == 422
+    for bad in ({'refusing': 'yes'}, {}, ['x']):
+        with pytest.raises(Exception) as e:
+            asyncio.run(routes.acting_refuse(Req(bad)))
+        assert getattr(e.value, 'status_code', None) == 422
