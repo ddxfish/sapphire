@@ -203,12 +203,12 @@ def test_the_cut_point_holds_still_as_the_chat_grows():
 def test_it_all_fits_again_and_the_watermark_lets_go():
     msgs, live = chat_of(100)
     budget.fit(msgs, None, Prov(16000), 'k', 'm', 1024, chat='c', live=live)
-    assert budget._watermark.get('c')
+    assert budget._watermark.get(budget._k('c'))
     f = budget.fit(msgs, None, Prov(None), 'k', 'm', 1024, chat='c', live=live)     # no limit at all now
     assert f.out_of_view == 0 and f.messages == msgs
     small, live2 = chat_of(2)
     budget.fit(small, None, Prov(16000), 'k', 'm', 1024, chat='c', live=live2)
-    assert 'c' not in budget._watermark
+    assert budget._k('c') not in budget._watermark
 
 
 def test_a_turn_too_big_alone_is_honest_words_not_a_send():
@@ -422,7 +422,7 @@ def test_notepad_never_expires():
 def test_a_new_window_starts_the_cut_point_over():
     msgs, live = chat_of(200)
     budget.fit(msgs, None, Prov(8000), 'k', 'm', 1024, chat='c', live=live)
-    small_cut = budget._watermark['c'][0]
+    small_cut = budget._watermark[budget._k('c')][0]
     f = budget.fit(msgs, None, Prov(40000), 'k', 'm', 1024, chat='c', live=live)
     assert f.out_of_view < small_cut                                # a bigger model sees more again
 
@@ -430,7 +430,7 @@ def test_a_new_window_starts_the_cut_point_over():
 def test_deleted_turns_under_the_cut_point_start_it_over():
     msgs, live = chat_of(100)
     budget.fit(msgs, None, Prov(8000), 'k', 'm', 1024, chat='c', live=live)
-    held = budget._watermark['c'][0]
+    held = budget._watermark[budget._k('c')][0]
     fewer = msgs[:1] + msgs[1 + 2 * 50:]                            # 50 turns left: fewer than were cut, more than fit
     assert held >= 50
     f = budget.fit(fewer, None, Prov(8000), 'k', 'm', 1024, chat='c', live=live)
@@ -608,7 +608,7 @@ def test_a_warm_cache_holds_new_stubs_until_cold():
     more, live2 = browsing(4)
     f2 = budget.fit(more, None, Prov(None), 'k', 'm', 1024, chat='c', live=live2, expiry=rule)
     assert f2.stubbed == 0                                         # warm: the earned stubs wait
-    budget._sent['c']['at'] -= 400                                 # five minutes on: cold
+    budget._sent[budget._k('c')]['at'] -= 400                                 # five minutes on: cold
     f3 = budget.fit(more, None, Prov(None), 'k', 'm', 1024, chat='c', live=live2, expiry=rule)
     assert f3.stubbed == 3
     f4 = budget.fit(more, None, Prov(None), 'k', 'm', 1024, chat='c', live=live2, expiry=rule)
@@ -748,9 +748,9 @@ def test_a_rewritten_chat_drops_its_cut_point():
     compress summary from her while the cache stayed warm."""
     import inspect
     from core.chat import budget, history
-    budget._watermark['c'] = (15, 8000)
+    budget._watermark[budget._k('c')] = (15, 8000)
     history._forget_fit('c')
-    assert 'c' not in budget._watermark          # one key per conversation since 2026-11-01: the chat's name
+    assert budget._k('c') not in budget._watermark          # one key per conversation since 2026-11-01: the chat's name
     src = inspect.getsource(history.ChatSessionManager.replace_messages)
     assert src.count('_forget_fit(chat_name)') == 2          # both write paths
 

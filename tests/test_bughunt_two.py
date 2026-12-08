@@ -99,7 +99,7 @@ def test_a_sealed_room_reads_as_a_name_that_was_never_a_room(monkeypatch):
     from core import rooms
     rt = types.SimpleNamespace(running=True, round=3, turn='a', waiting=False, skip=0, since_human=1,
                                rounds_run=9, heard='speaker', doors={})
-    monkeypatch.setitem(rooms._rooms, 'secret-room', rt)
+    monkeypatch.setitem(rooms._rooms, rooms._rk('secret-room'), rt)
     monkeypatch.setattr(rooms, '_sm', lambda: types.SimpleNamespace(is_chat_hidden=lambda c: True))
     blank = rooms.state('secret-room')
     assert blank['rounds_run'] == 0 and blank['heard'] is None and blank['running'] is False

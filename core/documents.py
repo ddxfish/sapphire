@@ -347,26 +347,28 @@ def _heal_later(chat):
     """Vectors missing (no embedder at upload) or from another provider: embed them on
     a thread so a turn never waits. Search works by keyword until then. This can't
     lean on the memory plugin's backfill: nothing runs it with that plugin off."""
+    key = acting.key(chat, "a chat's documents being healed (core/documents.py)")     # whose chat: two people's `default` are two
     with _heal_lock:
-        if chat in _healing:
+        if key in _healing:
             return
-        if chat in _kept_near:
+        if key in _kept_near:
             # a private chat whose text the embedder may not have: keyword
             # search is its steady state, not something to retry every turn
             # (a different embedder gets its one try)
             try:
-                if _kept_near[chat] == getattr(kb.embedder(), 'provider_id', None):
+                if _kept_near[key] == getattr(kb.embedder(), 'provider_id', None):
                     return
             except Exception:
                 return
-        _healing.add(chat)
+        _healing.add(key)
     acting.spawn(target=_heal, args=(chat,), daemon=True, name='documents-heal').start()
 
 
-_kept_near = {}     # chat → the embedder (provider id) that was refused its text
+_kept_near = {}     # (person, chat) → the embedder (provider id) that was refused its text
 
 
 def _heal(chat):
+    key = acting.key(chat, "a chat's documents being healed (core/documents.py)")
     try:
         embedder = kb.embedder()
         if not embedder or not embedder.available:
@@ -390,9 +392,9 @@ def _heal(chat):
         done = [(*s, r[0]) for r, s in zip(rows, stamps) if s[0] is not None]
         with _heal_lock:
             if not done and _chat_private(chat):
-                _kept_near[chat] = active
+                _kept_near[key] = active
             else:
-                _kept_near.pop(chat, None)
+                _kept_near.pop(key, None)
         if done:
             with kb.connection() as conn:
                 conn.executemany('UPDATE knowledge_entries SET embedding = ?, embedding_provider = ?, '
@@ -403,7 +405,7 @@ def _heal(chat):
         logger.warning(f"[Documents] healing vectors failed: {e}")
     finally:
         with _heal_lock:
-            _healing.discard(chat)
+            _healing.discard(key)
 
 
 def remove(chat, filename) -> bool:

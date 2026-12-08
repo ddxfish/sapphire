@@ -32,6 +32,7 @@ import json
 import logging
 import math
 import threading
+from core import acting
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
@@ -51,13 +52,22 @@ MSG_OVERHEAD = 4            # per message: role and framing
 STUB_LINE = 200             # chars of an expired result's first line kept
 
 _lock = threading.Lock()
-_watermark: Dict[str, tuple] = {}    # chat → (whole turns out of view at its front, the window they were cut for)
+
+
+def _k(chat):
+    """A chat's key in the per-chat tables below: (person, chat name)."""
+    return acting.key(chat, 'the context budget (core/chat/budget.py)') if chat else None
+
+# The per-chat tables are keyed (person, chat name): two people each have a
+# chat called `default`, and one's watermark cut the other's history out of
+# view while their meter showed the first one's numbers (hunt, v3 rung 4).
+_watermark: Dict[tuple, tuple] = {}  # chat → (whole turns out of view at its front, the window they were cut for)
 _ratio: Dict[tuple, float] = {}      # (provider_key, model) → real tokens / our count
 _boost: Dict[tuple, float] = {}      # (provider_key, model) → one heavier fit, after a too-long refusal
 _dims: Dict[tuple, tuple] = {}       # an image's (len, head, tail) → (w, h)
-_last: Dict[str, dict] = {}          # chat → what its last fit sent (the meter)
-_sent: Dict[str, dict] = {}          # chat → its last send: at, key, stubs (the warm-cache hold)
-_sender: Dict[tuple, str] = {}       # (provider_key, model) → the chat that last sent to it
+_last: Dict[tuple, dict] = {}        # chat → what its last fit sent (the meter)
+_sent: Dict[tuple, dict] = {}        # chat → its last send: at, key, stubs (the warm-cache hold)
+_sender: Dict[tuple, tuple] = {}     # (provider_key, model) → the chat that last sent to it
 
 
 class ContextFull(Exception):
@@ -363,7 +373,7 @@ def fit(messages, tools=None, provider=None, provider_key='', model='', max_toke
 
     base = msgs
     warm = _warm(chat, key, provider, family)
-    prev = (_sent.get(chat) or {}).get('stubs', set()) if chat else set()
+    prev = (_sent.get(_k(chat)) or {}).get('stubs', set()) if chat else set()
     msgs, stubbed, ids = _expire(base, _live_index(base, live, sys_end), expiry, only=prev if warm else None)
     live_from = _live_index(msgs, live, sys_end)
 
@@ -395,7 +405,7 @@ def fit(messages, tools=None, provider=None, provider_key='', model='', max_toke
 
     spans = _spans(msgs, sys_end, live_from)
     cost = [sum(tk[s:e]) for s, e in spans]
-    held, held_window = _watermark.get(chat, (0, None)) if chat else (0, None)
+    held, held_window = _watermark.get(_k(chat), (0, None)) if chat else (0, None)
     held0 = held                                        # what this chat's last fit left out of view
     if held_window != window or held >= len(spans):
         held = 0                                        # another window (a model switch), or turns deleted under it: start over
@@ -410,13 +420,13 @@ def fit(messages, tools=None, provider=None, provider_key='', model='', max_toke
             n += 1
     if chat:
         with _lock:
-            if (_watermark.get(chat) or (0,))[0] != n:
+            if (_watermark.get(_k(chat)) or (0,))[0] != n:
                 logger.info(f"[CONTEXT] '{label or chat}': {n} oldest turn(s) out of view "
                             f"(window {window}, ~{int(now * ratio)} tokens now)")
             if n:
-                _watermark[chat] = (n, window)
+                _watermark[_k(chat)] = (n, window)
             else:
-                _watermark.pop(chat, None)
+                _watermark.pop(_k(chat), None)
     out_of_view = 0
     if n:
         cut = spans[n - 1][1]
@@ -467,10 +477,10 @@ def _warm(chat, key, provider, family) -> bool:
     """This chat's last send is still cached at that provider: the same model,
     inside its cache time, and (a local server keeps only the last prompt) no
     other chat has sent to it since."""
-    last = _sent.get(chat) if chat else None
+    last = _sent.get(_k(chat)) if chat else None
     if not last or last.get('key') != key:
         return False
-    if server_window(provider) and _sender.get(key) != chat:
+    if server_window(provider) and _sender.get(key) != _k(chat):
         return False
     return time.time() - last.get('at', 0) < _ttl(provider, family)
 
@@ -478,21 +488,21 @@ def _warm(chat, key, provider, family) -> bool:
 def warm(chat) -> bool:
     """For a plugin or the meter: was this chat's last send recent enough to
     still be cached? (Without the provider: its own cache time is assumed 5 min.)"""
-    last = _sent.get(chat) if chat else None
+    last = _sent.get(_k(chat)) if chat else None
     return bool(last) and time.time() - last.get('at', 0) < 300
 
 
 def _record(chat, key, ids):
     if chat:
         with _lock:
-            _sent[chat] = {'at': time.time(), 'key': key, 'stubs': set(ids)}
-            _sender[key] = chat
+            _sent[_k(chat)] = {'at': time.time(), 'key': key, 'stubs': set(ids)}
+            _sender[key] = _k(chat)
 
 
 def _remember(chat, est, server, out_of_view, stubbed, parts=None, ratio=1.0, shape=None):
     if chat:
         with _lock:
-            _last[chat] = {'used': est, 'server': server, 'out_of_view': out_of_view, 'stubbed': stubbed,
+            _last[_k(chat)] = {'used': est, 'server': server, 'out_of_view': out_of_view, 'stubbed': stubbed,
                            'parts': parts, 'ratio': ratio, 'shape': shape}
 
 
@@ -517,7 +527,7 @@ def _trace(chat, label, window, warm, held, n, msgs, sys_end, stubbed):
     if not chat:
         return None
     shape = {'window': window, 'n': n, 'first': _first_row(msgs, sys_end), 'stubbed': stubbed}
-    prev = (_last.get(chat) or {}).get('shape')
+    prev = (_last.get(_k(chat)) or {}).get('shape')
     if prev == shape:
         return shape
     line = (f"[CONTEXT] '{label or chat}': fit window={window} warm={'yes' if warm else 'no'} held={held} "
@@ -536,7 +546,7 @@ def meter(chat, fallback_used: int) -> dict:
     is the 100%); `notch` marks where the server's own window ends when that
     is smaller; `used` is what this chat's last fit really sent (measured), or
     the stored chat counted (fallback_used) before any turn this run."""
-    last = _last.get(chat) if chat else None
+    last = _last.get(_k(chat)) if chat else None
     used = last['used'] if last else int(fallback_used or 0)
     server = last.get('server') if last else None
     limit = _limit() or server or 0
@@ -627,7 +637,7 @@ def report(chat, rows) -> dict:
     stored['thinking'] = 0
     kept += sum(count_tokens(m.get('thinking') or '') for m in rows if not m.get('thinking_raw'))
     pictures = sum(len(_IMG_MARKER_RE.findall(_text_of(m.get('content')))) for m in rows)
-    last = _last.get(chat) or {}
+    last = _last.get(_k(chat)) or {}
     parts, ratio = last.get('parts') or stored, last.get('ratio') or 1.0
     scale = lambda n: int(n * ratio)
     tools = [{'name': name, **{k: scale(t[k]) for k in ('schema', 'calls', 'results')}, 'runs': t['runs']}
@@ -694,13 +704,13 @@ def tighten(provider_key='', model='', provider=None):
 
 
 def forget(chat=None):
-    """Drop a chat's watermark (all of them with none): its next fit recomputes."""
+    """Drop a chat's watermark (with none: every chat of whoever is acting,
+    everyone's for the house): its next fit recomputes."""
+    me = acting.person()
     with _lock:
-        if chat is None:
-            _watermark.clear()
-            _last.clear()
-            _sent.clear()
-        else:
-            _watermark.pop(chat, None)
-            _last.pop(chat, None)
-            _sent.pop(chat, None)
+        for table in (_watermark, _last, _sent):
+            if chat is None:
+                for k in [k for k in table if me is None or k[0] == me]:
+                    table.pop(k, None)
+            else:
+                table.pop(_k(chat), None)

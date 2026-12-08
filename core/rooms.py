@@ -113,7 +113,14 @@ LOOK = ('trim_color', 'background', 'motion')
 from core.idle import PERSON_SOURCES       # inbox sources that are the person speaking (one list: core/idle.py)
 
 _lock = threading.RLock()
-_rooms = {}                     # chat -> _Runtime
+_rooms = {}                     # (person, chat) -> _Runtime
+
+
+def _rk(chat):
+    """A room's key in the runtime table: whose chat it is, and its name. Two
+    people may each have a room called `kitchen`; by bare name they shared
+    one runtime and one loop (hunt, v3 rung 4)."""
+    return acting.key(chat, "a room's runtime (core/rooms.py)")
 
 
 class RoomError(ValueError):
@@ -471,7 +478,7 @@ def remove_seat(chat, seat_id):
     if seat.get('kind') == DOOR:
         _door_gone(chat, seat_id)                    # a wait parked for her wakes to find no seat
     elif _local(seat):
-        rt = _rooms.get(chat)
+        rt = _rooms.get(_rk(chat))
         s = rt.streams.get(seat_id) if rt is not None else None
         if s is not None:                            # she is speaking: her turn is cut, then her chat goes
             s.cancel_flag = True
@@ -646,7 +653,7 @@ def _settle(chat):
     """Stop the run and wait for the seat in flight to end, so a wipe or a
     transcript swap never lands inside a turn."""
     stop(chat)
-    rt = _rooms.get(chat)
+    rt = _rooms.get(_rk(chat))
     t = rt.thread if rt is not None else None
     if t is not None and t.is_alive() and t is not threading.current_thread():
         t.join(timeout=5.0)
@@ -1295,8 +1302,9 @@ def say(chat, text, source='web', who=USER, images=None):
 # --- the runner ---------------------------------------------------------------------
 
 class _Runtime:
-    def __init__(self, chat):
+    def __init__(self, chat, person=None):
         self.chat = chat
+        self.person = person      # whose room, kept from whoever first reached it: its loop runs as them
         self.thread = None
         self.stop_flag = threading.Event()
         self.user_turn = threading.Event()
@@ -1323,15 +1331,16 @@ class _Runtime:
 
 
 def _rt(chat):
+    key = _rk(chat)
     with _lock:
-        rt = _rooms.get(chat)
+        rt = _rooms.get(key)
         if rt is None:
-            rt = _rooms[chat] = _Runtime(chat)
+            rt = _rooms[key] = _Runtime(chat, key[0])
         return rt
 
 
 def state(chat):
-    rt = _rooms.get(chat)
+    rt = _rooms.get(_rk(chat))
     try:
         if rt is not None and _sm().is_chat_hidden(chat) is True:
             rt = None            # a sealed room answers as a name that was never a room
@@ -1383,7 +1392,7 @@ def start(chat, rounds=None, by_key=False):
 def stop(chat):
     """Stop: the round ends, the seat in flight is cancelled and its partial
     line dropped, the floor is the person's (the review's policy, 2026-10-06)."""
-    rt = _rooms.get(chat)
+    rt = _rooms.get(_rk(chat))
     if rt is None:
         return state(chat)
     rt.stopped_at = rt.said
@@ -1479,7 +1488,7 @@ def _person_turn(rt):
 def _loop(rt):
     """A room's loop, as the room's owner for its whole life (core/acting.py):
     every seat's turn it starts is that person's."""
-    with acting.as_(acting.room_owner(rt.chat), 'room'):
+    with acting.as_(getattr(rt, 'person', None) or acting.room_owner(rt.chat), 'room'):
         return _loop_as_owner(rt)
 
 
@@ -1556,7 +1565,7 @@ def _loop_as_owner(rt):
             # round where every seat passed, after Stop) found it still
             # running and woke nothing: it is their turn, so it runs again
             # (Krem, hunt 19: a line after Stop gets an answer).
-            again = rt.said > max(rt.read, rt.stopped_at) and _rooms.get(rt.chat) is rt
+            again = rt.said > max(rt.read, rt.stopped_at) and _rooms.get(_rk(rt.chat)) is rt
         rt.streams.clear()
         _publish_state(rt)
         try:
@@ -1989,7 +1998,7 @@ def _about(chat, room, seat):
 
 
 def _door_gone(chat, seat_id):
-    rt = _rooms.get(chat)
+    rt = _rooms.get(_rk(chat))
     d = rt.doors.pop(seat_id, None) if rt is not None else None
     if d is not None:
         d.drop()
@@ -2157,7 +2166,7 @@ def _door_turn(chat, seat, rt, prep=None):
 
 def chat_deleted(chat):
     with _lock:
-        rt = _rooms.pop(chat, None)
+        rt = _rooms.pop(_rk(chat), None)
     if rt is not None:
         rt.stop_flag.set()
         _cut_all(rt)
@@ -2166,10 +2175,10 @@ def chat_deleted(chat):
 
 def chat_renamed(old, new):
     with _lock:
-        rt = _rooms.pop(old, None)
+        rt = _rooms.pop(_rk(old), None)
         if rt is not None and new:
             rt.chat = new
-            _rooms[new] = rt
+            _rooms[_rk(new)] = rt
     try:
         _, room = _room(new)
     except RoomError:

@@ -5,6 +5,8 @@ import sqlite3
 
 import numpy as np
 import pytest
+
+from core import acting
 from PIL import Image
 from pypdf import PdfWriter
 
@@ -121,10 +123,10 @@ def test_heal_embeds_what_was_missing(store, monkeypatch):
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: None)
     docs.add('c', 'a.txt', b'hello world')
     monkeypatch.setattr('core.knowledge_db.embedder', lambda: FakeEmbedder())
-    docs._healing.add('c')
+    docs._healing.add((acting.ONE, 'c'))
     docs._heal('c')
     assert docs.listing('c')[0]['status'] == 'searchable'
-    assert 'c' not in docs._healing
+    assert (acting.ONE, 'c') not in docs._healing
 
 
 def test_failed_reupload_keeps_the_old_copy(store, monkeypatch):

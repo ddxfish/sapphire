@@ -332,7 +332,7 @@ def test_her_refused_compact_says_why_without_naming_the_other_chat(sm, monkeypa
 def test_her_stopped_turn_drops_the_compact(sm, jobs, monkeypatch):
     monkeypatch.setattr(commands, '_asking_streams', lambda chat: [SimpleNamespace(cancel_flag=False)])
     commands.run('/compact-daily', 'c', by='ai')
-    commands._pending['c'][0][1][0].cancel_flag = True
+    commands._pending[commands._k('c')][0][1][0].cancel_flag = True
     commands.finish_turn(sm, 'c')
     assert not jobs
 

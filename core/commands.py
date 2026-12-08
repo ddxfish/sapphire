@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 _LINE_RE = re.compile(r'^/([A-Za-z][\w-]*)(?:\s+(.*))?$', re.DOTALL)
 _NAME_RE = re.compile(r'[a-z][\w-]*')
 _commands = {}
-_pending = {}       # chat name -> (callable, the streams that asked), waiting for the chat's streams to end
+_pending = {}       # (person, chat name) -> (callable, the streams that asked), waiting for the chat's streams to end
 _lock = threading.Lock()
 
 
@@ -85,15 +85,22 @@ def _asking_streams(chat):
     return [s for s in get_system().llm_chat.streams_for_chat(chat) if not s.llm_done]
 
 
+def _k(chat):
+    """Whose chat: Bob's `default` ending a turn ran the removal that was
+    waiting on Alice's `default` (hunt, v3 rung 4)."""
+    from core import acting
+    return acting.key(chat, 'a command waiting for its chat (core/commands.py)')
+
+
 def defer(chat, fn):
     owners = _asking_streams(chat)
     with _lock:
-        _pending.setdefault(chat, []).append((fn, owners))
+        _pending.setdefault(_k(chat), []).append((fn, owners))
 
 
 def has_deferred(chat):
     with _lock:
-        return bool(_pending.get(chat))
+        return bool(_pending.get(_k(chat)))
 
 
 def finish_turn(sm, chat):
@@ -103,7 +110,7 @@ def finish_turn(sm, chat):
     if not chat or sm.is_streaming(chat):
         return
     with _lock:
-        waiting = _pending.pop(chat, None)
+        waiting = _pending.pop(_k(chat), None)
     for fn, owners in waiting or []:
         if any(s.cancel_flag for s in owners):
             logger.info("[COMMANDS] The asking turn was stopped, dropped its waiting command")

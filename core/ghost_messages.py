@@ -292,7 +292,14 @@ import threading as _threading
 import time as _time
 
 _last_lock = _threading.Lock()
-_last: dict = {}            # chat -> (epoch, envelope text, '' = no ghost that turn)
+_last: dict = {}            # (person, chat) -> (epoch, envelope text, '' = no ghost that turn)
+
+
+def _k(chat):
+    """Whose chat: two people's `default` are two entries. One table by bare
+    name let Bob read the last ghost message Alice's chat was sent (hunt, v3 rung 4)."""
+    from core import acting
+    return acting.key(chat, 'the last ghost message (core/ghost_messages.py)')
 
 
 def _is_private(chat) -> bool:
@@ -312,9 +319,9 @@ def remember(chat, text) -> None:
     private = _is_private(chat)
     with _last_lock:
         if private:
-            _last.pop(chat, None)
+            _last.pop(_k(chat), None)
         else:
-            _last[chat] = (_time.time(), text or "")
+            _last[_k(chat)] = (_time.time(), text or "")
 
 
 def last(chat):
@@ -322,17 +329,22 @@ def last(chat):
     if not chat or _is_private(chat):
         return None
     with _last_lock:
-        return _last.get(chat)
+        return _last.get(_k(chat))
 
 
 def forget(chat, new_name=None) -> None:
     """A chat cleared or deleted (it goes), or renamed (it moves)."""
     with _last_lock:
-        v = _last.pop(chat, None)
+        v = _last.pop(_k(chat), None)
         if new_name and v:
-            _last[new_name] = v
+            _last[_k(new_name)] = v
 
 
 def forget_all() -> None:
+    """A vault locked: the acting person's entries go (everyone's when the
+    house asks: nobody acting)."""
+    from core import acting
+    me = acting.person()
     with _last_lock:
-        _last.clear()
+        for k in [k for k in _last if me is None or k[0] == me]:
+            _last.pop(k, None)

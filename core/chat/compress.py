@@ -52,6 +52,18 @@ ROOM_FLOOR = 8192
 
 _job_lock = threading.Lock()
 _job: Dict[str, Any] = {"running": False, "done": False}
+# Whose the job in the slot is. One job at a time stays the rule for the whole
+# house (two would be two streams on one model), but the job is ONE person's:
+# its chat's name, its progress and its result are shown to them, it is theirs
+# to stop, and its row in the notification center is theirs. Kept beside the
+# job, never in it: the job is served as JSON (hunt, v3 rung 4).
+_job_owner = None
+
+
+def _mine() -> bool:
+    """Is the job in the slot the acting person's (or is the house asking)?"""
+    me = acting.person()
+    return me is None or _job_owner is None or _job_owner == me
 
 
 # ── text plumbing ──────────────────────────────────────────────────────────
@@ -904,8 +916,8 @@ def stop_extract() -> bool:
     """Ask a running extract to end after the day it is writing. The days
     already saved stay. False: no extract is running."""
     with _job_lock:
-        if not (_job.get("running") and _job.get("mode") == "extract"):
-            return False
+        if not (_job.get("running") and _job.get("mode") == "extract" and _mine()):
+            return False                # none running, or another person's: not this one's to stop
     _extract_stop.set()
     return True
 
@@ -928,8 +940,13 @@ def start_extract_job(session_manager, chat_name: str, *, provider_key: str, mod
 
 
 def get_job_status() -> Dict[str, Any]:
+    """The job as the asker may see it: their own in full; of another person's
+    only that the slot is taken while it runs (no chat name, no progress, no
+    result), and nothing once it has ended."""
     with _job_lock:
-        return dict(_job)
+        if _mine():
+            return dict(_job)
+        return {"running": bool(_job.get("running")), "done": False, "someone_elses": bool(_job.get("running"))}
 
 
 def start_compress_job(session_manager, chat_name: str, *, mode: str,
@@ -952,13 +969,16 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
     """The one background job at a time (compress, extract). work(on_progress)
     returns the report; done(report) is the finished row's title; after(report)
     runs once it has ended well. Returns (ok, error)."""
-    global _job
+    global _job, _job_owner
     with _job_lock:
         if _job.get("running"):
+            if not _mine():
+                return False, "Another person's compress job is running. Try again when it has finished."
             return False, (f"A compress job is already running "
                            f"(chat '{_job.get('chat')}')")
         _job = {"running": True, "done": False, "chat": chat_name,
                 "mode": mode, "started": datetime.now().isoformat()}
+        _job_owner = acting.person()
     # One row in the notification center (core/notify.py). Never the chat's
     # name: a private chat's name stays off every tab's wire, and a failure's
     # words are kept generic for one.
@@ -968,7 +988,7 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
         _priv = _read is None or bool(_read.get("private_chat"))    # unreadable: a private chat's until shown otherwise
     except Exception:
         _priv = True
-    nid = _notify.begin(begin, key='compress', go=go)
+    nid = _notify.begin(begin, key='compress', go=go, owner=acting.person())      # the person's row, not the house's
 
     def _run():
         def on_progress(msg):

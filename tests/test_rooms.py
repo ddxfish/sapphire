@@ -11,6 +11,8 @@ from unittest.mock import patch
 import logging
 import pytest
 
+from core import acting
+
 from core import rooms
 from core.event_bus import Events
 from core.chat import inbox
@@ -136,7 +138,7 @@ def world(monkeypatch):
     inbox._chats.clear()
     rooms._rooms.clear()
     yield sysm
-    for c in list(rooms._rooms):
+    for _person, c in list(rooms._rooms):
         rooms.stop(c)
     inbox.shutdown('test over')
     inbox._chats.clear()
@@ -1484,10 +1486,10 @@ def test_her_turn_at_the_door_is_a_cue_handed_out_once_and_her_line_back(world, 
     assert 'away: nobody at the door' in caplog.text and len(rows) == 1
     assert not [et for et, _ in published if et == Events.VOICE_TURN_START]
     box = {}
-    waiter = threading.Thread(target=lambda: box.update(cue=rooms.door_wait('cobalt', chat, 5)))
+    waiter = threading.Thread(target=acting.carry(lambda: box.update(cue=rooms.door_wait('cobalt', chat, 5))))      # a person's call, as the door's request is
     waiter.start()
     assert _wait(lambda: rooms.state(chat)['doors'].get(d['id']) is True)   # parked = here
-    turn = threading.Thread(target=lambda: box.update(line=rooms._seat_turn(chat, seat, rt)))
+    turn = threading.Thread(target=acting.carry(lambda: box.update(line=rooms._seat_turn(chat, seat, rt))))      # a person's call, as the door's request is
     turn.start()
     waiter.join(3)
     cue = box['cue']
@@ -1516,7 +1518,7 @@ def test_her_turn_at_the_door_is_a_cue_handed_out_once_and_her_line_back(world, 
     # the next cue starts after her line: nothing new
     for words, said in (('Nothing to add. <<pass>>', '[Cobalt chose to pass]'), ('', '[Cobalt said nothing]')):
         n = len(rows)
-        turn = threading.Thread(target=lambda: box.update(line=rooms._seat_turn(chat, seat, rt)))
+        turn = threading.Thread(target=acting.carry(lambda: box.update(line=rooms._seat_turn(chat, seat, rt))))      # a person's call, as the door's request is
         turn.start()
         assert _wait(lambda: rt.doors[d['id']].cue is not None)
         assert rt.doors[d['id']].cue['cue'] == _c('(Nobody has spoken since your last line.)\n\n(Your turn, Cobalt.)')
@@ -1545,7 +1547,7 @@ def test_at_the_door_out_of_time_is_a_notice_and_stop_withdraws_the_cue(world, m
     assert rows[-1]['speaker'] == 'room' and rows[-1]['content'] == 'Cobalt did not answer in time and was skipped.'
     monkeypatch.setattr(rooms, 'DOOR_WAIT', 30.0)
     box = {}
-    turn = threading.Thread(target=lambda: box.update(line=rooms._seat_turn(chat, seat, rt)))
+    turn = threading.Thread(target=acting.carry(lambda: box.update(line=rooms._seat_turn(chat, seat, rt))))      # a person's call, as the door's request is
     turn.start()
     assert _wait(lambda: rt.doors[d['id']].cue is not None)
     rooms.stop(chat)
@@ -1564,7 +1566,7 @@ def test_at_the_door_out_of_time_is_a_notice_and_stop_withdraws_the_cue(world, m
     assert _wait(lambda: len(rows) == 4)
     assert rows[3]['speaker'] == 'mcp:Visitor'
     # her seat goes while a wait is parked
-    waiter = threading.Thread(target=lambda: box.update(wait=rooms.door_wait('cobalt', chat, 5)))
+    waiter = threading.Thread(target=acting.carry(lambda: box.update(wait=rooms.door_wait('cobalt', chat, 5))))      # a person's call, as the door's request is
     waiter.start()
     assert _wait(lambda: rt.doors[d['id']].parked == 1)
     rooms.remove_seat(chat, d['id'])

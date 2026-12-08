@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from core import acting
+
 import core.api_fastapi  # noqa: F401  (route modules trip circular imports alone)
 from core import voice_privacy as vp
 
@@ -118,13 +120,13 @@ def test_e2_keyword_only_is_a_steady_state_not_a_retry_every_turn(docs, monkeypa
     started = []
     monkeypatch.setattr(d.threading, 'Thread', lambda **kw: types.SimpleNamespace(
         start=lambda: started.append(kw.get('args'))))
-    d._kept_near['secret'] = 'far'
+    d._kept_near[(acting.ONE, 'secret')] = 'far'
     d._heal_later('secret')
     assert started == []
     emb.provider_id = 'another'          # a different embedder gets its one try
     d._heal_later('secret')
     assert started == [('secret',)]
-    d._healing.discard('secret')
+    d._healing.discard((acting.ONE, 'secret'))
 
 
 # ── E3: the speech-in gate judges the chat the words are for ──

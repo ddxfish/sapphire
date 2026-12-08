@@ -22,6 +22,8 @@ import types
 import numpy as np
 import pytest
 
+from core import acting
+
 import core.api_fastapi  # noqa: F401  (route modules trip circular imports alone)
 import core.embeddings as emb
 from core.chat.function_manager import scope_private
@@ -198,7 +200,7 @@ def test_nor_does_the_documents_own_heal(two_chats):
     assert not any('PRIVATE' in t for t in e.sent)
     two_chats.d._heal('desk')
     assert any('ordinary' in t for t in e.sent), "an ordinary chat's document heals as ever"
-    assert two_chats.d._kept_near.get('secret') == 'test:far', "and the private one is not retried every turn"
+    assert two_chats.d._kept_near.get((acting.ONE, 'secret')) == 'test:far', "and the private one is not retried every turn"
 
 
 def test_a_chat_that_is_ordinary_now_gets_its_kept_chunks_embedded(two_chats):

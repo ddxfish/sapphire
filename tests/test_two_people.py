@@ -563,3 +563,131 @@ def test_the_boot_steps_that_are_a_persons_are_marked_so():
                     marked.add(node.name)
     assert marked >= {'_say_open_tools', '_hook_the_switch', '_cleanup_orphaned_rag', '_hand_back_game_chat',
                       'reprime_pack_prompt', '_prime_default_prompt', '_apply_initial_chat_settings'}
+
+
+# ── the rest of the tables by bare chat name (v3 rung 4, the tail, T-a) ──────
+
+def test_bobs_default_is_not_cut_by_alices_watermark_nor_metered_by_hers(two_people):
+    """core/chat/budget.py: two people each have a chat called `default`."""
+    from core.chat import budget
+    with two_people.alice():
+        budget._watermark[budget._k('default')] = (9, 8000)
+        budget._remember('default', 7000, None, 9, 0)
+        budget._record('default', ('p', 'm'), ['r1'])
+    with two_people.bob():
+        assert budget._watermark.get(budget._k('default')) is None
+        assert budget._last.get(budget._k('default')) is None and not budget.warm('default')
+        budget._remember('default', 100, None, 0, 0)
+        budget.forget('default')                                # Bob clears HIS chat
+    with two_people.alice():
+        assert budget._watermark[budget._k('default')] == (9, 8000) and budget.warm('default')
+        budget.forget()                                         # everything of hers
+        assert budget._k('default') not in budget._watermark and not budget.warm('default')
+
+
+def test_the_last_ghost_message_of_alices_chat_is_not_shown_on_bobs(two_people, monkeypatch):
+    from core import ghost_messages as gm
+    monkeypatch.setattr(gm, '_last', {})
+    monkeypatch.setattr(gm, '_is_private', lambda chat: False)
+    with two_people.alice():
+        gm.remember('default', 'what her chat was sent')
+    with two_people.bob():
+        assert gm.last('default') is None                       # CONTENT of another person's turn
+        gm.remember('default', 'his')
+        gm.forget_all()                                         # his vault locked: his entries go
+    with two_people.alice():
+        assert gm.last('default')[1] == 'what her chat was sent'
+        gm.forget('default', 'renamed')
+        assert gm.last('default') is None and gm.last('renamed')[1] == 'what her chat was sent'
+
+
+def test_a_command_waiting_on_alices_chat_is_not_run_by_bobs_turn_ending(two_people, monkeypatch):
+    from core import commands
+    monkeypatch.setattr(commands, '_pending', {})
+    monkeypatch.setattr(commands, '_asking_streams', lambda chat: [])
+    ran = []
+    quiet = __import__('types').SimpleNamespace(is_streaming=lambda chat: False)
+    with two_people.alice():
+        commands.defer('default', lambda: ran.append('alice'))
+    with two_people.bob():
+        assert not commands.has_deferred('default')
+        commands.finish_turn(quiet, 'default')                  # Bob's turn on his `default` ends
+    assert ran == []
+    with two_people.alice():
+        assert commands.has_deferred('default')
+        commands.finish_turn(quiet, 'default')
+    assert ran == ['alice']
+
+
+def test_bobs_documents_heal_while_alices_chat_of_the_same_name_is_healing(two_people, monkeypatch):
+    from core import documents as docs
+    started = []
+    monkeypatch.setattr(docs, '_healing', set())
+    monkeypatch.setattr(docs, '_kept_near', {})
+    monkeypatch.setattr(docs.acting, 'spawn', lambda target, args=(), **kw: __import__('types').SimpleNamespace(
+        start=lambda: started.append((docs.acting.person(), args[0]))))
+    with two_people.alice():
+        docs._heal_later('default')
+        docs._heal_later('default')                             # already healing: one thread
+    with two_people.bob():
+        docs._heal_later('default')
+    assert started == [('alice', 'default'), ('bob', 'default')]
+
+
+def test_two_rooms_of_one_name_are_two_runtimes_each_looping_as_its_person(two_people, monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core import acting, rooms
+    monkeypatch.setattr(rooms, '_rooms', {})
+    with two_people.alice():
+        ra = rooms._rt('kitchen')
+    with two_people.bob():
+        rb = rooms._rt('kitchen')
+        assert rooms._rt('kitchen') is rb
+    assert ra is not rb and (ra.person, rb.person) == ('alice', 'bob')
+    seen = []
+    monkeypatch.setattr(rooms, '_loop_as_owner', lambda rt: seen.append((acting.person(), rt.chat)))
+    acting.nobody(rooms._loop)(rb)                              # the loop's thread: as the room's own person
+    assert seen == [('bob', 'kitchen')]
+    with two_people.bob():
+        rooms.chat_renamed('kitchen', 'den')
+        assert rooms._rooms.get(rooms._rk('den')) is rb
+    with two_people.alice():
+        assert rooms._rooms.get(rooms._rk('kitchen')) is ra     # hers did not move
+
+
+def test_the_compress_job_is_one_persons_to_see_and_to_stop(two_people, monkeypatch):
+    """One job at a time stays the rule for the house. Whose it is decides
+    who sees its chat's name and progress, who may stop it, whose row it is."""
+    import threading
+    import types
+    import core.notify as notify
+    from core.chat import compress
+    monkeypatch.setattr(compress, '_job', {"running": False, "done": False})
+    monkeypatch.setattr(compress, '_job_owner', None)
+    rows, gate = [], threading.Event()
+    monkeypatch.setattr(notify, 'begin', lambda title, **kw: rows.append(kw) or 'n1')
+    monkeypatch.setattr(notify, 'tick', lambda *a, **k: None)
+    monkeypatch.setattr(notify, 'finish', lambda *a, **k: None)
+    sm = types.SimpleNamespace(read_chat_settings=lambda chat: {})
+    with two_people.alice():
+        ok, err = compress._start_job(sm, 'diary', 'extract', lambda on_progress: gate.wait(5) or {'days': 1},
+                                      begin='x', done=lambda r: 'done', failed='failed', go={})
+        assert ok and rows[0]['owner'] == 'alice'
+        assert compress.get_job_status()['chat'] == 'diary'
+    with two_people.bob():
+        seen = compress.get_job_status()
+        assert seen == {"running": True, "done": False, "someone_elses": True}          # not her chat's name, not her progress
+        assert compress.stop_extract() is False                                     # not his to stop
+        ok, err = compress._start_job(sm, 'notes', 'extract', lambda on_progress: {}, begin='x', done=str, failed='f', go={})
+        assert not ok and 'diary' not in err and "Another person's" in err
+    with two_people.alice():
+        assert compress.stop_extract() is True
+    gate.set()
+    for _ in range(100):
+        if not compress._job.get('running'):
+            break
+        __import__('time').sleep(0.02)
+    with two_people.bob():
+        assert compress.get_job_status() == {"running": False, "done": False, "someone_elses": False}   # her result is not his
+    with two_people.alice():
+        assert compress.get_job_status()['done'] is True

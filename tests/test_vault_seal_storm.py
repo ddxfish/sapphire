@@ -122,7 +122,7 @@ class Turn:
             brain["system_prompt"], brain["tools"] = "s", []
             self.stream.target_chat = self.chat
             self.stream.brain = brain
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread = threading.Thread(target=acting.carry(self._run), daemon=True)     # a turn is a person's: its thread carries them, as core/chat/turn.py does
 
     def _provider(self, *a, **k):
         yield {"type": "content", "text": SAID[0]}
