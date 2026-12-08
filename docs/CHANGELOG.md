@@ -1,3 +1,5 @@
+# 2.17.9 - Credential manager
+- Risky changes to multi user credentials
 # 2.17.8 - Remove system wide defaults
 - Removed default prompt and tools in favor of per chat
 # 2.17.7 - Mind palace

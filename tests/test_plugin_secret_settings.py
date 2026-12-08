@@ -178,7 +178,19 @@ def test_every_shipped_plugins_password_settings_are_known():
         keys = ps.secret_keys((m.get('capabilities') or {}).get('settings'))
         if keys:
             found[m['name']] = keys
-    assert found == {'discord': ['media.gif_api_key'], 'elevenlabs': ['api_key']}
+    assert found == {'discord': ['media.gif_api_key'], 'elevenlabs': ['api_key'], 'telegram': ['api_hash']}
+
+
+def test_every_shipped_plugins_state_secrets_are_known():
+    import glob
+    from core.paths import PROJECT_ROOT
+    found = {}
+    for f in sorted(glob.glob(str(PROJECT_ROOT / 'core' / 'plugins' / '*' / 'plugin.json'))):
+        m = json.loads(open(f, encoding='utf-8').read())
+        spec = ps.state_secrets((m.get('capabilities') or {}).get('state_secrets'))
+        if spec:
+            found[m['name']] = spec
+    assert found == {'telegram': [('accounts', 'bot_token')]}
 
 
 # ── reading: the plugin is answered as before ──
@@ -534,7 +546,8 @@ def test_the_boot_scan_and_a_late_load_both_run_the_move():
     src = (PROJECT_ROOT / 'core' / 'plugin_loader.py').read_text(encoding='utf-8')
     scan = src.split('    def scan(self')[1].split('    def _move_secret_settings')[0]
     assert 'for name in list(self._plugins):\n            self._move_secret_settings(name)' in scan
-    assert 'self._move_secret_settings(name)        # a plugin installed or switched on after boot' in src
+    assert '        self._move_secret_settings(name)            # a plugin installed or switched on after boot' in src, \
+        "at the plugin's load, and NOT inside `if settings_schema:` (a plugin may have state secrets and no settings)"
 
 
 def test_uninstalling_a_plugin_forgets_its_secrets():
@@ -551,3 +564,184 @@ def test_nothing_about_a_move_logs_a_value(plug, store, caplog):
     with patch('core.notify.notify'):
         plugin_loader._move_secret_settings('secretplug')
     assert 'not-real' not in caplog.text
+
+
+# ── the secret fields of a plugin's STATE (an account's token) ──
+
+SPEC = [{'table': 'accounts', 'field': 'bot_token'}]
+
+
+@pytest.fixture
+def state(store, tmp_path, monkeypatch):
+    """A plugin's own state object on a temp folder, as the loader hands it out."""
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    return pl.PluginState('botplug')
+
+
+def _state_file(state):
+    return json.loads(state._path.read_text(encoding='utf-8'))
+
+
+def test_the_manifest_names_the_secret_fields_of_a_plugins_state():
+    assert ps.state_secrets(SPEC) == [('accounts', 'bot_token')]
+    assert ps.state_secrets(None) == [] and ps.state_secrets([{'table': 'accounts'}, 'junk', {'table': '', 'field': 'x'}]) == []
+
+
+def test_an_accounts_secret_is_kept_in_the_store_and_read_back_by_the_plugin(store):
+    assert ps.account_secret('botplug', 'helper', 'bot_token') == ''
+    assert ps.keep_account_secret('botplug', 'helper', 'bot_token', 'token-not-real')
+    assert 'not-real' not in store._path.read_text(encoding='utf-8')
+    assert ps.account_secret('botplug', 'helper', 'bot_token') == 'token-not-real'
+    assert ps.account_secret('botplug', 'helper', 'bot_token', {'type': 'bot'}) == 'token-not-real'
+    assert ps.account_secret('botplug', 'helper', 'bot_token', {'bot_token': 'still-in-state-not-real'}) == 'still-in-state-not-real', \
+        "a copy still in the plugin's state is what the install was using"
+    assert store.get_plugin_account_secret('botplug', 'helper', 'bot_token') == 'token-not-real'
+    assert store.get_plugin_account_secret('botplug', 'nobody', 'bot_token') is None
+    assert ps.drop_account('botplug', 'helper') and ps.drop_account('botplug', 'helper'), "gone, and gone is fine"
+    assert ps.account_secret('botplug', 'helper', 'bot_token') == ''
+
+
+def test_keeping_a_secret_is_true_only_when_it_is_on_disk(store):
+    with patch.object(store, '_save', lambda: False):
+        assert ps.keep_account_secret('botplug', 'helper', 'bot_token', 'token-not-real') is False
+    assert ps.keep_account_secret('botplug', 'Not A Store Name', 'bot_token', 'token-not-real') is False
+    assert ps.keep_account_secret('botplug', 'helper', 'bot_token', None) is False
+    with patch.object(store, 'plugin_account_secret_on_disk', lambda *a: 'something-else'):
+        assert ps.keep_account_secret('botplug', 'helper', 'bot_token', 'token-not-real') is False
+
+
+def test_a_token_in_a_plugins_state_is_moved_and_the_rest_of_the_state_is_as_it_was(state, store):
+    state.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'helper-token-not-real', 'username': 'h_bot'},
+                            'phone': {'type': 'client', 'phone': '+15550100'},
+                            'second': {'type': 'bot', 'bot_token': 'second-token-not-real'}})
+    state.save('something_else', {'bot_token': 'not-in-the-table-not-real'})
+    report = ps.move_state_plaintext('botplug', SPEC, state)
+    assert sorted(report['moved']) == ['helper.bot_token', 'second.bot_token'] and report['kept'] == {}
+    assert _state_file(state) == {'accounts': {'helper': {'type': 'bot', 'username': 'h_bot'},
+                                               'phone': {'type': 'client', 'phone': '+15550100'},
+                                               'second': {'type': 'bot'}},
+                                  'something_else': {'bot_token': 'not-in-the-table-not-real'}}
+    assert state.get('accounts') == _state_file(state)['accounts'], "the plugin's own object and its file agree"
+    for name in ('helper', 'second'):
+        assert ps.account_secret('botplug', name, 'bot_token', state.get('accounts')[name]) == f'{name}-token-not-real'
+    # again: nothing to do, nothing written
+    file_after, store_after = state._path.read_bytes(), store._path.read_bytes()
+    assert ps.move_state_plaintext('botplug', SPEC, state) == {'moved': [], 'kept': {}}
+    assert state._path.read_bytes() == file_after and store._path.read_bytes() == store_after
+    # the plugin's NEXT save does not write the token back
+    state.update_with_lock('accounts', lambda a: {**a, 'third': {'type': 'client'}}, default={})
+    assert 'token-not-real' not in state._path.read_text(encoding='utf-8').replace('not-in-the-table-not-real', '')
+
+
+@pytest.mark.parametrize('breakage, why', [
+    ('save', 'the store could not be written'),
+    ('different', 'the store holds a different one'),
+    ('unreadable', 'the store holds one it cannot read'),
+    ('readback', 'it did not read back from the store'),
+    ('rewrite', 'the state file could not be rewritten'),
+])
+def test_a_state_token_is_removed_only_after_the_store_read_it_back_equal(state, store, breakage, why):
+    state.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'helper-token-not-real'}})
+    before = state._path.read_bytes()
+    stand_in = patch.object(store, '_save', lambda: False)
+    if breakage == 'different':
+        assert store.set_plugin_account('botplug', 'helper', secrets={'bot_token': 'another-installs-not-real'})
+        stand_in = patch.object(store, 'corrupt_error', None)
+    elif breakage == 'unreadable':
+        assert store.set_plugin_account('botplug', 'helper', secrets={'bot_token': 'x-not-real'})
+        data = json.loads(store._path.read_text(encoding='utf-8'))
+        data['plugin_accounts']['botplug']['helper']['secrets']['bot_token'] = 'enc:will-not-decrypt'
+        store._path.write_text(json.dumps(data), encoding='utf-8')
+        stand_in = patch.object(store, 'corrupt_error', None)
+    elif breakage == 'readback':
+        stand_in = patch.object(store, 'plugin_account_secret_on_disk', lambda *a: None)
+    elif breakage == 'rewrite':
+        stand_in = patch.object(state, '_save', side_effect=OSError('read-only folder'))
+    with stand_in:
+        report = ps.move_state_plaintext('botplug', SPEC, state)
+    assert report == {'moved': [], 'kept': {'helper.bot_token': why}}
+    assert state._path.read_bytes() == before
+    row = state.get('accounts')['helper']
+    assert row.get('bot_token') == 'helper-token-not-real', "memory lost the token the file still has"
+    assert ps.account_secret('botplug', 'helper', 'bot_token', row) == 'helper-token-not-real'
+
+
+def test_an_account_name_the_store_does_not_take_keeps_its_token_where_it_is(state, store):
+    state.save('accounts', {'_odd name': {'type': 'bot', 'bot_token': 'odd-token-not-real'},
+                            'fine': {'type': 'bot', 'bot_token': 'fine-token-not-real'}})
+    report = ps.move_state_plaintext('botplug', SPEC, state)
+    assert report == {'moved': ['fine.bot_token'],
+                      'kept': {'_odd name.bot_token': "the account's name is not one the encrypted store takes"}}
+    assert _state_file(state)['accounts'] == {'_odd name': {'type': 'bot', 'bot_token': 'odd-token-not-real'}, 'fine': {'type': 'bot'}}
+
+
+def test_a_token_changed_between_the_read_and_the_rewrite_is_not_removed(state, store):
+    """The plugin replaced the token while the move was at the store: what
+    is in the state now is not what was stored, so it stays."""
+    state.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'old-token-not-real'}})
+    real = store.plugin_account_secret_on_disk
+
+    def meanwhile(*a):
+        state.update_with_lock('accounts', lambda acc: {'helper': {'type': 'bot', 'bot_token': 'new-token-not-real'}})
+        return real(*a)
+    with patch.object(store, 'plugin_account_secret_on_disk', meanwhile):
+        ps.move_state_plaintext('botplug', SPEC, state)
+    assert state.get('accounts')['helper']['bot_token'] == 'new-token-not-real'
+
+
+def test_the_loader_moves_state_secrets_through_the_plugins_own_state_object(plug, store, tmp_path, monkeypatch):
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
+    monkeypatch.setitem(plugin_loader._plugins['secretplug']['manifest']['capabilities'], 'state_secrets', SPEC)
+    mine = plugin_loader.get_plugin_state('secretplug')
+    mine.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'helper-token-not-real'},
+                           'Odd Name': {'type': 'bot', 'bot_token': 'odd-token-not-real'}})
+    with patch('core.notify.notify') as said:
+        plugin_loader._move_secret_settings('secretplug')
+    assert mine.get('accounts')['helper'] == {'type': 'bot'}, "the object the plugin holds has lost it too"
+    assert store.get_plugin_account_secret('secretplug', 'helper', 'bot_token') == 'helper-token-not-real'
+    (title, level, body), kw = said.call_args
+    assert 'Odd Name.bot_token' in body and 'not-real' not in body and kw['key'] == 'plugin-secret-kept:secretplug'
+
+
+def test_a_plugins_state_in_memory_is_never_ahead_of_its_file(state):
+    """A write that failed used to leave the change in memory: served to the
+    plugin as saved, and on disk with whatever was saved next, or never."""
+    state.save('accounts', {'helper': {'type': 'bot'}})
+    before = state._path.read_bytes()
+    with patch.object(state, '_save', side_effect=OSError('disk full')):
+        for change in (lambda: state.save('accounts', {}), lambda: state.save('new', 1), lambda: state.delete('accounts'),
+                       lambda: state.clear(), lambda: state.update_with_lock('accounts', lambda a: {**a, 'second': {}})):
+            with pytest.raises(OSError):
+                change()
+            assert state.all() == {'accounts': {'helper': {'type': 'bot'}}}
+    assert state._path.read_bytes() == before
+    state.update_with_lock('accounts', lambda a: {**a, 'second': {}})
+    assert sorted(_state_file(state)['accounts']) == ['helper', 'second']
+
+
+def test_purging_a_plugins_data_takes_its_accounts_secrets_out_of_the_store(plug, store, tmp_path, monkeypatch):
+    """The accounts are gone from its state; a token left in the store would
+    sit there for good, and a plugin of the same name installed later would
+    be answered it. Only for a plugin that says its state has secrets."""
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
+    assert ps.keep_account_secret('secretplug', 'helper', 'bot_token', 'helper-token-not-real')
+    assert ps.keep_account_secret('other', 'helper', 'bot_token', 'other-token-not-real')
+    assert store.set_plugin_secret('secretplug', 'api_key', 'a-setting-not-real')
+    plugin_loader.purge_plugin_data('secretplug')
+    assert ps.account_secret('secretplug', 'helper', 'bot_token') == 'helper-token-not-real', "no state_secrets in its manifest: not touched"
+    monkeypatch.setitem(plugin_loader._plugins['secretplug']['manifest']['capabilities'], 'state_secrets', SPEC)
+    plugin_loader.purge_plugin_data('secretplug')
+    assert ps.account_secret('secretplug', 'helper', 'bot_token') == ''
+    assert ps.account_secret('other', 'helper', 'bot_token') == 'other-token-not-real'
+    assert store.get_plugin_secret('secretplug', 'api_key') == 'a-setting-not-real', "a purge leaves the plugin configured"
+    with patch.object(store, '_save', lambda: False):
+        assert store.set_plugin_account('secretplug', 'again', secrets={'bot_token': 'x-not-real'}) is False
+    assert ps.forget_accounts('never-had-any') is True

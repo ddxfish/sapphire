@@ -126,6 +126,22 @@ def _run_loop(plugin_loader, api_id: int, api_hash: str):
             pass
 
 
+def _say_no_token(account_name: str):
+    """A bot with no token this machine can read: said where the person looks
+    (as an expired session is), not only in the log. Its token is kept in
+    the encrypted store, which does not travel with a backup of user/ and
+    cannot be read on another machine."""
+    try:
+        from core.event_bus import publish, Events
+        publish(Events.CONTINUITY_TASK_ERROR, owner=acting.account_owner('telegram', account_name), data={
+            "task": "Telegram",
+            "error": f"Telegram bot '{account_name}' has no token this computer can read, so it was not "
+                     f"connected. Remove it and add it again with its token in Settings → Plugins → Telegram.",
+        })
+    except Exception:
+        pass
+
+
 async def _connect_accounts(plugin_loader, api_id: int, api_hash: str):
     """Find session files and connect only accounts with active daemon tasks."""
     from telethon import TelegramClient, events
@@ -167,9 +183,13 @@ async def _connect_accounts(plugin_loader, api_id: int, api_hash: str):
             client = TelegramClient(session_path, api_id, api_hash)
 
             if acct_type == "bot":
-                bot_token = meta.get("bot_token", "")
+                # the encrypted store's; a token still in the plugin's state
+                # (not moved yet, or it could not be) is answered first
+                from core import plugin_settings
+                bot_token = plugin_settings.account_secret("telegram", account_name, "bot_token", meta)
                 if not bot_token:
                     logger.warning(f"[TELEGRAM] Bot '{account_name}' has no token — skipping")
+                    _say_no_token(account_name)
                     continue
                 await client.start(bot_token=bot_token)
             else:
@@ -385,9 +405,11 @@ async def _connect_single(account_name: str):
         client = TelegramClient(session_path, _api_id, _api_hash)
 
         if acct_type == "bot":
-            bot_token = meta.get("bot_token", "")
+            from core import plugin_settings
+            bot_token = plugin_settings.account_secret("telegram", account_name, "bot_token", meta)
             if not bot_token:
                 logger.warning(f"[TELEGRAM] Bot '{account_name}' has no token")
+                _say_no_token(account_name)
                 return
             await client.start(bot_token=bot_token)
         else:

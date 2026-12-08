@@ -11,7 +11,7 @@ const CSRF = () => document.querySelector('meta[name="csrf-token"]')?.content ||
 // Schema for the standard settings (mirrors manifest)
 const SETTINGS_SCHEMA = [
     { key: 'api_id', type: 'string', label: 'API ID', default: '', help: 'From https://my.telegram.org — Apps section. One pair covers all accounts.' },
-    { key: 'api_hash', type: 'string', label: 'API Hash', default: '', help: 'From https://my.telegram.org — Apps section.' },
+    { key: 'api_hash', type: 'password', label: 'API Hash', default: '', help: 'From https://my.telegram.org — Apps section.' },
 ];
 
 registerPluginSettings({

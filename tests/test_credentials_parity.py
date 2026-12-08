@@ -77,6 +77,7 @@ READERS = {
     'get_plugin_account': [('social', 'page/one'), ('telegram', 'default'), ('social', 'nobody')],
     'has_plugin_account': [('social', 'page/one'), ('social', 'nobody')],
     'list_plugin_accounts': [('social',), ('telegram',), ('nothing',)],
+    'get_plugin_account_secret': [('social', 'page/one', 'token'), ('social', 'page/one', 'nothing'), ('social', 'nobody', 'token')],
     'get_plugin_secret': [('elevenlabs', 'api_key'), ('elevenlabs', 'nothing'), ('nobody', 'api_key')],
     'get_plugin_secrets': [('elevenlabs',), ('nobody',)],
     'get_bitcoin_wallet': [('default',), ('nobody',)], 'has_bitcoin_wallet': [('default',), ('nobody',)],

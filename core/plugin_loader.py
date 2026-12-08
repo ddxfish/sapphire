@@ -238,15 +238,27 @@ class PluginState:
         with self._lock:
             return self._data.get(key, default)
 
+    def _commit(self, before: dict):
+        """Write, and on a failed write put memory back as the file is: a
+        change that only memory held was served to the plugin as saved, and
+        reached the disk with whatever was saved next (or never)."""
+        try:
+            self._save()
+        except BaseException:
+            self._data = before
+            raise
+
     def save(self, key: str, value):
         with self._lock:
+            before = dict(self._data)
             self._data[key] = value
-            self._save()
+            self._commit(before)
 
     def delete(self, key: str):
         with self._lock:
+            before = dict(self._data)
             self._data.pop(key, None)
-            self._save()
+            self._commit(before)
 
     def all(self) -> dict:
         with self._lock:
@@ -254,8 +266,9 @@ class PluginState:
 
     def clear(self):
         with self._lock:
+            before = self._data
             self._data = {}
-            self._save()
+            self._commit(before)
 
     def update_with_lock(self, key: str, mutator, default=None):
         """Atomic read-modify-write for a single key.
@@ -268,10 +281,11 @@ class PluginState:
         Returns the new value.
         """
         with self._lock:
+            before = dict(self._data)
             current = self._data.get(key, default)
             new_value = mutator(current)
             self._data[key] = new_value
-            self._save()
+            self._commit(before)
             return new_value
 
 
@@ -537,17 +551,28 @@ class PluginLoader:
         when a secret had to stay in the file. Never fatal to a load."""
         try:
             info = self._plugins.get(name) or {}
-            schema = (info.get("manifest") or {}).get("capabilities", {}).get("settings", [])
-            if not plugin_settings.secret_keys(schema):
-                return
-            report = plugin_settings.move_plaintext(
-                name, schema, paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT))
+            capabilities = (info.get("manifest") or {}).get("capabilities", {})
+            schema, spec = capabilities.get("settings", []), capabilities.get("state_secrets", [])
+            report = {'moved': [], 'kept': {}}
+            if plugin_settings.secret_keys(schema):
+                report = plugin_settings.move_plaintext(
+                    name, schema, paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT))
+                settled_how = "Enter it again on the plugin's settings page to settle it."
+            else:
+                settled_how = ""
+            if plugin_settings.state_secrets(spec):
+                # the secret fields of its state (an account's token): through
+                # the plugin's own state object, the one its code saves with
+                state_report = plugin_settings.move_state_plaintext(name, spec, self.get_plugin_state(name))
+                if state_report['kept'] and not report['kept']:
+                    settled_how = ""            # an account's token has no box on the settings page
+                report['kept'].update(state_report['kept'])
             if report['kept']:
                 from core import notify
                 keys = ', '.join(f"{k} ({why})" for k, why in sorted(report['kept'].items()))
                 notify.notify(f"A key of {name} is still stored in plain text", 'warning',
-                              f"It could not be moved to the encrypted store: {keys}. {name} goes on using the one in "
-                              f"its settings file. Enter it again on the plugin's settings page to settle it.",
+                              f"It could not be moved to the encrypted store: {keys}. {name} goes on using its "
+                              f"own copy, which works. {settled_how}".strip(),
                               source=name, key=f"plugin-secret-kept:{name}")
         except Exception as e:
             logger.error(f"[PLUGINS] secret settings of '{name}' were not moved: {e}")
@@ -1654,7 +1679,7 @@ class PluginLoader:
                     tmp.write_text(json.dumps(defaults, indent=2), encoding="utf-8")
                     replace_with_retry(tmp, settings_file)
                     logger.debug(f"[PLUGINS] Seeded default settings for {name}")
-            self._move_secret_settings(name)        # a plugin installed or switched on after boot
+        self._move_secret_settings(name)            # a plugin installed or switched on after boot
 
         logger.info(f"[PLUGINS] Loaded: {name} (priority {base_priority}, {band})")
         return True
@@ -2186,6 +2211,17 @@ class PluginLoader:
         if state_file.exists():
             state_file.unlink(missing_ok=True)
             out["files"] += 1
+        # The secrets of the accounts that state held are in the credential
+        # store (manifest `state_secrets`): they go with the accounts, or a
+        # purged bot's token would sit there for good, and a plugin of this
+        # name installed later would be answered it.
+        try:
+            spec = ((self._plugins.get(name) or {}).get("manifest") or {}).get("capabilities", {}).get("state_secrets")
+            if plugin_settings.state_secrets(spec) and not plugin_settings.forget_accounts(name):
+                logger.error(f"[PLUGINS] purge {name}: its accounts' secrets are still in the credential store "
+                             f"(it could not be changed)")
+        except Exception as e:
+            logger.warning(f"[PLUGINS] purge {name}: account secrets not reached: {e}")
         # Sweep sibling files/dirs in plugin_state whose name starts with
         # the plugin name (+ '-' or '_' separator). Catches conventions
         # like `{name}-logs/`, `{name}_sessions/`, `{name}-sessions.json`.

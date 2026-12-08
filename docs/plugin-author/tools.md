@@ -361,6 +361,24 @@ state.clear()                  # wipe everything
 
 Each PluginState call is locked, so daemon threads, continuity tasks and API handlers can read and write the same plugin's state side by side. A read followed by a save is NOT one step: two threads doing `state.save("n", state.get("n", 0) + 1)` lose counts. For that use `state.update_with_lock(key, fn, default)`, which runs `fn(old) -> new` under the lock.
 
+**Never keep a secret in plugin state.** The state file is in `user/`, so it is in every backup, in plain text. A token or password that belongs to one of your accounts goes to Sapphire's credential store:
+
+```python
+from core import plugin_settings
+
+ok = plugin_settings.keep_account_secret("my-plugin", account, "bot_token", token)   # False: not stored, do NOT fall back to state
+token = plugin_settings.account_secret("my-plugin", account, "bot_token", row)       # row: the account as your state holds it
+plugin_settings.drop_account("my-plugin", account)                                   # when the account is removed
+```
+
+Account names for the store are lowercase letters, digits and `_ . / -`, starting with a letter or digit. If your plugin already kept such a field in state, name it in the manifest and Sapphire moves it out at the next start (stored, read back, compared, and only then removed from your state):
+
+```json
+"capabilities": {"state_secrets": [{"table": "accounts", "field": "bot_token"}]}
+```
+
+`table` is a state key holding `{account_name: {...}}`. Until a field has been moved, `account_secret()` answers the copy still in `row`, so pass it.
+
 ### Chat-Scoped State
 
 For data that belongs to one *chat* — a playthrough, a per-conversation cache, a journal — use the chat-scoped store instead. Its rows live in the chat database and follow the chat: renamed with it, **encrypted with it** when it goes private, and deleted with it.

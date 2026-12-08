@@ -1277,6 +1277,24 @@ class CredentialsManager:
         return {'name': name, 'fields': dict(acct.get('fields') or {}),
                 'secrets': secrets, 'created_at': acct.get('created_at', 0.0)}
 
+    def get_plugin_account_secret(self, plugin: str, name: str, field: str) -> Optional[str]:
+        """One secret of one account in the clear, or None when none is
+        stored. Raises DecryptionError when one IS stored and cannot be
+        unscrambled here (get_plugin_account answers '' for that, which a
+        move must never take for "not there")."""
+        if not self._plugin_acct_ok(plugin, name):
+            return None
+        acct = self._credentials.get('plugin_accounts', {}).get(plugin, {}).get(name) or {}
+        stored = (acct.get('secrets') or {}).get(field) if isinstance(acct, dict) else None
+        if not stored or not isinstance(stored, str):
+            return None
+        return self._unscramble_strict(stored)
+
+    def plugin_account_secret_on_disk(self, plugin: str, name: str, field: str) -> Optional[str]:
+        """What the next start will read for one account's secret: see
+        plugin_secret_on_disk."""
+        return self._on_disk('plugin_accounts', plugin, name, 'secrets', field)
+
     def set_plugin_account(self, plugin: str, name: str, fields: dict = None,
                            secrets: dict = None) -> bool:
         """Create or update one account. `fields` (plain) merge over the stored
@@ -1333,6 +1351,23 @@ class CredentialsManager:
                 return False
             logger.info(f"Deleted plugin account {plugin}/{name}")
             return True
+
+    def plugin_account_name_ok(self, plugin: str, name: str) -> bool:
+        """Is this a plugin and account name the store takes?"""
+        return self._plugin_acct_ok(plugin, name)
+
+    def forget_plugin_accounts(self, plugin: str) -> bool:
+        """Remove every account of a plugin (its data was purged, or it was
+        uninstalled). True when none is left."""
+        with self._lock:
+            table = self._credentials.get('plugin_accounts')
+            if not isinstance(table, dict) or plugin not in table:
+                return True
+            before = table.pop(plugin)
+            if self._save():
+                return True
+            table[plugin] = before
+            return False
 
     def rename_plugin_account(self, plugin: str, old: str, new: str) -> bool:
         """Move an account to a new name. Never overwrites."""
@@ -1847,15 +1882,22 @@ class CredentialsManager:
         salt that was replaced or removed since this process started fails
         here, where it can still be acted on. Raises when either cannot be
         read or the value will not unscramble."""
+        return self._on_disk('plugin_secrets', plugin, key)
+
+    def _on_disk(self, *keys) -> Optional[str]:
+        """The scrambled value at table[keys...] of the credentials FILE, read
+        fresh and unscrambled with a key re-made from the salt file as it is
+        now. None when nothing is there."""
         with open(self._path, 'r', encoding='utf-8-sig') as f:
-            row = ((json.load(f).get('plugin_secrets') or {}).get(plugin) or {})
-        stored = row.get(key) if isinstance(row, dict) else None
-        if not stored or not isinstance(stored, str):
+            node = json.load(f)
+        for k in keys:
+            node = node.get(k) if isinstance(node, dict) else None
+        if not node or not isinstance(node, str):
             return None
-        if not stored.startswith('enc:'):
+        if not node.startswith('enc:'):
             raise DecryptionError("the stored value is not scrambled")
         try:
-            return Fernet(self._key_from(_read_salt())).decrypt(stored[4:].encode()).decode()
+            return Fernet(self._key_from(_read_salt())).decrypt(node[4:].encode()).decode()
         except Exception as e:
             raise DecryptionError("the stored value does not unscramble with the salt on disk") from e
 

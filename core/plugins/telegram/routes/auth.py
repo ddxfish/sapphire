@@ -9,6 +9,7 @@
 import asyncio
 import json
 import logging
+import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 from core.paths import PLUGIN_STATE_DIR
 
 SESSION_DIR = PLUGIN_STATE_DIR / "telegram_sessions"
+_STORE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,80}")
 
 # Pending auth state: {account_name: {client, phone_hash}}
 _pending_auth = {}
@@ -40,6 +42,16 @@ def _taken(account_name):
     if account_name in (_get_state().get("accounts", {}) or {}) or (SESSION_DIR / f"{account_name}.session").exists():
         return (f"An account named '{account_name}' already exists. "
                 "Remove it first, or pick another name.")
+    # A bot's token lives in the encrypted store under the account's name,
+    # and that store is one for every Sapphire under this OS user. A token
+    # already there under this name is not this install's to write over.
+    try:
+        from core.credentials_manager import credentials
+        if credentials.get_plugin_account("telegram", account_name):
+            return (f"The encrypted store already holds a bot token under the name '{account_name}' "
+                    "(another Sapphire on this computer may be using it). Pick another name.")
+    except Exception:
+        pass
     return ""
 
 
@@ -92,6 +104,11 @@ async def start_bot_auth(**kwargs):
     account_name = "".join(c for c in account_name if c.isalnum() or c in "-_").lower()
     if not account_name:
         return {"error": "Invalid account name"}
+    # A bot's token is kept in the encrypted store under the account's name,
+    # and the store takes plain names only.
+    if not _STORE_NAME.fullmatch(account_name):
+        return {"error": "A bot's account name is plain letters and digits, with - or _ inside (no accents, and it "
+                         "starts with a letter or digit)."}
 
     settings = _get_settings()
     api_id = settings.get("api_id", "")
@@ -105,6 +122,7 @@ async def start_bot_auth(**kwargs):
         return {"error": taken}
 
     client = None
+    stored = False              # did THIS attempt put a token in the store?
     try:
         from telethon import TelegramClient
 
@@ -114,11 +132,18 @@ async def start_bot_auth(**kwargs):
         me = await client.get_me()
         await client.disconnect()
 
+        # The token goes to the encrypted store, never into the plugin's
+        # state (that file is in user/, and so in every backup). Not stored =
+        # not added: the daemon could not start this bot after a restart.
+        from core import plugin_settings
+        if not plugin_settings.keep_account_secret("telegram", account_name, "bot_token", bot_token):
+            raise RuntimeError("The bot token could not be saved to the encrypted store, so the bot was not added.")
+        stored = True
+
         # Save account metadata atomically
         state = _get_state()
         new_account = {
             "type": "bot",
-            "bot_token": bot_token,
             "username": me.username or "",
             "display_name": me.first_name or account_name,
             "user_id": me.id,
@@ -167,6 +192,12 @@ async def start_bot_auth(**kwargs):
         if session_file.exists():
             try:
                 session_file.unlink()
+            except Exception:
+                pass
+        if stored:              # only what this attempt stored: never a token that was there before it
+            try:
+                from core import plugin_settings
+                plugin_settings.drop_account("telegram", account_name)
             except Exception:
                 pass
         return {"error": str(e)}
@@ -310,8 +341,18 @@ async def delete_account(**kwargs):
     except OSError as e:
         logger.warning(f"[TELEGRAM] Could not remove session file {session_path}: {e}")
 
-    # Remove metadata atomically
+    # Its token leaves the encrypted store with it. Not when this account
+    # still carries its own token in the plugin's state: the one in the store
+    # under this name is then another Sapphire's (the move refused to write
+    # over it), and is not this account's to remove.
     state = _get_state()
+    own = ((state.get("accounts", {}) or {}).get(account_name) or {}).get("bot_token")
+    if not (isinstance(own, str) and own.strip()):
+        from core import plugin_settings
+        if not plugin_settings.drop_account("telegram", account_name):
+            logger.warning(f"[TELEGRAM] The stored token of '{account_name}' could not be removed from the encrypted store")
+
+    # Remove metadata atomically
     def _remove(accts):
         accts = dict(accts or {})
         accts.pop(account_name, None)

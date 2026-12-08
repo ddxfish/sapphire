@@ -13,6 +13,9 @@
   ],
   "settingsUI": "plugin",
   "capabilities": {
+    "state_secrets": [
+      {"table": "accounts", "field": "bot_token"}
+    ],
     "tools": [
       "tools/telegram_tools.py"
     ],
@@ -137,7 +140,7 @@
       },
       {
         "key": "api_hash",
-        "type": "string",
+        "type": "password",
         "label": "API Hash",
         "default": "",
         "help": "From https://my.telegram.org — Apps section."
