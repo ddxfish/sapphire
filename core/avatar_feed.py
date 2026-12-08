@@ -20,6 +20,10 @@ waits on a board: each board has a thread of its own, the board list is asked on
 another. `watching()` says whether any screen wants her, so a renderer rests when
 none does.
 
+Whose reply a slice is: the pump knows (stream_pump.whose, by the slice's `sid`). A
+person's reply is shown only on that person's screens, boards and browser viewers alike,
+and stopped only by them; her idle face and the house's replies are everyone's.
+
 Lifted from FlashHead's screens.py (its playout clock, pushers and one-stream
 builders, with the reasons they are shaped this way). FlashHead moves onto this
 next. Her browser viewers take the same slices through core/avatar_door.py (2026-11-27);
@@ -254,11 +258,34 @@ def source():
     return h.name if h else None
 
 
+def _whose(sid):
+    """Whose reply that stream id is: a person, acting.EVERYONE, or None (no reply named,
+    or one the pump does not know: everyone's)."""
+    if not sid:
+        return None
+    try:
+        from core.tts import stream_pump
+        return stream_pump.whose(sid)
+    except Exception:
+        return None
+
+
 def stop(sid=""):
     """A viewer stopped her (a tap on her face in a browser): the source drops the rest of that
-    reply, as a stop at a board does. True when it dropped something."""
-    h = _hub
-    return bool(h and h.stop_source(str(sid or "")))
+    reply, as a stop at a board does. True when it dropped something. A person stops the reply
+    they name when it is their own or the house's (another person's is refused); a stop that
+    names none is their own replies (stream_pump.of). The house (nobody acting) stops what it
+    names, or everything."""
+    h, sid = _hub, str(sid or "")
+    if not h:
+        return False
+    me = acting.person()
+    if me is None or me is acting.EVERYONE:
+        return bool(h.stop_source(sid))
+    if sid:
+        return avatar_door.sees(me, _whose(sid)) and bool(h.stop_source(sid))
+    from core.tts import stream_pump
+    return any([h.stop_source(s) for s in stream_pump.of(me)])
 
 
 def _mine(name):
@@ -306,8 +333,9 @@ def packet(name, kind, frames, fps, pcm=b"", sr=24000, sid="", device="", taken=
             h.focus = (min(1.0, max(0.0, cx)), min(1.0, max(0.0, cy)), min(1.0, max(0.02, size)))   # the newest: her face moves slowly
     except (TypeError, ValueError):
         pass
-    avatar_door.give(head, frames, pcm)                 # her browser viewers, as it comes: their player has its own clock
-    h.put(("packet", head, frames, pcm))
+    owner = _whose(head["sid"])                         # beside the head, never in it: the head goes on the wire
+    avatar_door.give(head, frames, pcm, owner)          # her browser viewers, as it comes: their player has its own clock
+    h.put(("packet", head, frames, pcm, owner))
     return True
 
 
@@ -316,7 +344,7 @@ def flush(name, sid=""):
     what the source still hands in of it is not played."""
     h = _mine(name)
     if h:
-        avatar_door.tell("flush", sid=str(sid or ""))
+        avatar_door.tell("flush", owner=_whose(sid), sid=str(sid or ""))
         h.put(("flush", str(sid or "")))
 
 
@@ -376,7 +404,7 @@ def status():
     h = _hub
     if not h:
         return {"source": None, "seat": _seat(), "offered": offered()}
-    s = h.session
+    s, me = h.session, acting.person()
     try:
         g = _glass()
         air = {d: g.av_status(d) for d in (list(s.builders) if s else ())}     # glass's sender for each: sent, held (the board's queue was full), failed
@@ -386,7 +414,9 @@ def status():
             "source": h.name, "screens": h.mode(), "boards": [b[0] for b in h.boards],
             "av": sorted(h.av), "open": bool(s), "packets": h.packets,
             "dropped": h.dropped, "refused": h.refused, "errors": h.errors,
-            "streams": {d: b.status() for d, b in (list(s.builders.items()) if s else ())},
+            # a reply's stream id is its name: another person's board does not say which it voices
+            "streams": {d: (st if avatar_door.sees(me, h.owners.get(d)) else {**st, "voicing": ""})
+                        for d, st in ((d, b.status()) for d, b in (list(s.builders.items()) if s else ()))},
             "frames": {d: {"sent": p.sent, "fails": p.fails} for d, p in (list(s.pushers.items()) if s else ())}}
 
 
@@ -399,6 +429,7 @@ class _Hub:
         self.boards, self.av, self.fps = [], set(), TALK_FPS
         self.beats = {}                          # device id -> the beat its glass paints at
         self.modes = {}                          # device id -> talking | always (a board set Off is not among the boards)
+        self.owners = {}                         # device id -> whose board it is (read at each look)
         self.claims = {}                         # device id -> the reply whose voice its stream carries (claim())
         self.focus = None                        # where her face is in the source's picture (packet(focus=)), when it draws more than her face
         self.dirty = False                       # a nudge came while a look was out: look again when it lands
@@ -441,6 +472,12 @@ class _Hub:
         except Exception as e:
             logger.info(f"[avatar_feed] {self.name} not stopped at the source ({e})")
             return False
+
+    def shows(self, device_id, owner):
+        """That board shows a slice of `owner`'s reply: its own person's and the house's. A
+        board whose owner is unread shows it too: her face, never her voice (that goes to
+        the board that claimed the reply)."""
+        return avatar_door.sees(self.owners.get(device_id), owner)
 
     def mode(self):
         """The strongest mode among her boards now: always opens a session on her idle."""
@@ -494,7 +531,14 @@ class _Hub:
             fps = max(1, min(TALK_FPS, max(beats.values())))
         if self.cap:
             fps = min(fps, self.cap)
-        self.beats, self.modes = beats, modes
+        owners = {}
+        try:
+            from core.devices import engine
+            rows = engine.rows()
+            owners = {b[0]: acting.device_owner(rows.get(b[0]) or b[0]) for b in boards}
+        except Exception as e:
+            logger.info(f"[avatar_feed] whose the boards are, unread ({e})")
+        self.beats, self.modes, self.owners = beats, modes, owners
         return boards, av, fps
 
     def _take(self, boards, av, fps):
@@ -558,7 +602,7 @@ class _Hub:
             # her idle never opens the boards in "talking": a wake or a word does
             s = self.session or ((speech or self.mode() == "always") and self._open(now))
             if s:
-                s.packet(head, item[2], item[3], now)
+                s.packet(head, item[2], item[3], now, item[4] if len(item) > 4 else None)
             elif speech:
                 self.waking = None
 
@@ -604,15 +648,17 @@ class _Session:
 
     def flush(self, sid, now):
         self.playout.clear(sid)
-        for b in self.builders.values():
-            b.flush(sid)
+        owner = _whose(sid)
+        for d, b in self.builders.items():
+            if self.hub.shows(d, owner):         # a board that never had that reply keeps what it plays: a stop
+                b.flush(sid)                     # there clears its queue and lets its own reply's claim go
         if sid and self.sid and sid != self.sid:
             return                               # an older reply's stop: the one playing plays on
         self.hub.waking = None
         self.clock = self.grid = None            # the next reply starts now, not where this one would have ended
         self.last_word, self.last_packet = now - HOLD_S + 1, now
 
-    def packet(self, head, frames, pcm, now):
+    def packet(self, head, frames, pcm, now, owner=None):
         speech = head["kind"] == "speech"
         if speech:
             self.hub.waking = None
@@ -624,8 +670,9 @@ class _Session:
                 # skipped its own copy of a claimed reply, so dropping this was a silent sentence.
                 head["ms"] = len(pcm) * 1000 // (2 * head["sr"])
                 self.last_word = self.last_packet = max(self.last_word, now + head["ms"] / 1000)
-                for b in self.builders.values():
-                    b.send(now, head, pcm, [])
+                for d, b in self.builders.items():
+                    if self.hub.shows(d, owner):
+                        b.send(now, head, pcm, [])
             return
         if not speech and self.hub.mode() != "always":
             return                               # between her lines the last frame holds: no screen wants her idle
@@ -646,7 +693,7 @@ class _Session:
         picked = []                              # (ms into the slice, frame)
         while self.grid < self.clock + span:
             i = min(len(frames) - 1, int((self.grid - self.clock) * head["fps"] + 0.5))
-            self.playout.put(self.grid, frames[i], head["sid"], idle=not speech)
+            self.playout.put(self.grid, frames[i], head["sid"], idle=not speech, owner=owner)
             picked.append((int((self.grid - self.clock) * 1000), frames[i]))
             self.grid += 1.0 / fps
         self.clock += span
@@ -657,7 +704,7 @@ class _Session:
             head["ms"] = int(span * 1000)
             audio = pcm if speech else b""       # her idle goes without its silence: the board paces it on the wall
             for d, b in self.builders.items():
-                if speech or self.hub.modes.get(d) == "always":   # her idle only to a screen set Always
+                if (speech or self.hub.modes.get(d) == "always") and self.hub.shows(d, owner):   # her idle only to a screen set Always
                     b.send(start, head, audio, picked)
 
     def close(self):
@@ -679,17 +726,17 @@ class _Playout:
 
     def __init__(self):
         self.pushers = []
-        self.items = collections.deque()         # (due, frame, sid), in due order
+        self.items = collections.deque()         # (due, frame, sid, idle, owner), in due order
         self.cv = threading.Condition()
         self.alive = True
         self.thread = acting.house(target=self._run, daemon=True, name="avatar-feed-playout")
         self.thread.start()
 
-    def put(self, due, frame, sid="", idle=False):
+    def put(self, due, frame, sid="", idle=False, owner=None):
         with self.cv:
             if len(self.items) >= self.MAX:
                 self.items.popleft()
-            self.items.append((due, frame, sid, idle))
+            self.items.append((due, frame, sid, idle, owner))
             self.cv.notify()
 
     def cut(self, after):
@@ -721,12 +768,12 @@ class _Playout:
                 if wait > 0:
                     self.cv.wait(wait)                      # a put meanwhile is looked at again
                     continue
-                _, frame, _, idle = self.items.popleft()
+                _, frame, _, idle, owner = self.items.popleft()
                 while self.items and self.items[0][0] <= time.monotonic():
-                    _, frame, _, idle = self.items.popleft()   # behind: the newest due frame wins
+                    _, frame, _, idle, owner = self.items.popleft()   # behind: the newest due frame wins
                 pushers = self.pushers
             for p in pushers:
-                if not idle or p.always():
+                if (not idle or p.always()) and p.hub.shows(p.id, owner):
                     p.give(frame)
 
 

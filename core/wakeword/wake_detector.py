@@ -289,8 +289,10 @@ class WakeWordDetector:
                 system.llm_chat.stop_tts_streams(chat_name=chat, exclude_chats=(None if chat else calls))
                 from core.hooks import hook_runner, HookEvent
                 if hook_runner.has_handlers("tts_stop"):
+                    from core.tts import stream_pump
                     hook_runner.fire("tts_stop", HookEvent(config=config, metadata={
-                        "stream_id": None, "chat_wide": True, "chat": chat, "system": system}))
+                        "stream_id": None, "chat_wide": True, "chat": chat, "system": system,
+                        "streams": stream_pump.stopped()}))
         except Exception as e:
             logger.warning(f"Wakeword stop: could not mute the speech stream: {e}")
         return True

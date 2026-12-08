@@ -16,6 +16,11 @@ played by the newest viewer with sound; every other viewer gets that slice's fra
 with no voice, so two tabs in one room never echo. A slice not taken plays elsewhere
 (this computer's speakers, a board): every viewer mouths it in silence.
 
+Whose reply: her face is ONE renderer for everyone, so a slice comes back with only its
+reply's stream id on it. The hub asks the pump whose that reply is (stream_pump.whose) and
+says so here: a person's reply goes to that person's viewers alone, her voice and her
+face both. Her idle face and the house's own replies go to everyone.
+
 The wire is FlashHead's own, so one player serves every avatar:
     >I header length, JSON header {kind, fps, sr, audio, frames: [sizes], sid, ...},
     s16 PCM (`audio` bytes), then the JPEG frames.
@@ -29,6 +34,8 @@ import struct
 import threading
 import time
 
+from core import acting
+
 logger = logging.getLogger(__name__)
 
 QUEUE = 96                # slices a viewer may hold unread (a second each while she talks); the oldest goes
@@ -37,9 +44,17 @@ _lock = threading.Lock()
 _viewers = []             # newest last
 
 
+def sees(mine, owner):
+    """Does a viewer or a board of `mine` get what is `owner`'s? Its own person's, the
+    house's, and what nobody is known to own; a house screen shows everyone's."""
+    return (mine is None or owner is None or mine is acting.EVERYONE
+            or owner is acting.EVERYONE or mine == owner)
+
+
 class Viewer:
-    def __init__(self, sound):
+    def __init__(self, sound, person=None):
         self.sound = bool(sound)
+        self.person = person      # whose tab it is
         self.q = queue.Queue(maxsize=QUEUE)
         self.since = time.monotonic()
         self.dropped = 0
@@ -60,8 +75,8 @@ class Viewer:
             self.dropped += 1
 
 
-def join(sound=True):
-    v = Viewer(sound)
+def join(sound=True, person=None):
+    v = Viewer(sound, person)
     with _lock:
         _viewers.append(v)
     return v
@@ -78,7 +93,10 @@ def viewers():
 
 
 def voiced():
-    return any(v.sound for v in _viewers)
+    """A viewer with sound is here for whoever is acting: their reply's voice may ride with
+    her face. Asked by the house (nobody acting): any viewer with sound."""
+    me = acting.person()
+    return any(v.sound and sees(v.person, me) for v in list(_viewers))
 
 
 def _pack(head, pcm=b"", frames=()):
@@ -86,11 +104,12 @@ def _pack(head, pcm=b"", frames=()):
     return struct.pack(">I", len(h)) + h + pcm + b"".join(frames)
 
 
-def give(head, frames, pcm):
-    """A slice from her source (avatar_feed.packet calls this). Never blocks, never raises."""
+def give(head, frames, pcm, owner=None):
+    """A slice from her source (avatar_feed.packet calls this), for the viewers of the
+    person whose reply it is (`owner`; None = everyone's). Never blocks, never raises."""
     try:
         with _lock:
-            seen = list(_viewers)
+            seen = [v for v in _viewers if sees(v.person, owner)]
         if not seen:
             return
         voice = None
@@ -108,11 +127,13 @@ def give(head, frames, pcm):
         logger.info(f"[avatar_door] a slice not handed on ({e})")
 
 
-def tell(kind, **words):
-    """A word to every viewer: flush (sid) or gone (why)."""
+def tell(kind, owner=None, **words):
+    """A word to the viewers: flush (sid; to those the reply went to, `owner`) or gone
+    (why; to everyone). A flush cuts whatever a player has scheduled, so another person's
+    viewer never hears of it."""
     pkt = _pack({"kind": kind, **words})
     with _lock:
-        seen = list(_viewers)
+        seen = [v for v in _viewers if sees(v.person, owner)]
     for v in seen:
         v._put(pkt)
 

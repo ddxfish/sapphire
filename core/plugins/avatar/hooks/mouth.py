@@ -108,9 +108,13 @@ def tts_stop(event):
     sid = meta.get("stream_id")
     if not sid and not meta.get("chat_wide"):
         return
+    streams = meta.get("streams")           # the replies this stop is about (core says whose): the acting person's
+    if streams is None:
+        streams = [sid or ""]               # none said: the one named, else every reply (the house's own stop)
     try:
         from plugins.avatar import screen
         if screen._ours:
-            screen.flush(sid or "")
+            for s in streams:
+                screen.flush(s)
     except Exception:
         pass

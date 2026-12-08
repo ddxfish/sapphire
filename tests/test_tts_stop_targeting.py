@@ -105,3 +105,26 @@ def test_stop_route_chat_wide_is_chat_scoped(client, mock_system):
     kw = mock_system.llm_chat.stop_tts_streams.call_args.kwargs
     assert kw.get('chat_name') == 'trinity'
     assert not kw.get('stream_id')
+
+
+def test_stop_route_does_not_name_another_persons_reply(client, mock_system, monkeypatch):
+    """v3 rung 4-10c: a stream id is a reply's name. Another person's is not
+    this one's to mute, nor to tell every face to drop."""
+    from unittest.mock import patch as _patch
+    from core.tts import stream_pump
+    from core.hooks import hook_runner
+    monkeypatch.setattr(stream_pump, "_OWNERS", type(stream_pump._OWNERS)())
+    stream_pump._remember("theirs", "somebody else")
+    c, csrf = client
+    fired = []
+    with _patch.object(hook_runner, "has_handlers", lambda name: name == "tts_stop"), \
+         _patch.object(hook_runner, "fire", lambda name, ev: fired.append(ev.metadata)):
+        r = c.post('/api/tts/stop', json={'stream_id': 'theirs'}, headers={'X-CSRF-Token': csrf})
+        assert r.status_code == 200
+        assert not mock_system.llm_chat.stop_tts_streams.called and fired == []
+        r = c.post('/api/tts/stop', json={'stream_id': 'mine-or-unknown'}, headers={'X-CSRF-Token': csrf})
+        assert fired[-1]["stream_id"] == 'mine-or-unknown' and fired[-1]["streams"] == ['mine-or-unknown']
+        mock_system.llm_chat.session_manager.get_active_chat_name.return_value = 'trinity'
+        mock_system._conversation_manager.external_chats.return_value = set()
+        r = c.post('/api/tts/stop', json={'chat_wide': True}, headers={'X-CSRF-Token': csrf})
+        assert fired[-1]["chat_wide"] is True and fired[-1]["streams"] == []     # the acting person's replies: none of theirs here

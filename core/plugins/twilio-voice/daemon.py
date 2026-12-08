@@ -161,7 +161,9 @@ def _reap_ephemeral():
         from core.api_fastapi import get_system
         system = get_system()
         live = set((getattr(system, "_twilio_active_calls", None) or {}).keys())
-        system.llm_chat.session_manager.reap_ephemeral_chats(time.time(), exclude=live)
+        for who in acting.people():                 # each person's own call chats, as them (the house's loop names nobody)
+            with acting.as_(who, 'phone'):
+                system.llm_chat.session_manager.reap_ephemeral_chats(time.time(), exclude=live)
     except Exception as e:
         logger.debug(f"[TWILIO] reap skipped: {e}")
 
@@ -545,16 +547,20 @@ def _release(system, chat):
 def _heal_holds():
     """Once, at start: a crash or restart mid-call left a saved chat holding
     the passphrase tool, or the toolset a caller unlocked. Put each back.
-    (A per-caller chat is re-stamped on every call and needs no heal.)"""
+    (A per-caller chat is re-stamped on every call and needs no heal.)
+    Every person's chats, each as that person: this runs on the house's
+    thread, and a call chat left open is one person's, whoever's it is."""
     try:
         from core.api_fastapi import get_system
         system = get_system()
         live = set((getattr(system, "_twilio_active_calls", None) or {}).keys())
-        for c in system.llm_chat.list_chats():
-            name = c.get("name")
-            if name and name not in live and _restore_hold(system, name):
-                logger.warning(f"[TWILIO] chat '{name}' was left as a call had it (a restart "
-                               "mid-call) - put back to its own tools")
+        for who in acting.people():
+            with acting.as_(who, 'phone'):
+                for c in system.llm_chat.list_chats():
+                    name = c.get("name")
+                    if name and name not in live and _restore_hold(system, name):
+                        logger.warning(f"[TWILIO] chat '{name}' was left as a call had it (a restart "
+                                       "mid-call) - put back to its own tools")
     except Exception as e:
         logger.warning(f"[TWILIO] start-up check of call chats skipped: {e}")
 
@@ -614,7 +620,16 @@ def _rule_for(scope, caller):
 
 
 def _on_call(scope, caller, session):
-    """A call is up on `scope`. The gate task carries the behavior: a named
+    """A call is up on `scope`. From here it acts as the account's owner: the
+    SIP thread that brought it is the house's and names nobody, and the call's
+    chat, its People, its passphrase tool and every turn of it are one
+    person's."""
+    with acting.unless_someone(acting.account_owner('twilio-voice', scope), 'phone'):
+        _serve_call(scope, caller, session)
+
+
+def _serve_call(scope, caller, session):
+    """The call itself. The gate task carries the behavior: a named
     chat_target runs the call there (persistent); blank = a per-caller ephemeral
     chat. NOTE: we do NOT emit 'incoming_call' — it's a realtime GATE source, not a
     fire-a-task event. call_ended is the automation event + hook."""

@@ -337,7 +337,7 @@ async def avatar_door_stream(request: Request, sound: int = 1, _=Depends(require
     """Her face and voice as slices, for shared/face-player.js. Held open while a viewer watches."""
     import queue as _queue
     from core import avatar_door
-    viewer = avatar_door.join(sound=bool(sound))
+    viewer = avatar_door.join(sound=bool(sound), person=acting.person())     # a person's own replies and the house's, no other person's
 
     async def body():
         try:
@@ -356,7 +356,8 @@ async def avatar_door_stream(request: Request, sound: int = 1, _=Depends(require
 
 @router.post("/api/avatar_feed/stop")
 async def avatar_door_stop(request: Request, _=Depends(require_login)):
-    """A tap on her face: her source drops the rest of that reply ({"sid": its stream id})."""
+    """A tap on her face: her source drops the rest of that reply ({"sid": its stream id}).
+    Your own reply or the house's; with no sid, every reply of yours."""
     check_endpoint_rate(request, "avatar_door:stop", max_calls=WRITES_PER_MIN)
     from core import avatar_feed
     sid = str((await _body(request)).get("sid") or "")

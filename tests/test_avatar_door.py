@@ -178,3 +178,55 @@ def test_the_3d_avatar_leaves_her_prompt_alone_in_a_chat_that_shows_another_body
     ev = types.SimpleNamespace(chat_name="another chat", context_parts=[])
     mod.prompt_inject(ev)
     assert len(ev.context_parts) == 1 and "wave, nod" in ev.context_parts[0]    # every other chat: the 3D avatar, as ever
+
+
+# ── whose reply (v3 rung 4-10c): one face for everyone, a reply for its person ──
+
+def test_a_persons_reply_goes_to_their_viewers_alone_voice_and_face(door):
+    alice, bob = door.join(True, person="alice"), door.join(True, person="bob")     # bob is the newest with sound
+    door.give(*slice_(), owner="alice")
+    h, body = head(alice.get(0.1))
+    assert h["audio"] == 16 and body == b"\x01\x00" * 8 + b"JPEG1JP2"               # hers, though she is not the newest
+    with pytest.raises(queue.Empty):
+        bob.get(0.05)                                                               # not her voice, not her mouth
+    door.give(*slice_(taken=False), owner="alice")
+    assert head(alice.get(0.1))[0]["mute"]
+    with pytest.raises(queue.Empty):
+        bob.get(0.05)
+
+
+def test_her_idle_and_the_houses_replies_go_to_everyone(door):
+    from core import acting
+    alice, bob = door.join(True, person="alice"), door.join(True, person="bob")
+    door.give({"kind": "idle", "fps": 25, "sr": 24000, "sid": "", "taken": False}, [b"J"], b"")
+    assert head(alice.get(0.1))[0]["kind"] == "idle" and head(bob.get(0.1))[0]["kind"] == "idle"
+    door.give(*slice_(), owner=acting.EVERYONE)                                     # a reply nobody's turn made: the house's
+    assert head(bob.get(0.1))[0]["audio"] == 16 and head(alice.get(0.1))[0]["mute"]
+    door.give(*slice_())                                                            # a reply the pump does not know
+    assert head(bob.get(0.1))[0]["audio"] == 16 and head(alice.get(0.1))[0]["mute"]
+
+
+def test_a_stop_is_told_to_the_viewers_the_reply_went_to(door):
+    alice, bob = door.join(True, person="alice"), door.join(True, person="bob")
+    door.tell("flush", owner="alice", sid="s1")         # a flush cuts all a player has scheduled: bob's own reply plays on
+    assert head(alice.get(0.1))[0] == {"kind": "flush", "sid": "s1", "audio": 0, "frames": []}
+    with pytest.raises(queue.Empty):
+        bob.get(0.05)
+    door.tell("gone", why="the avatar was turned off")
+    assert head(alice.get(0.1))[0]["kind"] == "gone" and head(bob.get(0.1))[0]["kind"] == "gone"
+
+
+def test_voiced_asks_for_the_acting_persons_own_viewer(door, two_people):
+    """An avatar takes a reply's voice from the browser when a viewer with sound will play
+    it. Bob's viewer is no reason to take Alice's: nobody of hers would hear it."""
+    from core import acting
+    v = door.join(True, person="bob")
+    with two_people.alice():
+        assert not door.voiced()
+    with two_people.bob():
+        assert door.voiced()
+    assert acting.nobody(door.voiced)()                 # the house asks: any viewer with sound
+    door.leave(v)
+    door.join(True)                                     # a viewer nobody named (a plugin's own join): everyone's
+    with two_people.alice():
+        assert door.voiced()

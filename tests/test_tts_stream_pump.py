@@ -1149,3 +1149,59 @@ def test_whole_paragraph_makes_each_paragraph_whole_on_any_engine(enable_streami
 def test_sentence_mode_cuts_every_sentence(enable_streaming, monkeypatch):
     _, texts = _chunk_texts("sentence", monkeypatch, speed=5.5)
     assert len(texts) == 5 and texts[0] == "The lamp is lit tonight."
+
+
+# ── whose a spoken reply is (v3 rung 4-10c) ──────────────────────────────────
+
+@pytest.fixture
+def owners(monkeypatch):
+    from core.tts import stream_pump
+    monkeypatch.setattr(stream_pump, "_OWNERS", type(stream_pump._OWNERS)())
+    return stream_pump
+
+
+def test_a_pump_remembers_whose_turn_started_it_past_its_own_end(enable_streaming, owners, two_people):
+    from core import acting
+    with two_people.alice():
+        pump = StreamingTTSPump(system=_make_system(provider=_FakeProvider()))
+        pump.push("Hello there friend. ")
+        list(pump.flush_and_close())
+    sid = pump._stream_id
+    assert owners.whose(sid) == "alice"                 # the pump is closed: a face still draws it, a stop still names it
+    assert owners.whose("no such stream") is None and owners.whose("") is None
+    house = StreamingTTSPump(system=_make_system(provider=_FakeProvider()))
+    acting.nobody(house.push)("The house speaks. ")
+    list(house.flush_and_close())
+    assert owners.whose(house._stream_id) is acting.EVERYONE
+
+
+def test_a_stop_by_id_is_refused_for_another_persons_pump(enable_streaming, owners, two_people):
+    from core import acting
+    with two_people.alice():
+        pump = StreamingTTSPump(system=_make_system(provider=_FakeProvider()))
+        pump.push("Hello there friend. ")
+    sid = pump._stream_id
+    try:
+        with two_people.bob():
+            assert not owners.theirs(sid) and owners.stop_stream(sid) is False and pump._skip_turn is False
+            assert owners.stopped(sid) == [sid] and owners.stopped() == []      # what a stop of his is about: nothing of hers
+        with two_people.alice():
+            assert owners.stopped() == [sid]
+            assert owners.theirs(sid) and owners.stop_stream(sid) is True and pump._skip_turn is True
+        assert acting.nobody(owners.stopped)() is None                          # the house's stop: every reply
+        assert acting.nobody(owners.theirs)(sid)
+    finally:
+        pump.cancel()
+
+
+def test_an_unnamed_stop_is_about_a_persons_newest_reply_and_every_live_one(owners, monkeypatch):
+    assert owners.of("alice") == []
+    for i in range(7):
+        owners._remember(f"a{i}", "alice")
+        owners._remember(f"b{i}", "bob")
+    assert owners.of("alice") == ["a6"]                                 # one id: a face is told to drop one reply
+    monkeypatch.setattr(owners, "_LIVE", {"a0": object(), "a6": object(), "b2": object()})
+    assert owners.of("alice") == ["a6", "a0"]                           # and an older one still being made; never Bob's
+    for i in range(owners._OWNERS_MAX + 5):
+        owners._remember(f"x{i}", "carol")
+    assert owners.whose("a6") is None and len(owners._OWNERS) == owners._OWNERS_MAX

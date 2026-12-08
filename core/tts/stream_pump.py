@@ -20,7 +20,7 @@ import uuid
 
 from core import acting
 import weakref
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Callable, Optional
 
 import config
@@ -67,10 +67,64 @@ def _stall_limit(meta) -> float:
 _LIVE: "weakref.WeakValueDictionary[str, StreamingTTSPump]" = weakref.WeakValueDictionary()
 
 
+# Whose each spoken reply is, by stream id: the person whose turn started the
+# pump (acting.EVERYONE when nobody was acting: the house's). It outlives the
+# pump: a face draws a reply, and a stop names it, after it is made. A face is
+# ONE renderer for everyone, so what it draws comes back with only this id on
+# it, and this is how core knows whose words they are (core/avatar_door.py).
+_OWNERS: "OrderedDict[str, object]" = OrderedDict()    # stream id -> whose reply it is
+_OWNERS_MAX = 512
+_owners_lock = threading.Lock()
+
+
+def _remember(stream_id, person):
+    with _owners_lock:
+        _OWNERS[stream_id] = acting.EVERYONE if person is None else person
+        while len(_OWNERS) > _OWNERS_MAX:
+            _OWNERS.popitem(last=False)
+
+
+def whose(stream_id):
+    """Who a spoken reply is for: a person, acting.EVERYONE (the house's), or
+    None for an id no pump of this process started."""
+    with _owners_lock:
+        return _OWNERS.get(str(stream_id or ""))
+
+
+def of(person) -> list:
+    """The replies being spoken for that person, newest first: their newest
+    (a reply made whole is over at the pump before it is heard) and every
+    pump of theirs still making speech. What an unnamed stop of theirs is
+    about: one id nearly always, so a face is told to drop one reply."""
+    with _owners_lock:
+        mine = [sid for sid, who in reversed(_OWNERS.items()) if who == person]
+    return mine[:1] + [sid for sid in mine[1:] if sid in _LIVE]
+
+
+def theirs(stream_id) -> bool:
+    """May whoever is acting stop that reply? Their own, the house's, and one
+    no pump here started (nobody's to protect). The house (nobody acting) may
+    stop any."""
+    me, owner = acting.person(), whose(stream_id)
+    return (me is None or me is acting.EVERYONE or owner is None
+            or owner is acting.EVERYONE or owner == me)
+
+
+def stopped(stream_id=None):
+    """The replies a stop is about, for the `tts_stop` hook's `streams`: the
+    one named, else the acting person's own (of): the wake word's stop is the
+    microphone's owner's. None = every reply: a stop with nobody acting."""
+    if stream_id:
+        return [str(stream_id)]
+    me = acting.person()
+    return None if me is None or me is acting.EVERYONE else of(me)
+
+
 def stop_stream(stream_id) -> bool:
-    """Mute one pump by id (no new synth; its drain bails as interrupted)."""
+    """Mute one pump by id (no new synth; its drain bails as interrupted).
+    Another person's pump is not theirs to mute."""
     pump = _LIVE.get(str(stream_id or ""))
-    if pump is None:
+    if pump is None or not theirs(stream_id):
         return False
     pump._skip_turn = True
     return True
@@ -331,6 +385,7 @@ class StreamingTTSPump:
         out: list = []
         if not self._stream_started:
             self._stream_started = True
+            _remember(self._stream_id, acting.person())     # before any hook hears of it
             # Fire tts_stream_start hook — plugin can cancel whole turn.
             # The voice it is told is the one this stream will speak in.
             self._bind_own()

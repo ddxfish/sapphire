@@ -10,7 +10,7 @@
     "daemon.py": "sha256:3d2ec0bd9a40fa35c4edb7f5f75210c918315d2fc4d2b9e4701a4b14925c9e0d",
     "glb_merger.py": "sha256:6baccd4aced1a2fb5d97bc0b679ea58b8f0bc35527abadbc1dd9b3ace99d13ca",
     "glb_parser.py": "sha256:e03aab34f4496a8f866c600e3b67d6d0c8305ac1a00c94cdfc4b809bc72ca09c",
-    "hooks/mouth.py": "sha256:02a01e55c18bab3b27edbc6896fb32717230657075e6477ec9370b112e1c99f4",
+    "hooks/mouth.py": "sha256:2274d05c6d5404d5165669c43877d501400b4b1f36e686cfe60c76860af3fe36",
     "hooks/prompt_inject.py": "sha256:37fde15bfe00aacfe807ff229d3c0bd38c20b7a34c8af289037884dd0b2b49cc",
     "mouth.py": "sha256:f17e9023c08092e970caf32c4ae51ef113aae3f1b9e5acd94fad08deb93e15b5",
     "plugin.json": "sha256:e2c6aab71b3b5ded069dc9492e05665e80b8043584ced4baa9e5b6560a4fb35d",
@@ -34,5 +34,5 @@
     "web/stage.js": "sha256:de93699cf7830219bfbad287670ce468e78484cf1632de54f061a6b7fdc246ba",
     "web/visemes.json": "sha256:d59fd0d349b1b2fec3d70597da36d56931956e89dc8c1675af83a1a704e086ac"
   },
-  "signature": "adBIhrCEuGJZFbj0VVXNkA5QptHn+wny0wj13w1ZWF4kPrfpmYANWC701jSOvcP5gwqfbeCySiJULc3GLdJBDQ=="
+  "signature": "37M2rNZy1AHYnBh2rNXHDZ8GnyPXQKQni7mjjbBjJ0w1pYMr2ugGb4fWX44d5X3sKFp8LZpTS5J0GTyyBqmgCA=="
 }

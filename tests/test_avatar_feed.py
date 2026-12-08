@@ -596,3 +596,156 @@ def test_her_face_keeps_the_seat_while_no_board_answers(glass, monkeypatch):
     feed.nudge()
     assert settle(lambda: feed._hub.looked is not None)
     assert feed.mode_for("one") == "off"
+
+
+# ── whose reply (v3 rung 4-10c) ──────────────────────────────────────────────
+
+@pytest.fixture
+def replies(monkeypatch):
+    """Two replies the pump started: `ra` in Alice's turn, `rb` in Bob's."""
+    from core.tts import stream_pump
+    monkeypatch.setattr(stream_pump, "_OWNERS", type(stream_pump._OWNERS)())
+    stream_pump._remember("ra", "alice")
+    stream_pump._remember("rb", "bob")
+    return stream_pump
+
+
+def test_the_hub_tells_the_door_whose_reply_a_slice_is(glass, replies):
+    from core import avatar_door
+    del avatar_door._viewers[:]
+    alice, bob = avatar_door.join(True, person="alice"), avatar_door.join(True, person="bob")
+    try:
+        feed.register("one")
+        feed.packet("one", "speech", [jpeg()], 25, pcm=b"\x01\x00" * 8, sid="ra", taken=True)
+        feed.packet("one", "idle", [jpeg()], 2)
+        feed.flush("one", "ra")
+        got = lambda v: [json.loads(p[4:4 + struct.unpack(">I", p[:4])[0]]) for p in iter(lambda: v.q.get_nowait() if not v.q.empty() else None, None)]
+        a, b = got(alice), got(bob)
+        assert [h["kind"] for h in a] == ["speech", "idle", "flush"] and a[0]["audio"] == 16
+        assert [h["kind"] for h in b] == ["idle"]                   # her idle face alone: no word, frame or stop of Alice's reply
+        assert all("owner" not in h and "person" not in h for h in a + b)     # whose it is never rides the wire
+    finally:
+        del avatar_door._viewers[:]
+
+
+def test_a_board_shows_only_its_own_persons_reply(glass, replies, monkeypatch):
+    from core import acting
+    from core.devices import engine
+    glass.boards = [("kitchen", 240), ("den", 240)]
+    monkeypatch.setattr(acting, "_people", {"a" * 32: "alice", "b" * 32: "bob"})
+    monkeypatch.setattr(engine, "rows", lambda: {"kitchen": {"parts": {}, "person": "a" * 32},
+                                                 "den": {"parts": {}, "person": "b" * 32}})
+    feed.register("one")
+    assert settle(lambda: feed._hub.owners == {"kitchen": "alice", "den": "bob"})
+    feed.packet("one", "speech", [jpeg(k) for k in range(25)], 25, sid="ra")
+    assert settle(lambda: len(glass.frames) >= 3)
+    assert {d for d, _, _ in glass.frames} == {"kitchen"}           # Bob's screen does not mouth what she says to Alice
+    glass.frames.clear()
+    feed.packet("one", "speech", [jpeg(k) for k in range(25)], 25, sid="house", fresh=True)   # no pump knows it: everyone's
+    assert settle(lambda: {d for d, _, _ in glass.frames} == {"kitchen", "den"})
+
+
+def test_a_one_stream_board_gets_no_packet_of_another_persons_reply(glass, replies, monkeypatch):
+    from core import acting
+    from core.devices import engine
+    glass.boards, glass.av = [("kitchen", 240), ("den", 240)], {"kitchen", "den"}
+    monkeypatch.setattr(acting, "_people", {"a" * 32: "alice", "b" * 32: "bob"})
+    monkeypatch.setattr(engine, "rows", lambda: {"kitchen": {"parts": {}, "person": "a" * 32},
+                                                 "den": {"parts": {}, "person": "b" * 32}})
+    feed.register("one")
+    assert settle(lambda: feed._hub.owners == {"kitchen": "alice", "den": "bob"})
+    feed.packet("one", "speech", [jpeg(k) for k in range(25)], 25, pcm=b"\x01\x00" * 24000, sid="rb")
+    assert settle(lambda: len(glass.packets) >= 1)
+    time.sleep(0.3)
+    assert {d for d, _, _ in glass.packets} == {"den"}
+
+
+def test_a_stop_reaches_only_your_own_reply(glass, replies, two_people):
+    from core import acting
+    stopped = []
+    feed.register("one", stop=lambda sid: stopped.append(sid) or True)
+    with two_people.bob():
+        assert feed.stop("ra") is False and stopped == []          # Alice's reply: not Bob's to stop
+        assert feed.stop("rb") is True and stopped == ["rb"]
+        assert feed.stop("") is True and stopped == ["rb", "rb"]   # a tap that names none: every reply of his, no other
+        assert feed.stop("never heard of") is True                  # no pump's: nobody's to protect, as before
+    with two_people.alice():
+        assert feed.stop("") is True and stopped[-2:] == ["never heard of", "ra"]
+    del stopped[:]
+    assert acting.nobody(feed.stop)("") is True and stopped == [""]     # the house: everything, as ever
+
+
+def test_a_person_with_no_reply_stops_nothing_by_an_unnamed_tap(glass, replies, two_people):
+    from core import acting
+    stopped = []
+    feed.register("one", stop=lambda sid: stopped.append(sid) or True)
+    with acting.as_("carol", "test"):
+        assert feed.stop("") is False and stopped == []
+
+
+def test_a_stop_of_one_persons_reply_leaves_another_persons_board_alone(glass, replies, monkeypatch):
+    """The hunt before the commit: a flush went to EVERY one-stream board. A board that had
+    voiced nothing yet dropped its whole queue and was told to clear, so Alice's stop took
+    Bob's reply off his board (and with it the claim that carries its voice)."""
+    from core import acting
+    from core.devices import engine
+    glass.boards, glass.av = [("kitchen", 240), ("den", 240)], {"kitchen", "den"}
+    monkeypatch.setattr(acting, "_people", {"a" * 32: "alice", "b" * 32: "bob"})
+    monkeypatch.setattr(engine, "rows", lambda: {"kitchen": {"parts": {}, "person": "a" * 32},
+                                                 "den": {"parts": {}, "person": "b" * 32}})
+    feed.register("one")
+    assert settle(lambda: feed._hub.owners == {"kitchen": "alice", "den": "bob"})
+    feed.wake("one", wait=1)
+    assert settle(lambda: feed._hub.session is not None)
+    feed.flush("one", "ra")                                         # Alice stops her reply
+    time.sleep(0.4)
+    assert [d for d, _ in glass.cleared] == ["kitchen"]             # her board drops it; Bob's is not told to clear
+    feed.flush("one", "")                                           # a stop that names no reply: every board, as before
+    assert settle(lambda: sorted(d for d, _ in glass.cleared) == ["den", "kitchen", "kitchen"])
+
+
+def test_a_board_does_not_say_which_reply_it_voices_to_another_person(glass, replies, monkeypatch, two_people):
+    from core import acting
+    from core.devices import engine
+    glass.boards, glass.av = [("den", 240)], {"den"}
+    monkeypatch.setattr(acting, "_people", {"b" * 32: "bob"})
+    monkeypatch.setattr(engine, "rows", lambda: {"den": {"parts": {}, "person": "b" * 32}})
+    feed.register("one")
+    assert settle(lambda: feed._hub.owners == {"den": "bob"})
+    feed.wake("one", wait=1)
+    assert feed.claim("one", "den", "rb")
+    feed.packet("one", "speech", [jpeg(k) for k in range(5)], 25, pcm=b"\x01\x00" * 4800, sid="rb", device="den")
+    assert settle(lambda: feed._hub.session.builders["den"].sid == "rb")
+    with two_people.bob():
+        assert feed.status()["streams"]["den"]["voicing"] == "rb"
+    with two_people.alice():
+        assert feed.status()["streams"]["den"]["voicing"] == ""     # a stream id is a reply's name
+    assert acting.nobody(feed.status)()["streams"]["den"]["voicing"] == "rb"
+
+
+def test_the_3d_avatar_drops_the_replies_a_stop_is_about(monkeypatch):
+    """core/plugins/avatar/hooks/mouth.py tts_stop: `streams` says which replies; a bare flush
+    of everything cut whatever another person was hearing."""
+    import importlib.util, sys, types
+    from pathlib import Path
+    flushed = []
+    screen = types.SimpleNamespace(_ours=True, flush=lambda sid="": flushed.append(sid))
+    mouth = types.SimpleNamespace(warm=lambda: None, Segments=lambda: None)
+    pkg = types.ModuleType("plugins.avatar")
+    pkg.screen, pkg.mouth = screen, mouth
+    monkeypatch.setitem(sys.modules, "plugins.avatar", pkg)
+    monkeypatch.setitem(sys.modules, "plugins.avatar.screen", screen)
+    monkeypatch.setitem(sys.modules, "plugins.avatar.mouth", mouth)
+    path = Path(__file__).resolve().parent.parent / "core" / "plugins" / "avatar" / "hooks" / "mouth.py"
+    spec = importlib.util.spec_from_file_location("avatar3d_mouth_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ev = lambda **meta: types.SimpleNamespace(metadata=meta)
+    mod.tts_stop(ev(stream_id="s1", chat_wide=False, streams=["s1"]))
+    mod.tts_stop(ev(stream_id=None, chat_wide=True, streams=["s7", "s2"]))     # a person's own stop: their replies
+    mod.tts_stop(ev(stream_id=None, chat_wide=True, streams=[]))               # ... who has none: nothing is dropped
+    assert flushed == ["s1", "s7", "s2"]
+    mod.tts_stop(ev(stream_id=None, chat_wide=True, streams=None))             # the house's stop: everything
+    mod.tts_stop(ev(stream_id="s9", chat_wide=False))                          # a caller that says no `streams`: the one named
+    mod.tts_stop(ev(stream_id=None, chat_wide=False))                          # a tab's housekeeping: not a stop
+    assert flushed == ["s1", "s7", "s2", "", "s9"]

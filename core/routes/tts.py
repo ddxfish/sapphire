@@ -370,6 +370,9 @@ async def tts_stop(request: Request, _=Depends(require_login), system=Depends(ge
         _body = {}
     _sid = _body.get("stream_id") if isinstance(_body, dict) else None
     _sid = str(_sid) if _sid else None
+    from core.tts import stream_pump
+    if _sid and not stream_pump.theirs(_sid):
+        _sid = None                 # another person's reply: not this one's to name
     # `chat_wide`: the person pressed stop meaning this chat's voice (the mic
     # button, Stop). Without it - a tab switching chats, a Replay starting, a
     # playback ending - only what this tab names and the speakers stop: an
@@ -429,14 +432,14 @@ async def tts_stop(request: Request, _=Depends(require_login), system=Depends(ge
     # voice itself: a reply made whole is over at the pump before it's heard,
     # so tts_stream_end never told a face to stop (2026-11-10).
     if _sid or (_wide and not (_active and _active in _ext)):     # a live call's voice is the phone's, never the web's to stop
-        from core.tts import stream_pump
         if _sid:
             stream_pump.stop_stream(_sid)
         try:
             from core.hooks import hook_runner, HookEvent
             if hook_runner.has_handlers("tts_stop"):
                 hook_runner.fire("tts_stop", HookEvent(config=config, metadata={
-                    "stream_id": _sid, "chat_wide": _wide, "chat": _active, "system": system}))
+                    "stream_id": _sid, "chat_wide": _wide, "chat": _active, "system": system,
+                    "streams": stream_pump.stopped(_sid)}))
         except Exception as e:
             logger.warning(f"[TTS-STOP] tts_stop hook failed: {e!r}")
     # Conversation mode plays through a separate sink and the LLM may still be

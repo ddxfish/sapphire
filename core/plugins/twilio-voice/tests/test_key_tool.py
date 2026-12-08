@@ -389,3 +389,64 @@ def test_a_second_call_from_the_same_number_never_restamps_the_live_one(saved):
     _call(system, chat)
     assert daemon._resolve_chat(system, "acct1", "+15551234567", dict(RULE, toolset="self")) == (chat, True)
     assert _offered(system, chat) == {"read_self", KEY}
+
+
+# ── whose a call is (v3 rung 4-10d) ──────────────────────────────────────────
+
+def test_the_start_up_heal_walks_every_persons_chats_as_that_person(saved, monkeypatch):
+    """It runs on the house's thread. Asked with nobody acting, the chat store
+    answers the first person's chats: a second person's call chat kept the
+    passphrase tool and the toolset a caller had unlocked."""
+    from core import acting
+    stores = {"alice": Store(den={"toolset": "self"}),
+              "bob": Store(den={"toolset": "house", "extra_tools": [KEY],
+                                daemon._HOLD: {"extra_tools": [], "toolset": "self"}})}
+    seen = []
+
+    class Llm:
+        @property
+        def session_manager(self):
+            return stores[acting.person()]
+
+        def list_chats(self):
+            seen.append(acting.who())
+            return [{"name": n} for n in stores[acting.person()].chats]
+
+    system = types.SimpleNamespace(llm_chat=Llm(), _twilio_active_calls={})
+    monkeypatch.setattr("core.api_fastapi.get_system", lambda: system)
+    monkeypatch.setattr(acting, "people", lambda: ["alice", "bob"])
+    acting.nobody(daemon._heal_holds)()
+    assert [(w.person, w.door) for w in seen] == [("alice", "phone"), ("bob", "phone")]
+    assert stores["bob"].chats["den"] == {"toolset": "self", "extra_tools": [], daemon._HOLD: None}
+    assert stores["alice"].chats["den"] == {"toolset": "self"}          # nothing of hers was held: untouched
+
+
+def test_a_call_acts_as_the_accounts_owner_from_its_first_line(monkeypatch):
+    """The SIP thread is the house's. Everything a call reads (its chat's
+    settings, People, the passphrase tool) used to be read with nobody acting."""
+    from core import acting
+    seen = []
+    monkeypatch.setattr(daemon, "_serve_call", lambda scope, caller, session: seen.append((acting.who(), scope)))
+    monkeypatch.setattr(acting, "account_owner", lambda plugin=None, account=None: f"owner of {plugin}/{account}")
+    acting.nobody(daemon._on_call)("work", "+15551234567", object())
+    who, scope = seen[0]
+    assert (who.person, who.door, scope) == ("owner of twilio-voice/work", "phone", "work")
+    assert acting.nobody(acting.person)() is None                        # and nobody again once the call is over
+
+
+def test_the_reaper_of_per_caller_chats_goes_through_every_persons(monkeypatch):
+    from core import acting
+    reaped = []
+
+    class Llm:
+        @property
+        def session_manager(self):
+            me = acting.who()
+            return types.SimpleNamespace(
+                reap_ephemeral_chats=lambda now, exclude=None: reaped.append((me.person, me.door, exclude)))
+
+    system = types.SimpleNamespace(llm_chat=Llm(), _twilio_active_calls={"on the line": {}})
+    monkeypatch.setattr("core.api_fastapi.get_system", lambda: system)
+    monkeypatch.setattr(acting, "people", lambda: ["alice", "bob"])
+    acting.nobody(daemon._reap_ephemeral)()
+    assert reaped == [("alice", "phone", {"on the line"}), ("bob", "phone", {"on the line"})]

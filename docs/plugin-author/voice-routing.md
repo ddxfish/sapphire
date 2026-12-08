@@ -16,7 +16,7 @@ No core change, no double voice.
 | Sentence-sized text as it is made | `tts_chunk_text` | every chat reply, per chunk, before synth | `tts_text` |
 | **Her audio**, sentence by sentence | `tts_chunk_audio` | every chat reply, once per audio segment (a long chunk comes in several), after synth | `metadata['audio']['audio_bytes']`, `['content_type']`, `metadata['chunk_text']`, `metadata['chunk_index']`, `metadata['segment']`, `metadata['plays_here']` |
 | Turn boundaries | `tts_stream_start`, `tts_stream_end` | once per chat reply | `metadata['stream_id']` |
-| Stopped | `tts_stop` | the user stopped her voice | `metadata['stream_id']` (or None + `chat_wide`) |
+| Stopped | `tts_stop` | the user stopped her voice | `metadata['stream_id']` (or None + `chat_wide`); `metadata['streams']`: the replies to drop (None = all) |
 
 Every chat reply reaches these hooks, with any voice. With Stream speech off, or a voice that can't stream (ElevenLabs, gTTS), the reply is made whole first and then released through the same hooks, so the audio arrives later, not differently. One chunk can arrive as several audio segments: key what you store on (`stream_id`, `chunk_index`, `segment`), or a long sentence overwrites itself. If your avatar does its own TTS from text, `post_llm` alone is enough and you never touch the TTS hooks. Full hook reference: [Hooks](hooks.md#streaming-tts-hooks).
 
