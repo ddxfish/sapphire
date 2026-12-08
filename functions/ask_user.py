@@ -75,7 +75,10 @@ def _screen_note():
         from core.event_bus import get_event_bus
         sm = get_system().llm_chat.session_manager
         here = sm._effective_chat_name() or ''
-        on_screen = get_event_bus().subscriber_count() > 0 and here == (sm.get_active_chat_name() or '')
+        from core import acting
+        # a browser of THIS person's: another person's open tab is not the one the card is for
+        on_screen = (get_event_bus().subscriber_count(acting.person() or acting.ONE) > 0
+                     and here == (sm.get_active_chat_name() or ''))
     except Exception:
         return ''
     if on_screen:

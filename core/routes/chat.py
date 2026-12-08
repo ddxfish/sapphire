@@ -732,7 +732,7 @@ async def event_stream(request: Request, _=Depends(require_login)):
         from core.event_bus import is_for
         bus = get_event_bus()
         checked = time.monotonic()
-        async for event in bus.async_subscribe():
+        async for event in bus.async_subscribe(person=me):
             if stamp and time.monotonic() - checked >= 5:
                 checked = time.monotonic()
                 if (get_password_hash() or '')[:29] != stamp:

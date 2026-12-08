@@ -488,20 +488,27 @@ TASKS = 'tasks'                                    # the Browser device's switch
 
 def may(who, device):
     """True when the turn `who` (turn()'s first answer) may use this paired
-    browser: a person's own turn always; a scheduled task's run only while
-    'Scheduled tasks may use this browser' is on for that device. Read from
-    the device each time, so switching it off stops a run at its next call."""
+    browser: the turn of the person whose browser it is, always; a scheduled
+    task of theirs only while 'Scheduled tasks may use this browser' is on
+    for that device. Read from the device each time, so switching it off
+    stops a run at its next call."""
     if who is None:
         return False
-    if not isinstance(who, tuple):
-        return True
     try:
+        from core import acting
         from core.devices import engine as devices
         row = devices.rows().get(device) or {}
+        # A paired browser is ITS OWNER'S, with that person's logins: another
+        # person's turn, or their task, never reaches it (v3 rung 4-10; any
+        # person's turn used to). Whose the turn is: whoever is acting.
+        if acting.device_owner(row) != (acting.person() or acting.ONE):
+            return False
+        if not isinstance(who, tuple):
+            return True
         return any(p.get('driver') == 'browser' and (p.get('config') or {}).get(TASKS) is True
                    for p in row.get('parts', []) if isinstance(p, dict)) and row.get('enabled', True) is not False
     except Exception as e:
-        logger.warning(f"[BROWSER] could not read {device}'s tasks switch ({type(e).__name__})")
+        logger.warning(f"[BROWSER] could not read whose {device} is, or its tasks switch ({type(e).__name__})")
         return False
 
 

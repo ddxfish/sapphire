@@ -252,9 +252,9 @@ def test_bob_talking_does_not_reset_alices_idle_clock(two_people, monkeypatch, t
 
 # ── clock timers ──
 
-@pytest.mark.xfail(**XFAIL, reason="clock_tools._timers is keyed by the timer's name: Bob's `tea` REPLACES Alice's, "
-                   "silently cancelled (R4-10, the newer doors)")
 def test_bobs_timer_does_not_cancel_alices_of_the_same_name(two_people, monkeypatch):
+    """Was an expected failure until R4-10: `_timers` was keyed by the timer's
+    name, and Bob's `tea` REPLACED Alice's, silently cancelled."""
     import time
     from core import acting
     import plugins.clock.tools.clock_tools as clock
@@ -280,6 +280,100 @@ def test_bobs_timer_does_not_cancel_alices_of_the_same_name(two_people, monkeypa
     finally:
         for cancel in running.values():
             cancel.set()                # both waiting threads end here
+
+
+def test_each_person_sees_stops_and_times_only_their_own(two_people, monkeypatch):
+    """get_time listed everyone's timers and stopwatches, and a delete took
+    whichever carried the name."""
+    import plugins.clock.tools.clock_tools as clock
+    monkeypatch.setattr(clock, '_timers', {})
+    monkeypatch.setattr(clock, '_stopwatches', {})
+    monkeypatch.setattr(clock, '_ping_unavailable', lambda: '')
+    monkeypatch.setattr(clock, '_timer_thread', lambda key, seconds, cancel: cancel.wait(30))
+    monkeypatch.setattr(clock, '_list_alarm_tasks', lambda: [])
+    try:
+        with two_people.alice():
+            clock._set_timer({'name': 'tea', 'time': '5m'})
+            clock._set_stopwatch({'name': 'run'})
+        with two_people.bob():
+            text, _ = clock._get_time({})
+            assert '`tea`' not in text and '`run`' not in text, "Alice's are not Bob's to see"
+            assert clock._set_timer({'name': 'tea', 'delete': True}) == ("No timer named 'tea'.", False)
+            assert clock._set_stopwatch({'name': 'run', 'delete': True})[1] is False
+            assert clock._set_stopwatch({'name': 'run'}) == ("Stopwatch 'run' started.", True), "his own, not 'already running'"
+        with two_people.alice():
+            text, _ = clock._get_time({})
+            assert '`tea`' in text and '`run`' in text
+            assert clock._set_timer({'name': 'tea', 'delete': True}) == ("Timer 'tea' cancelled.", True)
+    finally:
+        for t in list(clock._timers.values()):
+            t['cancel_event'].set()
+
+
+def test_an_alarm_of_the_same_name_is_each_persons_own(two_people, monkeypatch):
+    """set_alarm found "the" alarm by its name across every task: Bob setting
+    `wake` deleted Alice's, and get_time listed hers to him."""
+    import plugins.clock.tools.clock_tools as clock
+    from core import acting
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})     # who the stored ids are
+    tasks = [{'id': 'a1', 'name': '(alarm) wake', 'schedule': '0 7 * * *', 'person': 'a' * 32},
+             {'id': 'b1', 'name': '(alarm) wake', 'schedule': '30 8 * * *', 'person': 'b' * 32}]
+    with two_people.alice():
+        assert [a['fires_at'] for a in _alarms(clock, monkeypatch, tasks)] == ['07:00']
+    with two_people.bob():
+        assert [a['fires_at'] for a in _alarms(clock, monkeypatch, tasks)] == ['08:30']
+
+
+def _alarms(clock, monkeypatch, tasks):
+    import types
+    import core.api_fastapi as api
+    monkeypatch.setattr(api, 'get_system', lambda: types.SimpleNamespace(
+        continuity_scheduler=types.SimpleNamespace(list_tasks=lambda: [dict(t) for t in tasks])))
+    return clock._list_alarm_tasks()
+
+
+def test_another_persons_open_tab_is_not_a_browser_on_your_chat(two_people):
+    """ask_user asks "is a browser on this chat" to decide whether to say the
+    card's options aloud. Any open tab counted: Bob's meant Alice's card was
+    never read out."""
+    import asyncio
+    from core.event_bus import EventBus
+    bus = EventBus()
+
+    async def watch(person, after):
+        stream = bus.async_subscribe(person=person)
+        await stream.__anext__()                     # the "connected" event: the stream is registered
+        try:
+            return after()
+        finally:
+            await stream.aclose()
+    assert bus.subscriber_count('alice') == 0
+    assert asyncio.run(watch('bob', lambda: (bus.subscriber_count(), bus.subscriber_count('alice'), bus.subscriber_count('bob')))) == (1, 0, 1)
+    assert asyncio.run(watch(None, lambda: bus.subscriber_count('alice'))) == 1, "a stream nobody named counts for anyone, as before"
+    assert bus.subscriber_count() == 0 and bus._watchers == {}
+
+
+def test_a_paired_browser_is_its_owners_alone(two_people, monkeypatch):
+    """A person's own Brave or Chrome, paired as a device, with their logins.
+    `may()` answered True for ANY person's turn: Bob's turn drove Alice's
+    browser."""
+    from core import acting
+    from core.devices import engine as devices
+    from plugins.browser import engine
+    monkeypatch.setattr(acting, '_people', {'a' * 32: 'alice', 'b' * 32: 'bob'})
+    rows = {'alices-brave': {'id': 'alices-brave', 'person': 'a' * 32, 'enabled': True,
+                             'parts': [{'driver': 'browser', 'config': {'tasks': True}}]}}
+    monkeypatch.setattr(devices, 'rows', lambda: rows)
+    with two_people.alice():
+        assert engine.may('desk', 'alices-brave') is True, "her own turn, her own browser"
+        assert engine.may(('task', 't1', 1), 'alices-brave') is True, "her scheduled task, where she switched that on"
+    with two_people.bob():
+        assert engine.may('desk', 'alices-brave') is False
+        assert engine.may(('task', 't1', 1), 'alices-brave') is False
+    with two_people.alice():
+        assert engine.may(None, 'alices-brave') is False, "a turn nobody started gets nothing, as before"
+        rows['alices-brave']['parts'][0]['config']['tasks'] = False
+        assert engine.may(('task', 't1', 1), 'alices-brave') is False and engine.may('desk', 'alices-brave') is True
 
 
 # ── keyed by person from its first day ──

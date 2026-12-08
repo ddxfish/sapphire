@@ -118,7 +118,7 @@ def test_the_event_stream_ends_when_the_password_changes(monkeypatch):
     events = [{'type': 'a'}, {'type': 'b'}, {'type': 'c'}]
 
     class _Bus:
-        async def async_subscribe(self):
+        async def async_subscribe(self, person=None):
             for e in events:
                 yield e
     monkeypatch.setattr(eb, 'get_event_bus', lambda: _Bus())

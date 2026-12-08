@@ -117,6 +117,7 @@ class EventBus:
         self._lock = threading.Lock()
         self._subscribers: Dict[str, queue.Queue] = {}
         self._async_subscribers: Dict[str, tuple] = {}  # sub_id -> (asyncio.Queue, loop)
+        self._watchers: Dict[str, Any] = {}             # sub_id -> whose stream it is (the person; see subscriber_count)
         self._subscriber_counter = 0
         self._hooks = {}                 # event type -> (fn, ...): server-side listeners, see on()
         # sub_ids whose asyncio queue overflowed (marked from the loop thread
@@ -175,6 +176,7 @@ class EventBus:
 
             for sub_id in dead_async:
                 del self._async_subscribers[sub_id]
+                self._watchers.pop(sub_id, None)
                 self._async_overflow.discard(sub_id)
             # Drop overflow marks for subscribers that already disconnected
             # normally (their generator finally removed them) so the set
@@ -269,8 +271,9 @@ class EventBus:
                     del self._subscribers[sub_id]
             logger.debug(f"Subscriber disconnected: {sub_id}")
     
-    async def async_subscribe(self) -> AsyncGenerator[Dict[str, Any], None]:
-        """Async subscribe to events. No threadpool thread consumed."""
+    async def async_subscribe(self, person=None) -> AsyncGenerator[Dict[str, Any], None]:
+        """Async subscribe to events. No threadpool thread consumed. `person`:
+        whose stream it is (the stream door knows; see subscriber_count)."""
         sub_id = None
         aq = asyncio.Queue(maxsize=100)
         loop = asyncio.get_running_loop()
@@ -279,6 +282,7 @@ class EventBus:
             self._subscriber_counter += 1
             sub_id = f"async_sub_{self._subscriber_counter}"
             self._async_subscribers[sub_id] = (aq, loop)
+            self._watchers[sub_id] = person
 
         logger.debug(f"New async subscriber: {sub_id} — total: {len(self._subscribers) + len(self._async_subscribers)}")
 
@@ -288,9 +292,11 @@ class EventBus:
             boot_version = BOOT_VERSION
         except Exception:
             pass
-        yield {"type": "connected", "data": {"sub_id": sub_id, "boot_version": boot_version}, "timestamp": time.time()}
-
         try:
+            # (inside the try: a tab that left right after this first event
+            # ended the generator before the block below began, and its entry
+            # stayed counted as "a browser is listening" until it overflowed)
+            yield {"type": "connected", "data": {"sub_id": sub_id, "boot_version": boot_version}, "timestamp": time.time()}
             keepalive_count = 0
             while True:
                 # Overflowed or reaped: events were already dropped. End the
@@ -311,12 +317,18 @@ class EventBus:
         finally:
             with self._lock:
                 self._async_subscribers.pop(sub_id, None)
+                self._watchers.pop(sub_id, None)
             logger.debug(f"Async subscriber disconnected: {sub_id}")
 
-    def subscriber_count(self) -> int:
-        """Return current number of subscribers."""
+    def subscriber_count(self, person=None) -> int:
+        """Return current number of subscribers. With `person`: the streams
+        that are THAT person's (and any whose person is not known), for "is a
+        browser of theirs listening": another person's open tab is not one."""
         with self._lock:
-            return len(self._subscribers) + len(self._async_subscribers)
+            if person is None:
+                return len(self._subscribers) + len(self._async_subscribers)
+            return len(self._subscribers) + sum(1 for sub_id in self._async_subscribers
+                                                if self._watchers.get(sub_id) in (None, person))
 
 
 # Which keys of an event's data name a chat. ONE list, read by the sealed-chat

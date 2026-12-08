@@ -289,7 +289,7 @@ def _stream(person, events):
     from core.routes import chat as chatr
 
     class _Bus:
-        async def async_subscribe(self):
+        async def async_subscribe(self, person=None):
             for e in events:
                 yield e
     req = SimpleNamespace(session={'logged_in': True}, headers={})

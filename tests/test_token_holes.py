@@ -216,7 +216,7 @@ def test_a_keys_event_stream_ends_when_the_key_is_revoked(monkeypatch):
     import core.api_tokens as tokens_mod
 
     class _Bus:
-        async def async_subscribe(self):
+        async def async_subscribe(self, person=None):
             for e in ({'type': 'a'}, {'type': 'b'}, {'type': 'c'}):
                 yield e
     monkeypatch.setattr(eb, 'get_event_bus', lambda: _Bus())

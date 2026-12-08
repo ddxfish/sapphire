@@ -21,8 +21,26 @@ _PING_WAV = _PLUGIN_DIR / 'ping.wav'
 
 # In-memory state — timers + stopwatches. Lost on restart by design;
 # alarms persist via continuity scheduler.
-_timers = {}        # name -> {'thread', 'expires_at', 'cancel_event'}
-_stopwatches = {}   # name -> {'started_at'}
+# One person's timers and stopwatches: keyed (person, name) (v3 rung 4-10). They
+# were keyed by the bare name: a second person's "tea" REPLACED the first one's,
+# silently cancelled, and get_time listed everyone's.
+_timers = {}        # (person, name) -> {'thread', 'expires_at', 'cancel_event'}
+_stopwatches = {}   # (person, name) -> {'started_at'}
+
+
+def _key(name):
+    return acting.key(name, 'the clock (a timer or a stopwatch)')
+
+
+def _mine(table):
+    """{name: entry} of whoever is acting. Callers hold _state_lock."""
+    me = _key('')[0]
+    return {k[1]: v for k, v in table.items() if k[0] == me}
+
+
+def _my_task(task):
+    """Is this scheduled task (an alarm) the acting person's?"""
+    return acting.task_owner(task) == _key('')[0]
 _state_lock = threading.Lock()
 
 # Alarm task naming convention: "(alarm) <name>" so it reads naturally in the
@@ -247,7 +265,7 @@ def _list_alarm_tasks():
         out = []
         for t in tasks:
             name = t.get('name', '')
-            if not name.startswith(_ALARM_PREFIX):
+            if not name.startswith(_ALARM_PREFIX) or not _my_task(t):
                 continue
             user_name = name[len(_ALARM_PREFIX):]
             sched = t.get('schedule', '')
@@ -267,13 +285,13 @@ def _get_time(arguments):
     now = datetime.now()
     timers_out = []
     with _state_lock:
-        for name, t in list(_timers.items()):
+        for name, t in _mine(_timers).items():
             remaining = (t['expires_at'] - now).total_seconds()
             if remaining > 0:
                 timers_out.append({'name': name, 'remaining': _format_remaining(remaining)})
         stopwatches_out = [
             {'name': name, 'elapsed': _format_remaining((now - sw['started_at']).total_seconds())}
-            for name, sw in _stopwatches.items()
+            for name, sw in _mine(_stopwatches).items()
         ]
     alarms_out = _list_alarm_tasks()
 
@@ -297,17 +315,18 @@ def _get_time(arguments):
 # TOOL: set_timer
 # =============================================================================
 
-def _timer_thread(name, seconds, cancel_event):
-    """Wait until expiry or cancellation, then ping."""
+def _timer_thread(key, seconds, cancel_event):
+    """Wait until expiry or cancellation, then ping. `key`: the timer's own
+    (person, name), handed over: the thread never asks who is acting again."""
     if cancel_event.wait(timeout=seconds):
         return  # cancelled
     with _state_lock:
         # Verify this timer is still the active one for this name
-        t = _timers.get(name)
+        t = _timers.get(key)
         if not t or t['cancel_event'] is not cancel_event:
             return
-        _timers.pop(name, None)
-    logger.info(f"[clock] timer '{name}' expired")
+        _timers.pop(key, None)
+    logger.info(f"[clock] timer '{key[1]}' expired")
     _play_ping()
 
 
@@ -317,9 +336,10 @@ def _set_timer(arguments):
         return "name is required.", False
     delete = bool(arguments.get('delete', False))
 
+    key = _key(name)
     if delete:
         with _state_lock:
-            t = _timers.pop(name, None)
+            t = _timers.pop(key, None)
         if t:
             t['cancel_event'].set()
             return f"Timer '{name}' cancelled.", True
@@ -331,15 +351,15 @@ def _set_timer(arguments):
 
     # Replace existing timer with same name
     with _state_lock:
-        existing = _timers.pop(name, None)
+        existing = _timers.pop(key, None)
         if existing:
             existing['cancel_event'].set()
         cancel_event = threading.Event()
         thread = acting.spawn(
-            target=_timer_thread, args=(name, seconds, cancel_event), daemon=True,
+            target=_timer_thread, args=(key, seconds, cancel_event), daemon=True,
             name=f'clock-timer-{name}',
         )
-        _timers[name] = {
+        _timers[key] = {
             'thread': thread,
             'expires_at': datetime.now() + timedelta(seconds=seconds),
             'cancel_event': cancel_event,
@@ -363,18 +383,19 @@ def _set_stopwatch(arguments):
         return "name is required.", False
     delete = bool(arguments.get('delete', False))
 
+    key = _key(name)
     with _state_lock:
         if delete:
-            sw = _stopwatches.pop(name, None)
+            sw = _stopwatches.pop(key, None)
             if sw:
                 elapsed = (datetime.now() - sw['started_at']).total_seconds()
                 return f"Stopwatch '{name}' removed at {_format_remaining(elapsed)}.", True
             return f"No stopwatch named '{name}'.", False
-        existing = _stopwatches.get(name)
+        existing = _stopwatches.get(key)
         if existing:
             elapsed = (datetime.now() - existing['started_at']).total_seconds()
             return f"Stopwatch '{name}' already running — {_format_remaining(elapsed)} elapsed.", True
-        _stopwatches[name] = {'started_at': datetime.now()}
+        _stopwatches[key] = {'started_at': datetime.now()}
     return f"Stopwatch '{name}' started.", True
 
 
@@ -402,7 +423,7 @@ def _set_alarm(arguments):
     existing_id = None
     try:
         for t in scheduler.list_tasks():
-            if t.get('name') == task_name:
+            if t.get('name') == task_name and _my_task(t):      # another person's alarm of the same name is theirs
                 existing_id = t.get('id')
                 break
     except Exception as e:
