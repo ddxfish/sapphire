@@ -115,7 +115,7 @@ TOOLS = [
     },
     {
         "type": "function",
-        "class": "memory",
+        "class": "files",
         "writes": True,
         "category": "memory",
         "network": True,

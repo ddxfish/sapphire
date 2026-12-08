@@ -1165,6 +1165,22 @@ class FunctionManager:
     def tool_meta(self, name):
         return self._meta().get(name)
 
+    def cap_tools(self, tools):
+        """`tools` without the ones the API key that started what is running
+        may not use (core/token_perms.py turn_cap). Unchanged, the same list,
+        when no key did: the person, the house. For the two places a turn's
+        tool list is made; the calls themselves are checked in
+        _execute_function."""
+        from core import token_perms
+        key = token_perms.turn_cap()
+        if key is None or not tools:
+            return tools
+        kept = [t for t in tools
+                if token_perms.lacks(key, self.tool_class((t.get('function') or {}).get('name'))) is None]
+        if len(kept) != len(tools):
+            logger.debug(f"[KEY] {len(tools) - len(kept)} of {len(tools)} tools withheld from what the API key {key['id']} started")
+        return kept
+
     def tool_class(self, name):
         """The token class of a loaded tool (core/token_perms.py tool_class:
         what it declares, else the default for where it came from), or '' for
@@ -1511,6 +1527,22 @@ class FunctionManager:
             restore_scopes(scopes)
 
         start_time = time.time()
+
+        # What an API key started runs only the tools that key's ticks cover
+        # (core/token_perms.py turn_cap). HERE, ahead of every lane's own
+        # list, because this is the one place every tool call lands: a turn,
+        # a task, an agent, a tool that runs another tool, the MCP door. Ahead
+        # of the list check too, so she is told WHY (the list a capped turn
+        # was given no longer names the tool).
+        from core import token_perms
+        _key = token_perms.turn_cap()
+        if _key is not None and self.tool_meta(function_name) is not None:
+            _missing = token_perms.lacks(_key, self.tool_class(function_name))
+            if _missing is not None:
+                result = token_perms.tool_refusal(function_name, _missing, _key)
+                logger.info(f"Function '{function_name}' refused: the API key {_key['id']} that started this lacks '{_missing[0]}'")
+                self._log_tool_call(function_name, arguments, result, time.time() - start_time, False)
+                return _ret(result, False)
 
         # Validate function was available when sent to LLM (snapshot). An
         # EMPTY snapshot is a turn that was given no tools. Every core door

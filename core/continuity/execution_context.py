@@ -301,6 +301,9 @@ class ExecutionContext:
                                       drop_tools=self.task_settings.get("drop_tools"),
                                       closed_scopes=closed_scopes(self.task_settings),
                                       mode=self._prompt_mode)
+        # A task run now by an API key, an agent a key's turn spawned: the
+        # tools that key's ticks cover (core/token_perms.py turn_cap).
+        tools = self.fm.cap_tools(tools)
         logger.info(f"[ExecCtx] Toolset '{toolset_name}': {len(tools or [])} tools")
         return tools
 

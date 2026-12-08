@@ -140,7 +140,7 @@ TOOLS = [
     },
     {
         "type": "function",
-        "class": "memory",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
@@ -197,7 +197,7 @@ TOOLS = [
     },
     {
         "type": "function",
-        "class": "memory",
+        "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {

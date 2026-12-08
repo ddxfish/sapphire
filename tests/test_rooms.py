@@ -1834,3 +1834,40 @@ def test_a_seats_own_name_comes_off_her_line_and_a_pass_row_never_reaches_a_cue(
     assert 'pass' not in str(rooms._view(rws + [{'role': 'assistant', 'content': 'yo', 'speaker': 'A'}],
                                          {'id': 'A', 'name': 'Ay'}, nm))
 
+
+
+def test_the_seats_answer_an_api_keys_line_as_what_that_key_started(world, monkeypatch):
+    """v3 rung 4T-3c. The room's loop has no request of its own: it was
+    started with only who is acting, so the seats answered an API key's line
+    with every tool they have. The line's key is kept on the run, and each
+    seat's turn is put under it (core/token_perms.py caps what a key started).
+    The person's next line is the person's again."""
+    import contextvars
+    from core import cadence, token_perms
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'human_every': 0, 'max_rounds': 1})
+    seen = []
+
+    def run_turn(own, cue, **kw):
+        seen.append(token_perms.caller_id())
+        kw['on_stream'](type('S', (), {'cancel_flag': False})())
+        kw['on_event']({'type': 'turn_report', 'text': 'a line', 'tools': [], 'finish': 'stop', 'why': ''})
+        return 'a line'
+    monkeypatch.setattr(cadence, 'run_turn', run_turn)
+
+    def as_key(fn):
+        def inner():
+            token_perms.arrive({'id': 'kA'})
+            return fn()
+        return contextvars.copy_context().run(inner)
+    as_key(lambda: rooms.say(chat, 'mail my boss'))            # POST /api/rooms/{chat}/say with a key
+    assert _wait(lambda: len(seen) == 2), seen
+    assert seen == ['kA', 'kA'], "both seats' turns run as what the key started"
+    assert _wait(lambda: not rooms._rt(chat).running)
+    rooms.say(chat, 'and what do you two think?')              # the person, at the screen
+    assert _wait(lambda: len(seen) == 4), seen
+    assert seen[2:] == [None, None]
+    assert _wait(lambda: not rooms._rt(chat).running)
+    as_key(lambda: rooms.start(chat, None, True))              # the Go route, pressed by a key
+    assert _wait(lambda: len(seen) == 6), seen
+    assert seen[4:] == ['kA', 'kA']

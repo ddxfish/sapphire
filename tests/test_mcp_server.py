@@ -29,6 +29,7 @@ def world(monkeypatch):
         'memory':  {'tools': [_tool('remember')], '_plugin': 'memory', 'emoji': '🧠'},
     }
     fm.get_hidden_functions.return_value = {'secret_probe'}
+    fm.cap_tools.side_effect = lambda tools: tools                 # no API key started this: nothing is capped
     fm.execute_function.return_value = ('sunny, 20 C', True)
     sm = MagicMock()
     chats = {'desk-sapph': {'private_chat': False}}

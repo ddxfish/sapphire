@@ -65,7 +65,11 @@ def deposit(chat, frames=None, text=None, source=None):
     tx = str(text or '').strip()[:MAX_TEXT]
     if not fr and not tx:
         return None
-    entry = {'frames': fr, 'text': tx, 'source': str(source or '')[:40], 'at': time.time()}
+    # `key`: the API key that deposited it, if one did. Her cadence turn that
+    # reads these words runs with the tools that key's ticks cover.
+    from core import token_perms
+    entry = {'frames': fr, 'text': tx, 'source': str(source or '')[:40], 'at': time.time(),
+             'key': token_perms.caller_id()}
     with _lock:
         _inbox[_key(chat)] = entry
     logger.debug(f"[PERCEPTION] deposit -> '{chat}': {len(fr)} frame(s), {len(tx)} chars ({entry['source']})")

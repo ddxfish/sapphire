@@ -223,10 +223,14 @@ def catalogue(system):
     return out
 
 
-def exposed(system, persona=None):
+def exposed(system, persona=None, capped=True):
     """The tools this door offers right now, in MCP's own shape:
     [{name, description, inputSchema}]. Own two first, then what the caller's
-    persona gives it, then the ticked ones that are still here and not scoped."""
+    persona gives it, then the ticked ones that are still here and not scoped.
+    `capped`: of the ticked ones, only those the calling key's own permissions
+    cover (fm.cap_tools; a plain key so far). call() asks uncapped, so a tool
+    the key may not use is refused in words that say why, not as "no such
+    tool"."""
     from core import mcp_persona
     tools = [dict(_TOOLS[n]) for n in own()] + mcp_persona.offered(persona) + seat_tools(persona)
     fm = getattr(getattr(system, 'llm_chat', None), 'function_manager', None)
@@ -237,7 +241,8 @@ def exposed(system, persona=None):
     for info in fm.function_modules.values():
         if (info.get('_plugin') or 'core') in scoped:
             continue
-        for tool in info.get('tools') or []:
+        offered = [t for t in info.get('tools') or [] if isinstance(t, dict)]
+        for tool in (fm.cap_tools(offered) if capped else offered):
             f = tool.get('function') or {}
             name = f.get('name')
             if name in on and name not in hidden and name not in seen:
@@ -429,10 +434,18 @@ def call(system, name, args, where='', persona=None):
     from core import mcp_persona
     if name in mcp_persona.NAMES:
         return mcp_persona.call(system, persona, name, args)
-    allowed = {t['name'] for t in exposed(system)}
+    allowed = {t['name'] for t in exposed(system, capped=False)}       # the key's own cap is asked below, in the routes' words
     if name not in allowed:
         return f"There is no tool named '{name}' on this door.", False
     fm = system.llm_chat.function_manager
+    # the calling key's own permissions, in the words its routes use (the same
+    # check sits in execute_function, worded for her in a turn)
+    from core import token_perms
+    key = token_perms.turn_cap()
+    if key is not None:
+        missing = token_perms.lacks(key, fm.tool_class(name))
+        if missing is not None:
+            return token_perms.refusal(missing, f"The tool '{name}'"), False
     token = client.set(persona or 'client')
     # A tool called at this door has no chat of its own, and "this chat" used
     # to fall through to whatever the person had open. While that is a PRIVATE

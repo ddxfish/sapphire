@@ -177,6 +177,8 @@ export default {
                     Tokens are shown ONCE at creation \u2014 save it then.
                     Independent of your login password. Revocable per-token.
                     A new key can <b>read</b>, and nothing more: open it below and tick what else it may do.
+                    The same ticks limit her tools in anything the key starts: a key that may only talk
+                    cannot have her send mail or run a command.
                     Some things no key may do, whatever is ticked (installing plugins, reading stored passwords,
                     making keys): those take your signed-in browser.
                     Give a key a persona and it opens the MCP door only: an MCP client that uses it

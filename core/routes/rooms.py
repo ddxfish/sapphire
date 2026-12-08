@@ -159,7 +159,7 @@ async def start(chat: str, request: Request, _=Depends(require_login)):
         rounds = None if rounds is None else max(0, int(rounds))
     except (TypeError, ValueError):
         rounds = None
-    return await _call(rooms.start, chat, rounds)
+    return await _call(rooms.start, chat, rounds, True)      # by_key: the seats run for whoever pressed Go
 
 
 @router.post("/api/rooms/{chat}/stop")

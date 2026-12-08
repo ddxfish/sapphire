@@ -36,8 +36,12 @@ def temp_tokens_file(tmp_path, monkeypatch):
 
     import core.api_tokens as mod
     monkeypatch.setattr(mod, "API_TOKENS_FILE", fake_file)
-    # Recreate the singleton against the new path
-    mod.api_tokens = mod.ApiTokensManager()
+    # Recreate the singleton against the new path. Through monkeypatch: a bare
+    # assignment left this temp manager as the app's key store for every test
+    # that ran after this file in the same process (found 2026-12-08: a test
+    # that held the real singleton from its import patched one object while
+    # the code asked another).
+    monkeypatch.setattr(mod, "api_tokens", mod.ApiTokensManager())
     return fake_file
 
 

@@ -25,7 +25,7 @@ Give each client its own key, so you can revoke one without touching the others.
 | the tools you ticked | Run as if she called them |
 | `room_invite`, `room_reset`, `room_update` | Only while chat-room invites are on (`MCP_ROOM_INVITES`): invite her into a room on your side, reset it, update it |
 
-A key with no persona needs the **Talk to her** permission to come through this door at all (Settings > System > API Keys); a persona key does not.
+A key with no persona needs the **Talk to her** permission to come through this door at all (Settings > System > API Keys); a persona key does not. Of the tools you ticked, such a key is listed and may call only those its own permissions cover (a device action needs *Devices and this machine*, her browser needs *Accounts and the outside world*), and a turn it starts with `ask` or `tell` gives her only those tools too. A persona key is not narrowed this way yet.
 
 **A key bound to a persona** also gets, as that persona (its voice, its memory scope; the client can't pick another):
 

@@ -179,6 +179,17 @@ def build_ghost_message(
     if waiting_line:
         contributions.append(("(core)", waiting_line))
 
+    # Built-in: an API key started this turn and its permissions cap her
+    # tools in it (core/token_perms.py). Said every such turn: her history,
+    # her prompt and her memory still name tools this turn does not have.
+    try:
+        from core import token_perms
+        key_line = token_perms.cap_line()
+    except Exception:
+        key_line = None
+    if key_line:
+        contributions.append(("(core)", key_line))
+
     # Built-in: spice — unless SPICE_DELIVERY routes it into the system prompt
     # instead (unattributed there; here it's labeled app context, which some
     # models narrate as "my app told me to"). See _get_system_prompt.

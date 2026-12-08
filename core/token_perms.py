@@ -30,8 +30,8 @@
 #   files     files on this machine
 #   system    code and commands on this machine, or one it reaches
 #   backup, data   a backup; a bulk import
-# NOTHING ENFORCES A TOOL'S CLASS YET: the cap on a key's turn and the MCP
-# door's per-tool check are the next steps.
+# A PLAIN key's turn is capped by it (turn_cap, below). A persona key's turn
+# and the MCP door's own tools are the next step.
 #
 # Every route a token can reach has a CLASS, finer than the ticks, so a tick can
 # be split later without reading a single route again. Core routes: the table
@@ -45,12 +45,12 @@
 # hand: core/auth.require_login, and for plugin routes the dispatcher in
 # core/routes/plugins.py. A signed-in browser is never asked.
 #
-# NOT here yet (4T-3, in steps): what a key may do at the MCP door, and a cap on
-# her tools inside a token's own chat turn. A token that may `talk` can still
-# ask her to do what that chat's tools allow. The first step is below: the key
-# that started something can be asked for (`started_by`).
+# NOT here yet (4T-3, in steps): what a PERSONA key may do, at the MCP door and
+# through her. A plain key is capped: at the routes (above), and in what it
+# starts (her tools in its turn, `turn_cap` below).
 import json
 import logging
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -79,6 +79,26 @@ def caller_id():
     """The id of the key that started what is running now, or None. No look
     at the store: for a place that only needs to tell callers apart."""
     return _caller.get()
+
+
+@contextmanager
+def as_caller(key_id):
+    """A block run as what the key `key_id` started (None: as nobody's key).
+    For a house loop that does a key's work one item at a time and has no
+    request of its own: a room's seats answering a key's line, her cadence
+    turn that reads what a key deposited."""
+    token = _caller.set(str(key_id) if key_id else None)
+    try:
+        yield
+    finally:
+        _caller.reset(token)
+
+
+def _name(key):
+    """A key's name as it is quoted to her: one line, no quote marks of its
+    own (the person typed it; it must not break the line it sits in)."""
+    name = ' '.join(str(key.get('name') or '').replace("'", '').replace('"', '').split())[:64]
+    return f" '{name}'" if name else ''
 
 
 def started_by():
@@ -159,6 +179,57 @@ def plugin_class(method, declared):
     if declared in CLASSES:
         return declared
     return 'read' if str(method).upper() == 'GET' else 'plugin'
+
+
+# ── The cap: her tools in what a key started (v3 rung 4T-3c) ──
+# A key that may only talk used to be able to have her do anything her tools
+# can: "delete that chat and mail my boss" was a message like any other. Now
+# what a key started runs with the tools the key's own ticks cover, read by
+# each tool's class, and nothing else: in the list the model is given (a chat
+# turn: chat_streaming's _filtered_enabled_tools; a task or an agent:
+# ExecutionContext), and again where every tool call lands
+# (function_manager._execute_function), which is the one place every lane
+# shares: a tool that runs another tool, the MCP door's own calls.
+# The person at their own screen is never capped, nor the house's own work.
+
+def turn_cap():
+    """The key whose ticks cap her tools in what is running now, or None when
+    nothing is capped. A PERSONA key is not capped yet: its ticks arrive with
+    the MCP door's own step (it holds none today, and the page draws it none),
+    and capping it first would take every tool from every persona client."""
+    record = started_by()
+    if record is None or record.get('persona'):
+        return None
+    return record
+
+
+def tool_refusal(tool, missing, key):
+    """Her words when a tool is refused to the key that started the turn."""
+    words = missing[1] if missing and missing[0] else 'a permission no API key holds'
+    name = _name(key)
+    if key.get('gone'):
+        return (f"'{tool}' cannot run: the API key that started this turn has been revoked since. "
+                f"Say so in your answer; do not try another way.")
+    return (f"'{tool}' cannot run in this turn. An API key{name} started it, and that key does not hold the "
+            f"permission \"{words}\". Do not look for another way to do it: tell whoever asked that the key "
+            f"needs that permission (Settings > System > API Keys).")
+
+
+def cap_line():
+    """One line for her, at the top of a capped turn (core/ghost_messages.py),
+    or None: whose key started it and what it may use, so she does not promise
+    what this turn cannot do."""
+    key = turn_cap()
+    if key is None:
+        return None
+    name = _name(key)
+    if key.get('gone'):
+        return f"API key: the key{name} that started this turn has been revoked. Only your reading tools are in your list."
+    has = [words for tick, words, _ in TICKS if tick in key['permissions'] and tick != 'browser']
+    return (f"API key: this turn was started by the API key{name}, not typed by the user. Its permissions: "
+            + (', '.join(f'"{w}"' for w in has) if has else 'reading only')
+            + ". A tool that needs another permission is not in your list this turn; if you are asked for one, "
+              "say the key lacks that permission.")
 
 
 def tool_class(declared, dynamic=False):

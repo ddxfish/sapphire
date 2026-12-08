@@ -780,6 +780,21 @@ def run_continuity_task(task_id: str, request: Request, _=Depends(require_login)
         task = system.continuity_scheduler.get_task(task_id)
         if task and _task_private(system, task):
             raise HTTPException(status_code=403, detail="This task is private, and API tokens can't run or read private tasks.")
+        # A task that is a turn of hers runs with the tools this key's ticks
+        # cover (core/token_perms.py turn_cap). One that is NOT a turn never
+        # meets a tool call, so it is asked for here: a Device task runs a
+        # device's action as its owner (a lock, a light, an ssh command), a
+        # plugin's task runs the plugin's own code (an offsite backup).
+        need = None
+        if task and task.get('device_action'):
+            need = 'devices'
+        elif task and str(task.get('source') or '').startswith('plugin:'):
+            need = 'plugin'
+        if need:
+            from core import token_perms
+            missing = token_perms.lacks(getattr(request.state, 'token', None) or {}, need)
+            if missing is not None:
+                raise HTTPException(status_code=403, detail=token_perms.refusal(missing, "Running this task"))
     result = system.continuity_scheduler.run_task_now(task_id)
     return result
 

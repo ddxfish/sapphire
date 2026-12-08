@@ -64,7 +64,7 @@ TOOLS = [
                                  "properties": {"connection": {"type": "string", "description": "One connection name or platform"},
                                                 "post_id": {"type": "string"}},
                                  "required": ["connection", "post_id"]}}},
-    {"type": "function", "class": "chat", "is_local": True,
+    {"type": "function", "class": "files", "is_local": True,
      "function": {"name": "social_meme",
                   "description": "Caption an image meme-style: bold white text with a black edge, top and bottom. Gives back a new image handle to post.",
                   "parameters": {"type": "object",

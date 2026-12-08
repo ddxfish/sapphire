@@ -616,7 +616,11 @@ def _fire_as_owner(rec):
         images = (percept or {}).get('frames') if rec['send_frames'] else None
         if images:
             images = images[-max(1, rec['frames_per_tick']):]
-        run_turn(chat, text, images=images, speak=rec.get('speak'))
+        # what an API key deposited (a game's poke, a perception) is read by
+        # this turn: it runs as what that key started (core/token_perms.py)
+        from core import token_perms
+        with token_perms.as_caller((percept or {}).get('key')):
+            run_turn(chat, text, images=images, speak=rec.get('speak'))
         with _lock:
             if _still(rec):
                 rec['last_at'] = _now()

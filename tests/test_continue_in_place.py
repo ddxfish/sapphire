@@ -241,6 +241,7 @@ class TestEngine:
             # text is just text (hunt 2026-11-12)
             # (the open chat's turn builds its tools, R4-6b)
             fm.resolve_tools.return_value = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
+            fm.cap_tools.side_effect = lambda tools: tools         # no API key started this turn: nothing is capped
             sm = mock_main.session_manager
             sm.get_chat_settings.return_value = {}
             sm.get_active_chat_name.return_value = "t_chat"

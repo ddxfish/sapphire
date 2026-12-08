@@ -1183,6 +1183,12 @@ def take_line(chat, items):
             speaker, name = f"{src.split(':', 1)[0] or 'door'}:{who or src}", who or src
         append_line(chat, 'user', text, speaker, name, images=getattr(it, 'images', None))
     rt = _rt(chat)
+    # Whose line wakes the seats: an API key's (this runs in the context the
+    # line was put from) or the person's. The loop has no request of its own,
+    # so the seats' turns are put under it (_item): what a key started runs
+    # with the tools that key's ticks cover (core/token_perms.py).
+    from core import token_perms
+    rt.key = token_perms.caller_id()
     if human:
         rt.heard = heard
         rt.since_human = 0
@@ -1298,6 +1304,7 @@ class _Runtime:
         self.waiting = False
         self.skip = 0
         self.since_human = 0      # rounds since the person's last line (the human_every count)
+        self.key = None           # the API key whose line (or Go) the seats are answering now; None: the person's
         self.said = 0             # the person's lines landed this runtime ...
         self.read = 0             # ... and how many of them the latest cue had read: said > read = one nobody has answered
         self.read_was = 0         # `read` before the seat in hand: a seat skipped before any cue gives it back (_uncued)
@@ -1340,16 +1347,20 @@ def _publish_state(rt):
     publish('room_state', state(rt.chat), ephemeral=True)
 
 
-def start(chat, rounds=None):
+def start(chat, rounds=None, by_key=False):
     """Go. A waiting room wakes for one more round; a stopped room runs.
     rounds=N: the seats talk N rounds before the human_every rule is asked
-    again ("skip my turn for N rounds")."""
+    again ("skip my turn for N rounds"). `by_key`: the Go route's own call
+    (a person's or an API key's): the seats run for whoever pressed it."""
     _, room = _room(chat)
     if not room['bots_enabled']:
         raise RoomError('Bots are switched off in this room.')
     if not [x for x in room['seats'] if x.get('enabled', True)]:
         raise RoomError('This room has no seats switched on.')
     rt = _rt(chat)
+    if by_key:
+        from core import token_perms
+        rt.key = token_perms.caller_id()
     with _lock:
         if rounds is not None:
             rt.skip = max(0, int(rounds))
@@ -1563,8 +1574,10 @@ def _item(rt, fn, who):
     someone spoke. The inbox refusing ends the run; anything else is a notice."""
     from core.chat import inbox
     chat = rt.chat
+    from core import token_perms
     try:
-        return bool(inbox.turn(chat, fn, source=SOURCE, lane='now'))
+        with token_perms.as_caller(rt.key):          # the item runs in the context it is put from
+            return bool(inbox.turn(chat, fn, source=SOURCE, lane='now'))
     except inbox.InboxRefused as e:
         logger.warning(f"[ROOM] '{chat}': the inbox refused a seat turn: {e}")
         rt.stop_flag.set()

@@ -25,8 +25,8 @@
     "scan.py": "sha256:de38ce022f896aa246c8e5646d77065d2461d2e0566052bdd3cdc01cd631cd6a",
     "store.py": "sha256:cf4a4f3c08d6760cd44415cbafaf3cc38e5b5426d631e9a1bf516da64e615510",
     "tests/test_social_core.py": "sha256:8e468d439f82c59f5b03c8defe7b9a2bf9deae3e10127f845198eb255bf4fad1",
-    "tools/social.py": "sha256:92627ff0db989b7394e0f02830ba9cc7778683cfcdedd08333907cf23de05311",
+    "tools/social.py": "sha256:423a6dab64a0f7e538e667f6d967fdc8b7e90fbdc8dcd05a0632676b3ba5ba4d",
     "web/index.js": "sha256:34e923bd21b77d34a8bca1fe0038a486db2faed5fbec209e70a94b98261a08c5"
   },
-  "signature": "P/8MlFnAO0/11KbVBOtmrvRR3L7zdjx8+finyVzkxfR1Ip2xL9TaLnzdt44RE81c+mFSdSRltENBMgCN769OCg=="
+  "signature": "m/yIQPrw52YsBBYptswq4x25h2M3DjM+u8DoUDMrgAVotvrJVUITF8zXUREQw+b7k3qjmXsue6t5Xx77SvhIBQ=="
 }

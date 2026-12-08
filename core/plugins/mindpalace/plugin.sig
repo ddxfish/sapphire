@@ -77,16 +77,16 @@
     "tools/librarian.py": "sha256:501f772631472399fb73f1463f0d02c2908773893e8e5e6ed6e10a83d1fdcb15",
     "tools/librarian_tools.py": "sha256:a0ca5ce8d030b9c4148d9cbef9f0ffaae4796a7e416f7118569617fa8167f2a6",
     "tools/library.py": "sha256:9f232c1aad10733badbdc772e9860e704e4e9d2490b023faad72bb8be85d4b3d",
-    "tools/library_tools.py": "sha256:208b627018c8bd85039a339d0be6d71e8a8fd70cc91dc5413ab77065fe906706",
+    "tools/library_tools.py": "sha256:12cdf82f2bddae1d2fadebbfb451800108472e79ca1bc5ab06fc499c12bba9b1",
     "tools/metadata.py": "sha256:357e88459b5ef59bb2333b087fd68a2006ff5ac61b0a9cb885c6469f776e9972",
     "tools/palace_tools.py": "sha256:75c5cdcc2afa222dad2f88ccb3e9b7b58d6445c007636b21c5f7de470a94f6ae",
     "tools/prompt_audit.py": "sha256:4d845754bc1c3808383daef6ed3a1caaa2fc7c5c3cfbbfc35cf923f55b70cccd",
-    "tools/self_tools.py": "sha256:7450f684e860ad02da43656857b9660aace74e686a4930a9a651aece26bb4a82",
+    "tools/self_tools.py": "sha256:d3e7a4ca3a80f1fc127154c5ebdc1dd56e066746ae7d3ca1bcdd46e1dff82c34",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
     "tools/templates.py": "sha256:1d9dc056fcb5006faef08ef1a314b32fbe89900c2e8db28ec5c7d4741017b933",
     "tools/temporal.py": "sha256:4c89314cda5e3419f4ac7925d0d9fa7353198473c79d7e7afc226246c101ab13",
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "K0V8HIJt1TxY1JQEAMuf/S19DzzXLjlB5TLVXzUA7CmH6IdoNWE58hk9fhiUOAQCeNvJrotwQcyQZvczV9l+Dg=="
+  "signature": "nLIlNiGMY57xo+nWIAgazjuNgqj34s0WHqIF2AsLjbIjMSszl8L6iE0fvjVC07UDY84ZKLD0th/KOjv7EZxZCA=="
 }

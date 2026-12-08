@@ -876,7 +876,10 @@ class StreamingChat:
                              if t.get("function", {}).get("name") in _kept]
                 except Exception as e:
                     logger.warning(f"tools_filter hook failed (unfiltered list ships): {e}")
-                return tools
+                # and what the API key that started this turn may use, when a
+                # key did (v3 rung 4T-3c). In this closure, so the refresh
+                # after every tool cycle applies it again.
+                return self.main_chat.function_manager.cap_tools(tools)
 
             enabled_tools = _filtered_enabled_tools()
             _allowed_tool_names = {t["function"]["name"] for t in enabled_tools if "function" in t}
