@@ -64,7 +64,11 @@ def run(device, capability, action, value, config, secrets, call_tool):
         return f"A browser has no {capability} / {action}; use the browser_ tools to work in it.", False
     from plugins.browser import bridge, engine
     from core.mcp_server import client
-    who, started_by = (None, 'an MCP caller') if client.get() is not None else engine.turn()
+    from core import token_perms
+    if token_perms.caller_id() is not None:        # an API key, at the door or through a turn it started
+        who, started_by = None, 'an API key'
+    else:
+        who, started_by = (None, 'an MCP caller') if client.get() is not None else engine.turn()
     if not engine.may(who, device['id']):          # their tab titles and addresses are theirs, as the tabs are
         return engine.refused(who, started_by, device['label']), False
     b = bridge.get(device['id'])

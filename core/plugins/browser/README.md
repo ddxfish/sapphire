@@ -5,9 +5,17 @@ accessibility tree) with a `[ref=eN]` on every control; `browser_act` uses it.
 
 - Tools: `browser_open`, `browser_look` (fresh read, wait, part, screenshot),
   `browser_act`, `browser_tabs`, `browser_console`, `browser_js`.
-- Lanes: her turns use the `sapphire` profile, MCP callers (tick the tools under
-  Settings > MCP Server) get `mcp-<persona>`. Profiles live in `user/browser/`.
-- Guard rails (on by default) hold her lane only. All her traffic goes through
+- Lanes: her turns use the `sapphire` profile. Each API key at the MCP door
+  (tick the tools under Settings > MCP Server) has a browser of its own,
+  `mcp-k-<key id>`, and in a turn that key started she browses in
+  `her-k-<key id>`, never in her own. The person's own browser at that door
+  uses `mcp-client`. Profiles live in `user/browser/`. (A persona's older
+  `mcp-<persona>` profile becomes its key's own when that persona has one key.)
+- Signed in to this Sapphire: her own lane while **Log in to this Sapphire** is
+  on, and a key's lanes only while that key also holds the **Logged-in browser
+  lane** permission (Settings > System > API Keys). Such a browser is you.
+- Guard rails (on by default) hold her lanes: her own and `her-k-*`. A key's own
+  browser is not railed. All her traffic goes through
   a small proxy inside the plugin that checks every connection's address, so
   redirects and a page's WebSockets can't reach the local network either.
   Self-login is off by default.

@@ -75,11 +75,11 @@ function _permissionsHtml(t, ticks) {
         ? 'Every persona key can come through the MCP door, ask what it offers, and read its persona\u2019s memory.'
         : 'Every key can read: chats that are not private, her memory, lists and status.';
     const rows = ticks.map(k => {
-        const later = k.id === 'browser';       // the browser lane's login arrives with the MCP step
+        const wide = k.id === 'browser';        // a signed-in browser is the person: it stands apart from the rest
         return `
-            <label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-size:var(--font-sm);${later ? 'opacity:.55' : 'cursor:pointer'}">
-                <input type="checkbox" data-tick="${_escapeHtml(k.id)}" ${(t.permissions || []).includes(k.id) ? 'checked' : ''} ${later ? 'disabled' : ''} style="margin-top:3px">
-                <span><b>${_escapeHtml(k.label)}</b><br><span class="text-muted" style="font-size:var(--font-xs)">${_escapeHtml(k.words)}</span></span>
+            <label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;font-size:var(--font-sm);cursor:pointer${wide ? ';margin-top:6px;border-top:1px solid var(--border);padding-top:8px' : ''}">
+                <input type="checkbox" data-tick="${_escapeHtml(k.id)}" ${(t.permissions || []).includes(k.id) ? 'checked' : ''} style="margin-top:3px">
+                <span><b>${_escapeHtml(k.label)}</b>${wide ? ' <span style="color:var(--warning, #d9a400);font-size:var(--font-xs)">everything you can do</span>' : ''}<br><span class="text-muted" style="font-size:var(--font-xs)">${_escapeHtml(k.words)}</span></span>
             </label>`;
     }).join('');
     return `

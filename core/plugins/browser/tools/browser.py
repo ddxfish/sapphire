@@ -178,12 +178,35 @@ def _started():
     return _engine().turn()
 
 
+def _key():
+    """The id of the API key that started what is running (its own call at the
+    MCP door, or a turn of hers it started), or None."""
+    from core import token_perms
+    return token_perms.caller_id()
+
+
+def _own_lane(eng):
+    """The lane this call works in when nothing is in hand. An API key: a
+    lane of its own (at the door: its browser; in a turn it started: the one
+    she drives for it). Else her own, or the plain MCP lane of the person's
+    browser at the door."""
+    key, who = _key(), _who()
+    if key is not None:
+        return eng.key_lane(key, hers=who is None)
+    return eng.lane_name(who)
+
+
 def execute(function_name, arguments, config, plugin_settings=None):
     eng = _engine()
     eng.apply(plugin_settings)
     who = _who()
-    name = eng.lane_name(who)
-    turn = _started() if who is None else (None, 'an MCP caller')
+    name = _own_lane(eng)
+    if _key() is not None:
+        # never her own browser (her logins, a session that is the person),
+        # never a person's: whatever kind of turn the key started
+        turn = (None, 'an API key')
+    else:
+        turn = _started() if who is None else (None, 'an MCP caller')
     _turn.set(turn)
     if turn[0]:
         name = eng.hand(turn[0])               # her own browser, or the person's this chat switched to
@@ -635,7 +658,7 @@ async def _tabs(name, args):
     where, i = _index(args.get('index'))
     chat, started_by = _turn.get()
     mine = chat is not None                                # the person's own turn, or a scheduled task's run
-    own = eng.lane_name(_who())                            # the caller's own lane, whatever is in hand
+    own = _own_lane(eng)                                   # the caller's own lane, whatever is in hand
     theirs = {b.name: b for b in map(eng.bridge.get, eng.bridge.names())    # the paired browsers open to this turn
               if b and b.info.get('v') and eng.may(chat, b.name)} if mine else {}
     if action == 'new' and not where and name.startswith(eng.EXT):

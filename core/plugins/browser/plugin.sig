@@ -1,15 +1,15 @@
 {
   "plugin": "browser",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "files": {
-    "README.md": "sha256:9cc36eadf725c7eb8d92e6b8410b786449016d2425fff08ead17dadba2403a4d",
+    "README.md": "sha256:84b745bea230ba66e1417ef896cae61399d0f70331d5c15a935a0fea23674762",
     "app/index.js": "sha256:5db855bfb7f6f37eccc284955e6a82b2a1de53bcc2e712563091971e67b268b5",
     "bridge.py": "sha256:f149fba4a388fa446e6b64a475ecf4253cbbedb80f3d9ed796effd85c93a93e9",
     "chromium.py": "sha256:a80de4306ca2608a7d4272888251200047520bb710a08d72e4a448638dc16aff",
     "daemon.py": "sha256:f3436ab565783f67ebe8eaa7190d343a1a12d63e8abaf44532b05004264af288",
-    "device_driver.py": "sha256:35302e5e006bba047ab51b265459884f9ef977703e5e0a7b8233dcc820e3225a",
+    "device_driver.py": "sha256:91b750a3fa068c620ecc846e5ca275ea9c9465cca0e331da14ee36e51187e41f",
     "egress.py": "sha256:78458ee3436ced55a9c03b0d2b96dfcfb73f2e5fc64ffb53a9f32a8c612344eb",
-    "engine.py": "sha256:f6600e4ea867a3a29b1c513455e14765ccc820d762ef6441d597d34ed689280a",
+    "engine.py": "sha256:b7a6dad6f2d47460a67a23fc2a30f6a0f82345ad279d7c4f8e08c3edd758cac9",
     "extension/manifest.json": "sha256:b027b8d964a03717d10fc3852996518d3ad07e14a4ff7d28424bac5f871c44fe",
     "extension/pipe.html": "sha256:a0b513cc441c8a76642b687f1ac22e587540034b5ba1f5186652bb33cd3edc20",
     "extension/pipe.js": "sha256:aa374431e0cabb8b561d8a905211d4916d1d5f3e237d49b07dfa3e4988c4c239",
@@ -17,7 +17,7 @@
     "extension/popup.html": "sha256:4900321c51b49701fea04392ce1f4044e5a50cfddd0ce88023ebef460efcbac3",
     "extension/popup.js": "sha256:73f249317daae7689384427ca5cef992d8a4f048ec78aeca8e61dbda94277afb",
     "extension/worker.js": "sha256:826eacd91438919a5754cd5d09e22b42704141478002c4e64a0b10db695c6481",
-    "plugin.json": "sha256:c397bec4865323e9a946bd1fe3ce358a3fb02b47e43dcca6bf5b1682ca5a1859",
+    "plugin.json": "sha256:8381558619faf4c5ea7b6f4ba5bc4306f6bb84f4ea42d5c71e89367958212bcb",
     "reader.py": "sha256:c4ca796d885381ba30a7e8db4235caa2d5f69fa27f01a8d2f29310e2cdcddb3c",
     "routes/extension.py": "sha256:73f73f246a843d45637e6d3ff464191c6a34a655f4399fd39507bf657e2a699d",
     "routes/pair.py": "sha256:e1fb5846f13e65e0ed3e8710355afafcdcabf9dae3b830aba3adc07131322f53",
@@ -25,9 +25,10 @@
     "routes/view.py": "sha256:fe5469347a6a6773926b50e167deb11e9a3d828981857625ce474c409de44260",
     "screen.py": "sha256:c8657dfc0bfc3021bd0021673ee8af43210e8d334e1b0b96d5b06d413af6d924",
     "tests/test_browser_bridge.py": "sha256:d6e628f53e7141d85744edb2bb1e29da53dab1bb7772a14c2d1a8618cff5ebc2",
-    "tests/test_browser_plugin.py": "sha256:73e3c83d56c7131e2c8829df8838835ef4ce77aa53e952db9f98f11531598ca3",
-    "tools/browser.py": "sha256:3b72edee3cc469c094a0ee2d49a2da1cdb08bde02d3253433eb12f8d2efa5b44",
+    "tests/test_browser_plugin.py": "sha256:2288985423f553a3c1147c9700bf899caca6d5711cc8daf01827efc65bed2c19",
+    "tests/test_key_lanes.py": "sha256:820971b52130ffe41ab310640639165be4f62e2fdd498395e8db9b82f41a3262",
+    "tools/browser.py": "sha256:42fb038ec42421e7351f24463b6568242c1f9cc80054ae4d8509c8541a052280",
     "web/main.js": "sha256:c69ff67480e83c26396147bfd2710a095d78fedf3384f88f53889ff492d4e352"
   },
-  "signature": "2jTkIglem+HbxIm/ivu5JSlZUE1Skomdtshp7N6dw/Vem/3yQgAToQt46TsHkwkmDsTDhDAarfWjcioZbhPBCA=="
+  "signature": "nbcKq57XiKCJbb0P8yzRoma6KWUWJk3jjJdSI9H2jPoOfHpXmgkFdMks07rGYKzMa31tGlt0fqUoCaa3RUEYBQ=="
 }

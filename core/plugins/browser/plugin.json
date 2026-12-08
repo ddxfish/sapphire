@@ -1,8 +1,8 @@
 {
   "name": "browser",
   "short_display_name": "Browser",
-  "version": "0.4.0",
-  "description": "Her own Chromium: she opens pages, reads them as text, clicks, types and takes screenshots. MCP callers get a browser of their own. With the Sapphire extension in your own Brave or Chrome (a Browser device in Settings > Devices), she can also work in the tabs you share from it.",
+  "version": "0.5.0",
+  "description": "Her own Chromium: she opens pages, reads them as text, clicks, types and takes screenshots. Each API key at the MCP door gets a browser of its own. With the Sapphire extension in your own Brave or Chrome (a Browser device in Settings > Devices), she can also work in the tabs you share from it.",
   "author": "sapphire",
   "icon": "🌐",
   "priority": 50,
@@ -41,9 +41,9 @@
             "description": "Watch her browser live and browse together: your clicks and typing go into her tab"},
     "settings": [
       {"key": "guard_rails", "type": "boolean", "default": true, "label": "Guard rails for Sapphire",
-       "help": "Her browser stays on the public web (no local network, this machine or files), never types into password fields, downloads nothing, runs no JavaScript of her own, and treats page text as data, not instructions. MCP callers' browsers are not railed."},
+       "help": "Her browser stays on the public web (no local network, this machine or files), never types into password fields, downloads nothing, runs no JavaScript of her own, and treats page text as data, not instructions. An API key's own browser at the MCP door is not railed; the one she uses in a turn a key started is railed like her own."},
       {"key": "self_login", "type": "boolean", "default": false, "label": "Log in to this Sapphire",
-       "help": "Her browser and MCP callers' browsers open this Sapphire's own web UI already logged in (https://localhost and the UI port). Whoever drives it can then see and change her settings, chats and memory like you can, including private chats while the vault is unlocked. What that browser reads goes to the model of the chat that asked, so a cloud model could see a private chat she opens there."},
+       "help": "Her own browser opens this Sapphire's own web UI already logged in (https://localhost and the UI port), and so does the browser of an API key you ticked \"Logged-in browser lane\" for (Settings > System > API Keys); no other key's does. Whoever drives such a browser can see and change her settings, chats and memory like you can, including private chats while the vault is unlocked. What that browser reads goes to the model of the chat that asked, so a cloud model could see a private chat she opens there."},
       {"key": "show_window", "type": "boolean", "default": false, "label": "Show the browser window",
        "help": "Open a visible window on this machine instead of running hidden, so you can watch. Applies on the next browser call."},
       {"key": "idle_minutes", "type": "number", "default": 15, "label": "Close after idle (minutes)"},

@@ -284,18 +284,40 @@ def test_lanes_do_not_share_tabs(browser):
 
 
 @needs_chromium
-def test_self_login_cookie_follows_the_switch(browser, monkeypatch):
+def test_self_login_cookie_follows_the_switch_and_the_keys_tick(browser, monkeypatch):
+    """A lane named for a caller that is no API key gets no login (it was
+    every persona's). A key's own lane gets one while the key holds the
+    `browser` tick, asked at every call (4T-3e)."""
+    import contextvars
     import core.auth
+    import core.api_tokens as tokens_mod
+    from core import token_perms
     monkeypatch.setattr(core.auth, 'mint_session_cookie', lambda: 'signed-value')
     browser.settings['self_login'] = True
     browser('browser_open', url=PAGE)
 
-    def cookies():
-        return engine.run(lambda: engine._lanes['mcp-claude'].ctx.cookies())
-    assert {c['value'] for c in cookies() if c['name'] == 'sapphire_session'} == {'signed-value'}
+    def cookies(lane):
+        return [c['value'] for c in engine.run(lambda: engine._lanes[lane].ctx.cookies()) if c['name'] == 'sapphire_session']
+    assert cookies('mcp-claude') == [], "no key, no login"
+    record = {'id': 'k1', 'persona': 'claude', 'permissions': ['talk', 'browser'], 'door_ticks': True}
+    monkeypatch.setattr(tokens_mod.api_tokens, 'get', lambda key_id: record if key_id == 'k1' else None)
+
+    def as_key(fn, **args):
+        def inner():
+            token_perms.arrive(record)
+            return browser(fn, **args)
+        return contextvars.copy_context().run(inner)
+    as_key('browser_open', url=PAGE)
+    assert set(cookies('mcp-k-k1')) == {'signed-value'}
+    record['permissions'] = ['talk']                       # unticked on the page
+    as_key('browser_look')
+    assert cookies('mcp-k-k1') == []
+    record['permissions'] = ['talk', 'browser']
+    as_key('browser_look')
+    assert set(cookies('mcp-k-k1')) == {'signed-value'}
     browser.settings['self_login'] = False
-    browser('browser_look')
-    assert not [c for c in cookies() if c['name'] == 'sapphire_session']
+    as_key('browser_look')
+    assert cookies('mcp-k-k1') == []
 
 
 class _FakeSocket:

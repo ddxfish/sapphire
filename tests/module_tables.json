@@ -260,6 +260,7 @@
   "core/plugins/browser/engine.py::_busy": "PERSON lane name: follows _lanes (scout-read 2026-12-04, not re-read by Claude)",
   "core/plugins/browser/engine.py::_egress": "PERSON lane name ('sapphire', 'mcp-<persona>'): one shared profile today",
   "core/plugins/browser/engine.py::_hands": "PERSON chat name",
+  "core/plugins/browser/engine.py::_key_of": "PERSON lane name -> the id of the API key that lane belongs to ('mcp-k-<id>', 'her-k-<id>'; v3 rung 4T-3e). A key is one person's (its record's `person`), so the lane is too",
   "core/plugins/browser/engine.py::_lanes": "PERSON lane name ('sapphire', 'mcp-<persona>'): one shared profile today",
   "core/plugins/browser/engine.py::_locks": "PERSON lane name: follows _lanes (scout-read 2026-12-04, not re-read by Claude)",
   "core/plugins/browser/engine.py::_loop": "HOUSE the engine's private asyncio loop that owns Playwright (scout-read 2026-12-05)",

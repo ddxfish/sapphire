@@ -523,18 +523,29 @@ def test_all_three_settings_doors_ask(monkeypatch):
         assert body.index('_refuse_token(request') < body.index('settings.set(') if 'settings.set(' in body else True
 
 
-def test_a_plain_tokens_browser_lane_gets_no_login_to_this_sapphire(monkeypatch):
+def test_a_keys_browser_lane_gets_no_login_to_this_sapphire_without_the_browser_tick(monkeypatch):
     """With the "Log in to this Sapphire" switch on, every lane got a fresh
     session cookie, a plain API token's included: a token driving that browser
-    had every route a token is refused."""
+    had every route a token is refused. Then every PERSONA key's lane still
+    did. Now a key's lane is signed in only while the key holds the `browser`
+    tick (v3 rung 4T-3e; core/plugins/browser/tests/test_key_lanes.py has the
+    rest)."""
+    import core.api_tokens as tokens_mod
     from plugins.browser import engine
     monkeypatch.setattr(engine, 'settings', {'self_login': True})
+    monkeypatch.setattr(engine, '_key_of', {})
+    keys = {'k-plain': {'id': 'k-plain', 'persona': None, 'permissions': ['talk', 'outside', 'machine', 'shape', 'chats', 'bulk']},
+            'k-persona': {'id': 'k-persona', 'persona': 'claude', 'permissions': ['talk'], 'door_ticks': True},
+            'k-ticked': {'id': 'k-ticked', 'persona': 'claude', 'permissions': ['browser'], 'door_ticks': True}}
+    monkeypatch.setattr(tokens_mod.api_tokens, 'get', lambda key_id: keys.get(key_id))
     assert engine.lane_name('client') == engine.PLAIN_TOKEN_LANE and engine.lane_name(None) != engine.PLAIN_TOKEN_LANE
     assert engine.wants_login(engine.lane_name(None)) is True                    # her own lane
-    assert engine.wants_login(engine.lane_name('claude')) is True                # a persona a person shared it with
-    assert engine.wants_login(engine.lane_name('client')) is False               # an API token speaking as no one
+    assert engine.wants_login(engine.lane_name('client')) is False               # a caller at the door that is no key
+    assert engine.wants_login(engine.key_lane('k-plain')) is False               # every tick but the browser's
+    assert engine.wants_login(engine.key_lane('k-persona')) is False             # a persona is not a reason
+    assert engine.wants_login(engine.key_lane('k-ticked')) is True               # the person ticked it for this key
     monkeypatch.setattr(engine, 'settings', {'self_login': False})
-    assert engine.wants_login(engine.lane_name(None)) is False
+    assert engine.wants_login(engine.lane_name(None)) is False and engine.wants_login(engine.key_lane('k-ticked')) is False
 
 
 def test_a_closed_setting_cannot_ride_inside_an_object(monkeypatch):

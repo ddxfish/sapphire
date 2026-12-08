@@ -318,17 +318,102 @@ async def _reaper():
             for name, lane in list(_lanes.items()):
                 if not _busy[name] and time.monotonic() - lane.used > idle:
                     await _close(name)
+            await _follow_keys()
         except Exception as e:                     # one bad pass must not end idling out for good
             logger.warning(f"[BROWSER] idle check: {e!r}")
+
+
+async def _follow_keys():
+    """An API key's OPEN lanes follow the key, within one pass of the reaper.
+    The login was synced only at that key's next call: a key the person
+    unticked kept its signed-in pages until it called again, and a key they
+    REVOKED never calls again, so its lane (a page there can keep fetching on
+    its own) stayed a person's session until it idled out. Unticked or gone:
+    the cookie is taken now. Gone: the lane is closed too."""
+    for name, lane in list(_lanes.items()):
+        key_id = _key_of.get(name)
+        if not key_id:
+            continue
+        if lane.logged_in is not False and not wants_login(name):
+            await _sync_login(lane)
+        try:
+            from core.api_tokens import api_tokens
+            gone = api_tokens.get(key_id) is None
+        except Exception:
+            gone = False                           # cannot tell: the cookie rule above has already answered
+        if gone and not _busy[name]:
+            logger.info(f"[BROWSER] the API key of lane '{name}' is gone: closing it")
+            await _close(name)
 
 
 # --- lanes -----------------------------------------------------------------------
 
 def lane_name(who):
-    """None (her own turn) -> 'sapphire'; an MCP caller -> 'mcp-<persona>'."""
+    """None (her own turn) -> 'sapphire'; an MCP caller that is no API key (the
+    person's own browser at the MCP door) -> 'mcp-client'. An API key has a
+    lane of its own (key_lane). ('mcp-<persona>' was a persona key's lane
+    before a lane per key: its profile is adopted by that persona's only key.)"""
     if who is None:
         return HER
     return 'mcp-' + (re.sub(r'[^a-z0-9_-]+', '-', str(who).lower()).strip('-')[:40] or 'client')
+
+
+# A LANE PER API KEY (v3 rung 4T-3e). A lane was named for the persona a key
+# speaks as: two keys of one persona shared one profile, cookies and tabs, and
+# every plain key shared 'mcp-client'. And a turn of HERS that a key started
+# browsed in her own lane, which holds her logins and, with "Log in to this
+# Sapphire" on, a session that IS the person. Now:
+#   mcp-k-<id>   the key's own browser, driven by its holder at the MCP door
+#   her-k-<id>   the browser SHE uses in a turn that key started: built and
+#                railed as her own is, never her own
+# Neither is signed in to this Sapphire unless the key holds the `browser`
+# tick (wants_login).
+KEY, HERS_FOR = 'mcp-k-', 'her-k-'
+_key_of = {}                    # lane name -> the id of the API key it belongs to
+
+
+def key_lane(key_id, hers=False):
+    """The lane of one API key: its own (`hers` False), or the one she
+    browses in during a turn that key started."""
+    slug = re.sub(r'[^a-z0-9]+', '', str(key_id).lower())[:12] or 'key'
+    name = (HERS_FOR if hers else KEY) + slug
+    _key_of[name] = str(key_id)
+    return name
+
+
+def hers(name):
+    """Is this lane one SHE drives: her own, or hers in a key's turn? Built
+    alike (no downloads, no service workers) and railed alike."""
+    return name == HER or name.startswith(HERS_FOR)
+
+
+def _adopt(name, path):
+    """A key's first use of its own lane: the profile its persona's lane had
+    (`mcp-<persona>`, saved logins and all) becomes this key's, when this is
+    the ONLY key that speaks as that persona. Two keys of one persona shared
+    that profile: neither inherits it."""
+    try:
+        from core.api_tokens import api_tokens
+        record = api_tokens.get(_key_of.get(name) or '')
+        persona = (record or {}).get('persona')
+        if not persona:
+            return
+        old = lane_name(persona)
+        # Exactly one key may have used that folder: the only key of every
+        # persona whose name makes the same folder name (lane_name squashes
+        # case and odd characters). And never a folder that is something else:
+        # the person's own browser at the door ('mcp-client', a persona named
+        # "client" makes that name), or another key's own lane.
+        if sum(1 for r in api_tokens.list_safe() if r.get('persona') and lane_name(r['persona']) == old) != 1:
+            return
+        if old == PLAIN_TOKEN_LANE or old.startswith(KEY) or old.startswith(HERS_FOR):
+            return
+        if old in _lanes or not (_profiles() / old).is_dir():
+            return
+        (_profiles() / old).rename(path)
+        logger.info(f"[BROWSER] the browser profile of the persona '{persona}' is its key's own now ({name})")
+    except Exception as e:
+        logger.warning(f"[BROWSER] an older profile was not adopted for {name}: {type(e).__name__}")
 
 
 def _profiles():
@@ -348,7 +433,7 @@ def _is_self(url):
 
 
 def guarded(name):
-    return name.startswith(EXT) or (name == HER and bool(settings.get('guard_rails', True)))
+    return name.startswith(EXT) or (hers(name) and bool(settings.get('guard_rails', True)))
 
 
 def hand(chat):
@@ -521,13 +606,15 @@ async def _lane(name):
         if _pw is None:
             from playwright.async_api import async_playwright
             _pw = await async_playwright().start()
-        g = name == HER                            # her lane is built guard-ready; the switch is read live
+        g = hers(name)                             # her lanes are built guard-ready; the switch is read live
         args = []
         from core.ssl_utils import spki_pin
         pin = spki_pin()                           # her own cert trusted by its key, never ignore_https_errors
         if pin:
             args.append(f'--ignore-certificate-errors-spki-list={pin}')
         path = _profiles() / name
+        if name.startswith(KEY) and not path.exists():
+            _adopt(name, path)
         path.mkdir(parents=True, exist_ok=True)
         kw = dict(headless=not want_headed, args=args, viewport=VIEWPORT, accept_downloads=not g,
                   channel='chromium')                  # one full Chromium, headless or not (chromium.py)
@@ -681,16 +768,32 @@ async def _launch(path, kw):
         return await _pw.chromium.launch_persistent_context(str(path), **kw)
 
 
-PLAIN_TOKEN_LANE = 'mcp-client'     # lane_name() of an MCP caller that is an API token speaking as no persona
+PLAIN_TOKEN_LANE = 'mcp-client'     # lane_name() of a caller at the MCP door that is no API key: the person's own browser there
 
 
 def wants_login(name) -> bool:
     """Does this lane get a login to this Sapphire while the switch is on?
-    Her own lane and a persona's do: a person shared the browser with them.
-    A plain API token's does not: with a session cookie in its browser, the
-    token could drive every route a token is refused (make tokens, change the
-    password, install a plugin), which is the whole tier walked around."""
-    return bool(settings.get('self_login')) and name != PLAIN_TOKEN_LANE
+    Her own lane does. An API key's lanes do only while that key holds the
+    `browser` tick (core/token_perms.py), asked at every use: a browser with
+    that session cookie IS the person, on every route a key is refused (make
+    keys, change the password, install a plugin), whatever else the key is
+    ticked for. Any other lane (the person's own browser at the MCP door, a
+    caller nobody can name) does not."""
+    if not settings.get('self_login'):
+        return False
+    if name == HER:
+        return True
+    key_id = _key_of.get(name)
+    if not key_id:
+        return False
+    try:
+        from core import token_perms
+        from core.api_tokens import api_tokens
+        record = api_tokens.get(key_id)
+        return record is not None and 'browser' in token_perms.held(record)
+    except Exception as e:
+        logger.warning(f"[BROWSER] could not read the key of lane '{name}' ({type(e).__name__}): not signed in")
+        return False
 
 
 async def _sync_login(lane):

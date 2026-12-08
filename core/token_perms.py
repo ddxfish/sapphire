@@ -11,7 +11,9 @@
 #   outside   Accounts and the outside world   accounts, mail and posts sent as her, the person's own mail and calendar
 #   machine   Devices and this machine     devices, jobs, files, restart, shutdown, logs
 #   bulk      Backups and bulk data        backup create and download, exports, imports
-#   browser   Logged-in browser lane       (a persona key's browser signed in to this Sapphire: arrives with the MCP step)
+#   browser   Logged-in browser lane       the key's own browser (core/plugins/browser) holds a session of the person's:
+#                                          everything the person can do in the web UI. No route and no tool has this class;
+#                                          the browser plugin asks for the tick (engine.wants_login).
 #
 # HER TOOLS carry a class too (4T-3b), the same vocabulary: `"class"` on the
 # tool's entry, read by the function manager (`fm.tool_class(name)`). For a
@@ -136,7 +138,9 @@ TICKS = (
                                                    "and reading your own mailbox and calendar."),
     ('machine', 'Devices and this machine', "Devices and what they do, long jobs, files, restart and shutdown, logs."),
     ('bulk', 'Backups and bulk data', "Make and download backups, export and import in bulk."),
-    ('browser', 'Logged-in browser lane', "A persona key's own browser signed in to this Sapphire as you. Not in use yet."),
+    ('browser', 'Logged-in browser lane', "This key's browser opens this Sapphire's own web UI already signed in as you "
+                                          "(with \"Log in to this Sapphire\" on in the Browser plugin). Whoever holds the key "
+                                          "can then do everything you can in the web UI, whatever else is ticked or not."),
 )
 TICK_IDS = tuple(t[0] for t in TICKS)
 
