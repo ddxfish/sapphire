@@ -82,7 +82,10 @@ class _Scheduler:
     def __init__(self):
         import copy
         self.tasks = {t['id']: copy.deepcopy(t) for t in (WEBHOOK, PHONE, DIARY)}
-        self.created, self.updated, self.ran = [], [], []
+        self.created, self.updated, self.ran, self.owned = [], [], [], []
+
+    def own_task(self, tid):
+        self.owned.append(tid)          # the person's save takes a key's task over (4T-3f)
 
     def list_tasks(self):
         return [dict(t) for t in self.tasks.values()]
@@ -189,6 +192,9 @@ def test_a_tokens_edit_keeps_the_stored_secrets_and_grants_and_cannot_change_the
     assert len(routes.sched.updated) == 1
     routes.call(routes.sr.update_continuity_task, 'p1', token=False, body={'trigger_config': {'source': 'twilio_call', 'elevate_key': 'new'}})
     assert routes.sched.updated[-1]['trigger_config'] == {'source': 'twilio_call', 'elevate_key': 'new'}, "the browser's edit goes through as sent"
+    assert routes.sched.owned == ['p1'], "and only the person's save makes the task theirs: the key's edits above never did"
+    routes.call(routes.sr.update_continuity_task, 'p1', token=False, body={'enabled': False})
+    assert routes.sched.owned == ['p1'], "the on/off switch alone is not a look at the task"
 
 
 def test_a_token_cannot_take_the_privacy_flag_off_a_task(routes):

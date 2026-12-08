@@ -636,16 +636,44 @@ def _kept_task(system, task, request) -> bool:
     return bool(task) and token_caller(request) and _task_private(system, task)
 
 
+def _by_key(task: dict) -> dict:
+    """A task an API key made or shaped (scheduler._keep_key), as the page is
+    told: `by_key` = {name, gone, may} in place of the key's id. It runs with
+    that key's permissions until the person saves it."""
+    if not isinstance(task, dict) or "key" not in task:
+        return task
+    task = dict(task)
+    key_id = task.pop("key")
+    name, gone, may = "", True, []
+    try:
+        from core import token_perms
+        from core.api_tokens import api_tokens
+        record = api_tokens.get(key_id)
+        if record is not None:
+            held = token_perms.held(record)
+            name, gone = str(record.get("name") or ""), False
+            may = [label for tick, label, _ in token_perms.TICKS if tick in held and tick != "browser"]
+    except Exception:
+        pass
+    task["by_key"] = {"name": name, "gone": gone, "may": may}
+    return task
+
+
 def _task_as_served(system, task: dict, request) -> dict:
     """The copy a caller gets. A browser: the task (its private target's name
     masked while the vault is sealed). An API token: also no secret, and no
     private chat's name even while the vault is open. The secrets are REMOVED,
     never replaced by a mask: a mask sent back in an edit would be saved as the
     secret."""
-    task = _mask_locked_target(system, task)
+    mine = (getattr(getattr(request, "state", None), "token", None) or {}).get("id")
+    theirs = task.get("key") if isinstance(task, dict) else None
+    task = _by_key(_mask_locked_target(system, task))
     if not token_caller(request):
         return task
     task = dict(task)
+    if "by_key" in task and theirs != mine:
+        # another key's name and ticks are not this key's to read (the key list shows a key its own row only)
+        task["by_key"] = {"name": "", "gone": task["by_key"]["gone"], "may": []}
     tc = task.get("trigger_config")
     if isinstance(tc, dict) and any(k in tc for k in _TASK_SECRETS):
         task["trigger_config"] = {k: v for k, v in tc.items() if k not in _TASK_SECRETS}
@@ -668,6 +696,29 @@ def _token_task_write(request, data, stored=None):
     if not token_caller(request) or not isinstance(data, dict):
         return data
     kept = (stored or {}).get("trigger_config") or {}
+    from core import token_perms
+    record = getattr(getattr(request, "state", None), "token", None) or {}
+    # A plugin's own task (its manifest schedule, a clock alarm) runs the
+    # plugin's code: changing when it runs, or switching it on, is running
+    # it, and asks what the Run button asks of a key.
+    if str((stored or {}).get("source") or "").startswith("plugin:"):
+        missing = token_perms.lacks(record, "plugin")
+        if missing is not None:
+            raise HTTPException(status_code=403, detail=token_perms.refusal(missing, "Changing a plugin's own task"))
+    # A LIVE rule (a phone line, a voice channel) is never run as a task: its
+    # plugin reads the rule's chat, persona and toolset and answers callers
+    # itself, with no key in sight. So no cap can follow it: an API key
+    # neither makes nor changes one.
+    sources = {str((d or {}).get("source") or "") for d in (kept, data.get("trigger_config") if isinstance(data.get("trigger_config"), dict) else {})}
+    try:
+        from core.plugin_loader import plugin_loader
+        live = sorted(s for s in sources if s and plugin_loader._is_realtime_source(s))
+    except Exception:
+        live = sorted(s for s in sources if s)          # cannot tell which sources are live: none is touched
+    if live:
+        raise HTTPException(status_code=403, detail=(
+            f"A live rule ({', '.join(live)}) answers callers by itself, so it is made and changed from a signed-in "
+            "browser only, not with an API key."))
     if isinstance(data.get("trigger_config"), dict):
         sent = data["trigger_config"]
         changed = sorted(k for k in _TASK_GRANTS if k in sent and sent[k] != kept.get(k) and (stored is not None or sent[k]))
@@ -750,6 +801,11 @@ async def update_continuity_task(task_id: str, request: Request, _=Depends(requi
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if ok:
+        # The person saved it from their own browser, with more than the on/off
+        # switch: a task an API key had made or shaped is theirs from here
+        # (scheduler.own_task). A key's own edit keeps the key (update_task).
+        if not token_caller(request) and isinstance(data, dict) and set(data) - {"enabled"}:
+            system.continuity_scheduler.own_task(task_id)
         return {"status": "success"}
     else:
         raise HTTPException(status_code=404, detail="Task not found")

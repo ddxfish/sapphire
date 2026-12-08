@@ -1284,7 +1284,7 @@ def _sweep_llm_pin(dead_key: str) -> dict:
         sched = getattr(get_system(), 'continuity_scheduler', None)
         for t in (sched.list_tasks() if sched else []):
             if str(t.get('provider') or '') == dead_key:
-                sched.update_task(t['id'], {"provider": "auto", "model": ""})
+                sched.update_task(t['id'], {"provider": "auto", "model": ""}, upkeep=True)
                 swept["tasks"] += 1
     except Exception as e:
         logger.warning(f"provider sweep (tasks) failed for '{dead_key}': {e}")

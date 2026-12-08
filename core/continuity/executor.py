@@ -251,7 +251,7 @@ class ContinuityExecutor:
             # person. One person today, so one run, as before.
             runs = []
             for who in acting.people():
-                with acting.as_(who, 'task'):
+                with acting.as_(who, 'task'), self._as_its_key(task):
                     runs.append(self._run(task, event_data, progress_callback, response_callback, cancel_event))
             return runs[0] if len(runs) == 1 else self._merged(runs)
         # Everything else runs once, as its owner. (A plugin schedule that is
@@ -259,7 +259,21 @@ class ContinuityExecutor:
         # always has: who house work acts as on an install with several
         # people is the refusal switch's question, R4-11.)
         with acting.as_(acting.task_owner(task), 'task'):
-            return self._run(task, event_data, progress_callback, response_callback, cancel_event)
+            with self._as_its_key(task):
+                return self._run(task, event_data, progress_callback, response_callback, cancel_event)
+
+    @staticmethod
+    def _as_its_key(task):
+        """A task an API key made or shaped (scheduler._keep_key) runs as what
+        that key started: her tools capped by its ticks, her browser the one
+        kept for that key (core/token_perms.py). When a key is ALREADY the
+        caller (it pressed Run), that key's own cap is in force and stays."""
+        import contextlib
+        from core import token_perms
+        key_id = task.get('key') if isinstance(task, dict) else None
+        if not key_id or token_perms.caller_id():
+            return contextlib.nullcontext()
+        return token_perms.as_caller(key_id)
 
     @staticmethod
     def _merged(runs):
@@ -299,6 +313,19 @@ class ContinuityExecutor:
             return self._run_plugin_task(task, progress_callback, response_callback)
         # A Device task runs one device action, no LLM (2026-10-06)
         if task.get("device_action"):
+            # It runs the action as the device's owner and meets no tool call,
+            # so the cap never sees it: a key that made the task, or a key
+            # running it, is asked here for what `device_action` asks of a key.
+            from core import token_perms
+            key = token_perms.turn_cap()
+            missing = token_perms.lacks(key, 'devices') if key is not None else None
+            if missing is not None:
+                why = token_perms.refusal(missing, f"The device task '{task.get('name')}'")
+                logger.warning(f"[Continuity] Device task '{task.get('name')}' not run: the API key {key['id']} lacks '{missing[0]}'")
+                publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "error": why})
+                return {"success": False, "task_id": task.get("id"), "task_name": task.get("name"),
+                        "started_at": datetime.now().isoformat(), "completed_at": datetime.now().isoformat(),
+                        "responses": [], "errors": [why]}
             return self._run_device_task(task, progress_callback, response_callback)
 
         # Deepcopy to protect against update_task mutating the dict while we
@@ -1197,9 +1224,15 @@ class ContinuityExecutor:
             "errors": []
         }
         where = f"{da.get('device')} / {da.get('capability')} / {da.get('action')}"
+        # The person's own task runs as the owner (a capability they locked for
+        # HER still runs for them). A task an API key made, or one a key runs,
+        # is not the owner's: the lock holds, as it does for that key at the
+        # device route and for her device_action tool.
+        from core import token_perms
+        owner = token_perms.turn_cap() is None
         try:
             told, ok = engine.run(da.get("device"), da.get("capability"), da.get("action"),
-                                  da.get("value") or "", owner=True)
+                                  da.get("value") or "", owner=owner)
             text = engine.text_of(told)
         except Exception as e:
             logger.error(f"[Continuity] Device task '{task.get('name')}' crashed: {e}", exc_info=True)

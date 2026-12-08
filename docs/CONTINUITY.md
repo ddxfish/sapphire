@@ -127,6 +127,10 @@ An Idle Heartbeat (Triggers › Heartbeat › **+ Idle**) is a heartbeat that wa
 
 Separate from idle heartbeats: when you write after a chat has been quiet at least **`IDLE_NOTICE_MINUTES`** (Settings › LLM › General, default 60; 0 = never), she's told how long it was ("Quiet here: 2 h 10 min since the last message in this chat.") in the per-turn note beside the time — see [GHOST_MESSAGES.md](GHOST_MESSAGES.md).
 
+### A task an API key made
+
+A task that an API key created or edited (through the API, or because you let a key talk to her and she scheduled something in that turn) shows a 🔑 chip with the key's name. Such a task runs with **that key's permissions**, whatever its toolset says: with "Talk to her" alone she can read, talk and remember in it, and nothing else; a Device task runs only while the key holds "Devices and this machine"; if the key is revoked the task only reads. Open the task and **save it here** to make it yours: it then runs as any task of yours does. Flipping its on/off switch alone does not.
+
 ## Tips
 
 - Start with infrequent schedules while testing to avoid spam
@@ -140,6 +144,8 @@ Separate from idle heartbeats: when you write after a chat has been quiet at lea
 ## Reference for AI
 
 Continuity runs scheduled autonomous tasks. UI: **Triggers** nav group with five views — Heartbeat, Scheduled, Daemons, Realtime, Webhooks.
+
+A TASK AN API KEY MADE OR EDITED (also one YOU scheduled in a turn a key started) keeps that key (`by_key` in the task as served: name, gone, may): every run of it has only the tools the key's permissions cover, and the turn's API-key line says so; a Device task needs the key's "Devices and this machine"; a revoked key's task only reads. The person makes it theirs by saving it from Triggers. If such a task cannot do its job, say which permission the key lacks.
 
 TASK CREATION (UI):
 - Triggers > Scheduled > "+ Task" (heartbeats: Triggers > Heartbeat > "+ Heartbeat"; idle heartbeats: "+ Idle")

@@ -563,6 +563,7 @@ class ContinuityScheduler:
     INTERNAL_FIELDS = ('id', 'handler', 'plugin_dir', 'run_count', 'last_run', 'last_response', 'created',
                        'runtime', 'idle_stretch', 'idle_fires',
                        'person',        # whose task it is: stamped below from whoever creates it, never posted
+                       'key',           # the API key that made or last shaped it (below): never posted
                        'for')           # a plugin's manifest schedule: for each person, or for the house
 
     def create_task(self, data: Dict, trusted: bool = False) -> Dict:
@@ -666,6 +667,7 @@ class ContinuityScheduler:
             task["for"] = data.get("for") if data.get("for") in ("person", "house") else "person"
         else:
             acting.stamped(task)
+        self._keep_key(task)
 
         # Privacy carrier (2026-08-09, vault phase 0c): privacy is part of the
         # task's CONTRACT, not a lookup side-effect. Stamped here from the
@@ -717,8 +719,59 @@ class ContinuityScheduler:
         self._vault_ref_sync(task.get("prompt"), None)
         return task
     
-    def update_task(self, task_id: str, data: Dict) -> Optional[Dict]:
-        """Update existing task."""
+    # ── A task an API key made or shaped (v3 rung 4T-3f) ──
+    # What a key starts runs with the tools that key's ticks cover
+    # (core/token_perms.py). A task is how a key started something LATER: one
+    # made with "Shape her" ran from the scheduler's own thread, days after its
+    # request ended, with every tool of its toolset, in her own browser. So
+    # the task keeps the key (`key`: its id) and every run of it is run as
+    # what that key started (executor.run): her tools capped by the key's
+    # ticks AS THEY ARE THEN, a revoked key's task reading only. The key is
+    # kept when one makes the task (its route, or her tool in a turn the key
+    # started) and when one edits it; it comes off when the PERSON saves the
+    # task from their own browser (own_task): they have its fields in front
+    # of them, and it is theirs from then on.
+
+    @staticmethod
+    def _keep_key(task):
+        from core import token_perms
+        key_id = token_perms.caller_id()
+        if key_id:
+            task["key"] = key_id
+
+    @staticmethod
+    def _key_may_answer(task) -> bool:
+        """An event task's reply goes back to where the event came from: a
+        mail, a Discord or Telegram message, sent as her. That send is no tool
+        call, so the cap on a key's task never saw it: a key with "Shape her"
+        made a task on incoming mail and every sender was answered in her
+        name. Asked here, inside the run (the key in force is the task's):
+        such a reply needs what sending as her needs of a key."""
+        from core import token_perms
+        key = token_perms.turn_cap()
+        if key is None or token_perms.lacks(key, 'outbound') is None:
+            return True
+        logger.warning(f"[Continuity] '{(task or {}).get('name')}': its answer is not sent to the event's source: "
+                       f"the API key {key['id']} that made the task may not send as her (Accounts and the outside world)")
+        return False
+
+    def own_task(self, task_id: str) -> bool:
+        """The person saved this task from their own browser: it is theirs,
+        and runs as theirs. True when a key's mark came off."""
+        with self._lock:
+            task = self._tasks.get(task_id)
+            if not task or "key" not in task:
+                return False
+            task.pop("key")
+            self._save_tasks()
+        logger.info(f"[Continuity] task '{task.get('name')}' is the person's own now (it was an API key's)")
+        return True
+
+    def update_task(self, task_id: str, data: Dict, upkeep: bool = False) -> Optional[Dict]:
+        """Update existing task. `upkeep`: the house keeping tasks in step with
+        something else that changed (a provider that was removed, a plugin's
+        settings): not an edit OF the task, so an API key in the context does
+        not make the task its own (_keep_key)."""
         with self._lock:
             if task_id not in self._tasks:
                 return None
@@ -831,6 +884,8 @@ class ContinuityScheduler:
                     _ev.set()
                     logger.info(f"[Continuity] '{task['name']}' disabled mid-run — cancelling")
 
+            if not upkeep:
+                self._keep_key(task)        # an API key edited it: every run from here is what that key started
             self._save_tasks()
             logger.info(f"[Continuity] Updated task: {task['name']} ({task_id})")
         if "prompt" in data:
@@ -1250,7 +1305,7 @@ class ContinuityScheduler:
         def _make_reply_cb(cur_task, cur_event_data, cur_reply_callback):
             def _response_callback(response_text: str):
                 internal_cb(response_text)
-                if cur_reply_callback and response_text:
+                if cur_reply_callback and response_text and self._key_may_answer(cur_task):
                     try:
                         event_dict = json.loads(cur_event_data) if isinstance(cur_event_data, str) else cur_event_data
                     except (json.JSONDecodeError, TypeError):

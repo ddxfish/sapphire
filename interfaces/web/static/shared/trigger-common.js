@@ -181,6 +181,18 @@ export function runningText(t) {
     return `<span class="sched-progress">${t.cancelling ? 'Stopping…' : 'Running...'}</span>`;
 }
 
+// A task an API key made or shaped (v3 rung 4T-3f): it runs with that key's
+// permissions until the person saves it from the editor. The same chip on
+// every kind of task row.
+export function keyChip(t) {
+    const k = t?.by_key;
+    if (!k) return '';
+    const who = k.gone ? 'an API key that was revoked' : `the API key "${k.name}"`;
+    const may = k.gone ? 'It only reads until you save it.'
+        : `It runs with that key's permissions (${(k.may || []).length ? k.may.join(', ') : 'reading only'}).`;
+    return `<span class="sched-plugin-badge" title="${esc(`Made or last changed by ${who}. ${may} Open it and save it here to make it yours.`)}">🔑 ${esc(k.gone ? 'revoked key' : k.name)}</span>`;
+}
+
 export function renderTaskCard(t) {
     const sched = describeCron(t.schedule);
     const lastRun = t.last_run ? formatTime(t.last_run) : 'Never';
@@ -189,6 +201,7 @@ export function renderTaskCard(t) {
     const statusText = runningText(t);
     const meta = [
         isPlugin ? `<span class="sched-plugin-badge" title="Managed by ${esc(pluginName)} plugin">${esc(pluginName)}</span>` : '',
+        keyChip(t),
         t.chance < 100 ? `${t.chance}%` : '',
         t.active_hours_start != null ? `🕓 ${formatHourRange(t.active_hours_start, t.active_hours_end)}` : '',
         statusText,
@@ -279,6 +292,7 @@ export function renderHeartbeatCard(hb, timeline) {
             <div class="hb-card-header">
                 <span class="hb-emoji">${esc(emoji)}</span>
                 <span class="hb-name" data-action="edit" data-id="${hb.id}">${esc(hb.name)}</span>
+                ${keyChip(hb)}
                 <label class="sched-toggle hb-toggle" title="${hb.enabled ? 'Pause' : 'Resume'}">
                     <input type="checkbox" ${hb.enabled ? 'checked' : ''} data-action="hb-toggle" data-id="${hb.id}">
                     <span class="toggle-slider"></span>
@@ -322,6 +336,7 @@ export function renderDaemonList(daemons) {
             source,
             hasFilter ? 'filtered' : '',
             runningText(d),
+            keyChip(d),
             chatChip(d.chat_target),
             `Last: ${lastRun}`
         ].filter(Boolean).join(' · ');
@@ -360,6 +375,7 @@ export function renderWebhookList(webhooks) {
         const meta = [
             `${method} /api/events/webhook/${esc(path)}`,
             runningText(w),
+            keyChip(w),
             chatChip(w.chat_target),
             `Last: ${lastRun}`
         ].filter(Boolean).join(' · ');

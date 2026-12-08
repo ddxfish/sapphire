@@ -133,7 +133,7 @@ def test_delete_sweep_resets_chats_tasks_and_personas(monkeypatch):
     swept = rs._sweep_llm_pin('dead')
     assert swept == {'chats': 2, 'tasks': 1, 'personas': 1}
     sm.reset_chat_scope_ref.assert_called_once_with('llm_primary', 'dead', reset_to='auto')
-    sched.update_task.assert_called_once_with('t1', {'provider': 'auto', 'model': ''})
+    sched.update_task.assert_called_once_with('t1', {'provider': 'auto', 'model': ''}, upkeep=True)    # the house's own update: a key in the context does not make the task its own (4T-3f)
     assert upd.call_args.args == ('p1', {'settings': {'llm_primary': 'auto', 'llm_model': ''}})
 
 

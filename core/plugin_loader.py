@@ -2473,7 +2473,7 @@ class PluginLoader:
             try:
                 d = self._sched_task_def(name, sched, info["path"])
                 self._scheduler.update_task(
-                    tid, {"schedule": d["schedule"], "enabled": d["enabled"]})
+                    tid, {"schedule": d["schedule"], "enabled": d["enabled"]}, upkeep=True)
                 logger.info(f"[PLUGINS] Schedule '{d['name']}' resynced for {name}: "
                             f"'{d['schedule']}' enabled={d['enabled']}")
             except Exception as e:
@@ -3220,7 +3220,15 @@ class PluginLoader:
             return None
         from core.continuity.scheduler import live_filter, task_in_active_hours
         catch_all = None
+        live = self._is_realtime_source(source_name)
         for task in self._scheduler.find_tasks_by_event(source_name):
+            if live and task.get("key"):
+                # A live session runs outside any task, so nothing can hold it
+                # to the API key that made or shaped this rule: it is not
+                # answered until the person saves it from their own browser.
+                logger.warning(f"[PLUGINS] the live rule '{task.get('name')}' on {source_name} was made or changed by an "
+                               "API key: not answered until it is saved from the browser (Triggers)")
+                continue
             tc = task.get("trigger_config", {})
             if account is not None and str(tc.get("account") or "") != str(account):
                 continue
@@ -3282,7 +3290,10 @@ class PluginLoader:
         goodnight_time…) from these. Empty before the scheduler exists."""
         if not self._scheduler:
             return []
-        return self._scheduler.find_tasks_by_event(source_name)
+        tasks = self._scheduler.find_tasks_by_event(source_name)
+        if self._is_realtime_source(source_name):
+            tasks = [t for t in tasks if not t.get("key")]     # a live rule an API key marked: see get_enabled_daemon_task
+        return tasks
 
     def tasks_matching(self, source_name: str, event_obj: dict) -> List[dict]:
         """The enabled tasks on `source_name` that would answer `event_obj`
