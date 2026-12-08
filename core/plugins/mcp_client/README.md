@@ -69,6 +69,18 @@ API Key: your-key (if required)
 
 Many remote servers use OAuth for authentication — support for OAuth flows is planned for a future update.
 
+### Example: Floo Server
+
+[Floo](https://getfloo.com/docs/guides/mcp) lets your agent build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP. Its remote MCP server gives Sapphire tools to list and create apps, deploy, read logs, and set environment variables.
+
+1. In MCP Client settings, click **+ Add Remote**
+2. Enter:
+   - **URL**: `https://api.getfloo.com/mcp`
+   - **API Key**: your Floo API key (`FLOO_KEY`)
+3. Click **Connect**
+
+Sapphire sends the API key as an `Authorization: Bearer` header. Get a key from your Floo account, keep it in the `FLOO_KEY` environment variable where you manage secrets, and paste that value as the API key. Once connected, enable the Floo tools you want in your active toolset, then try: "List my Floo apps" or "Show the recent logs for my app."
+
 ## How It Works
 
 MCP tools register alongside native Sapphire tools. The AI doesn't know or care whether a tool is local or from an MCP server — it just uses them.
@@ -125,3 +137,4 @@ Browse available servers at [mcp.so](https://mcp.so) or [smithery.ai](https://sm
 | Canva | HTTP (remote) | Design creation and management |
 | Slack | HTTP (remote) | Channel messaging, search |
 | Notion | Both | Page and database operations |
+| Floo | HTTP (remote) | Build and run production web apps: hosting, Postgres, auth, scheduled jobs, storage |
