@@ -45,6 +45,7 @@ def test_one_door_inside_another_puts_the_outer_one_back():
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_a_door_that_finds_no_owner_names_nobody(monkeypatch):
     """Never a Who with no person in it: every check asks "is anyone acting",
     and an empty Who would answer yes. An ownerless task run from a browser
@@ -234,6 +235,7 @@ def test_every_kind_of_owner_is_the_one_person_today():
 # ── the check ──
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_the_check_notes_a_place_once_and_refuses_nothing(monkeypatch, caplog):
     monkeypatch.setattr(acting, '_missing', {})
     monkeypatch.setattr(acting, '_CHECKING', True)
@@ -261,6 +263,7 @@ def test_a_table_key_is_the_acting_persons():
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_a_table_key_with_nobody_acting_is_noted_and_is_the_one_persons(monkeypatch):
     """Nothing is refused yet: a house thread that reads a person's table gets
     the one person's entry, as the chat store answers, and its place is on the
@@ -272,6 +275,7 @@ def test_a_table_key_with_nobody_acting_is_noted_and_is_the_one_persons(monkeypa
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_the_check_can_be_switched_off(monkeypatch):
     monkeypatch.setattr(acting, '_missing', {})
     monkeypatch.setattr(acting, '_CHECKING', False)
@@ -293,6 +297,7 @@ def test_the_check_sits_where_every_turn_and_tool_passes(file, call):
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_a_tool_call_with_nobody_acting_is_noted_and_still_runs(monkeypatch):
     import types
     import core.api_fastapi  # noqa: F401
@@ -833,14 +838,19 @@ def refused(monkeypatch):
     told = []
     monkeypatch.setattr(acting, '_missing', {})
     monkeypatch.setattr(acting, '_told', {})
-    monkeypatch.setattr(acting, '_REFUSING', True)
+    assert acting.refusing()                    # every test runs with the rule on (conftest); never patched here
     monkeypatch.setattr(notify, 'notify', lambda title, **kw: told.append((title, kw)))
     return told
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_it_is_off_until_someone_switches_it_on_and_a_restart_is_off_again():
-    assert acting._REFUSING is False and acting.refusing() is False     # what every process starts with
+    import subprocess
+    import sys
+    fresh = subprocess.run([sys.executable, '-c', 'from core import acting; print(acting.refusing())'],
+                           capture_output=True, text=True, cwd=str(__import__('core.paths').paths.PROJECT_ROOT))
+    assert fresh.stdout.strip() == 'False'                              # what every process starts with
     assert acting.expect('a turn starting') is False                    # noted, nothing refused
     src = (__import__('pathlib').Path(acting.__file__)).read_text(encoding='utf-8')
     assert 'settings' not in src.split('def refuse(')[1].split('def _say_refused')[0], \
@@ -874,6 +884,8 @@ def test_switched_on_a_place_reached_by_nobody_refuses_and_leaves_one_notice(ref
     assert len(refused) == 4                                            # said again: a dismissed row is not the end of it
     acting.refuse(True)
     assert acting._told == {}                                           # and a new window starts clean
+    acting.refuse(False)
+    assert acting.expect('a tool call (execute_function)') is False     # off again: noted, and it carries on
 
 
 def test_with_somebody_acting_nothing_is_refused(refused):
@@ -943,12 +955,12 @@ def test_switched_on_a_persons_data_is_not_handed_to_nobody(refused, monkeypatch
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_the_switch_and_the_list_are_served(monkeypatch):
     import asyncio
     import core.api_fastapi  # noqa: F401
     from core.routes import system as routes
     monkeypatch.setattr(acting, '_missing', {'a place <- a caller': 3})
-    monkeypatch.setattr(acting, '_REFUSING', False)
     assert asyncio.run(routes.acting_state()) == {'refusing': False, 'places': {'a place <- a caller': 3}}
 
     class Req:
@@ -970,3 +982,35 @@ def test_the_switch_and_the_list_are_served(monkeypatch):
         with pytest.raises(Exception) as e:
             asyncio.run(routes.acting_refuse(Req(bad)))
         assert getattr(e.value, 'status_code', None) == 422
+
+
+# ── the suite itself holds the code to rule 1 (v3 rung 4-11c) ────────────────
+
+def test_every_test_runs_with_the_rule_on():
+    """conftest.py `_somebody_is_acting`: whatever a test starts that reaches a
+    turn, a tool or a person's data with nobody acting is refused, so a new
+    house loop that forgets to name its person fails here."""
+    assert acting.refusing() and acting.person() is acting.ONE
+    with pytest.raises(acting.NobodyActing):
+        acting.nobody(acting.expect)('the chat store (llm_chat.session_manager)')
+
+
+@pytest.mark.noting_only
+def test_a_test_of_what_ships_today_asks_for_the_noting_only(monkeypatch):
+    monkeypatch.setattr(acting, '_missing', {})
+    assert not acting.refusing()
+    assert acting.nobody(acting.expect)('the chat store (llm_chat.session_manager)') is False
+
+
+def test_no_test_patches_the_switch_itself():
+    """A monkeypatch of `_REFUSING` is undone AFTER the root fixture has put
+    the switch back, and left the refusal on between tests (2026-12-08: 800
+    palace tests errored at teardown). Tests ask with a marker, never a patch."""
+    import re
+    from core.paths import PROJECT_ROOT
+    bad = []
+    for base in (PROJECT_ROOT / 'tests', PROJECT_ROOT / 'core' / 'plugins'):
+        for f in base.rglob('test_*.py'):
+            if re.search(r"setattr\(\s*acting\s*,\s*['\"]_REFUSING['\"]", f.read_text(encoding='utf-8', errors='replace')):
+                bad.append(str(f.relative_to(PROJECT_ROOT)))
+    assert bad == [], f"mark the test `noting_only` instead of patching the switch: {bad}"

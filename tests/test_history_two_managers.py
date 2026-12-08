@@ -175,6 +175,7 @@ def test_the_door_asks_for_the_manager_of_whoever_is_acting(monkeypatch):
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_reaching_the_chat_store_with_nobody_acting_is_noted_and_still_answered(monkeypatch):
     """The work list for rung 4: every house loop that reads a chat store names
     its person first. Nothing is refused yet; the place is written down once."""

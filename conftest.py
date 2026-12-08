@@ -767,18 +767,37 @@ def _hermetic_satellite_signing(tmp_path, monkeypatch):
 # door called 'test'. That default would also hide a door that forgot to set
 # anyone, so the proof of each door is a test marked `nobody_acting`: it starts
 # with nobody, goes in through the door, and asserts who it found inside.
+#
+# RULE 1 IS ON FOR EVERY TEST (v3 rung 4-11c). The install ships with the
+# refusal off until its list of unnamed doors has stayed empty (core/acting.py);
+# the suite holds the code to the rule already. Whatever a test starts that
+# reaches a turn, a tool or a person's data with nobody acting is refused, and
+# the test fails: a new house loop that forgets to name its person is caught
+# here, not on someone's install. A thread a test starts itself carries the
+# test's person (acting.spawn, acting.carry). A test of what the shipped
+# install does today (noted, and still answered) is marked `noting_only`.
 def pytest_configure(config):
     config.addinivalue_line('markers', 'nobody_acting: start with nobody acting (a test that proves a door sets them)')
+    config.addinivalue_line('markers', 'noting_only: nobody acting is noted, not refused (the install as it ships today)')
 
 
 @pytest.fixture(autouse=True)
 def _somebody_is_acting(request):
+    # The switch is set and put back BY HAND, and no test patches it: a
+    # `monkeypatch` of it is undone after this fixture has gone, and left the
+    # refusal on between tests, where other fixtures are put away with nobody
+    # acting (a patched palace attribute is put back through the palace). Off
+    # is what every process starts with, so off is what is left behind.
     from core import acting
-    if request.node.get_closest_marker('nobody_acting'):
-        yield
-        return
-    with acting.as_(acting.ONE, 'test'):
-        yield
+    acting._REFUSING = not request.node.get_closest_marker('noting_only')
+    try:
+        if request.node.get_closest_marker('nobody_acting'):
+            yield
+        else:
+            with acting.as_(acting.ONE, 'test'):
+                yield
+    finally:
+        acting._REFUSING = False
 
 
 # core/plugin_settings.home() is the data folder's own id: everything a plugin

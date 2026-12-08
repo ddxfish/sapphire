@@ -35,6 +35,8 @@ from pathlib import Path
 
 import pytest
 
+from core import acting          # a thread a test starts carries the test's person (acting.carry)
+
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -91,7 +93,7 @@ class TestLayer1ContextVarIsolation:
             except Exception as e:
                 errors.append(f"Thread {thread_id}: {e}")
 
-        threads = [threading.Thread(target=persona_thread, args=(i,)) for i in range(N)]
+        threads = [threading.Thread(target=acting.carry(persona_thread), args=(i,)) for i in range(N)]
         for t in threads:
             t.start()
         for t in threads:
@@ -175,7 +177,7 @@ class TestLayer2SnapshotIsolation:
             except Exception as e:
                 errors.append(f"Thread {thread_id}: {e}")
 
-        threads = [threading.Thread(target=snapshot_thread, args=(i,)) for i in range(N)]
+        threads = [threading.Thread(target=acting.carry(snapshot_thread), args=(i,)) for i in range(N)]
         for t in threads:
             t.start()
         for t in threads:
@@ -270,7 +272,7 @@ class TestLayer3DatabaseScopeIsolation:
             except Exception as e:
                 errors.append(f"Thread {thread_id}: {e!r}")
 
-        _run([threading.Thread(target=save_thread, args=(i,)) for i in range(N)])
+        _run([threading.Thread(target=acting.carry(save_thread), args=(i,)) for i in range(N)])
         assert not errors, f"Save errors: {errors}"
 
         # Each canary must be in its scope and ONLY its scope
@@ -303,8 +305,8 @@ class TestLayer3DatabaseScopeIsolation:
             results[name] = (pt.execute('search_memory', {'query': 'secret'}, None)[0]
                              + pt.execute('get_recent_memories', {}, None)[0])
 
-        _run([threading.Thread(target=read_thread, args=('alice', 'alice_scope')),
-              threading.Thread(target=read_thread, args=('bob', 'bob_scope'))])
+        _run([threading.Thread(target=acting.carry(read_thread), args=('alice', 'alice_scope')),
+              threading.Thread(target=acting.carry(read_thread), args=('bob', 'bob_scope'))])
 
         assert 'alice_secret' in results['alice']
         assert 'bob_secret' not in results['alice'], "BLEED: Alice saw Bob's memory"
@@ -330,7 +332,7 @@ class TestLayer3DatabaseScopeIsolation:
             got['delete'] = pt.execute('delete_memory', {'memory_id': alice_id}, None)
             got['update'] = pt.execute('update_memory', {'memory_id': alice_id, 'content': 'bob was here'}, None)
 
-        _run([threading.Thread(target=bob)])
+        _run([threading.Thread(target=acting.carry(bob))])
         assert got['delete'][1] is False and got['update'][1] is False, got
         assert 'alice_secret' not in got['delete'][0] + got['update'][0], "the refusal quoted the other scope's memory"
         conn = sqlite3.connect(db_path)
@@ -349,7 +351,7 @@ class TestLayer3DatabaseScopeIsolation:
             scope_memory.set(None)
             out['save'] = pt.execute('save_memory', {'content': 'canary_nowhere'}, None)
 
-        _run([threading.Thread(target=thread)])
+        _run([threading.Thread(target=acting.carry(thread))])
         assert out['save'][1] is False
         conn = sqlite3.connect(db_path)
         assert conn.execute("SELECT COUNT(*) FROM chunks WHERE content LIKE '%canary_nowhere%'").fetchone()[0] == 0
@@ -417,7 +419,7 @@ class TestLayer4FullCRUDGauntlet:
             except Exception as e:
                 errors.append(f"T{tid}: {e!r}")
 
-        _run([threading.Thread(target=crud_thread, args=(i,)) for i in range(N)])
+        _run([threading.Thread(target=acting.carry(crud_thread), args=(i,)) for i in range(N)])
         assert not errors, f"Thread errors: {errors}"
         assert len(crud_results) == N, f"Only {len(crud_results)}/{N} threads completed"
 

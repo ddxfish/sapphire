@@ -20,6 +20,8 @@ import json
 import time
 import pytest
 
+from core import acting
+
 from core.chat.chat import LLMChat, ChatBusy
 
 
@@ -152,7 +154,7 @@ def test_simultaneous_exclusive_sends_exactly_one_wins(llm):
         except ChatBusy:
             refusals.append(1)
 
-    threads = [threading.Thread(target=go) for _ in range(n)]
+    threads = [threading.Thread(target=acting.carry(go)) for _ in range(n)]     # each send is a person's, as a request's is
     for t in threads: t.start()
     for t in threads: t.join()
     assert len(wins) == 1

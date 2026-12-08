@@ -400,6 +400,7 @@ def test_a_tools_fifth_argument_is_the_same_door(first, files, people, tmp_path,
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_asking_for_whoever_is_acting_with_nobody_acting_is_noted_and_answered(first, monkeypatch):
     monkeypatch.setattr(acting, '_missing', {})
     monkeypatch.setattr(acting, '_CHECKING', True)

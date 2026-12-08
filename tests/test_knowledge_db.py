@@ -295,6 +295,7 @@ def test_contacts_ask_nobody_when_no_engine_has_registered(no_classic, monkeypat
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_reaching_the_knowledge_file_with_nobody_acting_is_noted_and_still_answered(db, monkeypatch):
     """v3 rung 4: one knowledge file for the process is right only while there
     is one person. A house thread that reaches it names nobody; the place is

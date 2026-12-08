@@ -24,6 +24,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from core import acting
+
 import core.api_fastapi  # noqa: F401  (route modules trip circular imports alone)
 import core.prompt_crud as pc
 import core.prompt_vault as pv
@@ -447,7 +449,7 @@ def test_a_turn_sent_while_the_seal_is_under_way_is_refused(rig):
             refused['r'] = False
         except ChatBusy:
             refused['r'] = True
-    sender = threading.Thread(target=send_during_seal, daemon=True)
+    sender = threading.Thread(target=acting.carry(send_during_seal), daemon=True)   # a person's send, as a request's is
     sender.start()
     assert pv.lock("user") is True
     sender.join(2)

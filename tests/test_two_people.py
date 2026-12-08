@@ -477,6 +477,7 @@ def test_the_spice_of_the_chat_on_alices_screen_is_not_bobs(two_people, monkeypa
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_with_nobody_acting_it_is_the_one_persons_and_the_place_is_noted(wardrobe):
     """Nothing is refused yet (tests/test_acting.py): a house thread that reads
     what is worn gets the one person's, and is on the list of doors to name."""

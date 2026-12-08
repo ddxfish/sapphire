@@ -234,6 +234,7 @@ def test_two_threads_each_bound_to_a_store_work_on_their_own_file_at_once(two):
         assert sum(mine in r for r in rows) == 15 and not any(theirs in r for r in rows), (path.parent.parent.name, rows)
 
 
+@pytest.mark.noting_only        # it also reads what a bare thread finds by itself: today's fallback
 def test_a_library_thread_tends_the_library_and_palace_it_was_started_for(two):
     """`_tending()` is taken by whoever starts the drain or the scan. The
     thread then runs with no context of its own, while the process may have
@@ -357,6 +358,7 @@ def test_the_document_edges_an_import_kicks_are_for_the_library_it_imported_into
 
 
 @pytest.mark.nobody_acting
+@pytest.mark.noting_only
 def test_reaching_the_palace_with_no_file_bound_and_nobody_acting_is_noted(two, monkeypatch):
     """A house thread that was not started for a file, with nobody acting,
     works on the process's own palace: the right one only while there is one.
