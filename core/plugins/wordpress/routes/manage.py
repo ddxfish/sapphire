@@ -1,7 +1,10 @@
 # WordPress plugin - management routes (accounts CRUD + global config).
 #
-# Self-contained: everything lives in PluginState (user/plugin_state/wordpress.json).
-# - accounts[scope] = {base_url, username, app_password, label}
+# Everything but the Application Password lives in PluginState (user/plugin_state/wordpress.json).
+# - accounts[scope] = {base_url, username, label}
+#   The Application Password is in the encrypted credential store, never in that file (it is
+#   in user/, so in every backup): core.plugin_settings keep_account_secret / account_secret.
+#   A row written before that still carries `app_password` until core moves it at a start.
 # - pins[scope]     = current burn-on-use PIN (human-only; never sent to the AI)
 # - config          = {destructive_enabled, rotation}
 #
@@ -11,6 +14,8 @@
 
 import re
 import secrets
+
+from core import plugin_settings
 
 PLUGIN_NAME = 'wordpress'
 _NAME_RE = re.compile(r'[^a-z0-9_-]+')
@@ -74,7 +79,7 @@ def list_accounts(**_):
             'friendly_name': (acct.get('label') or '').strip() or scope,
             'base_url': acct.get('base_url', ''),
             'username': acct.get('username', ''),
-            'has_password': bool(acct.get('app_password')),
+            'has_password': bool(plugin_settings.account_secret(PLUGIN_NAME, scope, 'app_password', acct)),
             'pin': '' if unsupervised else pins.get(scope, ''),
             'unsupervised': unsupervised,
         })
@@ -97,14 +102,29 @@ def put_account(scope, body=None, **_):
 
     st = _state()
     accounts = dict(st.get('accounts', {}) or {})
-    existing = accounts.get(scope, {})
-    accounts[scope] = {
-        'base_url': base_url,
-        'username': username,
-        # blank password on edit = keep the existing one (write-only field)
-        'app_password': app_password or existing.get('app_password', ''),
-        'label': label,
-    }
+    existing = accounts.get(scope)
+    if existing is None:
+        # A new site starts with no password but the one typed now: one left
+        # in the store under this name (a site removed while the store could
+        # not be changed) must not be sent to the URL typed above.
+        plugin_settings.drop_account(PLUGIN_NAME, scope)
+        if not app_password and plugin_settings.account_secret(PLUGIN_NAME, scope, 'app_password'):
+            return {'success': False, 'detail': f"An old password is still stored under the name '{scope}' and could "
+                                                "not be removed. Type this site's Application Password to replace it, "
+                                                "or pick another name."}
+    existing = existing or {}
+    row = {'base_url': base_url, 'username': username, 'label': label}
+    if app_password:
+        # to the encrypted store, and never into this file as a fallback
+        if not plugin_settings.keep_account_secret(PLUGIN_NAME, scope, 'app_password', app_password):
+            from core.credentials_manager import credentials
+            why = credentials.corrupt_error or "The encrypted store could not be written."
+            return {'success': False, 'detail': f"The Application Password was not saved, so nothing was changed. {why}"}
+    elif existing.get('app_password'):
+        # blank on edit = keep the one it has; one still in this file (not
+        # moved yet) stays the answer until core moves it
+        row['app_password'] = existing['app_password']
+    accounts[scope] = row
     st.save('accounts', accounts)
     _ensure_pins(st)
     return {'success': True, 'scope': scope}
@@ -115,10 +135,15 @@ def delete_account(scope, **_):
     st = _state()
     accounts = dict(st.get('accounts', {}) or {})
     pins = dict(st.get('pins', {}) or {})
-    accounts.pop(scope, None)
+    gone = accounts.pop(scope, None)
     pins.pop(scope, None)
-    st.save('accounts', accounts)
+    st.save('accounts', accounts)       # the site first: a save that fails must not leave it without its password
     st.save('pins', pins)
+    # Its password leaves the encrypted store with it.
+    if gone is not None:
+        if not plugin_settings.drop_account(PLUGIN_NAME, scope):
+            import logging
+            logging.getLogger(__name__).warning(f"[WP] the stored password of '{scope}' could not be removed from the encrypted store")
     return {'success': True}
 
 

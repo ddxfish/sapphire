@@ -32,6 +32,17 @@ SCHEMA = [
     {'key': 'voice_id', 'type': 'string', 'default': ''},
 ]
 SECRET_KEYS = ['api_key', 'media.gif_api_key', 'door_key', 'pem']
+HOME = 'f' * 32          # this data folder's id (core/person.py): what everything kept is keyed by
+
+
+def S(plugin, key=None):
+    """The store's path of a plugin's secret setting (or of all of them)."""
+    return (HOME, 'settings', plugin) + ((key,) if key else ())
+
+
+def A(plugin, account=None, field=None):
+    """The store's path of an account's secret field."""
+    return (HOME, 'accounts', plugin) + tuple(x for x in (account, field) if x)
 
 
 @pytest.fixture
@@ -44,6 +55,7 @@ def store(tmp_path, monkeypatch):
          patch('core.credentials_manager.CONFIG_DIR', cfg):
         m = cm.CredentialsManager()
         monkeypatch.setattr(cm, 'credentials', m)
+        monkeypatch.setattr(ps, 'home', lambda: HOME)
         yield m
 
 
@@ -65,49 +77,48 @@ def _on_disk(store):
 
 # ── the store ──
 
-def test_a_plugin_secret_is_scrambled_and_the_section_exists_only_while_one_is_stored(store):
-    assert 'plugin_secrets' not in _on_disk(store), "a file with none has no such section"
-    assert store.get_plugin_secret('secretplug', 'api_key') is None and store.get_plugin_secrets('secretplug') == {}
-    assert store.set_plugin_secret('secretplug', 'api_key', 'key-one-not-real')
-    assert store.set_plugin_secret('secretplug', 'media.gif_api_key', 'gif-key-not-real')
-    assert store.set_plugin_secret('other', 'api_key', 'other-key-not-real')
+def test_a_kept_value_is_scrambled_and_the_section_exists_only_while_one_is_kept(store):
+    assert 'data_folders' not in _on_disk(store), "a file with none has no such section"
+    assert store.get_kept(S('secretplug', 'api_key')) is None and store.list_kept(S('secretplug')) == {}
+    assert store.keep({S('secretplug', 'api_key'): 'key-one-not-real'})
+    assert store.keep({S('secretplug', 'media.gif_api_key'): 'gif-key-not-real'})
+    assert store.keep({S('other', 'api_key'): 'other-key-not-real'})
     raw = json.dumps(_on_disk(store))
-    assert 'not-real' not in raw and _on_disk(store)['plugin_secrets']['secretplug']['api_key'].startswith('enc:')
-    assert store.get_plugin_secrets('secretplug') == {'api_key': 'key-one-not-real', 'media.gif_api_key': 'gif-key-not-real'}
-    assert store.get_plugin_secret('secretplug', 'api_key') == store.plugin_secret_on_disk('secretplug', 'api_key') == 'key-one-not-real'
-    assert cm.CredentialsManager().get_plugin_secrets('secretplug') == store.get_plugin_secrets('secretplug'), "a boot"
+    assert 'not-real' not in raw and _on_disk(store)['data_folders'][HOME]['settings']['secretplug']['api_key'].startswith('enc:')
+    assert store.list_kept(S('secretplug')) == {'api_key': 'key-one-not-real', 'media.gif_api_key': 'gif-key-not-real'}
+    assert store.get_kept(S('secretplug', 'api_key')) == store.kept_on_disk(S('secretplug', 'api_key')) == 'key-one-not-real'
+    assert cm.CredentialsManager().list_kept(S('secretplug')) == store.list_kept(S('secretplug')), "a boot"
 
-    assert store.set_plugin_secret('secretplug', 'api_key', '') and store.get_plugin_secret('secretplug', 'api_key') is None
-    assert store.forget_plugin_secrets('secretplug') and store.forget_plugin_secrets('never-had-any')
-    assert _on_disk(store)['plugin_secrets'] == {'other': _on_disk(store)['plugin_secrets']['other']}
-    assert store.set_plugin_secret('other', 'api_key', '')
-    assert 'plugin_secrets' not in _on_disk(store)
+    assert store.keep({S('secretplug', 'api_key'): ''}) and store.get_kept(S('secretplug', 'api_key')) is None
+    assert store.forget_kept(S('secretplug')) and store.forget_kept(S('never-had-any'))
+    assert list(_on_disk(store)['data_folders'][HOME]['settings']) == ['other']
+    assert store.keep({S('other', 'api_key'): ''})
+    assert 'data_folders' not in _on_disk(store), "the last one gone: no empty tables left behind"
 
 
-def test_only_text_names_and_text_values_are_stored(store):
-    for plugin, key in (('', 'api_key'), ('secretplug', ''), (None, 'k'), ('p', 5), ('p' * 201, 'k')):
-        assert store.set_plugin_secret(plugin, key, 'v-not-real') is False
-        assert store.get_plugin_secret(plugin, key) is None
+def test_only_text_paths_and_text_values_are_kept(store):
+    for path in ((), ('only-one',), (HOME, '', 'x'), (HOME, 5, 'x'), 'a-string', None, (HOME, 'settings', 'p' * 201)):
+        assert store.keep({path: 'v-not-real'}) is False if isinstance(path, tuple) else True
+        assert store.get_kept(path) is None and store.list_kept(path) == {} and store.forget_kept(path) is False
     for value in (None, 0, False, [], {'a': 1}):
-        assert store.set_plugin_secret('secretplug', 'api_key', value) is False
-    assert store.set_plugin_secrets('secretplug', {}) is False and store.set_plugin_secrets('secretplug', None) is False
-    assert 'plugin_secrets' not in _on_disk(store)
-    # any name a manifest can carry is a table key here, never part of a path
-    # (a stricter rule refused a third-party plugin's `API Key` on every save)
-    for plugin, key in (('_under', '_token'), ('my-plugin', 'API Key'), ('p', 'bot:token'), ('p', '../x')):
-        assert store.set_plugin_secret(plugin, key, 'v-not-real') and store.get_plugin_secret(plugin, key) == 'v-not-real'
+        assert store.keep({S('secretplug', 'api_key'): value}) is False
+    assert store.keep({}) is False and store.keep(None) is False
+    assert 'data_folders' not in _on_disk(store)
+    # any plugin, account or setting name a manifest can carry is a table key
+    # here, never part of a file's path
+    for path in (S('_under', '_token'), S('my-plugin', 'API Key'), S('p', 'bot:token'), A('p', '../x', 'f'), A('p', 'Odd Name', 'f')):
+        assert store.keep({path: 'v-not-real'}) and store.get_kept(path) == 'v-not-real'
 
 
-def test_several_secrets_are_stored_in_one_write_or_not_at_all(store):
-    assert store.set_plugin_secret('secretplug', 'api_key', 'one-not-real')
+def test_several_values_are_kept_in_one_write_or_not_at_all(store):
+    assert store.keep({S('secretplug', 'api_key'): 'one-not-real'})
     before = store._path.read_bytes()
-    assert store.set_plugin_secrets('secretplug', {'api_key': 'two-not-real', 'door_key': 7}) is False
-    with patch.object(store, '_scramble', side_effect=[  # the second one cannot be scrambled
-            'enc:fine', RuntimeError('no cryptography')]):
-        assert store.set_plugin_secrets('secretplug', {'api_key': 'two-not-real', 'door_key': 'd-not-real'}) is False
-    assert store._path.read_bytes() == before and store.get_plugin_secrets('secretplug') == {'api_key': 'one-not-real'}
-    assert store.set_plugin_secrets('secretplug', {'api_key': '', 'door_key': 'd-not-real', 'pem': 'p-not-real'})
-    assert store.get_plugin_secrets('secretplug') == {'door_key': 'd-not-real', 'pem': 'p-not-real'}
+    assert store.keep({S('secretplug', 'api_key'): 'two-not-real', S('secretplug', 'door_key'): 7}) is False
+    with patch.object(store, '_scramble', side_effect=['enc:fine', RuntimeError('no cryptography')]):   # the second cannot be scrambled
+        assert store.keep({S('secretplug', 'api_key'): 'two-not-real', S('secretplug', 'door_key'): 'd-not-real'}) is False
+    assert store._path.read_bytes() == before and store.list_kept(S('secretplug')) == {'api_key': 'one-not-real'}
+    assert store.keep({S('secretplug', 'api_key'): '', S('secretplug', 'door_key'): 'd-not-real', A('p', 'a', 'f'): 'p-not-real'})
+    assert store.list_kept(S('secretplug')) == {'door_key': 'd-not-real'} and store.get_kept(A('p', 'a', 'f')) == 'p-not-real'
 
 
 def test_the_read_back_uses_the_salt_that_is_on_disk_now_not_the_key_in_memory(store):
@@ -115,45 +126,45 @@ def test_the_read_back_uses_the_salt_that_is_on_disk_now_not_the_key_in_memory(s
     process runs still unscrambles everything HERE (the key is cached) and
     nothing after a restart: the move must find that out before it removes
     the plain copy, and must never make a new salt to do it."""
-    assert store.set_plugin_secret('secretplug', 'api_key', 'key-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'key-not-real'})
     salt = cm.SCRAMBLE_SALT_FILE
     kept = salt.read_bytes()
-    assert store.plugin_secret_on_disk('secretplug', 'api_key') == 'key-not-real'
+    assert store.kept_on_disk(S('secretplug', 'api_key')) == 'key-not-real'
     salt.write_bytes(b'x' * 32)
-    assert store.get_plugin_secret('secretplug', 'api_key') == 'key-not-real', "memory still reads it"
+    assert store.get_kept(S('secretplug', 'api_key')) == 'key-not-real', "memory still reads it"
     with pytest.raises(cm.DecryptionError):
-        store.plugin_secret_on_disk('secretplug', 'api_key')
+        store.kept_on_disk(S('secretplug', 'api_key'))
     salt.unlink()
     with pytest.raises(cm.DecryptionError):
-        store.plugin_secret_on_disk('secretplug', 'api_key')
+        store.kept_on_disk(S('secretplug', 'api_key'))
     assert not salt.exists(), "the check made a new salt"
     salt.write_bytes(kept)
-    assert store.plugin_secret_on_disk('secretplug', 'api_key') == 'key-not-real'
+    assert store.kept_on_disk(S('secretplug', 'api_key')) == 'key-not-real'
 
 
 def test_a_save_that_fails_leaves_memory_as_the_file_is(store):
-    assert store.set_plugin_secret('secretplug', 'api_key', 'kept-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'kept-not-real'})
     with patch.object(store, '_save', lambda: False):
-        assert store.set_plugin_secret('secretplug', 'api_key', 'lost-not-real') is False
-        assert store.set_plugin_secret('secretplug', 'door_key', 'lost-too-not-real') is False
-        assert store.forget_plugin_secrets('secretplug') is False
-    assert store.get_plugin_secrets('secretplug') == {'api_key': 'kept-not-real'}
-    assert store.plugin_secret_on_disk('secretplug', 'api_key') == 'kept-not-real'
+        assert store.keep({S('secretplug', 'api_key'): 'lost-not-real'}) is False
+        assert store.keep({S('secretplug', 'door_key'): 'lost-too-not-real'}) is False
+        assert store.forget_kept(S('secretplug')) is False
+    assert store.list_kept(S('secretplug')) == {'api_key': 'kept-not-real'}
+    assert store.kept_on_disk(S('secretplug', 'api_key')) == 'kept-not-real'
 
 
 def test_a_secret_that_cannot_be_unscrambled_is_known_for_what_it_is(store, caplog):
-    assert store.set_plugin_secret('secretplug', 'api_key', 'good-not-real')
-    assert store.set_plugin_secret('secretplug', 'door_key', 'door-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'good-not-real'})
+    assert store.keep({S('secretplug', 'door_key'): 'door-not-real'})
     data = _on_disk(store)
-    data['plugin_secrets']['secretplug']['api_key'] = 'enc:will-not-decrypt'
+    data['data_folders'][HOME]['settings']['secretplug']['api_key'] = 'enc:will-not-decrypt'
     store._path.write_text(json.dumps(data), encoding='utf-8')
     with pytest.raises(cm.DecryptionError):
-        store.get_plugin_secret('secretplug', 'api_key')
+        store.get_kept(S('secretplug', 'api_key'))
     with pytest.raises(cm.DecryptionError):
-        store.plugin_secret_on_disk('secretplug', 'api_key')
+        store.kept_on_disk(S('secretplug', 'api_key'))
     caplog.clear()
     for _ in range(3):
-        assert store.get_plugin_secrets('secretplug') == {'door_key': 'door-not-real'}
+        assert store.list_kept(S('secretplug')) == {'door_key': 'door-not-real'}
     said = [r for r in caplog.records if 'secretplug.api_key' in r.getMessage()]
     assert len(said) == 1, "a plugin's settings are read on every call: said once, not every time"
 
@@ -190,7 +201,7 @@ def test_every_shipped_plugins_state_secrets_are_known():
         spec = ps.state_secrets((m.get('capabilities') or {}).get('state_secrets'))
         if spec:
             found[m['name']] = spec
-    assert found == {'telegram': [('accounts', 'bot_token')]}
+    assert found == {'telegram': [('accounts', 'bot_token')], 'wordpress': [('accounts', 'app_password')]}
 
 
 # ── reading: the plugin is answered as before ──
@@ -198,7 +209,7 @@ def test_every_shipped_plugins_state_secrets_are_known():
 def test_a_plugin_reads_its_secret_from_the_store_as_if_it_were_in_the_file(plug, store):
     plug.write_text(json.dumps({'model': 'slow', 'api_key': ''}), encoding='utf-8')
     assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == ''
-    assert store.set_plugin_secret('secretplug', 'api_key', 'stored-key-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'stored-key-not-real'})
     got = plugin_loader.get_plugin_settings('secretplug')
     assert got['api_key'] == 'stored-key-not-real' and got['model'] == 'slow' and got['voice_id'] == ''
     assert json.loads(plug.read_text(encoding='utf-8')) == {'model': 'slow', 'api_key': ''}, "a read wrote the file"
@@ -232,14 +243,14 @@ def test_a_key_the_manifest_no_longer_marks_secret_is_still_answered_and_still_k
     """An update or a revert that changes a field's type. The store's copy is
     the only one: the plugin must go on being answered it, a save of it must
     go on landing in the store, and clearing it must clear it."""
-    assert store.set_plugin_secret('secretplug', 'api_key', 'stored-key-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'stored-key-not-real'})
     plain = [{'key': 'api_key', 'type': 'string', 'default': ''}, {'key': 'model', 'type': 'select', 'default': 'fast'}]
     monkeypatch.setitem(plugin_loader._plugins['secretplug']['manifest']['capabilities'], 'settings', plain)
     assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == 'stored-key-not-real'
     c, csrf = client
     h = {'X-CSRF-Token': csrf}
     assert c.put('/api/webui/plugins/secretplug/settings', headers=h, json={'settings': {'api_key': 'new-not-real'}}).status_code == 200
-    assert store.get_plugin_secret('secretplug', 'api_key') == 'new-not-real' and 'not-real' not in plug.read_text(encoding='utf-8')
+    assert store.get_kept(S('secretplug', 'api_key')) == 'new-not-real' and 'not-real' not in plug.read_text(encoding='utf-8')
     assert c.put('/api/webui/plugins/secretplug/settings', headers=h, json={'settings': {'api_key': ''}}).status_code == 200
     assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == '', "a cleared key came back from the store"
 
@@ -247,14 +258,14 @@ def test_a_key_the_manifest_no_longer_marks_secret_is_still_answered_and_still_k
 def test_a_plain_copy_still_in_the_file_wins_until_it_is_moved(plug, store):
     """It is what this install was using. (Two Sapphires under one OS user
     share the store: the other one's key must not replace this one's unasked.)"""
-    assert store.set_plugin_secret('secretplug', 'api_key', 'the-other-installs-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'the-other-installs-not-real'})
     plug.write_text(json.dumps({'api_key': 'this-installs-not-real'}), encoding='utf-8')
     assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == 'this-installs-not-real'
 
 
 def test_a_store_that_cannot_be_read_leaves_the_file_values(plug, store, monkeypatch):
     plug.write_text(json.dumps({'model': 'slow'}), encoding='utf-8')
-    monkeypatch.setattr(store, 'get_plugin_secrets', lambda name: (_ for _ in ()).throw(OSError('gone')))
+    monkeypatch.setattr(store, 'list_kept', lambda path: (_ for _ in ()).throw(OSError('gone')))
     assert plugin_loader.get_plugin_settings('secretplug')['model'] == 'slow'
 
 
@@ -269,15 +280,15 @@ def test_a_saved_secret_goes_to_the_store_and_never_into_the_file(plug, store, c
     assert r.json()['settings'] == {'api_key': 'typed-key-not-real', 'model': 'slow', 'pem': 'line one\nline two\n'}
     assert json.loads(plug.read_text(encoding='utf-8')) == {'model': 'slow'}
     assert 'not-real' not in plug.read_text(encoding='utf-8')
-    assert store.get_plugin_secrets('secretplug') == {'api_key': 'typed-key-not-real', 'pem': 'line one\nline two\n'}
+    assert store.list_kept(S('secretplug')) == {'api_key': 'typed-key-not-real', 'pem': 'line one\nline two\n'}
     got = c.get('/api/webui/plugins/secretplug/settings').json()['settings']
     assert got['api_key'] == 'typed-key-not-real' and got['model'] == 'slow', "the page still learns it is set"
 
     # a save that does not mention it keeps it; the page's "clear" removes it
     assert c.put('/api/webui/plugins/secretplug/settings', headers=h, json={'settings': {'model': 'fast'}}).status_code == 200
-    assert store.get_plugin_secret('secretplug', 'api_key') == 'typed-key-not-real'
+    assert store.get_kept(S('secretplug', 'api_key')) == 'typed-key-not-real'
     assert c.put('/api/webui/plugins/secretplug/settings', headers=h, json={'settings': {'api_key': ''}}).status_code == 200
-    assert store.get_plugin_secret('secretplug', 'api_key') is None
+    assert store.get_kept(S('secretplug', 'api_key')) is None
     assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == ''
     assert json.loads(plug.read_text(encoding='utf-8')) == {'model': 'fast'}
 
@@ -302,7 +313,7 @@ def test_a_secret_the_store_refuses_is_not_saved_anywhere(plug, store, client):
                   json={'settings': {'api_key': 'typed-key-not-real', 'model': 'fast'}})
     assert r.status_code == 409 and "can't be read" in r.json()['detail']
     assert plug.read_bytes() == before, "the rest of the save went in without the key"
-    assert store.get_plugin_secrets('secretplug') == {}
+    assert store.list_kept(S('secretplug')) == {}
 
 
 def test_a_secret_that_is_not_text_is_refused_and_a_token_is_never_answered_the_stored_one(plug, store, client):
@@ -311,7 +322,7 @@ def test_a_secret_that_is_not_text_is_refused_and_a_token_is_never_answered_the_
     sent as null, a secret used to come back filled in from the store."""
     import core.routes.plugins as rp
     c, csrf = client
-    assert store.set_plugin_secret('secretplug', 'api_key', 'stored-key-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'stored-key-not-real'})
     plug.write_text(json.dumps({'model': 'slow'}), encoding='utf-8')
     before = plug.read_bytes()
     with patch.object(rp, 'token_caller', lambda request: True):
@@ -330,15 +341,15 @@ def test_a_secret_that_is_not_text_is_refused_and_a_token_is_never_answered_the_
 
 def test_a_save_with_several_secrets_stores_all_of_them_or_none(plug, store, client):
     c, csrf = client
-    assert store.set_plugin_secret('secretplug', 'api_key', 'old-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'old-not-real'})
     r = c.put('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf},
               json={'settings': {'api_key': 'new-not-real', 'door_key': 5, 'model': 'slow'}})
     assert r.status_code == 409
-    assert store.get_plugin_secrets('secretplug') == {'api_key': 'old-not-real'} and not plug.exists()
+    assert store.list_kept(S('secretplug')) == {'api_key': 'old-not-real'} and not plug.exists()
     r = c.put('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf},
               json={'settings': {'api_key': 'new-not-real', 'door_key': 'door-not-real', 'pem': '   '}})
     assert r.status_code == 200
-    assert store.get_plugin_secrets('secretplug') == {'api_key': 'new-not-real', 'door_key': 'door-not-real'}
+    assert store.list_kept(S('secretplug')) == {'api_key': 'new-not-real', 'door_key': 'door-not-real'}
 
 
 def test_what_the_plugin_is_told_after_a_save_has_the_secret(plug, store, monkeypatch):
@@ -354,32 +365,32 @@ def test_what_the_plugin_is_told_after_a_save_has_the_secret(plug, store, monkey
 
 def test_resetting_a_plugins_settings_forgets_its_secrets(plug, store, client):
     c, csrf = client
-    assert store.set_plugin_secret('secretplug', 'api_key', 'typed-key-not-real')
-    assert store.set_plugin_secret('other', 'api_key', 'stays-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'typed-key-not-real'})
+    assert store.keep({S('other', 'api_key'): 'stays-not-real'})
     plug.write_text(json.dumps({'model': 'slow'}), encoding='utf-8')
     assert c.delete('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf}).status_code == 200
-    assert not plug.exists() and store.get_plugin_secrets('secretplug') == {}
-    assert store.get_plugin_secrets('other') == {'api_key': 'stays-not-real'}
+    assert not plug.exists() and store.list_kept(S('secretplug')) == {}
+    assert store.list_kept(S('other')) == {'api_key': 'stays-not-real'}
 
 
 def test_a_reset_that_cannot_remove_the_keys_resets_nothing(plug, store, client):
     """It used to remove the file, leave the key and say "reset": the plugin
     went on being answered the old key."""
     c, csrf = client
-    assert store.set_plugin_secret('secretplug', 'api_key', 'typed-key-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'typed-key-not-real'})
     plug.write_text(json.dumps({'model': 'slow'}), encoding='utf-8')
     with patch.object(store, '_save', lambda: False):
         r = c.delete('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf})
     assert r.status_code == 409 and 'Nothing was reset' in r.json()['detail']
     assert json.loads(plug.read_text(encoding='utf-8')) == {'model': 'slow'}
-    assert store.get_plugin_secret('secretplug', 'api_key') == 'typed-key-not-real'
+    assert store.get_kept(S('secretplug', 'api_key')) == 'typed-key-not-real'
 
 
 def test_an_uninstall_says_when_the_keys_could_not_be_removed(store, caplog):
-    assert store.set_plugin_secret('secretplug', 'api_key', 'typed-key-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'typed-key-not-real'})
     with patch.object(store, '_save', lambda: False):
         assert ps.forget('secretplug') is False
-    assert ps.forget('secretplug') is True and store.get_plugin_secrets('secretplug') == {}
+    assert ps.forget('secretplug') is True and store.list_kept(S('secretplug')) == {}
 
 
 # ── the move ──
@@ -397,7 +408,7 @@ def test_a_plain_secret_in_the_file_is_moved_and_the_rest_of_the_file_is_as_it_w
     assert json.loads(plug.read_text(encoding='utf-8')) == {'model': 'slow', 'voice_id': 'v1',
                                                             'something_the_schema_does_not_know': [1, 2]}
     assert 'not-real' not in plug.read_text(encoding='utf-8')
-    assert store.get_plugin_secrets('secretplug') == {'api_key': 'plain-key-not-real', 'media.gif_api_key': 'plain-gif-not-real'}
+    assert store.list_kept(S('secretplug')) == {'api_key': 'plain-key-not-real', 'media.gif_api_key': 'plain-gif-not-real'}
     assert plugin_loader.get_plugin_settings('secretplug') == before, "the plugin is answered exactly as before the move"
     assert not [p.name for p in plug.parent.iterdir() if '.tmp' in p.name]
 
@@ -411,7 +422,7 @@ def test_nothing_is_moved_that_is_not_a_filled_secret(plug, store):
     _file(plug, api_key='', door_key='   ', pem=None, model='slow')
     before = plug.read_bytes()
     assert ps.move_plaintext('secretplug', SCHEMA, plug) == {'moved': [], 'kept': {}}
-    assert plug.read_bytes() == before and 'plugin_secrets' not in _on_disk(store)
+    assert plug.read_bytes() == before and 'data_folders' not in _on_disk(store)
     plug.unlink()
     assert ps.move_plaintext('secretplug', SCHEMA, plug) == {'moved': [], 'kept': {}}
     assert ps.move_plaintext('secretplug', [{'key': 'model', 'type': 'select'}], plug) == {'moved': [], 'kept': {}}
@@ -421,7 +432,7 @@ def test_a_settings_file_that_cannot_be_read_is_left_alone(plug, store):
     for text in ('{"api_key": "plain-key-not-real",}', '["api_key"]'):
         plug.write_text(text, encoding='utf-8')
         assert ps.move_plaintext('secretplug', SCHEMA, plug) == {'moved': [], 'kept': {}}
-        assert plug.read_text(encoding='utf-8') == text and 'plugin_secrets' not in _on_disk(store)
+        assert plug.read_text(encoding='utf-8') == text and 'data_folders' not in _on_disk(store)
 
 
 def test_a_move_stopped_between_its_two_steps_is_finished_by_the_next_one(plug, store):
@@ -429,11 +440,11 @@ def test_a_move_stopped_between_its_two_steps_is_finished_by_the_next_one(plug, 
     copies exist. The store holding an EQUAL value means "done": the plain
     copy goes, and nothing is stored twice."""
     _file(plug, api_key='plain-key-not-real', model='slow')
-    assert store.set_plugin_secret('secretplug', 'api_key', 'plain-key-not-real')
-    held = _on_disk(store)['plugin_secrets']['secretplug']['api_key']
+    assert store.keep({S('secretplug', 'api_key'): 'plain-key-not-real'})
+    held = _on_disk(store)['data_folders'][HOME]['settings']['secretplug']['api_key']
     assert ps.move_plaintext('secretplug', SCHEMA, plug) == {'moved': ['api_key'], 'kept': {}}
     assert json.loads(plug.read_text(encoding='utf-8')) == {'model': 'slow'}
-    assert _on_disk(store)['plugin_secrets']['secretplug']['api_key'] == held, "an equal value was stored again"
+    assert _on_disk(store)['data_folders'][HOME]['settings']['secretplug']['api_key'] == held, "an equal value was stored again"
 
 
 def test_a_store_that_holds_a_different_value_is_never_written_over_and_the_plain_copy_stays(plug, store):
@@ -441,26 +452,26 @@ def test_a_store_that_holds_a_different_value_is_never_written_over_and_the_plai
     the first to boot moved its own. This one keeps using its own, in its
     file, and says so."""
     _file(plug, api_key='this-installs-not-real', model='slow')
-    assert store.set_plugin_secret('secretplug', 'api_key', 'the-other-installs-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'the-other-installs-not-real'})
     before = plug.read_bytes()
     report = ps.move_plaintext('secretplug', SCHEMA, plug)
     assert report == {'moved': [], 'kept': {'api_key': 'the store holds a different one'}}
     assert plug.read_bytes() == before
-    assert store.get_plugin_secret('secretplug', 'api_key') == 'the-other-installs-not-real'
+    assert store.get_kept(S('secretplug', 'api_key')) == 'the-other-installs-not-real'
     assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == 'this-installs-not-real'
 
 
 def test_a_store_value_that_cannot_be_read_is_not_taken_for_absent(plug, store):
     _file(plug, api_key='plain-key-not-real')
-    assert store.set_plugin_secret('secretplug', 'api_key', 'something-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'something-not-real'})
     data = _on_disk(store)
-    data['plugin_secrets']['secretplug']['api_key'] = 'enc:will-not-decrypt'
+    data['data_folders'][HOME]['settings']['secretplug']['api_key'] = 'enc:will-not-decrypt'
     store._path.write_text(json.dumps(data), encoding='utf-8')
     before = plug.read_bytes()
     report = ps.move_plaintext('secretplug', SCHEMA, plug)
     assert report == {'moved': [], 'kept': {'api_key': 'the store holds one it cannot read'}}
     assert plug.read_bytes() == before
-    assert _on_disk(store)['plugin_secrets']['secretplug']['api_key'] == 'enc:will-not-decrypt', "it was written over"
+    assert _on_disk(store)['data_folders'][HOME]['settings']['secretplug']['api_key'] == 'enc:will-not-decrypt', "it was written over"
 
 
 @pytest.mark.parametrize('breakage, why', [
@@ -478,9 +489,9 @@ def test_the_plain_copy_is_removed_only_after_the_store_read_it_back_equal(plug,
     stand_ins = {
         'save': patch.object(store, '_save', lambda: False),
         'corrupt': patch.object(store, 'corrupt_error', 'unreadable'),
-        'readback-other': patch.object(store, 'plugin_secret_on_disk', lambda p, k: 'plain-key-not-real '),
-        'readback-none': patch.object(store, 'plugin_secret_on_disk', lambda p, k: None),
-        'readback-raises': patch.object(store, 'plugin_secret_on_disk', lambda p, k: (_ for _ in ()).throw(cm.DecryptionError('no'))),
+        'readback-other': patch.object(store, 'kept_on_disk', lambda path: 'plain-key-not-real '),
+        'readback-none': patch.object(store, 'kept_on_disk', lambda path: None),
+        'readback-raises': patch.object(store, 'kept_on_disk', lambda path: (_ for _ in ()).throw(cm.DecryptionError('no'))),
     }
     with stand_ins[breakage]:
         report = ps.move_plaintext('secretplug', SCHEMA, plug)
@@ -514,13 +525,13 @@ def test_a_settings_file_that_cannot_be_rewritten_keeps_both_copies(plug, store)
     with patch.object(ps, '_write', side_effect=OSError('read-only folder')):
         report = ps.move_plaintext('secretplug', SCHEMA, plug)
     assert report == {'moved': [], 'kept': {'api_key': 'the settings file could not be rewritten'}}
-    assert plug.read_bytes() == before and store.get_plugin_secret('secretplug', 'api_key') == 'plain-key-not-real'
+    assert plug.read_bytes() == before and store.get_kept(S('secretplug', 'api_key')) == 'plain-key-not-real'
     assert ps.move_plaintext('secretplug', SCHEMA, plug) == {'moved': ['api_key'], 'kept': {}}
 
 
 def test_one_secret_that_cannot_move_does_not_hold_the_others_back(plug, store):
     _file(plug, api_key='this-installs-not-real', door_key='door-not-real', model='slow')
-    assert store.set_plugin_secret('secretplug', 'api_key', 'the-other-installs-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'the-other-installs-not-real'})
     report = ps.move_plaintext('secretplug', SCHEMA, plug)
     assert report == {'moved': ['door_key'], 'kept': {'api_key': 'the store holds a different one'}}
     assert json.loads(plug.read_text(encoding='utf-8')) == {'api_key': 'this-installs-not-real', 'model': 'slow'}
@@ -530,11 +541,11 @@ def test_one_secret_that_cannot_move_does_not_hold_the_others_back(plug, store):
 
 def test_the_loader_moves_a_plugins_secrets_and_tells_the_person_when_one_stays(plug, store):
     _file(plug, api_key='this-installs-not-real', door_key='door-not-real')
-    assert store.set_plugin_secret('secretplug', 'api_key', 'the-other-installs-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'the-other-installs-not-real'})
     with patch('core.notify.notify') as said:
         plugin_loader._move_secret_settings('secretplug')
         plugin_loader._move_secret_settings('no-such-plugin')
-    assert store.get_plugin_secret('secretplug', 'door_key') == 'door-not-real'
+    assert store.get_kept(S('secretplug', 'door_key')) == 'door-not-real'
     (title, level, body), kw = said.call_args
     assert said.call_count == 1 and level == 'warning' and 'secretplug' in title
     assert 'api_key' in body and 'not-real' not in body, "the notice names the setting, never its value"
@@ -560,7 +571,7 @@ def test_nothing_about_a_move_logs_a_value(plug, store, caplog):
     import logging
     caplog.set_level(logging.DEBUG)
     _file(plug, api_key='plain-key-not-real', door_key='this-installs-not-real')
-    assert store.set_plugin_secret('secretplug', 'door_key', 'the-other-installs-not-real')
+    assert store.keep({S('secretplug', 'door_key'): 'the-other-installs-not-real'})
     with patch('core.notify.notify'):
         plugin_loader._move_secret_settings('secretplug')
     assert 'not-real' not in caplog.text
@@ -597,8 +608,8 @@ def test_an_accounts_secret_is_kept_in_the_store_and_read_back_by_the_plugin(sto
     assert ps.account_secret('botplug', 'helper', 'bot_token', {'type': 'bot'}) == 'token-not-real'
     assert ps.account_secret('botplug', 'helper', 'bot_token', {'bot_token': 'still-in-state-not-real'}) == 'still-in-state-not-real', \
         "a copy still in the plugin's state is what the install was using"
-    assert store.get_plugin_account_secret('botplug', 'helper', 'bot_token') == 'token-not-real'
-    assert store.get_plugin_account_secret('botplug', 'nobody', 'bot_token') is None
+    assert store.get_kept(A('botplug', 'helper', 'bot_token')) == 'token-not-real'
+    assert store.get_kept(A('botplug', 'nobody', 'bot_token')) is None
     assert ps.drop_account('botplug', 'helper') and ps.drop_account('botplug', 'helper'), "gone, and gone is fine"
     assert ps.account_secret('botplug', 'helper', 'bot_token') == ''
 
@@ -606,10 +617,12 @@ def test_an_accounts_secret_is_kept_in_the_store_and_read_back_by_the_plugin(sto
 def test_keeping_a_secret_is_true_only_when_it_is_on_disk(store):
     with patch.object(store, '_save', lambda: False):
         assert ps.keep_account_secret('botplug', 'helper', 'bot_token', 'token-not-real') is False
-    assert ps.keep_account_secret('botplug', 'Not A Store Name', 'bot_token', 'token-not-real') is False
+    assert ps.account_secret('botplug', 'helper', 'bot_token') == '', "a refused save left it answering from memory"
     assert ps.keep_account_secret('botplug', 'helper', 'bot_token', None) is False
-    with patch.object(store, 'plugin_account_secret_on_disk', lambda *a: 'something-else'):
+    assert ps.keep_account_secret('botplug', '', 'bot_token', 'token-not-real') is False
+    with patch.object(store, 'kept_on_disk', lambda path: 'something-else'):
         assert ps.keep_account_secret('botplug', 'helper', 'bot_token', 'token-not-real') is False
+    assert ps.keep_account_secret('botplug', 'Any Name At All', 'bot_token', 'token-not-real') is True
 
 
 def test_a_token_in_a_plugins_state_is_moved_and_the_rest_of_the_state_is_as_it_was(state, store):
@@ -647,16 +660,16 @@ def test_a_state_token_is_removed_only_after_the_store_read_it_back_equal(state,
     before = state._path.read_bytes()
     stand_in = patch.object(store, '_save', lambda: False)
     if breakage == 'different':
-        assert store.set_plugin_account('botplug', 'helper', secrets={'bot_token': 'another-installs-not-real'})
+        assert store.keep({A('botplug', 'helper', 'bot_token'): 'another-installs-not-real'})
         stand_in = patch.object(store, 'corrupt_error', None)
     elif breakage == 'unreadable':
-        assert store.set_plugin_account('botplug', 'helper', secrets={'bot_token': 'x-not-real'})
+        assert store.keep({A('botplug', 'helper', 'bot_token'): 'x-not-real'})
         data = json.loads(store._path.read_text(encoding='utf-8'))
-        data['plugin_accounts']['botplug']['helper']['secrets']['bot_token'] = 'enc:will-not-decrypt'
+        data['data_folders'][HOME]['accounts']['botplug']['helper']['bot_token'] = 'enc:will-not-decrypt'
         store._path.write_text(json.dumps(data), encoding='utf-8')
         stand_in = patch.object(store, 'corrupt_error', None)
     elif breakage == 'readback':
-        stand_in = patch.object(store, 'plugin_account_secret_on_disk', lambda *a: None)
+        stand_in = patch.object(store, 'kept_on_disk', lambda path: None)
     elif breakage == 'rewrite':
         stand_in = patch.object(state, '_save', side_effect=OSError('read-only folder'))
     with stand_in:
@@ -668,25 +681,28 @@ def test_a_state_token_is_removed_only_after_the_store_read_it_back_equal(state,
     assert ps.account_secret('botplug', 'helper', 'bot_token', row) == 'helper-token-not-real'
 
 
-def test_an_account_name_the_store_does_not_take_keeps_its_token_where_it_is(state, store):
+def test_any_account_name_a_plugin_uses_can_be_kept(state, store):
+    """The first cut kept these under the store's account-name rule, which
+    refuses a leading underscore, a space, an accent: such an account's token
+    could never move. Under a data folder's id a name is only a table key."""
     state.save('accounts', {'_odd name': {'type': 'bot', 'bot_token': 'odd-token-not-real'},
-                            'fine': {'type': 'bot', 'bot_token': 'fine-token-not-real'}})
+                            'caf\u00e9': {'type': 'bot', 'bot_token': 'cafe-token-not-real'}})
     report = ps.move_state_plaintext('botplug', SPEC, state)
-    assert report == {'moved': ['fine.bot_token'],
-                      'kept': {'_odd name.bot_token': "the account's name is not one the encrypted store takes"}}
-    assert _state_file(state)['accounts'] == {'_odd name': {'type': 'bot', 'bot_token': 'odd-token-not-real'}, 'fine': {'type': 'bot'}}
+    assert sorted(report['moved']) == ['_odd name.bot_token', 'caf\u00e9.bot_token'] and report['kept'] == {}
+    assert _state_file(state)['accounts'] == {'_odd name': {'type': 'bot'}, 'caf\u00e9': {'type': 'bot'}}
+    assert ps.account_secret('botplug', 'caf\u00e9', 'bot_token') == 'cafe-token-not-real'
 
 
 def test_a_token_changed_between_the_read_and_the_rewrite_is_not_removed(state, store):
     """The plugin replaced the token while the move was at the store: what
     is in the state now is not what was stored, so it stays."""
     state.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'old-token-not-real'}})
-    real = store.plugin_account_secret_on_disk
+    real = store.kept_on_disk
 
     def meanwhile(*a):
         state.update_with_lock('accounts', lambda acc: {'helper': {'type': 'bot', 'bot_token': 'new-token-not-real'}})
         return real(*a)
-    with patch.object(store, 'plugin_account_secret_on_disk', meanwhile):
+    with patch.object(store, 'kept_on_disk', meanwhile):
         ps.move_state_plaintext('botplug', SPEC, state)
     assert state.get('accounts')['helper']['bot_token'] == 'new-token-not-real'
 
@@ -699,13 +715,15 @@ def test_the_loader_moves_state_secrets_through_the_plugins_own_state_object(plu
     monkeypatch.setitem(plugin_loader._plugins['secretplug']['manifest']['capabilities'], 'state_secrets', SPEC)
     mine = plugin_loader.get_plugin_state('secretplug')
     mine.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'helper-token-not-real'},
-                           'Odd Name': {'type': 'bot', 'bot_token': 'odd-token-not-real'}})
+                           'second': {'type': 'bot', 'bot_token': 'second-token-not-real'}})
+    assert store.keep({A('secretplug', 'second', 'bot_token'): 'a-different-one-not-real'})
     with patch('core.notify.notify') as said:
         plugin_loader._move_secret_settings('secretplug')
     assert mine.get('accounts')['helper'] == {'type': 'bot'}, "the object the plugin holds has lost it too"
-    assert store.get_plugin_account_secret('secretplug', 'helper', 'bot_token') == 'helper-token-not-real'
+    assert store.get_kept(A('secretplug', 'helper', 'bot_token')) == 'helper-token-not-real'
     (title, level, body), kw = said.call_args
-    assert 'Odd Name.bot_token' in body and 'not-real' not in body and kw['key'] == 'plugin-secret-kept:secretplug'
+    assert 'second.bot_token' in body and 'not-real' not in body and kw['key'] == 'plugin-secret-kept:secretplug'
+    assert 'settings page' not in body, "an account's token has no box on the settings page"
 
 
 def test_a_plugins_state_in_memory_is_never_ahead_of_its_file(state):
@@ -734,14 +752,208 @@ def test_purging_a_plugins_data_takes_its_accounts_secrets_out_of_the_store(plug
     monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
     assert ps.keep_account_secret('secretplug', 'helper', 'bot_token', 'helper-token-not-real')
     assert ps.keep_account_secret('other', 'helper', 'bot_token', 'other-token-not-real')
-    assert store.set_plugin_secret('secretplug', 'api_key', 'a-setting-not-real')
+    assert store.keep({S('secretplug', 'api_key'): 'a-setting-not-real'})
     plugin_loader.purge_plugin_data('secretplug')
     assert ps.account_secret('secretplug', 'helper', 'bot_token') == 'helper-token-not-real', "no state_secrets in its manifest: not touched"
     monkeypatch.setitem(plugin_loader._plugins['secretplug']['manifest']['capabilities'], 'state_secrets', SPEC)
     plugin_loader.purge_plugin_data('secretplug')
     assert ps.account_secret('secretplug', 'helper', 'bot_token') == ''
     assert ps.account_secret('other', 'helper', 'bot_token') == 'other-token-not-real'
-    assert store.get_plugin_secret('secretplug', 'api_key') == 'a-setting-not-real', "a purge leaves the plugin configured"
+    assert store.get_kept(S('secretplug', 'api_key')) == 'a-setting-not-real', "a purge leaves the plugin configured"
     with patch.object(store, '_save', lambda: False):
-        assert store.set_plugin_account('secretplug', 'again', secrets={'bot_token': 'x-not-real'}) is False
+        assert store.keep({A('secretplug', 'again', 'bot_token'): 'x-not-real'}) is False
     assert ps.forget_accounts('never-had-any') is True
+
+
+# ── whose: everything kept is the data folder's it came out of (Krem, 2026-12-08) ──
+# The credential store is one file for every Sapphire under the OS user. What
+# lived in user/ was each install's own, and stays so: it is kept under the id
+# that lives INSIDE user/ and travels with it (core/person.py).
+
+OTHER = 'e' * 32
+
+
+def test_the_key_is_the_data_folders_own_id():
+    from core import person
+    with patch.object(person, 'person_id', lambda: 'a' * 32):
+        assert ps.home() == 'a' * 32
+    with patch.object(person, 'person_id', lambda: None):
+        assert ps.home() is None
+    with patch.object(person, 'person_id', side_effect=OSError('unreadable')):
+        assert ps.home() is None
+
+
+def test_two_data_folders_under_one_os_user_never_touch_each_others_secrets(plug, store, state, monkeypatch):
+    """Stored under a bare plugin and account name, install B's edit of its
+    site wrote over install A's password, A's tool then sent B's password to
+    A's site, and a delete in one removed it for the other (scout hunt
+    2026-12-08). One store, two folders, the same names in both."""
+    import core.routes.plugins as rp
+    monkeypatch.setattr(rp, '_propagate_settings_change', lambda name, effective: None)
+    # folder A
+    rp.patch_plugin_settings('secretplug', {'api_key': 'A-key-not-real'})
+    assert ps.keep_account_secret('botplug', 'blog', 'app_password', 'A-pass-not-real')
+    # folder B, with nothing of its own yet: answered nothing of A's
+    monkeypatch.setattr(ps, 'home', lambda: OTHER)
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == ''
+    assert ps.account_secret('botplug', 'blog', 'app_password') == ''
+    assert ps.account_secret('botplug', 'blog', 'app_password', {'base_url': 'https://b.example'}) == ''
+    # B saves its own under the same names, then removes them
+    rp.patch_plugin_settings('secretplug', {'api_key': 'B-key-not-real'})
+    assert ps.keep_account_secret('botplug', 'blog', 'app_password', 'B-pass-not-real')
+    assert ps.drop_account('botplug', 'blog') and ps.forget('secretplug') and ps.forget_accounts('botplug')
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == ''
+    # A's are exactly as A left them
+    monkeypatch.setattr(ps, 'home', lambda: HOME)
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == 'A-key-not-real'
+    assert ps.account_secret('botplug', 'blog', 'app_password') == 'A-pass-not-real'
+    # and each folder's own plain copy moves to its own place, with no "the store holds a different one"
+    monkeypatch.setattr(ps, 'home', lambda: OTHER)
+    state.save('accounts', {'blog': {'app_password': 'B-plain-not-real'}})
+    spec = [{'table': 'accounts', 'field': 'app_password'}]
+    assert ps.move_state_plaintext('botplug', spec, state) == {'moved': ['blog.app_password'], 'kept': {}}
+    assert ps.account_secret('botplug', 'blog', 'app_password') == 'B-plain-not-real'
+    monkeypatch.setattr(ps, 'home', lambda: HOME)
+    assert ps.account_secret('botplug', 'blog', 'app_password') == 'A-pass-not-real'
+
+
+def test_a_data_folder_with_no_id_keeps_nothing_in_the_store_and_loses_nothing(plug, store, state, client, monkeypatch):
+    """Never under a made-up key, and never a new id minted here: the secrets
+    stay where they are, a save of one is refused, and both say why."""
+    monkeypatch.setattr(ps, 'home', lambda: None)
+    _file(plug, api_key='plain-key-not-real', model='slow')
+    state.save('accounts', {'helper': {'type': 'bot', 'bot_token': 'helper-token-not-real'}})
+    before, state_before = plug.read_bytes(), state._path.read_bytes()
+    assert ps.move_plaintext('secretplug', SCHEMA, plug) == {'moved': [], 'kept': {'api_key': ps.NO_HOME}}
+    assert ps.move_state_plaintext('botplug', SPEC, state) == {'moved': [], 'kept': {'helper.bot_token': ps.NO_HOME}}
+    assert plug.read_bytes() == before and state._path.read_bytes() == state_before
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == 'plain-key-not-real'
+    assert ps.account_secret('botplug', 'helper', 'bot_token', state.get('accounts')['helper']) == 'helper-token-not-real'
+    assert ps.keep_account_secret('botplug', 'new', 'bot_token', 'x-not-real') is False
+    c, csrf = client
+    r = c.put('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf}, json={'settings': {'api_key': 'typed-not-real'}})
+    assert r.status_code == 409 and 'person-id.json' in r.json()['detail']
+    assert plug.read_bytes() == before and 'data_folders' not in _on_disk(store)
+    # and nothing is called "gone" that could not be looked at: a reset then
+    # would come undone the moment the id reads again
+    assert not ps.forget('secretplug') and not ps.drop_account('botplug', 'helper') and not ps.forget_accounts('botplug')
+    r = c.delete('/api/webui/plugins/secretplug/settings', headers={'X-CSRF-Token': csrf})
+    assert r.status_code == 409 and 'person-id.json' in r.json()['detail'] and plug.read_bytes() == before
+
+
+def test_what_the_dev_branch_kept_under_bare_names_is_taken_under_the_folders_id_once(plug, store, state, monkeypatch):
+    """For a few commits (4-9f-1, 4-9f-2) moved secrets were kept in
+    `plugin_secrets[plugin][key]` and `plugin_accounts[plugin][account]`. An
+    install that moved its secrets then has them nowhere else."""
+    # as those commits left the file
+    raw = _on_disk(store)
+    raw['plugin_secrets'] = {'secretplug': {'api_key': store.scramble('legacy-key-not-real'), 'door_key': store.scramble('legacy-door-not-real')}}
+    raw.setdefault('plugin_accounts', {})['botplug'] = {'helper': {'fields': {}, 'secrets': {'bot_token': store.scramble('legacy-token-not-real')}, 'created_at': 1.0}}
+    raw['plugin_accounts']['calendar'] = {'work': {'fields': {'url': 'https://cal.example'}, 'secrets': {'bot_token': store.scramble('a-real-account-not-real')}, 'created_at': 1.0}}
+    store._path.write_text(json.dumps(raw), encoding='utf-8')
+    _file(plug, model='slow', door_key='still-in-the-file-not-real')
+    state.save('accounts', {'helper': {'type': 'bot', 'username': 'h'}, 'phone': {'type': 'client'}})
+
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == '', "not answered from the bare-name copy"
+    ps.move_plaintext('secretplug', SCHEMA, plug)
+    ps.move_state_plaintext('botplug', SPEC, state)
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == 'legacy-key-not-real'
+    assert ps.account_secret('botplug', 'helper', 'bot_token', state.get('accounts')['helper']) == 'legacy-token-not-real'
+    assert plugin_loader.get_plugin_settings('secretplug')['door_key'] == 'still-in-the-file-not-real', \
+        "what the file held is what moved, not the older bare-name copy"
+    after = _on_disk(store)
+    assert after.get('plugin_secrets') == {'secretplug': {'door_key': raw['plugin_secrets']['secretplug']['door_key']}}, \
+        "the adopted one is gone from the bare-name section; the one not adopted is left"
+    assert 'botplug' not in after['plugin_accounts']
+    assert after['plugin_accounts']['calendar'] == raw['plugin_accounts']['calendar'], "another plugin's real accounts are not touched"
+    assert store.get_plugin_account('calendar', 'work')['secrets'] == {'bot_token': 'a-real-account-not-real'}
+
+    # taken once: another data folder under this OS user finds nothing to take
+    monkeypatch.setattr(ps, 'home', lambda: OTHER)
+    plug.write_text(json.dumps({'model': 'slow'}), encoding='utf-8')
+    ps.move_plaintext('secretplug', SCHEMA, plug)
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == ''
+    # and a cleared key does not come back from anywhere
+    monkeypatch.setattr(ps, 'home', lambda: HOME)
+    assert store.keep({S('secretplug', 'api_key'): ''})
+    ps.move_plaintext('secretplug', SCHEMA, plug)
+    assert plugin_loader.get_plugin_settings('secretplug')['api_key'] == ''
+
+
+def test_a_real_plugin_account_with_other_things_in_it_keeps_them_when_one_field_is_adopted(store, state):
+    raw = _on_disk(store)
+    raw.setdefault('plugin_accounts', {})['botplug'] = {'helper': {'fields': {'page_id': '1'}, 'created_at': 1.0,
+                                                               'secrets': {'bot_token': store.scramble('legacy-not-real'),
+                                                                           'other': store.scramble('stays-not-real')}}}
+    store._path.write_text(json.dumps(raw), encoding='utf-8')
+    state.save('accounts', {'helper': {'type': 'bot'}})
+    ps.move_state_plaintext('botplug', SPEC, state)
+    assert ps.account_secret('botplug', 'helper', 'bot_token') == 'legacy-not-real'
+    left = store.get_plugin_account('botplug', 'helper')
+    assert left['fields'] == {'page_id': '1'} and left['secrets'] == {'other': 'stays-not-real'}
+
+
+def test_an_unreadable_folder_id_is_not_asked_for_on_every_settings_read(monkeypatch):
+    """core/person.py logs an unreadable id file at every ask, and a plugin's
+    settings are read on every call it makes."""
+    from core import person
+    asked = []
+    monkeypatch.setattr(person, 'person_id', lambda: asked.append(1) or None)
+    monkeypatch.setattr(ps, '_no_home_at', 0.0)
+    assert [ps.home() for _ in range(50)] == [None] * 50 and len(asked) == 1
+    monkeypatch.setattr(ps, '_no_home_at', ps._no_home_at - 10)        # a few seconds later
+    monkeypatch.setattr(person, 'person_id', lambda: 'a' * 32)
+    assert ps.home() == 'a' * 32 and ps.home() == 'a' * 32
+
+
+def test_an_adoption_that_could_not_remove_the_old_copy_finishes_at_the_next_start(plug, store):
+    raw = _on_disk(store)
+    raw['plugin_secrets'] = {'secretplug': {'api_key': store.scramble('legacy-key-not-real')}}
+    store._path.write_text(json.dumps(raw), encoding='utf-8')
+    plug.write_text(json.dumps({'model': 'slow'}), encoding='utf-8')
+    with patch.object(store, 'drop_legacy', lambda *a, **kw: False):
+        ps.move_plaintext('secretplug', SCHEMA, plug)
+    assert store.get_kept(S('secretplug', 'api_key')) == 'legacy-key-not-real' and 'plugin_secrets' in _on_disk(store)
+    ps.move_plaintext('secretplug', SCHEMA, plug)
+    assert 'plugin_secrets' not in _on_disk(store), "the old copy was left for another install to take"
+    # an old copy that is NOT what this folder keeps is not this folder's to remove
+    raw = _on_disk(store)
+    raw['plugin_secrets'] = {'secretplug': {'api_key': store.scramble('someone-elses-not-real')}}
+    store._path.write_text(json.dumps(raw), encoding='utf-8')
+    ps.move_plaintext('secretplug', SCHEMA, plug)
+    assert 'plugin_secrets' in _on_disk(store) and store.get_kept(S('secretplug', 'api_key')) == 'legacy-key-not-real'
+
+
+def test_uninstalling_a_plugin_reaches_its_accounts_secrets_though_it_is_gone_from_the_table(plug, store, tmp_path, monkeypatch):
+    """The purge looked the plugin's manifest up AFTER the uninstall had taken
+    it out of the table, found no `state_secrets`, and left every account's
+    secret in the store for a later plugin of the same name."""
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
+    assert ps.keep_account_secret('secretplug', 'helper', 'bot_token', 'helper-token-not-real')
+    del plugin_loader._plugins['secretplug']                   # as uninstall_plugin leaves it before the purge
+    plugin_loader.purge_plugin_data('secretplug', state_secrets=SPEC)
+    assert ps.account_secret('secretplug', 'helper', 'bot_token') == ''
+    from core.paths import PROJECT_ROOT
+    src = (PROJECT_ROOT / 'core' / 'plugin_loader.py').read_text(encoding='utf-8')
+    assert "self.purge_plugin_data(name, state_secrets=(info.get(\"manifest\") or {}).get(\"capabilities\", {}).get(\"state_secrets\") or [])" in src
+
+
+def test_dropping_an_account_never_takes_the_whole_plugin(store):
+    assert ps.keep_account_secret('botplug', 'helper', 'bot_token', 'helper-token-not-real')
+    for nothing in (None, '', 0):
+        assert ps.drop_account('botplug', nothing) is False
+    assert ps.account_secret('botplug', 'helper', 'bot_token') == 'helper-token-not-real'
+
+
+def test_the_folders_id_file_is_in_every_backup_whatever_pattern_the_person_typed():
+    """Every secret kept in the store is kept under it. An archive without
+    it restores into a folder that is given a NEW id, cut off from all of them."""
+    from core.backup import _is_excluded
+    from core import person
+    assert person.FILE == 'person-id.json'
+    for patterns in (['*.json'], ['person-id.json'], ['*'], ['person-id*']):
+        assert _is_excluded('person-id.json', patterns) is False, patterns
+    assert _is_excluded('settings.json', ['*.json']) is True, "the rule is for that one file"

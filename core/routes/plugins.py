@@ -2039,8 +2039,9 @@ async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(re
         # the plugin went on being answered the old key.
         if not plugin_settings.forget(plugin_name):
             from core.credentials_manager import credentials as _creds
+            why = _creds.corrupt_error or (plugin_settings.NO_HOME if not plugin_settings.home() else "the store could not be written")
             raise HTTPException(status_code=409, detail=(
-                _creds.corrupt_error or "The plugin's keys could not be removed from the encrypted store. Nothing was reset."))
+                f"The plugin's keys could not be removed from the encrypted store ({why}). Nothing was reset."))
         if settings_file.exists():
             settings_file.unlink()
     try:

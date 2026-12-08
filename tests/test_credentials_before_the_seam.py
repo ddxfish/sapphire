@@ -28,6 +28,11 @@ import pytest
 from core.fs_utils import file_sig
 
 ROOT = Path(__file__).resolve().parent.parent
+HOME = 'f' * 32          # the data folder's id that plugin secrets are kept under (core/plugin_settings.py)
+
+
+def _token_at(account):
+    return (HOME, 'accounts', 'telegram', account, 'bot_token')
 
 
 @pytest.fixture
@@ -374,12 +379,13 @@ def _telegram(tmp_path, monkeypatch, token_is_good, name='Helper', phone=None):
             return types.SimpleNamespace(username='second_bot', first_name='Second', id=2)
 
         async def disconnect(self):
-            pass
+            started.append('disconnected')
 
     monkeypatch.setattr(auth, 'SESSION_DIR', sessions)
     monkeypatch.setattr(auth, '_get_settings', lambda: {'api_id': '1', 'api_hash': 'hash-not-real'})
     monkeypatch.setattr(auth, '_get_state', lambda: state)
     monkeypatch.setattr('core.credentials_manager.credentials', _manager())     # a bot's token goes to the store (4-9f)
+    monkeypatch.setattr('core.plugin_settings.home', lambda: HOME)             # ... under this data folder's id
     monkeypatch.setattr('telethon.TelegramClient', _Client)
     monkeypatch.setitem(sys.modules, 'plugins.telegram.daemon',
                         types.SimpleNamespace(_loop=None, _connect_single=None, list_connected=lambda: [],
@@ -430,10 +436,10 @@ def test_a_telegram_bot_under_a_free_name_is_added_and_its_token_is_in_the_store
     import core.credentials_manager as cm
     from core import plugin_settings
     result, state, first_session, started = _telegram(tmp_path, monkeypatch, token_is_good=True, name='Second')
-    assert result.get('status') == 'authenticated' and started == ['second-token-not-real']
+    assert result.get('status') == 'authenticated' and started == ['second-token-not-real', 'disconnected']
     assert 'bot_token' not in state.data['accounts']['second'] and state.data['accounts']['second']['type'] == 'bot'
     assert 'second-token-not-real' not in json.dumps(state.data)
-    assert cm.credentials.get_plugin_account_secret('telegram', 'second', 'bot_token') == 'second-token-not-real'
+    assert cm.credentials.get_kept(_token_at('second')) == 'second-token-not-real'
     assert plugin_settings.account_secret('telegram', 'second', 'bot_token', state.data['accounts']['second']) == 'second-token-not-real'
     assert state.data['accounts']['helper']['bot_token'] == 'first-token-not-real'
     assert first_session.read_bytes() == b'the first bot'
@@ -442,10 +448,12 @@ def test_a_telegram_bot_under_a_free_name_is_added_and_its_token_is_in_the_store
 
 def test_a_refused_token_under_a_free_name_cleans_up_only_its_own_session(tmp_path, monkeypatch, files):
     import core.credentials_manager as cm
-    result, state, first_session, _started = _telegram(tmp_path, monkeypatch, token_is_good=False, name='Second')
+    result, state, first_session, started = _telegram(tmp_path, monkeypatch, token_is_good=False, name='Second')
     assert result.get('error') and 'second' not in state.data['accounts']
     assert first_session.read_bytes() == b'the first bot'
-    assert cm.credentials.get_plugin_account('telegram', 'second') == {}
+    assert started == ['second-token-not-real', 'disconnected'], \
+        "the client of a failed login is closed before its session file is removed (Windows cannot remove an open one)"
+    assert cm.credentials.get_kept(_token_at('second')) is None
 
 
 def test_a_bot_whose_token_cannot_be_stored_is_not_added(tmp_path, monkeypatch, files):
@@ -459,58 +467,56 @@ def test_a_bot_whose_token_cannot_be_stored_is_not_added(tmp_path, monkeypatch, 
     assert 'not-real' not in json.dumps(state.data).replace('first-token-not-real', '')
 
 
-def test_a_bots_name_has_to_be_one_the_store_takes(tmp_path, monkeypatch, files):
+def test_a_bot_can_have_any_name_the_page_allows(tmp_path, monkeypatch, files):
+    """Its token is kept under this data folder's id, where a name is only a
+    table key (the first cut refused a leading underscore or an accent)."""
+    import core.credentials_manager as cm
     for i, name in enumerate(('_under', '-dash', 'caf\u00e9')):
         folder = tmp_path / f'try{i}'
         folder.mkdir()
-        result, _state, _session, started = _telegram(folder, monkeypatch, token_is_good=True, name=name)
-        assert 'account name' in result.get('error', '') and not started, name
+        result, state, _session, _started = _telegram(folder, monkeypatch, token_is_good=True, name=name)
+        assert result.get('status') == 'authenticated', (name, result)
+        assert cm.credentials.get_kept(_token_at(result['account_name'])) == 'second-token-not-real'
 
 
-def test_a_name_the_store_already_holds_a_token_under_is_not_this_installs_to_take(tmp_path, monkeypatch, files):
-    """The store is one for every Sapphire under this OS user; the list of
-    accounts is each install's own. A token already there under the name,
-    with no account of that name here, is someone else's (or a leftover):
-    not written over, and not deleted by an add that fails."""
+def test_a_failed_add_never_removes_a_token_it_did_not_store(tmp_path, monkeypatch, files):
+    """A token already kept under the name (a bot removed while the store
+    could not be changed) is not this attempt's to delete when the new token
+    is refused; and a good add simply replaces it."""
     import core.credentials_manager as cm
-    auth = _by_path('core/plugins/telegram/routes/auth.py', '_seam_telegram_auth')
-    for i, good in enumerate((True, False)):
+    for i, good in enumerate((False, True)):
         folder = tmp_path / f'try{i}'
         folder.mkdir()
-        monkeypatch.setattr('core.credentials_manager.credentials', _manager())
-        assert cm.credentials.set_plugin_account('telegram', 'second', secrets={'bot_token': 'the-other-installs-not-real'})
-        held = cm.credentials
-
-        def _same_store():
-            return held
-        with patch('test_credentials_before_the_seam._manager', _same_store):
+        store = _manager()
+        assert store.keep({_token_at('second'): 'left-from-before-not-real'})
+        with patch('test_credentials_before_the_seam._manager', lambda: store):
             result, state, _session, started = _telegram(folder, monkeypatch, token_is_good=good, name='Second')
-        assert 'already holds a bot token' in result.get('error', '') and not started
-        assert held.get_plugin_account_secret('telegram', 'second', 'bot_token') == 'the-other-installs-not-real'
-        assert 'second' not in state.data['accounts']
+        if good:
+            assert result.get('status') == 'authenticated' and store.get_kept(_token_at('second')) == 'second-token-not-real'
+        else:
+            assert result.get('error') and store.get_kept(_token_at('second')) == 'left-from-before-not-real'
 
 
-def test_removing_a_telegram_bot_takes_its_token_out_of_the_store_unless_the_token_there_is_not_its_own(tmp_path, monkeypatch, files):
-    import core.credentials_manager as cm
+def test_removing_a_telegram_bot_takes_its_token_out_of_the_store_and_a_client_takes_nothing(tmp_path, monkeypatch, files):
     auth = _by_path('core/plugins/telegram/routes/auth.py', '_seam_telegram_auth')
     sessions = tmp_path / 'telegram_sessions'
     sessions.mkdir()
     store = _manager()
     monkeypatch.setattr('core.credentials_manager.credentials', store)
+    monkeypatch.setattr('core.plugin_settings.home', lambda: HOME)
     monkeypatch.setattr(auth, 'SESSION_DIR', sessions)
     monkeypatch.setitem(sys.modules, 'plugins.telegram.daemon',
                         types.SimpleNamespace(get_client=lambda name: None, _clients={}))
-    # moved: the row has no token, the store's is this account's
-    state = _State({'mine': {'type': 'bot'}, 'unmoved': {'type': 'bot', 'bot_token': 'this-installs-not-real'}})
+    state = _State({'mine': {'type': 'bot'}, 'phone': {'type': 'client'}})
     monkeypatch.setattr(auth, '_get_state', lambda: state)
-    assert store.set_plugin_account('telegram', 'mine', secrets={'bot_token': 'mine-not-real'})
-    assert store.set_plugin_account('telegram', 'unmoved', secrets={'bot_token': 'the-other-installs-not-real'})
+    assert store.keep({_token_at('mine'): 'mine-not-real', _token_at('phone'): 'not-a-bots-not-real',
+                       _token_at('never-here'): 'someone-elses-not-real'})
     assert asyncio.run(auth.delete_account(name='mine'))['status'] == 'deleted'
-    assert store.get_plugin_account('telegram', 'mine') == {} and 'mine' not in state.data['accounts']
-    # not moved (the store held a different one): that one is another Sapphire's
-    assert asyncio.run(auth.delete_account(name='unmoved'))['status'] == 'deleted'
-    assert store.get_plugin_account_secret('telegram', 'unmoved', 'bot_token') == 'the-other-installs-not-real'
-    assert 'unmoved' not in state.data['accounts']
+    assert store.get_kept(_token_at('mine')) is None and 'mine' not in state.data['accounts']
+    for name in ('phone', 'never-here'):
+        assert asyncio.run(auth.delete_account(name=name))['status'] == 'deleted'
+    assert store.get_kept(_token_at('phone')) == 'not-a-bots-not-real'
+    assert store.get_kept(_token_at('never-here')) == 'someone-elses-not-real'
 
 
 def test_a_bot_whose_row_could_not_be_saved_leaves_no_token_and_no_row(tmp_path, monkeypatch, files):
@@ -542,10 +548,11 @@ def test_a_bot_whose_row_could_not_be_saved_leaves_no_token_and_no_row(tmp_path,
     monkeypatch.setattr(auth, '_get_settings', lambda: {'api_id': '1', 'api_hash': 'hash-not-real'})
     monkeypatch.setattr(auth, '_get_state', lambda: state)
     monkeypatch.setattr('core.credentials_manager.credentials', _manager())
+    monkeypatch.setattr('core.plugin_settings.home', lambda: HOME)
     monkeypatch.setattr('telethon.TelegramClient', _Client)
     with patch.object(state, '_save', side_effect=OSError('disk full')):
         result = asyncio.run(auth.start_bot_auth(body={'bot_token': 'third-token-not-real', 'account_name': 'third'}))
     assert 'disk full' in result.get('error', '')
     assert sorted(state.get('accounts')) == ['helper'], "the row stayed in memory"
-    assert cm.credentials.get_plugin_account('telegram', 'third') == {}, "the token stayed in the store"
+    assert cm.credentials.get_kept(_token_at('third')) is None, "the token stayed in the store"
     assert not (sessions / 'third.session').exists()

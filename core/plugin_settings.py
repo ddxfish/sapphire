@@ -21,13 +21,19 @@
 #     "capabilities": {"state_secrets": [{"table": "accounts", "field": "bot_token"}]}
 #
 # and keeps them with keep_account_secret() / reads them with account_secret().
-# They live in the store's `plugin_accounts[plugin][account].secrets`. The
-# manifest line is what lets core move one that is still in the state file,
-# for every plugin it finds, switched on or not: move_state_plaintext().
+# The manifest line is what lets core move one that is still in the state
+# file, for every plugin it finds, switched on or not: move_state_plaintext().
 #
-# Whose: a plugin's settings and state are the house's until accounts get
-# owners (rung 6), so its secrets are in the first person's credentials file
-# (`credentials`), which is the house's too.
+# WHOSE. The credential store is one file for every Sapphire under the OS
+# user; what lived in user/ was each install's own. So everything here is kept
+# under the id of THE DATA FOLDER IT CAME OUT OF (core/person.py: the id that
+# lives inside user/ and travels with it, through a backup, a restore, a
+# moved install folder). Two installs never read, write over or remove each
+# other's, exactly as before the secrets left user/. A data folder with no id
+# keeps nothing in the store: its secrets stay where they are, and say so.
+#
+# RUNG 5 MUST KEEP home() ANSWERING THE SAME ID after the folder move, or
+# every secret kept here is cut off from its plugin.
 import json
 import logging
 import os
@@ -61,16 +67,121 @@ def _store():
     return cm.credentials
 
 
+_no_home_at = 0.0               # when the id was last found unreadable: not asked again for a moment
+
+
+def home():
+    """The id of this data folder (core/person.py), or None when it has none
+    that can be read. Never minted here. An unreadable id file is logged by
+    core/person.py at every ask, and a plugin's settings are read on every
+    call it makes: after a miss it is asked again a few seconds later."""
+    global _no_home_at
+    import time
+    if _no_home_at and time.monotonic() - _no_home_at < 5.0:
+        return None
+    try:
+        from core import person
+        here = person.person_id()
+    except Exception as e:
+        logger.error(f"[PLUGINS] this data folder's id could not be read: {e}")
+        here = None
+    _no_home_at = 0.0 if here else time.monotonic()
+    return here
+
+
+def _settings_at(name, key=None):
+    """The store's path of a plugin's secret settings (or of one), or None
+    with no data folder id."""
+    here = home()
+    if not here:
+        return None
+    return (here, 'settings', name) + ((key,) if key is not None else ())
+
+
+def _account_at(name, account=None, field=None):
+    here = home()
+    if not here:
+        return None
+    return (here, 'accounts', name) + tuple(x for x in (account, field) if x is not None)
+
+
+NO_HOME = "this data folder has no id file that can be read (person-id.json)"
+
+
+def _filled(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _kept(path) -> dict:
+    """{name: value} directly under a store path; {} with no path, or when
+    the store cannot be read (said)."""
+    if path is None:
+        return {}
+    try:
+        return _store().list_kept(path)
+    except Exception as e:
+        logger.error(f"[PLUGINS] the stored secrets under {'.'.join(path[1:])} could not be read: {e}")
+        return {}
+
+
+def _move_one(path, value) -> str:
+    """Put one plain value in the store at `path` and prove it is there:
+    '' when it now reads back EQUAL from the store's file (it was stored, or
+    an equal one already was), else the reason it must stay where it is.
+    Never writes over a different value, or one it cannot read."""
+    if path is None:
+        return NO_HOME
+    store = _store()
+    try:
+        held = store.get_kept(path)
+    except Exception:
+        return 'the store holds one it cannot read'
+    if held is None:
+        if not store.keep({path: value}):
+            return 'the store could not be written'
+    elif held != value:
+        return 'the store holds a different one'
+    try:
+        on_disk = store.kept_on_disk(path)
+    except Exception as e:
+        on_disk = None
+        logger.error(f"[PLUGINS] {'.'.join(path[1:])}: the store could not be read back ({type(e).__name__})")
+    return '' if on_disk == value else 'it did not read back from the store'
+
+
+def _adopt(candidates: dict):
+    """What the dev branch kept for a few commits under a bare plugin (and
+    account) name, before the data folder's id was the key. `candidates`:
+    {the path it belongs at: (the legacy value, how to remove the legacy
+    copy)}. A value this folder has nowhere else is taken under its id,
+    read back from the store's file, and only then is the old copy removed:
+    whichever install under this OS user starts first takes it, and it is
+    nobody else's afterwards."""
+    store = _store()
+    for path, (value, drop) in candidates.items():
+        if not value or path is None:
+            continue
+        try:
+            held = store.get_kept(path)
+            if held is None:
+                if not (store.keep({path: value}) and store.kept_on_disk(path) == value):
+                    continue
+                logger.info(f"[PLUGINS] {'.'.join(path[1:])}: now kept under this data folder's id")
+            elif held != value:
+                continue                # this folder has its own: the old copy is not its
+            drop()                      # taken (now, or at a start that could not finish this)
+        except Exception:
+            pass
+
+
+# ── settings ──
+
 def secret_keys(schema) -> list:
     """The keys of a manifest's `capabilities.settings` that are secrets: the
     same fields the settings page draws as a password box."""
     return [f['key'] for f in (schema or [])
             if isinstance(f, dict) and isinstance(f.get('key'), str)
             and (f.get('type') == 'password' or f.get('widget') == 'password' or f.get('secret') is True)]
-
-
-def _filled(value) -> bool:
-    return isinstance(value, str) and bool(value.strip())
 
 
 def with_secrets(name: str, schema, values: dict, stored: dict) -> dict:
@@ -85,26 +196,10 @@ def with_secrets(name: str, schema, values: dict, stored: dict) -> dict:
     wins: it is what the install was using, and it stays the answer until the
     move has taken it or a save replaces it. A manifest DEFAULT never wins
     over a stored secret."""
-    try:
-        held = _store().get_plugin_secrets(name)
-    except Exception as e:
-        logger.error(f"[PLUGINS] the stored secrets of '{name}' could not be read: {e}")
-        return values
-    for key, value in held.items():
+    for key, value in _kept(_settings_at(name)).items():
         if not _filled((stored or {}).get(key)):
             values[key] = value
     return values
-
-
-def _secret_keys_of(name: str, schema) -> list:
-    """The manifest's secret settings, and any key the store already holds
-    for the plugin (it was a secret when it was stored)."""
-    keys = secret_keys(schema)
-    try:
-        keys += [k for k in _store().get_plugin_secrets(name) if k not in keys]
-    except Exception:
-        pass
-    return keys
 
 
 def take_secrets(name: str, schema, patch: dict) -> list:
@@ -116,14 +211,19 @@ def take_secrets(name: str, schema, patch: dict) -> list:
     and the stored secret would be handed back in its place)."""
     if not isinstance(patch, dict):
         return []
-    mine = {k: patch[k] for k in _secret_keys_of(name, schema) if k in patch}
+    keys = secret_keys(schema)
+    keys += [k for k in _kept(_settings_at(name)) if k not in keys]     # it was a secret when it was stored
+    mine = {k: patch[k] for k in keys if k in patch}
     if not mine:
         return []
     for key, value in mine.items():
         if not isinstance(value, str):
             raise SecretNotStored(f"The {key} of {name} has to be text. Nothing was changed.")
+    at = _settings_at(name)
+    if at is None:
+        raise SecretNotStored(f"The {', '.join(sorted(mine))} of {name} could not be saved: {NO_HOME}. Nothing was changed.")
     store = _store()
-    if not store.set_plugin_secrets(name, {k: (v if v.strip() else '') for k, v in mine.items()}):
+    if not store.keep({at + (k,): (v if v.strip() else '') for k, v in mine.items()}):
         raise SecretNotStored(store.corrupt_error
                               or f"The {', '.join(sorted(mine))} of {name} could not be saved to the encrypted store. "
                                  "Nothing was changed.")
@@ -132,9 +232,12 @@ def take_secrets(name: str, schema, patch: dict) -> list:
 
 def forget(name: str) -> bool:
     """The plugin's settings were reset, or it was uninstalled: its stored
-    secrets go with them."""
+    secret settings go with them. True when none is left."""
     try:
-        return _store().forget_plugin_secrets(name)
+        at = _settings_at(name)
+        if at is None:
+            return False                # no id: what the store holds cannot be looked at, so it is not "gone"
+        return bool(_store().forget_kept(at))
     except Exception as e:
         logger.error(f"[PLUGINS] the stored secrets of '{name}' could not be removed: {e}")
         return False
@@ -151,8 +254,8 @@ def move_plaintext(name: str, schema, path) -> dict:
     nothing, and the plain copy is the only other one.) Stopped between the
     two steps, both copies exist and the next run finds the store holding an
     equal value: it finishes. A store that already holds a DIFFERENT value
-    (another Sapphire under this OS user saved its own) is not written over
-    and the plain copy is not removed: this install goes on using its own.
+    under this data folder's id (a copy of this folder saved its own) is not
+    written over and the plain copy is not removed.
 
     Returns {'moved': [keys], 'kept': {key: why}}."""
     report = {'moved': [], 'kept': {}}
@@ -163,37 +266,25 @@ def move_plaintext(name: str, schema, path) -> dict:
         try:
             existing = json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError:
-            return report
+            existing = {}
         except Exception:
             return report                       # an unreadable settings file is said elsewhere and left alone
         if not isinstance(existing, dict):
             return report
+        at = _settings_at(name)
+        if at is not None:
+            store = _store()
+            _adopt({at + (k,): (store.legacy_plugin_secret(name, k), lambda k=k: store.drop_legacy(name, key=k))
+                    for k in keys if not _filled(existing.get(k))})
         found = {k: existing[k] for k in keys if _filled(existing.get(k))}
         if not found:
             return report
-        store = _store()
         for key, value in found.items():
-            try:
-                held = store.get_plugin_secret(name, key)
-            except Exception:
-                report['kept'][key] = 'the store holds one it cannot read'
-                continue
-            if held is None:
-                if not store.set_plugin_secret(name, key, value):
-                    report['kept'][key] = 'the store could not be written'
-                    continue
-            elif held != value:
-                report['kept'][key] = 'the store holds a different one'
-                continue
-            try:
-                on_disk = store.plugin_secret_on_disk(name, key)
-            except Exception as e:
-                on_disk = None
-                logger.error(f"[PLUGINS] {name}.{key}: the store could not be read back ({type(e).__name__})")
-            if on_disk != value:
-                report['kept'][key] = 'it did not read back from the store'
-                continue
-            report['moved'].append(key)
+            why = _move_one(at + (key,) if at is not None else None, value)
+            if why:
+                report['kept'][key] = why
+            else:
+                report['moved'].append(key)
         if report['moved']:
             left = {k: v for k, v in existing.items() if k not in report['moved']}
             try:
@@ -242,23 +333,20 @@ def account_secret(plugin: str, account: str, field: str, row: dict = None) -> s
     stored one cannot be read on this machine (said by the store)."""
     if isinstance(row, dict) and _filled(row.get(field)):
         return row[field]
-    try:
-        return (_store().get_plugin_account(plugin, account).get('secrets') or {}).get(field, '') or ''
-    except Exception as e:
-        logger.error(f"[PLUGINS] the {field} of {plugin}/{account} could not be read: {type(e).__name__}")
-        return ''
+    return _kept(_account_at(plugin, account)).get(field, '')
 
 
 def keep_account_secret(plugin: str, account: str, field: str, value: str) -> bool:
     """Store one account's secret ('' removes it). True when it is on disk:
     on False the plugin must not fall back to its state file."""
-    if not isinstance(value, str):
+    at = _account_at(plugin, account, field)
+    if at is None or not isinstance(value, str) or not isinstance(account, str) or not account:
         return False
     store = _store()
-    if not store.set_plugin_account(plugin, account, secrets={field: value}):
+    if not store.keep({at: value}):
         return False
     try:
-        return store.plugin_account_secret_on_disk(plugin, account, field) == (value or None)
+        return store.kept_on_disk(at) == (value or None)
     except Exception:
         return False
 
@@ -266,11 +354,11 @@ def keep_account_secret(plugin: str, account: str, field: str, value: str) -> bo
 def drop_account(plugin: str, account: str) -> bool:
     """The account was removed: its stored secrets go with it. True when
     none is left."""
+    if not isinstance(account, str) or not account:
+        return False                    # never the whole plugin by accident
     try:
-        store = _store()
-        if not store.get_plugin_account(plugin, account):
-            return True
-        return bool(store.delete_plugin_account(plugin, account))
+        at = _account_at(plugin, account)
+        return bool(_store().forget_kept(at)) if at is not None else False
     except Exception as e:
         logger.error(f"[PLUGINS] the stored secrets of {plugin}/{account} could not be removed: {e}")
         return False
@@ -280,7 +368,8 @@ def forget_accounts(name: str) -> bool:
     """The plugin's data was purged (or it was uninstalled): the secrets of
     every account it had go too. True when none is left."""
     try:
-        return _store().forget_plugin_accounts(name)
+        at = _account_at(name)
+        return bool(_store().forget_kept(at)) if at is not None else False
     except Exception as e:
         logger.error(f"[PLUGINS] the stored account secrets of '{name}' could not be removed: {e}")
         return False
@@ -293,8 +382,7 @@ def move_state_plaintext(name: str, spec, state) -> dict:
     written over by its next save). The rule is move_plaintext()'s: store,
     read back from the store's file, compare for equality, and only then is
     the field removed; a store that holds a different value, or one it cannot
-    read, or that refuses the account's name, is left alone and the plain
-    copy stays.
+    read, is left alone and the plain copy stays.
 
     Returns {'moved': ['account.field'], 'kept': {'account.field': why}}."""
     report = {'moved': [], 'kept': {}}
@@ -303,36 +391,20 @@ def move_state_plaintext(name: str, spec, state) -> dict:
         table = state.get(table_key)
         if not isinstance(table, dict):
             continue
+        _adopt({_account_at(name, account, field): (store.legacy_account_secret(name, account, field),
+                                                    lambda a=account, f=field: store.drop_legacy(name, account=a, field=f))
+                for account, row in table.items()
+                if isinstance(account, str) and account and isinstance(row, dict) and not _filled(row.get(field))})
         done = {}                                   # account -> the value that is now in the store
         for account, row in table.items():
             if not isinstance(row, dict) or not _filled(row.get(field)):
                 continue
             value, label = row[field], f"{account}.{field}"
-            if not store.plugin_account_name_ok(name, account):
-                # for good, until the account is added again under a plain name
-                report['kept'][label] = "the account's name is not one the encrypted store takes"
-                continue
-            try:
-                held = store.get_plugin_account_secret(name, account, field)
-            except Exception:
-                report['kept'][label] = 'the store holds one it cannot read'
-                continue
-            if held is None:
-                if not store.set_plugin_account(name, account, secrets={field: value}):
-                    report['kept'][label] = 'the store could not be written'
-                    continue
-            elif held != value:
-                report['kept'][label] = 'the store holds a different one'
-                continue
-            try:
-                on_disk = store.plugin_account_secret_on_disk(name, account, field)
-            except Exception as e:
-                on_disk = None
-                logger.error(f"[PLUGINS] {name}/{label}: the store could not be read back ({type(e).__name__})")
-            if on_disk != value:
-                report['kept'][label] = 'it did not read back from the store'
-                continue
-            done[account] = value
+            why = _move_one(_account_at(name, account, field) if isinstance(account, str) and account else None, value)
+            if why:
+                report['kept'][label] = why
+            else:
+                done[account] = value
         if not done:
             continue
 

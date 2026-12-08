@@ -9,6 +9,7 @@
   "priority": 50,
   "default_enabled": false,
   "capabilities": {
+    "state_secrets": [{"table": "accounts", "field": "app_password"}],
     "tools": ["tools/wordpress.py"],
     "scopes": [
       {

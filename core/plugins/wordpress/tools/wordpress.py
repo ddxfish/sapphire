@@ -214,7 +214,8 @@ def _wp_request(scope, method, path, params=None, json_body=None):
                       "picks one in the Mind > WordPress dropdown, or adds one in Settings > WordPress.")
     base = (acct.get('base_url') or '').rstrip('/')
     user = acct.get('username') or ''
-    app_pw = acct.get('app_password') or ''
+    from core import plugin_settings
+    app_pw = plugin_settings.account_secret('wordpress', scope, 'app_password', acct)     # the encrypted store's
     if not base or not user or not app_pw:
         return None, "This WordPress site is missing its URL, username, or Application Password (Settings > WordPress)."
     url = f"{base}{WP_API}{path}"

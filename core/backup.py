@@ -153,6 +153,13 @@ def _exclude_patterns_setting():
     return [str(p).strip() for p in raw if str(p).strip()]
 
 
+# The data folder's own id (core/person.py). Her rows are stamped with it, and
+# every plugin secret kept in the credential store is kept under it
+# (core/plugin_settings.py): a restore of an archive without this file starts
+# the folder under a NEW id, and all of those are cut off from it.
+_FOLDER_ID = 'person-id.json'
+
+
 def _is_excluded(rel: str, user_patterns=None) -> bool:
     """True if a `user/`-relative path should be excluded — the privacy floor
     (always) plus user-defined fnmatch globs (`*` crosses `/`, e.g. `rag/*`,
@@ -164,6 +171,8 @@ def _is_excluded(rel: str, user_patterns=None) -> bool:
         return True
     if _plugin_media_excluded(rel):
         return True
+    if rel == _FOLDER_ID:
+        return False                    # never left out by a pattern of the person's own (see _FOLDER_ID)
     for pat in (user_patterns or []):
         if not pat:
             continue

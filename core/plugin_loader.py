@@ -2181,7 +2181,7 @@ class PluginLoader:
                     return True
         return False
 
-    def purge_plugin_data(self, name: str) -> dict:
+    def purge_plugin_data(self, name: str, state_secrets=None) -> dict:
         """Delete everything a plugin stores ABOUT THE USER, leaving the
         plugin itself installed and configured: user/plugin_state/<name>.json,
         its `{name}-*` / `{name}_*` siblings, and every plugin_chat_data row
@@ -2216,8 +2216,9 @@ class PluginLoader:
         # purged bot's token would sit there for good, and a plugin of this
         # name installed later would be answered it.
         try:
-            spec = ((self._plugins.get(name) or {}).get("manifest") or {}).get("capabilities", {}).get("state_secrets")
-            if plugin_settings.state_secrets(spec) and not plugin_settings.forget_accounts(name):
+            if state_secrets is None:
+                state_secrets = ((self._plugins.get(name) or {}).get("manifest") or {}).get("capabilities", {}).get("state_secrets")
+            if plugin_settings.state_secrets(state_secrets) and not plugin_settings.forget_accounts(name):
                 logger.error(f"[PLUGINS] purge {name}: its accounts' secrets are still in the credential store "
                              f"(it could not be changed)")
         except Exception as e:
@@ -2315,7 +2316,9 @@ class PluginLoader:
 
         # Delete state — the file, its siblings, AND the plugin's chat rows
         # (the purge lever; uninstall is its first caller).
-        self.purge_plugin_data(name)
+        # (the manifest's state secrets were read above: the plugin is gone
+        # from the table by now, and its accounts' secrets must go all the same)
+        self.purge_plugin_data(name, state_secrets=(info.get("manifest") or {}).get("capabilities", {}).get("state_secrets") or [])
 
         # Manifest-declared extra cleanup paths — for plugins whose state
         # files/dirs DON'T follow the `{name}-*` convention (e.g. Google

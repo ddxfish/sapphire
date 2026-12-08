@@ -1277,24 +1277,6 @@ class CredentialsManager:
         return {'name': name, 'fields': dict(acct.get('fields') or {}),
                 'secrets': secrets, 'created_at': acct.get('created_at', 0.0)}
 
-    def get_plugin_account_secret(self, plugin: str, name: str, field: str) -> Optional[str]:
-        """One secret of one account in the clear, or None when none is
-        stored. Raises DecryptionError when one IS stored and cannot be
-        unscrambled here (get_plugin_account answers '' for that, which a
-        move must never take for "not there")."""
-        if not self._plugin_acct_ok(plugin, name):
-            return None
-        acct = self._credentials.get('plugin_accounts', {}).get(plugin, {}).get(name) or {}
-        stored = (acct.get('secrets') or {}).get(field) if isinstance(acct, dict) else None
-        if not stored or not isinstance(stored, str):
-            return None
-        return self._unscramble_strict(stored)
-
-    def plugin_account_secret_on_disk(self, plugin: str, name: str, field: str) -> Optional[str]:
-        """What the next start will read for one account's secret: see
-        plugin_secret_on_disk."""
-        return self._on_disk('plugin_accounts', plugin, name, 'secrets', field)
-
     def set_plugin_account(self, plugin: str, name: str, fields: dict = None,
                            secrets: dict = None) -> bool:
         """Create or update one account. `fields` (plain) merge over the stored
@@ -1308,8 +1290,10 @@ class CredentialsManager:
         if secrets is not None and not isinstance(secrets, dict):
             return False
         with self._lock:
+            table, had, before = None, False, None
             try:
                 table = self._credentials.setdefault('plugin_accounts', {}).setdefault(plugin, {})
+                had, before = name in table, copy.deepcopy(table.get(name))
                 acct = dict(table.get(name) or {})
                 acct['fields'] = dict(acct.get('fields') or {})
                 acct['secrets'] = dict(acct.get('secrets') or {})
@@ -1329,13 +1313,20 @@ class CredentialsManager:
                 if not acct.get('created_at'):
                     acct['created_at'] = _time.time()
                 table[name] = acct
-                if not self._save():
-                    logger.error(f"Failed to persist plugin account {plugin}/{name}")
-                    return False
-                logger.info(f"Set plugin account {plugin}/{name}")
-                return True
+                if self._save():
+                    logger.info(f"Set plugin account {plugin}/{name}")
+                    return True
+                logger.error(f"Failed to persist plugin account {plugin}/{name}")
             except Exception as e:
                 logger.error(f"Failed to set plugin account {plugin}/{name}: {e}")
+            # Not saved: memory goes back to what the file has. A refused
+            # save used to leave the new secret answering from memory until a
+            # restart ("nothing was changed", and the tool signed in with it).
+            if table is not None:
+                if had:
+                    table[name] = before
+                else:
+                    table.pop(name, None)
                 return False
 
     def delete_plugin_account(self, plugin: str, name: str) -> bool:
@@ -1345,29 +1336,13 @@ class CredentialsManager:
             table = self._credentials.get('plugin_accounts', {}).get(plugin, {})
             if name not in table:
                 return False
-            del table[name]
+            before = table.pop(name)
             if not self._save():
+                table[name] = before            # not saved: memory as the file is
                 logger.error(f"Failed to persist deletion of plugin account {plugin}/{name}")
                 return False
             logger.info(f"Deleted plugin account {plugin}/{name}")
             return True
-
-    def plugin_account_name_ok(self, plugin: str, name: str) -> bool:
-        """Is this a plugin and account name the store takes?"""
-        return self._plugin_acct_ok(plugin, name)
-
-    def forget_plugin_accounts(self, plugin: str) -> bool:
-        """Remove every account of a plugin (its data was purged, or it was
-        uninstalled). True when none is left."""
-        with self._lock:
-            table = self._credentials.get('plugin_accounts')
-            if not isinstance(table, dict) or plugin not in table:
-                return True
-            before = table.pop(plugin)
-            if self._save():
-                return True
-            table[plugin] = before
-            return False
 
     def rename_plugin_account(self, plugin: str, old: str, new: str) -> bool:
         """Move an account to a new name. Never overwrites."""
@@ -1782,99 +1757,151 @@ class CredentialsManager:
         return bool(acct['pat'])
 
     # =========================================================================
-    # Plugin settings that are secrets (v3 rung 4-9f)
-    # A plugin setting of type `password` is kept here, scrambled, and not in
-    # the plugin's settings file, which sits in user/ and rides every backup
-    # (core/plugin_settings.py is the only caller). The section is
-    # `plugin_secrets[plugin][key]`, made by the first one stored: a file with
-    # none has no such section.
+    # What a data folder's plugins keep here (v3 rung 4-9f)
+    #
+    # A plugin's secret settings, and the secret fields of its state, used to
+    # sit in user/ in plain text, in every backup. They are kept here,
+    # scrambled, in one section:
+    #
+    #     data_folders[<folder id>][...path...] = "enc:..."
+    #
+    # KEYED BY THE DATA FOLDER THEY CAME OUT OF (core/person.py: the id that
+    # lives inside user/ and travels with it). This file is one for every
+    # Sapphire under the OS user, and what lived in user/ was each install's
+    # own: stored under a bare plugin and account name, two installs wrote
+    # over each other's, and one's password was handed to the other's site
+    # (scout hunt 2026-12-08; Krem chose the key). core/plugin_settings.py is
+    # the only caller and owns the paths. The section is made by the first
+    # value kept and removed with the last: a file with none has no such key.
+    #
+    # The two legacy sections these replaced for a few commits on the dev
+    # branch (`plugin_secrets`, and `plugin_accounts` entries of plugins that
+    # declare state secrets) are read once: what was moved into them is taken
+    # under this data folder's id and removed from them.
     # =========================================================================
 
     _unreadable_said = ()
 
-    def _plugin_secret_ok(self, plugin, key) -> bool:
-        """Any plugin name and any setting key a manifest can carry: they are
-        keys of a table here, never part of a path. (A stricter rule refused
-        a third-party plugin's `API Key` on every save.)"""
-        return all(isinstance(x, str) and 0 < len(x) <= 200 for x in (plugin, key))
+    @staticmethod
+    def _kept_path_ok(path) -> bool:
+        return (isinstance(path, (tuple, list)) and len(path) >= 2
+                and all(isinstance(x, str) and 0 < len(x) <= 200 for x in path))
 
-    def get_plugin_secret(self, plugin: str, key: str) -> Optional[str]:
-        """One secret setting in the clear, or None when none is stored.
-        Raises DecryptionError when one IS stored and cannot be unscrambled
-        here: whoever is about to decide "it is not there" must know."""
-        if not self._plugin_secret_ok(plugin, key):
+    def _kept_node(self, path):
+        node = self._credentials.get('data_folders')
+        for k in path:
+            node = node.get(k) if isinstance(node, dict) else None
+        return node
+
+    def get_kept(self, path) -> Optional[str]:
+        """One kept value in the clear, or None when none is stored. Raises
+        DecryptionError when one IS stored and cannot be unscrambled here:
+        whoever is about to decide "it is not there" must know."""
+        if not self._kept_path_ok(path):
             return None
-        row = (self._credentials.get('plugin_secrets') or {}).get(plugin) or {}
-        stored = row.get(key) if isinstance(row, dict) else None
+        stored = self._kept_node(path)
         if not stored or not isinstance(stored, str):
             return None
         return self._unscramble_strict(stored)
 
-    def get_plugin_secrets(self, plugin: str) -> dict:
-        """{key: value} of a plugin's secret settings, in the clear. One that
-        cannot be unscrambled on this machine is left out, and said once (a
-        plugin's settings are read on every call it makes)."""
-        row = (self._credentials.get('plugin_secrets') or {}).get(plugin) if isinstance(plugin, str) else None
-        out = {}
-        for key in (row if isinstance(row, dict) else {}):
-            try:
-                value = self.get_plugin_secret(plugin, key)
-            except DecryptionError:
-                if (plugin, key) not in self._unreadable_said:
-                    self._unreadable_said = set(self._unreadable_said) | {(plugin, key)}
-                    logger.error(f"plugin setting {plugin}.{key} is stored but cannot be read on this machine: enter it again")
+    def list_kept(self, path) -> dict:
+        """{name: value} of the values directly under `path`, in the clear.
+        One that cannot be unscrambled on this machine is left out, and said
+        once (a plugin's settings are read on every call it makes)."""
+        if not self._kept_path_ok(path):
+            return {}
+        node, out = self._kept_node(path), {}
+        for name, stored in (node.items() if isinstance(node, dict) else ()):
+            if not stored or not isinstance(stored, str):
                 continue
-            if value:
-                out[key] = value
+            try:
+                out[name] = self._unscramble_strict(stored)
+            except DecryptionError:
+                where = tuple(path) + (name,)
+                if where not in self._unreadable_said:
+                    self._unreadable_said = set(self._unreadable_said) | {where}
+                    logger.error(f"{'.'.join(where[1:])} is stored but cannot be read on this machine: enter it again")
         return out
 
-    def set_plugin_secret(self, plugin: str, key: str, value: str) -> bool:
-        """Store one secret setting: see set_plugin_secrets."""
-        return self.set_plugin_secrets(plugin, {key: value})
-
-    def set_plugin_secrets(self, plugin: str, values: dict) -> bool:
-        """Store a plugin's secret settings, scrambled; '' removes one. ALL of
-        them in one save, or none: True when they are on disk. A failed save
-        puts back what was held, so memory never says "stored" for a value
-        the file does not have."""
+    def keep(self, values: dict) -> bool:
+        """Keep several values, scrambled: {path: value}, '' removes one.
+        ALL of them in one save, or none. True when they are on disk; a
+        failed save puts back what was held, so memory never says "stored"
+        for a value the file does not have."""
         if not isinstance(values, dict) or not values \
-                or not all(self._plugin_secret_ok(plugin, k) and isinstance(v, str) for k, v in values.items()):
+                or not all(self._kept_path_ok(p) and isinstance(v, str) for p, v in values.items()):
             return False
         with self._lock:
-            table = self._credentials.get('plugin_secrets')
-            before = copy.deepcopy(table) if isinstance(table, dict) else None
+            before = copy.deepcopy(self._credentials.get('data_folders'))
             try:
-                table = dict(before) if before is not None else {}
-                row = dict(table.get(plugin) or {})
-                for key, value in values.items():
+                root = copy.deepcopy(before) if isinstance(before, dict) else {}
+                for path, value in values.items():
                     if value:
                         scrambled = self._scramble(value)
                         if not scrambled.startswith('enc:'):
-                            raise ValueError(f"refusing to store {key} unscrambled")
-                        row[key] = scrambled
+                            raise ValueError("refusing to keep a value unscrambled")
+                        node = root
+                        for k in path[:-1]:
+                            nxt = node.get(k)
+                            if not isinstance(nxt, dict):
+                                nxt = node[k] = {}
+                            node = nxt
+                        node[path[-1]] = scrambled
                     else:
-                        row.pop(key, None)
-                if row:
-                    table[plugin] = row
+                        self._prune(root, list(path))
+                if root:
+                    self._credentials['data_folders'] = root
                 else:
-                    table.pop(plugin, None)
-                if table:
-                    self._credentials['plugin_secrets'] = table
-                else:
-                    self._credentials.pop('plugin_secrets', None)
+                    self._credentials.pop('data_folders', None)
                 if self._save():
                     return True
-                logger.error(f"Failed to persist plugin settings {plugin}: {sorted(values)}")
+                logger.error(f"Failed to persist {len(values)} kept value(s)")
             except Exception as e:
-                logger.error(f"Failed to store plugin settings {plugin}: {sorted(values)}: {e}")
+                logger.error(f"Failed to keep {len(values)} value(s): {e}")
             if before is None:
-                self._credentials.pop('plugin_secrets', None)
+                self._credentials.pop('data_folders', None)
             else:
-                self._credentials['plugin_secrets'] = before
+                self._credentials['data_folders'] = before
             return False
 
-    def plugin_secret_on_disk(self, plugin: str, key: str) -> Optional[str]:
-        """What the next start will read for one secret setting (None: nothing
+    @staticmethod
+    def _prune(root: dict, path: list):
+        """Remove root[path...] and every table that it leaves empty."""
+        chain, node = [], root
+        for k in path[:-1]:
+            if not isinstance(node, dict) or not isinstance(node.get(k), dict):
+                return
+            chain.append((node, k))
+            node = node[k]
+        if isinstance(node, dict):
+            node.pop(path[-1], None)
+        for parent, k in reversed(chain):
+            if parent[k]:
+                break
+            del parent[k]
+
+    def forget_kept(self, path) -> bool:
+        """Remove everything kept under `path` (a plugin's settings were reset,
+        its data purged, an account removed). True when nothing is left there."""
+        if not self._kept_path_ok(path):
+            return False
+        with self._lock:
+            if self._kept_node(path) is None:
+                return True
+            before = copy.deepcopy(self._credentials.get('data_folders'))
+            root = copy.deepcopy(before)
+            self._prune(root, list(path))
+            if root:
+                self._credentials['data_folders'] = root
+            else:
+                self._credentials.pop('data_folders', None)
+            if self._save():
+                return True
+            self._credentials['data_folders'] = before
+            return False
+
+    def kept_on_disk(self, path) -> Optional[str]:
+        """What the next start will read for one kept value (None: nothing
         there). For the check a move makes before it removes the only other
         copy, so nothing here is taken from memory: the credentials FILE is
         read fresh, and the key is made again from the salt file AS IT IS NOW
@@ -1882,7 +1909,7 @@ class CredentialsManager:
         salt that was replaced or removed since this process started fails
         here, where it can still be acted on. Raises when either cannot be
         read or the value will not unscramble."""
-        return self._on_disk('plugin_secrets', plugin, key)
+        return self._on_disk('data_folders', *path)
 
     def _on_disk(self, *keys) -> Optional[str]:
         """The scrambled value at table[keys...] of the credentials FILE, read
@@ -1901,22 +1928,59 @@ class CredentialsManager:
         except Exception as e:
             raise DecryptionError("the stored value does not unscramble with the salt on disk") from e
 
-    def forget_plugin_secrets(self, plugin: str) -> bool:
-        """Remove every secret setting of a plugin (its settings were reset,
-        or it was uninstalled). True when none is left."""
+    def legacy_plugin_secret(self, plugin: str, key: str) -> Optional[str]:
+        """A secret setting as the dev branch kept it for a few commits
+        (`plugin_secrets[plugin][key]`, not keyed by data folder), for the one
+        adoption core/plugin_settings.py makes. None when there is none or it
+        cannot be read."""
+        row = (self._credentials.get('plugin_secrets') or {}).get(plugin) or {}
+        stored = row.get(key) if isinstance(row, dict) else None
+        try:
+            return self._unscramble_strict(stored) if stored and isinstance(stored, str) else None
+        except DecryptionError:
+            return None
+
+    def legacy_account_secret(self, plugin: str, account: str, field: str) -> Optional[str]:
+        """The same for a state secret the dev branch kept under
+        `plugin_accounts[plugin][account].secrets[field]`."""
+        acct = ((self._credentials.get('plugin_accounts') or {}).get(plugin) or {}).get(account) or {}
+        stored = (acct.get('secrets') or {}).get(field) if isinstance(acct, dict) else None
+        try:
+            return self._unscramble_strict(stored) if stored and isinstance(stored, str) else None
+        except DecryptionError:
+            return None
+
+    def drop_legacy(self, plugin: str, key: str = None, account: str = None, field: str = None) -> bool:
+        """Remove a legacy copy (see above) once it has been adopted: one
+        secret setting (`key`), or one field of one account's secrets
+        (`account` + `field`; the entry goes too when nothing else is in it).
+        True when it is gone."""
         with self._lock:
-            table = self._credentials.get('plugin_secrets')
-            if not isinstance(table, dict) or plugin not in table:
+            c, changed = self._credentials, False
+            before = {k: copy.deepcopy(c.get(k)) for k in ('plugin_secrets', 'plugin_accounts')}
+            table = c.get('plugin_secrets')
+            if key is not None and isinstance(table, dict) and isinstance(table.get(plugin), dict):
+                changed = table[plugin].pop(key, None) is not None or changed
+                if not table[plugin]:
+                    del table[plugin]
+                if not table:
+                    del c['plugin_secrets']
+            table = c.get('plugin_accounts')
+            if account is not None and field is not None and isinstance(table, dict) and isinstance(table.get(plugin), dict):
+                entry = table[plugin].get(account)
+                if isinstance(entry, dict) and isinstance(entry.get('secrets'), dict):
+                    changed = entry['secrets'].pop(field, None) is not None or changed
+                    if not entry['secrets'] and not entry.get('fields'):
+                        del table[plugin][account]
+                if not table[plugin]:
+                    del table[plugin]
+            if not changed or self._save():
                 return True
-            before = copy.deepcopy(table)
-            table = {k: v for k, v in table.items() if k != plugin}
-            if table:
-                self._credentials['plugin_secrets'] = table
-            else:
-                self._credentials.pop('plugin_secrets', None)
-            if self._save():
-                return True
-            self._credentials['plugin_secrets'] = before
+            for k, v in before.items():
+                if v is None:
+                    c.pop(k, None)
+                else:
+                    c[k] = v
             return False
 
     # =========================================================================

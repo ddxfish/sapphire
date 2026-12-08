@@ -371,7 +371,7 @@ token = plugin_settings.account_secret("my-plugin", account, "bot_token", row)  
 plugin_settings.drop_account("my-plugin", account)                                   # when the account is removed
 ```
 
-Account names for the store are lowercase letters, digits and `_ . / -`, starting with a letter or digit. If your plugin already kept such a field in state, name it in the manifest and Sapphire moves it out at the next start (stored, read back, compared, and only then removed from your state):
+What you keep this way belongs to this install's own data: another Sapphire under the same OS user never sees it, even with an account of the same name. If your plugin already kept such a field in state, name it in the manifest and Sapphire moves it out at the next start (stored, read back, compared, and only then removed from your state):
 
 ```json
 "capabilities": {"state_secrets": [{"table": "accounts", "field": "bot_token"}]}

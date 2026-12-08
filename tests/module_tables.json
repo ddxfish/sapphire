@@ -233,6 +233,7 @@
   "core/plugin_loader.py::PluginLoader._routes": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._socket_doors": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._sockets": "HOUSE plugins and their hooks are the install's",
+  "core/plugin_settings.py::_no_home_at": "HOUSE when this data folder's id was last found unreadable: not asked again for a few seconds (v3 rung 4-9f)",
   "core/plugin_settings.py::_locks": "HOUSE plugin name -> the lock of its settings file (a plugin's settings are the house's); was core/routes/plugins.py::_settings_locks (v3 rung 4-9f)",
   "core/plugin_verify.py::_authorized_keys_cache": "HOUSE plugin signing keys fetched from PLUGIN_KEYS_URL (scout-read 2026-12-05)",
   "core/plugin_verify.py::_authorized_keys_fetched_at": "HOUSE fetch time of that key cache (scout-read 2026-12-05)",

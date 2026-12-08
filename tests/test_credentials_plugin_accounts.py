@@ -94,3 +94,19 @@ def test_schema_seeded_and_summary(creds_manager):
     assert json.loads(creds_file.read_text(encoding='utf-8')).get('plugin_accounts') == {}
     mgr.set_plugin_account('social', 'p/c', fields={})
     assert mgr.get_masked_summary()['plugins'] == {'social': 1}
+
+
+def test_a_failed_save_leaves_memory_as_the_file_is(creds_manager):
+    """A refused save used to leave the change in memory: readers answered a
+    secret the file did not hold until the next restart (v3 rung 4-9f)."""
+    from unittest.mock import patch
+    mgr, creds_file = creds_manager
+    assert mgr.set_plugin_account('social', 'p/c', fields={'handle': 'one'}, secrets={'token': 'kept'})
+    before = creds_file.read_bytes()
+    with patch.object(mgr, '_save', lambda: False):
+        assert mgr.set_plugin_account('social', 'p/c', fields={'handle': 'two'}, secrets={'token': 'lost'}) is False
+        assert mgr.set_plugin_account('social', 'new/one', secrets={'token': 'lost'}) is False
+        assert mgr.delete_plugin_account('social', 'p/c') is False
+    got = mgr.get_plugin_account('social', 'p/c')
+    assert got['fields'] == {'handle': 'one'} and got['secrets'] == {'token': 'kept'}
+    assert mgr.get_plugin_account('social', 'new/one') == {} and creds_file.read_bytes() == before
