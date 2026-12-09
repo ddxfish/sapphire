@@ -215,7 +215,13 @@ class ExecutionContext:
         # privacy_required are honest for any reader; only the text is held.
         from core import prompt_vault
         with prompt_vault.reading(False):
-            prompt_data = prompts.get_prompt(prompt_name)
+            # `default` is the outfit the person wears now, and this run is not
+            # the chat on their screen: it wears that outfit only while it is an
+            # ordinary one, else the factory outfit (prompts.task_default: a task
+            # never wears a private outfit, Krem 2026-12-09). So what a task or
+            # an agent does never depends on what the person has open. One the
+            # person marked Private still opens the vault below (the stored flag).
+            prompt_data = prompts.task_default() if prompt_name == 'default' else prompts.get_prompt(prompt_name)
         # Stashed for _build_scopes/_resolve_provider: a privacy_required
         # prompt must not run on a non-local provider in this lane (there is
         # no private_chat toggle here — local-only IS the guarantee).
@@ -247,6 +253,12 @@ class ExecutionContext:
         if opens:
             with prompt_vault.reading(True):
                 prompt_data = prompts.get_prompt(prompt_name)
+            # What was just read is what runs: if IT is private, so is the run.
+            # (For `default` the first read above is the task's outfit, which
+            # is never private; a caller that says only "the chat is private"
+            # would otherwise have run the worn vault persona on any model.)
+            if isinstance(prompt_data, dict) and prompt_data.get('privacy_required'):
+                self._prompt_privacy_required = True
         # The mode of the prompt this task wears, for the tool filter: a
         # prompt that did not resolve runs as one block of text.
         self._prompt_mode = (prompt_data.get("type") if isinstance(prompt_data, dict) else None) or "monolith"

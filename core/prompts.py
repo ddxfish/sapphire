@@ -50,6 +50,7 @@ from .prompt_crud import (
     PIECE_ASLEEP_MSG,
     activate_prompt,
     revalidate_active,
+    task_default,
 )
 
 # Export everything for star imports
@@ -92,4 +93,5 @@ __all__ = [
     'PIECE_ASLEEP_MSG',
     'activate_prompt',
     'revalidate_active',
+    'task_default',
 ]

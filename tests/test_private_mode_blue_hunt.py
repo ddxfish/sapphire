@@ -498,3 +498,125 @@ def test_an_agent_says_whether_its_chat_is_private():
 def test_private_chat_is_true_or_false_at_the_door():
     route = (ROOT / 'core/routes/chat.py').read_text(encoding='utf-8')
     assert "if 'private_chat' in new_settings and not isinstance(new_settings['private_chat'], bool):" in route
+
+
+# ── a task never wears a private outfit (Krem's ruling, 2026-12-09) ──
+
+@pytest.fixture
+def outfit(monkeypatch):
+    """What `default` resolves to right now, as the chat on screen wears it."""
+    from core import prompt_crud
+    worn = {'name': 'default', 'type': 'assembled', 'components': {'character': 'midnight'},
+            'content': 'You are the midnight persona.', 'privacy_required': False, 'vault': False}
+    real = prompt_crud.get_prompt
+    stand_in = lambda name: dict(worn) if name == 'default' else real(name)
+    monkeypatch.setattr(prompt_crud, 'get_prompt', stand_in)
+    from core import prompts
+    monkeypatch.setattr(prompts, 'get_prompt', stand_in)            # the name the lanes import it by
+    return worn
+
+
+def test_a_task_wears_the_persons_outfit_only_while_it_is_an_ordinary_one(outfit):
+    from core import prompt_crud
+    assert prompt_crud.task_default()['content'] == 'You are the midnight persona.', "an ordinary outfit: as ever"
+    outfit['privacy_required'] = True                              # they opened a private chat on a private preset
+    plain = prompt_crud.task_default()
+    assert plain['privacy_required'] is False and plain.get('factory') is True
+    assert 'midnight' not in plain['content'] and plain['components']['character'] == 'sapphire'
+
+
+def test_what_a_task_does_no_longer_depends_on_what_the_person_has_open(outfit, monkeypatch):
+    """The whole of Krem's fear in one run: the hourly heartbeat (no chat,
+    prompt `default`) fires while he sits in a private chat on a vault
+    persona. It is an ordinary run in the factory outfit: not private, the
+    vault never opened, nothing of the persona in its prompt."""
+    from core import prompt_vault
+    from core.continuity.execution_context import ExecutionContext
+    outfit['privacy_required'] = True
+    outfit['content'] = 'You are the midnight persona. SECRET-VAULT-TEXT'
+    opened = []
+    real_reading = prompt_vault.reading
+    monkeypatch.setattr(prompt_vault, 'reading', lambda is_open: opened.append(is_open) or real_reading(is_open))
+    ctx = ExecutionContext.__new__(ExecutionContext)
+    ctx.task_settings = {'prompt': 'default', 'privacy_required': False}
+    text = ctx._build_prompt()
+    assert ctx._prompt_privacy_required is False, "an ordinary run: its usual model, its usual delivery"
+    assert opened == [False], "the vault is never read"
+    assert 'midnight' not in text and 'SECRET-VAULT-TEXT' not in text
+
+
+def test_a_task_the_person_marked_private_still_runs_private(outfit, monkeypatch):
+    from core.continuity.execution_context import ExecutionContext
+    outfit['privacy_required'] = True
+    ctx = ExecutionContext.__new__(ExecutionContext)
+    ctx.task_settings = {'prompt': 'default', 'privacy_required': True}
+    ctx._build_prompt()
+    assert ctx._prompt_privacy_required is True
+
+
+def test_a_named_private_prompt_on_a_task_is_private_as_ever(monkeypatch):
+    from core import prompts
+    from core.continuity.execution_context import ExecutionContext
+    monkeypatch.setattr(prompts, 'get_prompt', lambda name: {'name': name, 'type': 'monolith', 'content': 'x', 'privacy_required': True})
+    ctx = ExecutionContext.__new__(ExecutionContext)
+    ctx.task_settings = {'prompt': 'my-private-prompt', 'privacy_required': False}
+    ctx._build_prompt()
+    assert ctx._prompt_privacy_required is True, "the live flag of a NAMED prompt still makes the run private"
+
+
+# ── the re-check of the ruling (an Opus scout) ──
+
+def test_an_ordinary_outfit_with_a_vault_piece_on_it_is_not_worn_by_a_task(outfit, monkeypatch):
+    """The first version asked the closed reader's `vault` answer, which is
+    always False: an ordinary preset wearing a vault piece (or a timed vault
+    mood) read as ordinary, and a task wore it with holes in it: no
+    character at all when the vault piece was the character."""
+    from core import prompt_crud, prompt_state, prompt_vault
+    monkeypatch.setattr(prompt_state, 'live_state', lambda: {'character': 'sapphire', 'emotions': ['cheerful', 'midnight-mood'],
+                                                             'active_preset': 'work', '_private': False})
+    monkeypatch.setattr(prompt_vault, 'holds_piece', lambda comp, key: key == 'midnight-mood')
+    assert outfit['privacy_required'] is False and outfit['vault'] is False        # what a closed reader is told
+    assert prompt_crud.task_default().get('factory') is True
+    monkeypatch.setattr(prompt_vault, 'holds_piece', lambda comp, key: False)
+    assert prompt_crud.task_default()['content'] == 'You are the midnight persona.', "nothing of the vault on it: worn as ever"
+    monkeypatch.setattr(prompt_vault, 'holds_piece', lambda comp, key: (_ for _ in ()).throw(RuntimeError('x')))
+    assert prompt_crud.task_default().get('factory') is True, "cannot tell: the factory outfit"
+
+
+def test_her_prompt_view_shows_the_outfit_the_run_wears_not_the_persons(outfit, monkeypatch):
+    """A task on `default` is an ordinary run now (a cloud model is allowed).
+    Her `prompt_view` in such a run showed the PERSON's worn outfit: a private
+    preset's whole text into that turn, and a tool that disagreed with her
+    own prompt."""
+    from functions import meta
+    outfit['privacy_required'] = True
+    outfit['content'] = 'You are the midnight persona. PRIVATE-PRESET-TEXT'
+    monkeypatch.setattr(meta, '_another_lane', lambda what: True)
+    monkeypatch.setattr(meta, '_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(
+        session_manager=SimpleNamespace(get_chat_settings=lambda: {}))))
+    text, ok = meta._prompt_view({})
+    assert ok and 'PRIVATE-PRESET-TEXT' not in text and 'midnight' not in text
+
+
+def test_in_a_private_chats_own_turn_her_prompt_view_is_as_before(outfit, monkeypatch, private_turn):
+    from functions import meta
+    outfit['privacy_required'] = True
+    monkeypatch.setattr(meta, '_another_lane', lambda what: True)
+    monkeypatch.setattr(meta, '_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(
+        session_manager=SimpleNamespace(get_chat_settings=lambda: {}))))
+    text, ok = meta._prompt_view({})
+    assert ok and 'midnight persona' in text
+
+
+def test_a_run_that_reads_a_private_prompt_with_the_vault_open_is_private(outfit):
+    """`chat_private` alone opens the vault and reads the worn outfit. The live
+    flag came from the first read, which for `default` is the task's outfit
+    (never private): a caller that said only "the chat is private" would have
+    run the vault persona on any model."""
+    from core.continuity.execution_context import ExecutionContext
+    outfit['privacy_required'] = True
+    ctx = ExecutionContext.__new__(ExecutionContext)
+    ctx.task_settings = {'prompt': 'default', 'chat_private': True}          # privacy_required left out
+    text = ctx._build_prompt()
+    assert ctx._prompt_privacy_required is True and 'midnight persona' in text
+

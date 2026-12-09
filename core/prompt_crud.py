@@ -111,6 +111,63 @@ def _withheld_result(name: str, ptype: str) -> dict:
     return out
 
 
+def _wears_a_vault_key() -> bool:
+    """Is any piece the person wears now (a timed mood included) one the vault
+    holds? Asked of the KEYS, on the full view: a closed reader's `vault`
+    answer is always False (it renders no vault text), so an ordinary preset
+    wearing a vault piece read as ordinary and a task wore it with holes in
+    it: no character at all when the vault piece was the character (the
+    re-check of the ruling). Any doubt reads as yes."""
+    try:
+        from core import prompt_vault
+        for comp, cur in (prompt_state.live_state() or {}).items():
+            if comp == 'active_preset' or str(comp).startswith('_'):
+                continue
+            for key in (cur if isinstance(cur, list) else [cur]):
+                if isinstance(key, str) and key and prompt_vault.holds_piece(comp, key):
+                    return True
+        return False
+    except Exception:
+        return True
+
+
+def task_default() -> dict:
+    """`default` for a run that is NOT the chat on a person's screen: a
+    scheduled task, an agent (core/continuity/execution_context.py).
+
+    `default` means "the outfit the person wears now". For such a run it is
+    that outfit only while it is an ORDINARY one. When what they wear is
+    private (the pieces of a private or vault preset: they are sitting in a
+    private chat), the run wears the FACTORY outfit instead, which is nobody's
+    secret, and is an ordinary run: its usual model, its usual delivery.
+
+    Krem's ruling, 2026-12-09 ("B sounds like less risk of chat bleed"): a
+    task never wears a private outfit. It replaces the 2026 ruling that
+    `default`'s privacy follows the outfit FOR THESE RUNS: that made a
+    heartbeat render the vault persona because of what was on the person's
+    screen, then (delivery fixed) left it speaking aloud, saving unmarked
+    memories, failing every run with no local model up, and silencing every
+    event task while they were in private mode (Blue hunt). What a task does
+    no longer depends on what the person has open. A task the person marked
+    Private themselves still runs private (the stored flag), and a chat's own
+    turn is not this function's business. Never raises: any doubt is the
+    factory outfit."""
+    try:
+        worn = get_prompt('default')
+        if isinstance(worn, dict) and not worn.get('privacy_required') and not _wears_a_vault_key():
+            return worn
+    except Exception as e:
+        logger.warning(f"[PROMPTS] the worn outfit could not be read for a task, the factory one is used: {type(e).__name__}")
+    components = {k: (list(v) if isinstance(v, list) else v) for k, v in prompt_state._STATE_DEFAULTS.items()}
+    try:
+        content = prompt_manager._replace_templates(prompt_manager.assemble_from_components(components))
+    except Exception as e:
+        logger.error(f"[PROMPTS] the factory outfit could not be assembled for a task: {e}")
+        content = ''
+    return {'name': 'default', 'type': 'assembled', 'components': components, 'content': content,
+            'privacy_required': False, 'vault': False, 'factory': True}
+
+
 def get_prompt(name: str):
     """Resolve a prompt name to {name, type, content, privacy_required, ...}.
 

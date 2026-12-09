@@ -552,6 +552,15 @@ def _save_and_activate_assembled(system, state=None) -> str:
 
 # === Tools ===
 
+def _private_turn() -> bool:
+    """Is this a private chat's turn? Any doubt reads as yes."""
+    try:
+        from core.chat.function_manager import scope_private
+        return bool(scope_private.get())
+    except Exception:
+        return True
+
+
 def _prompt_view(args):
     from core import prompts
 
@@ -562,7 +571,14 @@ def _prompt_view(args):
         # the open chat's live prompt and piece list to whoever asked - a
         # private chat's persona, read from a public one (isolation hunt B1).
         own = (_system().llm_chat.session_manager.get_chat_settings() or {}).get('prompt') or 'default'
-        prompt_data = prompts.get_prompt(own) or prompts.get_prompt('default') or {}
+        if own == 'default' and not _private_turn():
+            # what THIS run wears (prompts.task_default: never a private
+            # outfit), not what the person wears: shown the worn one, an
+            # ordinary task on a cloud model read a private preset's whole
+            # text through this tool, and her tool disagreed with her prompt
+            prompt_data = prompts.task_default()
+        else:
+            prompt_data = prompts.get_prompt(own) or prompts.get_prompt('default') or {}
         content = prompt_data.get('content') or ''
         return f"[This chat's prompt: {own} ({len(content)} chars)]\n\n{content}", True
     if not name:
