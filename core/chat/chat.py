@@ -452,6 +452,12 @@ class LLMChat:
         return [i for (person, chat), ids in self._streams_by_chat.items()
                 if person == mine and chat not in skip for i in ids]
 
+    def streaming_chats(self) -> set:
+        """The acting person's chats with a live stream right now."""
+        mine = self._stream_key('')[0]
+        with self._streams_lock:
+            return {chat for (person, chat), ids in self._streams_by_chat.items() if person == mine and ids}
+
     def cancel_streams(self, chat_name=None, exclude_chats=None, everyone=False):
         """Set cancel_flag on active streams. If chat_name given, only that
         chat's streams (including every tab concurrently on it). Otherwise

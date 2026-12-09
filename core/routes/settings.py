@@ -77,7 +77,8 @@ async def get_system_prompt(request: Request, prompt_name: str = None, _=Depends
         # the person's own screen reads the vault (core/prompt_vault.py)
         from core import prompt_vault
         with prompt_vault.reading(prompt_vault.person_reads(request)):
-            prompt_data = prompts.get_prompt(prompt_name)
+            # an API token: not the person's worn outfit, not a private chat's costume
+            prompt_data = prompts.for_token(prompt_name) if token_caller(request) else prompts.get_prompt(prompt_name)
         if not prompt_data:
             raise HTTPException(status_code=404, detail=f"Prompt '{prompt_name}' not found.")
         content = prompt_data.get('content') if isinstance(prompt_data, dict) else str(prompt_data)

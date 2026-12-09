@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, Response
 
 import config
-from core.auth import require_login, require_browser
+from core.auth import require_login, require_browser, open_chat_kept, token_caller
 from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT, reapply_if_active
 from core.event_bus import publish, Events
 from core import acting, prompts, prompt_vault
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(prompt_vault.editor_reader)])
 
 
-def _build_spice_response(system=None):
+def _build_spice_response(system=None, kept=False):
     """Build standardized spice response dict. `enabled`: the category is in
     the spice set of the chat on screen (what that chat draws from)."""
     spices_raw = prompts.prompt_manager.spices
@@ -30,7 +30,8 @@ def _build_spice_response(system=None):
     in_set = None
     try:
         from core.chat import turn_spice
-        in_set = turn_spice.categories((system or get_system()).llm_chat.session_manager.get_chat_settings())
+        if not kept:                # an API token while a private chat is open: not that chat's set
+            in_set = turn_spice.categories((system or get_system()).llm_chat.session_manager.get_chat_settings())
     except Exception:
         pass
     categories = {}
@@ -64,8 +65,11 @@ async def list_prompts(request: Request, _=Depends(require_login)):
     pack_sources = prompt_packs.get_sources()
     user_names = set(prompts.prompt_manager._monoliths) | set(prompts.prompt_manager._scenario_presets)
     prompt_list = []
+    token = token_caller(request)
     for name in prompt_names:
-        pdata = prompts.get_prompt(name)
+        pdata = _prompt_for(name, token)
+        if not pdata:
+            continue                # kept from this caller
         content = pdata.get('content', '') if isinstance(pdata, dict) else str(pdata)
         prompt_list.append({
             'name': name,
@@ -86,7 +90,10 @@ async def list_prompts(request: Request, _=Depends(require_login)):
     current = 'default'
     try:
         from core import brain
-        current = brain.prompt_shown(brain.open_brain(get_system().llm_chat))["name"]
+        # an API token is never told what an open private chat wears: the name
+        # of a vault prompt went out here while the vault was open (Blue hunt)
+        if not open_chat_kept(request):
+            current = brain.prompt_shown(brain.open_brain(get_system().llm_chat))["name"]
     except Exception:
         pass
     return {"prompts": prompt_list, "current": current,
@@ -96,7 +103,7 @@ async def list_prompts(request: Request, _=Depends(require_login)):
             # chat may still point at one (story costume); dropdown
             # synthesizers use this to label the value instead of showing
             # a bare mystery name.
-            "hidden": prompts.hidden_prompt_kinds(),
+            "hidden": _hidden_for(token),
             "stock": _stock_prompt_names()}
 
 
@@ -176,7 +183,9 @@ async def get_prompt_components(request: Request, _=Depends(require_login)):
     }
     # Vault piece markers (unlocked only, unshadowed only) — 🗝 badge lane +
     # the piece editor's origin stamp (finding 6).
-    vault_pieces = {
+    # An API token gets the locked-vault view: no vault piece's key. This read
+    # the vault's own full list, whoever asked (Blue hunt).
+    vault_pieces = {} if token_caller(request) else {
         ctype: [k for k in entries if k not in user_components.get(ctype, {})]
         for ctype, entries in prompt_vault.overlay_components().items()
     }
@@ -208,8 +217,22 @@ async def get_piece_usage(request: Request, _=Depends(require_login)):
     from core import prompt_crud, prompt_vault
     status = prompt_vault.vault_status()
     refs_ok = prompt_vault.piece_refs_available()
-    resp = {"usage": prompt_crud.piece_usage(),
-            "danglers": prompt_crud.dangling_refs(),
+    usage, danglers = prompt_crud.piece_usage(), prompt_crud.dangling_refs()
+    if token_caller(request):
+        # The index is the full view (the delete tools need "unused" to be true
+        # for every reader), so it carries vault prompt names and vault piece
+        # keys: an API token gets neither, the locked-vault view.
+        vault_prompts = set(prompt_vault.overlay_presets()) | set(prompt_vault.overlay_monoliths())
+        vault_keys = prompt_vault.overlay_components()
+        mine = prompts.prompt_manager._components
+        usage = {ctype: {k: [n for n in names if n not in vault_prompts] for k, names in entries.items()
+                         if k not in vault_keys.get(ctype, {}) or k in mine.get(ctype, {})}
+                 for ctype, entries in usage.items()}
+        usage = {ctype: {k: names for k, names in entries.items() if names} for ctype, entries in usage.items()}
+        usage = {ctype: entries for ctype, entries in usage.items() if entries}
+        danglers = {n: v for n, v in danglers.items() if n not in vault_prompts}
+    resp = {"usage": usage,
+            "danglers": danglers,
             "vault": {**status, "piece_refs_available": refs_ok}}
     if status.get('exists') and not status.get('unlocked') and refs_ok:
         flagged = {}
@@ -317,11 +340,24 @@ async def strip_dangling_refs(request: Request, _=Depends(require_login)):
             "skipped_in_trash": [{'type': t, 'key': k} for t, k in skipped]}
 
 
+def _prompt_for(name, token: bool):
+    """A prompt as this caller reads it: an API token's read of `default` and
+    of a private playthrough's costume is not the person's (prompts.for_token)."""
+    return prompts.for_token(name) if token else prompts.get_prompt(name)
+
+
+def _hidden_for(token: bool) -> dict:
+    """The hidden pack prompts ({name: kind}) a caller is told of: for an API
+    token, none that is a private chat's costume (its name holds the chat's)."""
+    hidden = prompts.hidden_prompt_kinds()
+    return {n: k for n, k in hidden.items() if not prompts.costume_kept(n)} if token else hidden
+
+
 @router.get("/api/prompts/{name}")
 async def get_prompt(name: str, request: Request, _=Depends(require_login)):
     """Get a specific prompt."""
     from core.chat.history import count_tokens
-    pdata = prompts.get_prompt(name)
+    pdata = _prompt_for(name, token_caller(request))
     if not pdata:
         raise HTTPException(status_code=404, detail=f"Prompt '{name}' not found")
     content = pdata.get('content', '') if isinstance(pdata, dict) else str(pdata)
@@ -788,7 +824,7 @@ def _spice_name(name, what="Name", exists=None):
 @router.get("/api/spices")
 async def list_spices(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """List all spices."""
-    return _build_spice_response(system)
+    return _build_spice_response(system, kept=open_chat_kept(request))
 
 
 # Category routes MUST come before wildcard /api/spices/{category}/{index}
@@ -1014,7 +1050,11 @@ async def update_persona(name: str, request: Request, _=Depends(require_login), 
     # persona (a tagline, an avatar or a rename changes nothing in a chat).
     after = (persona_manager.get(final_name) or {}).get("settings") or {}
     changed = {k: v for k, v in after.items() if before.get(k) != v}
-    reapply_if_active(system, 'persona', final_name, changed=changed)
+    # An API token's edit is saved to the persona and stops there while the
+    # open chat is private: this wrote the changed fields (prompt, toolset,
+    # model, scopes, voice) INTO that chat's own settings (Blue hunt).
+    if not open_chat_kept(request):
+        reapply_if_active(system, 'persona', final_name, changed=changed)
     # The server owns the name: the client adopts this, never its own guess.
     return {"status": "success", "name": final_name}
 
@@ -1630,10 +1670,13 @@ async def import_persona_card(request: Request, file: UploadFile = File(...),
 # SPICE SET ROUTES
 # =============================================================================
 
-def _open_chats_spice_set(system):
+def _open_chats_spice_set(system, request=None):
     """The spice set of the chat on screen (its `spice_set` setting, `default`
-    when that is missing or gone): what the pages show as "current"."""
+    when that is missing or gone): what the pages show as "current". An API
+    token is not told an open private chat's (it reads `default`)."""
     from core.chat import turn_spice
+    if request is not None and open_chat_kept(request):
+        return turn_spice.set_name({})
     return turn_spice.set_name(system.llm_chat.session_manager.get_chat_settings())
 
 
@@ -1650,14 +1693,14 @@ async def list_spice_sets(request: Request, _=Depends(require_login), system=Dep
             "category_count": len(ss.get('categories', [])),
             "emoji": ss.get('emoji', '')
         })
-    return {"spice_sets": sets, "current": _open_chats_spice_set(system)}
+    return {"spice_sets": sets, "current": _open_chats_spice_set(system, request)}
 
 
 @router.get("/api/spice-sets/current")
 async def get_current_spice_set(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """The spice set of the chat on screen."""
     from core.spice_sets import spice_set_manager
-    name = _open_chats_spice_set(system)
+    name = _open_chats_spice_set(system, request)
     ss = spice_set_manager.get_set(name)
     return {"name": name, "categories": ss.get('categories', []), "emoji": ss.get('emoji', '')}
 

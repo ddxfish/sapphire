@@ -278,7 +278,8 @@ class ContinuityScheduler:
                             "computer. Callers cannot unlock tools until you set the passphrase again on the rule.")
                 notify.notify(title, 'warning', body, source='continuity', key=f"task-secret-locked:{task_id}:{field}",
                               go={'view': 'webhooks'} if field == 'secret' else None,
-                              owner=acting.task_owner(self._tasks.get(task_id)))
+                              owner=acting.task_owner(self._tasks.get(task_id)),
+                              kept=notify.kept_task(task_id, acting.task_owner(self._tasks.get(task_id))))
             except Exception as e:
                 logger.warning(f"[Continuity] could not post the notice for {name}.{field}: {e}")
 
@@ -1647,47 +1648,51 @@ class ContinuityScheduler:
     # STATUS / TIMELINE
     # =========================================================================
     
-    def get_status(self) -> Dict[str, Any]:
-        """Get scheduler status."""
+    def get_status(self, shown=None) -> Dict[str, Any]:
+        """Get scheduler status. `shown`: a test of the tasks the caller may
+        see (the route's: the acting person's, and no private one for an API
+        token). The counts and the next task are of those: they used to be the
+        whole house's, another person's and a private task's name included."""
         with self._lock:
-            enabled_count = sum(1 for t in self._tasks.values() if t.get("enabled"))
-            
-        next_task = self._get_next_scheduled()
-        
+            tasks = list(self._tasks.values())
+        if shown is not None:               # asked outside the lock: it reads the chat store
+            tasks = [t for t in tasks if shown(t)]
         return {
             "running": self._running,
-            "total_tasks": len(self._tasks),
-            "enabled_tasks": enabled_count,
-            "next_task": next_task
+            "total_tasks": len(tasks),
+            "enabled_tasks": sum(1 for t in tasks if t.get("enabled")),
+            "next_task": self._get_next_scheduled(tasks)
         }
-    
-    def _get_next_scheduled(self) -> Optional[Dict]:
-        """Get the next task that will run."""
+
+    def _get_next_scheduled(self, tasks=None) -> Optional[Dict]:
+        """Get the next task that will run (of `tasks`; every task when not given)."""
         now = _user_now()
         next_task = None
         next_time = None
-        
-        with self._lock:
-            for task in self._tasks.values():
-                if not task.get("enabled"):
-                    continue
-                if task_type(task) in EVENT_TYPES or is_idle(task):
-                    continue                    # an idle beat has no clock time: it waits for quiet
 
-                try:
-                    cron = _get_croniter()(task.get("schedule", ""), now)
-                    task_next = cron.get_next(datetime)
+        if tasks is None:
+            with self._lock:
+                tasks = list(self._tasks.values())
+        for task in tasks:
+            if not task.get("enabled"):
+                continue
+            if task_type(task) in EVENT_TYPES or is_idle(task):
+                continue                    # an idle beat has no clock time: it waits for quiet
 
-                    if next_time is None or task_next < next_time:
-                        next_time = task_next
-                        next_task = {
-                            "id": task["id"],
-                            "name": task.get("name"),
-                            "scheduled_for": task_next.isoformat()
-                        }
-                except Exception:
-                    continue
-        
+            try:
+                cron = _get_croniter()(task.get("schedule", ""), now)
+                task_next = cron.get_next(datetime)
+
+                if next_time is None or task_next < next_time:
+                    next_time = task_next
+                    next_task = {
+                        "id": task["id"],
+                        "name": task.get("name"),
+                        "scheduled_for": task_next.isoformat()
+                    }
+            except Exception:
+                continue
+
         return next_task
     
     def _my_activity(self) -> List[Dict]:

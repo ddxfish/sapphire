@@ -361,7 +361,7 @@ def _register_prompt(story, state, entry, chat):
         monoliths, pieces = _manifest_prompts()
         st.save_dynamic(name, rendered, privacy_required=private, chat=chat)
         monoliths[name] = {"content": rendered, "privacy_required": private,
-                           "kind": "story"}
+                           "kind": "story", "chat": chat}
         prompt_packs.register_pack(PLUGIN_NAME, monoliths=monoliths, pieces=pieces,
                                    kind="internal")
     return name

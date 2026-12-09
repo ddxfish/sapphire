@@ -812,3 +812,388 @@ def test_the_mic_buttons_hooks_fall_back_to_the_effective_chat_as_the_gate_does(
         get_settings_for=lambda name: {'private_chat': False}, get_chat_settings=lambda: {'private_chat': True})))
     monkeypatch.setattr(hist, 'landing_chat', lambda sm: (_ for _ in ()).throw(RuntimeError('no landing')))
     assert routes._words_private(system, 'desk') is True
+
+
+# ── wave P5: the doors a key reads beside the chat (lists that also said what the open chat wears) ──
+
+def _key_request(token=True):
+    return SimpleNamespace(state=SimpleNamespace(api_token=token, token={'id': 'k1'} if token else None),
+                           headers={'Authorization': 'Bearer x'} if token else {}, query_params={}, session={})
+
+
+def _open_chat(monkeypatch, settings):
+    import core.api_fastapi as api
+    sm = SimpleNamespace(get_chat_settings=lambda: settings)
+    monkeypatch.setattr(api, 'get_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm)))
+    return sm
+
+
+def test_a_key_is_told_whether_the_open_chat_is_one_it_may_not_see(monkeypatch):
+    from core import auth
+    _open_chat(monkeypatch, {'private_chat': True, 'prompt': 'midnight'})
+    assert auth.open_chat_kept(_key_request()) is True
+    assert auth.open_chat_kept(_key_request(token=False)) is False, "the person's own browser is never kept out"
+    _open_chat(monkeypatch, {'prompt': 'work'})
+    assert auth.open_chat_kept(_key_request()) is False
+    import core.api_fastapi as api
+    monkeypatch.setattr(api, 'get_system', lambda: (_ for _ in ()).throw(RuntimeError('no store')))
+    assert auth.open_chat_kept(_key_request()) is True, "cannot tell = kept"
+
+
+def test_the_prompt_list_does_not_tell_a_key_what_an_open_private_chat_wears(monkeypatch):
+    import asyncio
+    from core import brain
+    from core.routes import content
+    monkeypatch.setattr(content, 'get_system', lambda: SimpleNamespace(llm_chat=object()))
+    monkeypatch.setattr(brain, 'open_brain', lambda chat: None)
+    monkeypatch.setattr(brain, 'prompt_shown', lambda built: {'name': 'midnight-vault'})
+    monkeypatch.setattr(content, 'open_chat_kept', lambda request: True)
+    assert asyncio.run(content.list_prompts(_key_request()))['current'] == 'default'
+    monkeypatch.setattr(content, 'open_chat_kept', lambda request: False)
+    assert asyncio.run(content.list_prompts(_key_request(token=False)))['current'] == 'midnight-vault', "the page: as ever"
+
+
+def test_the_spice_lists_do_not_tell_a_key_the_open_private_chats_set(monkeypatch):
+    from core.routes import content
+    asked = []
+    sm = SimpleNamespace(get_chat_settings=lambda: asked.append(1) or {'spice_set': 'pillow-talk', 'private_chat': True})
+    system = SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm))
+    monkeypatch.setattr(content, 'open_chat_kept', lambda request: True)
+    assert content._open_chats_spice_set(system, _key_request()) == 'default'
+    body = content._build_spice_response(system, kept=True)
+    assert asked == [], "the open chat's settings are not read for a key that may not see it"
+    assert all(c['enabled'] for c in body['categories'].values())
+    src = (ROOT / 'core/routes/content.py').read_text(encoding='utf-8')
+    assert src.count('_open_chats_spice_set(system, request)') == 2, "the list and /current both answer for the caller"
+    assert 'return _build_spice_response(system, kept=open_chat_kept(request))' in src
+
+
+def test_a_key_is_not_told_the_name_of_a_private_room_that_has_the_voice(monkeypatch):
+    import asyncio
+    from core.chat import history
+    from core.routes import chat as chat_routes
+    monkeypatch.setattr(history, 'landing_chat', lambda sm: 'the-back-room')
+    system = SimpleNamespace(llm_chat=SimpleNamespace(session_manager=object(), get_active_chat=lambda: 'work'))
+    monkeypatch.setattr(chat_routes, 'kept_from_token', lambda request, chat: chat == 'the-back-room')
+    assert asyncio.run(chat_routes.get_active_chat(_key_request(), system=system)) == {'active_chat': 'work', 'landing': None}
+    monkeypatch.setattr(chat_routes, 'kept_from_token', lambda request, chat: False)
+    assert asyncio.run(chat_routes.get_active_chat(_key_request(token=False), system=system))['landing'] == 'the-back-room'
+
+
+def test_a_keys_stop_everything_leaves_a_private_chats_reply_running(monkeypatch):
+    import asyncio
+    from core.routes import chat as chat_routes
+    calls = []
+    llm = SimpleNamespace(streaming_chats=lambda: {'diary', 'work'},
+                          cancel_streams=lambda chat_name=None, exclude_chats=None: calls.append((chat_name, exclude_chats)) or 1)
+    system = SimpleNamespace(llm_chat=llm, _conversation_manager=None)
+    monkeypatch.setattr(chat_routes, 'kept_from_token', lambda request, chat: chat == 'diary')
+    monkeypatch.setattr(chat_routes, 'token_caller', lambda request: True)
+    asyncio.run(chat_routes.handle_cancel(_key_request(), system=system))
+    assert calls == [(None, {'diary'})]
+    calls.clear()
+    monkeypatch.setattr(chat_routes, 'token_caller', lambda request: False)
+    asyncio.run(chat_routes.handle_cancel(_key_request(token=False), system=system))
+    assert calls == [(None, set())], "the person's own Stop ends everything of theirs, as ever"
+
+
+def test_the_chats_with_a_live_reply_are_the_acting_persons(monkeypatch):
+    import threading
+    from core.chat.chat import LLMChat
+    me = LLMChat._stream_key('')[0]
+    stand = SimpleNamespace(_stream_key=LLMChat._stream_key, _streams_lock=threading.Lock(),
+                            _streams_by_chat={(me, 'diary'): {'s1'}, (me, 'idle'): set(), ('someone-else', 'theirs'): {'s2'}})
+    assert LLMChat.streaming_chats(stand) == {'diary'}
+
+
+def _schedule(tasks):
+    import threading
+    from core.continuity.scheduler import ContinuityScheduler
+    stand = SimpleNamespace(_tasks={t['id']: t for t in tasks}, _lock=threading.Lock(), _running=True)
+    stand._get_next_scheduled = ContinuityScheduler._get_next_scheduled.__get__(stand)
+    stand.get_status = ContinuityScheduler.get_status.__get__(stand)
+    stand.get_task = lambda task_id: stand._tasks.get(task_id)
+    return stand
+
+
+def test_the_schedules_status_counts_and_names_only_the_tasks_a_caller_may_see():
+    sched = _schedule([
+        {'id': 'a', 'name': 'water the plants', 'enabled': True, 'schedule': '0 9 * * *'},
+        {'id': 'b', 'name': 'write in the diary', 'enabled': True, 'schedule': '* * * * *', 'privacy_required': True}])
+    whole = sched.get_status()
+    assert whole['total_tasks'] == 2 and whole['next_task']['name'] == 'write in the diary', "the house's own view: as ever"
+    seen = sched.get_status(shown=lambda t: not t.get('privacy_required'))
+    assert seen['total_tasks'] == 1 and seen['enabled_tasks'] == 1
+    assert seen['next_task']['name'] == 'water the plants'
+    src = (ROOT / 'core/routes/system.py').read_text(encoding='utf-8')
+    assert 'get_status(shown=lambda t: not _kept_task(system, t, request))' in src
+
+
+def test_a_key_gets_no_activity_or_timeline_row_of_a_private_task(monkeypatch):
+    from core.routes import system as system_routes
+    sched = _schedule([{'id': 'a', 'name': 'water the plants'},
+                       {'id': 'b', 'name': 'write in the diary', 'privacy_required': True}])
+    system = SimpleNamespace(continuity_scheduler=sched)
+    rows = [{'task_id': 'a', 'task_name': 'water the plants'},
+            {'task_id': 'b', 'task_name': 'write in the diary', 'details': {'exception': 'what went wrong'}},
+            {'task_id': 'gone', 'task_name': 'a task deleted since'}]
+    monkeypatch.setattr(system_routes, 'token_caller', lambda request: True)
+    assert [r['task_id'] for r in system_routes._rows_shown(system, rows, _key_request())] == ['a']
+    monkeypatch.setattr(system_routes, 'token_caller', lambda request: False)
+    assert system_routes._rows_shown(system, rows, _key_request(token=False)) == rows, "the Schedule page: every row of the person's"
+    src = (ROOT / 'core/routes/system.py').read_text(encoding='utf-8')
+    for route in ('get_continuity_activity', 'get_continuity_timeline', 'get_continuity_merged_timeline'):
+        body = src.split(f'async def {route}(')[1].split('\n@router.', 1)[0]
+        assert '_rows_shown(system, ' in body, route
+    merged = src.split('async def get_continuity_merged_timeline(')[1].split('\n@router.', 1)[0]
+    assert '"past": _rows_shown(' in merged and '"future": _rows_shown(' in merged
+
+
+# ── wave P5a, from the census of every door: what a key read or wrote one step from a guarded route ──
+
+def test_a_key_reads_default_as_a_task_wears_it_never_the_persons_private_outfit(monkeypatch):
+    from core import prompts, prompt_crud
+    from core.routes import content
+    worn = lambda name: {'name': name, 'content': "the private persona's text", 'privacy_required': True}
+    monkeypatch.setattr(prompts, 'get_prompt', worn)            # the two names are separate (core/prompts re-exports)
+    monkeypatch.setattr(prompt_crud, 'get_prompt', worn)
+    monkeypatch.setattr(prompt_crud, 'task_default', lambda: {'name': 'default', 'content': 'the factory outfit', 'factory': True})
+    assert content._prompt_for('default', True)['content'] == 'the factory outfit'
+    assert content._prompt_for('default', False)['content'] == "the private persona's text", "the person's page: as ever"
+    assert content._prompt_for('work', True)['name'] == 'work', "a stored prompt is read as before"
+    src = (ROOT / 'core/routes/content.py').read_text(encoding='utf-8')
+    one = src.split('async def get_prompt(')[1].split('\n@router.', 1)[0]
+    many = src.split('async def list_prompts(')[1].split('\n@router.', 1)[0]
+    assert '_prompt_for(name, token_caller(request))' in one and '_prompt_for(name, token)' in many
+
+
+def test_a_keys_persona_edit_is_not_written_into_an_open_private_chat():
+    src = (ROOT / 'core/routes/content.py').read_text(encoding='utf-8')
+    route = src.split('async def update_persona(')[1].split('\n@router.', 1)[0]
+    assert route.index('if not open_chat_kept(request):') < route.index("reapply_if_active(system, 'persona'")
+    assert route.count('reapply_if_active(') == 1
+
+
+def test_a_refused_compress_names_no_chat(monkeypatch):
+    from core.chat import compress
+    monkeypatch.setattr(compress, '_job', {'running': True, 'chat': 'the-diary'})
+    monkeypatch.setattr(compress, '_mine', lambda: True)
+    ok, err = compress._start_job(None, 'work', 'summary', lambda on_progress: {}, begin='x', done=lambda r: 'x',
+                                  failed='x', go={})
+    assert ok is False and 'the-diary' not in err and 'already running' in err
+
+
+def test_a_devices_chat_made_private_since_is_not_named_to_a_key(monkeypatch):
+    from core import acting
+    from core.devices import engine
+    import core.api_fastapi as api
+    sm = SimpleNamespace(get_settings_for=lambda name: {'private_chat': name == 'the-diary'})
+    monkeypatch.setattr(api, 'get_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm)))
+    monkeypatch.setattr(engine, '_chat_sealed', lambda name: False)
+    assert engine._chat_kept('the-diary') is False, "the person's own Devices page reads the name while the vault is open"
+    with acting.as_(acting.person() or acting.ONE, 'token'):
+        assert engine._chat_kept('the-diary') is True
+        assert engine._chat_kept('kitchen') is False
+        monkeypatch.setattr(api, 'get_system', lambda: (_ for _ in ()).throw(RuntimeError('no store')))
+        assert engine._chat_kept('kitchen') is True, "cannot tell = kept"
+    src = (ROOT / 'core/devices/engine.py').read_text(encoding='utf-8')
+    assert "_chat_kept(values[field['key']])" in src.split('def public(row):')[1].split('\ndef ', 1)[0]
+
+
+def _wall(monkeypatch, tasks, private_chats=(), open_private=False):
+    import core.api_fastapi as api
+    sm = SimpleNamespace(get_settings_for=lambda name: {'private_chat': name in private_chats},
+                         get_chat_settings=lambda: {'private_chat': open_private},
+                         is_chat_hidden=lambda name: False)
+    sched = SimpleNamespace(get_task=lambda task_id: tasks.get(task_id))
+    monkeypatch.setattr(api, 'get_system', lambda: SimpleNamespace(
+        llm_chat=SimpleNamespace(session_manager=sm), continuity_scheduler=sched))
+
+
+def test_a_private_tasks_own_events_do_not_reach_a_listening_key(monkeypatch):
+    from core import auth
+    _wall(monkeypatch, {'a': {'id': 'a', 'name': 'water the plants'},
+                        'b': {'id': 'b', 'name': 'write in the diary', 'privacy_required': True},
+                        'c': {'id': 'c', 'name': 'evening note', 'chat_target': 'the-diary'}},
+          private_chats=('the-diary',))
+    ev = lambda kind, task_id: {'type': kind, 'data': {'task_id': task_id, 'task_name': 'x', 'details': {'errors': ['what went wrong']}}}
+    assert auth.token_may_see(ev('continuity_task_complete', 'a')) is True
+    for kind in ('continuity_task_starting', 'continuity_task_complete', 'continuity_task_error', 'continuity_task_progress'):
+        assert auth.token_may_see(ev(kind, 'b')) is False, kind
+    assert auth.token_may_see(ev('continuity_task_error', 'c')) is False, "it answers in a private chat"
+    assert auth.token_may_see(ev('continuity_task_complete', 'gone')) is False, "a task that is gone cannot be judged"
+
+
+def test_an_event_that_says_it_is_private_does_not_reach_a_listening_key(monkeypatch):
+    from core import auth
+    _wall(monkeypatch, {})
+    assert auth.token_may_see({'type': 'captioning_chunk', 'data': {'text': 'said in private', 'private': True}}) is False
+    assert auth.token_may_see({'type': 'captioning_chunk', 'data': {'text': 'said in the kitchen', 'private': False}}) is True
+    src = (ROOT / 'core/plugins/captioning/hooks/captions.py').read_text(encoding='utf-8')
+    assert '"private": getattr(event, "chat_private", None) is not False,' in src, "not known to be ordinary = private"
+
+
+def _costumes(monkeypatch, private_chats):
+    import core.api_fastapi as api
+    from core import prompt_crud, prompt_packs
+    pack = {'rose@the-diary': {'content': 'her private story', 'privacy_required': False, 'kind': 'story', 'chat': 'the-diary'},
+            'jack@kitchen': {'content': 'an ordinary story', 'privacy_required': True, 'kind': 'story', 'chat': 'kitchen'},
+            'old@costume': {'content': 'rendered before the pack named its chat', 'privacy_required': True, 'kind': 'story'}}
+    monkeypatch.setattr(prompt_packs, 'overlay_monoliths', lambda: pack)
+    monkeypatch.setattr(prompt_packs, 'get_kinds', lambda: {n: 'story' for n in pack})
+    monkeypatch.setattr(type(prompt_crud.prompt_manager), 'monoliths', property(lambda self: pack))
+    monkeypatch.setattr(type(prompt_crud.prompt_manager), 'scenario_presets', property(lambda self: {}))
+    sm = SimpleNamespace(get_settings_for=lambda name: {'private_chat': name in private_chats} if name != 'gone' else None)
+    monkeypatch.setattr(api, 'get_system', lambda: SimpleNamespace(llm_chat=SimpleNamespace(session_manager=sm)))
+    return pack
+
+
+def test_a_private_playthroughs_costume_does_not_exist_for_a_key(monkeypatch):
+    """Judged on the chat's privacy NOW, at the key's routes only. The flag a
+    costume was rendered with is the chat's privacy THEN: a story begun in an
+    ordinary chat that was made private afterwards kept an "ordinary" costume."""
+    from core import prompt_crud
+    from core.routes import content
+    pack = _costumes(monkeypatch, private_chats=('the-diary',))
+    assert prompt_crud.costume_kept('rose@the-diary') is True, "made private since: the stored flag still says ordinary"
+    assert prompt_crud.costume_kept('jack@kitchen') is False, "an ordinary chat's costume, whatever persona it embeds"
+    assert prompt_crud.costume_kept('old@costume') is True, "no chat named: by its flag"
+    assert prompt_crud.costume_kept('not-a-costume') is False
+    assert prompt_crud.for_token('rose@the-diary') is None
+    assert prompt_crud.for_token('jack@kitchen')['content'] == 'an ordinary story'
+    assert set(content._hidden_for(True)) == {'jack@kitchen'}
+    assert set(content._hidden_for(False)) == set(pack), "the person's page: every costume"
+    pack['lost@gone'] = {'content': 'x', 'privacy_required': False, 'kind': 'story', 'chat': 'gone'}
+    assert prompt_crud.costume_kept('lost@gone') is True, "a chat that cannot be read: cannot tell = kept"
+
+
+def test_a_private_chats_costume_is_private_in_every_lane_and_nothing_through_a_keys_door(monkeypatch):
+    """Two rules in get_prompt, both on the chat's privacy NOW. Every lane: the
+    costume is marked private (the stored flag said ordinary for a chat made
+    private since, so any chat could wear it to a cloud model). A key's door:
+    it does not exist, on the routes that READ a prompt and on the ones that
+    PUT one on a chat (a key loaded it onto an ordinary chat and read it back
+    in a turn). An ordinary chat's costume is untouched for both: a story a
+    key runs in an ordinary chat keeps its costume."""
+    from core import acting, prompt_crud
+    _costumes(monkeypatch, private_chats=('the-diary',))
+    worn = prompt_crud.get_prompt('rose@the-diary')
+    assert worn['content'] == 'her private story' and worn['privacy_required'] is True
+    assert prompt_crud.get_prompt('jack@kitchen')['content'] == 'an ordinary story'
+    with acting.as_(acting.person() or acting.ONE, 'token'):
+        assert prompt_crud.get_prompt('rose@the-diary') is None
+        assert prompt_crud.get_prompt('jack@kitchen')['content'] == 'an ordinary story', "the key's own story in an ordinary chat"
+    with acting.as_(acting.person() or acting.ONE, 'task'):
+        assert prompt_crud.get_prompt('rose@the-diary')['privacy_required'] is True, "a task wearing it runs private"
+    src = (ROOT / 'core/prompt_crud.py').read_text(encoding='utf-8')
+    activate = src.split('def activate_prompt(')[1].split('\ndef ', 1)[0]
+    assert 'get_prompt(' in activate, "the load route resolves through get_prompt, so a key's load of it is 'not found'"
+
+
+def test_a_chat_save_that_failed_in_a_private_chat_does_not_name_it():
+    src = (ROOT / 'core/chat/history.py').read_text(encoding='utf-8')
+    spot = src.split('"task": "Chat Save",')[1].split('})', 1)[0]
+    assert '"private": _pv,' in spot and '("A private chat" if _pv else f"Chat \'{eff_name}\'")' in spot
+    from core import notify
+    ev = lambda **d: SimpleNamespace(owner=None, get=lambda key, default=None: {'data': d}.get(key, default))
+    assert notify._task_kept(ev(task='Chat Save', private=True, error='A private chat has unreadable rows')) is True
+    assert notify._task_kept(ev(task='Chat Save', private=False, error="Chat 'work' has unreadable rows")) is False
+    assert notify._task_kept(ev(task='Wake Word', error='x')) is False, "no task id and not private: an ordinary row"
+
+
+def test_only_a_scheduled_tasks_events_are_judged_as_a_tasks(monkeypatch):
+    from core import auth
+    _wall(monkeypatch, {})
+    assert auth.token_may_see({'type': 'continuity_task_error', 'data': {'task': 'Wake Word', 'error': 'no microphone'}}) is True
+    assert auth.token_may_see({'type': 'continuity_task_error', 'data': {'task': 'Chat Save', 'private': True, 'error': 'x'}}) is False
+    assert auth.token_may_see({'type': 'continuity_task_error', 'data': {'task': 'x', 'task_id': 'gone', 'error': 'x'}}) is False
+
+
+def test_a_keys_read_all_and_clear_all_leave_the_rows_it_is_not_shown(monkeypatch):
+    from core import notify
+    row = lambda rid, **k: dict({'id': rid, 'level': 'error', 'source': 'core', 'state': 'open', 'read': False, 'updated': 1, 'title': rid}, **k)
+    monkeypatch.setattr(notify, '_rows', {'kept': row('kept', kept=True), 'plain': row('plain')})
+    monkeypatch.setattr(notify, '_load', lambda: None)
+    monkeypatch.setattr(notify, '_save_locked', lambda: None)
+    monkeypatch.setattr(notify, '_publish', lambda *a, **k: None)
+    assert notify.mark_read('kept', stranger=True) is False and notify.dismiss('kept', stranger=True) is False
+    assert notify.mark_all_read(stranger=True) == 1 and notify._rows['kept']['read'] is False
+    assert notify.clear(stranger=True) == 1 and list(notify._rows) == ['kept'], "it erased a private task's failure before the person saw it"
+    assert notify.clear() == 1 and not notify._rows, "the person's own Clear all: everything"
+    route = (ROOT / 'core/routes/notifications.py').read_text(encoding='utf-8')
+    assert 'notify.counts()' not in route, "every count a key is given leaves the kept rows out"
+    sched = (ROOT / 'core/continuity/scheduler.py').read_text(encoding='utf-8')
+    assert 'kept=notify.kept_task(task_id, acting.task_owner(self._tasks.get(task_id)))' in sched
+    assert 'kept=_task_kept(event))' in (ROOT / 'core/notify.py').read_text(encoding='utf-8').split('def _on_webhook(event):')[1].split('\ndef ', 1)[0]
+
+
+def test_the_costume_says_whose_playthrough_it_is():
+    state = (ROOT / 'core/plugins/game-room/gameroom_story/state.py').read_text(encoding='utf-8')
+    assert '"chat": chat,' in state.split('def get_dynamic():')[1].split('\ndef ', 1)[0]
+    session = (ROOT / 'core/plugins/game-room/gameroom_story/session.py').read_text(encoding='utf-8')
+    assert '"kind": "story", "chat": chat}' in session
+    for path, fn in (('core/routes/chat.py', 'costume_kept(n)'), ('core/routes/settings.py', 'prompts.for_token(prompt_name) if token_caller(request)')):
+        assert fn in (ROOT / path).read_text(encoding='utf-8'), path
+
+
+def test_a_private_tasks_rows_in_the_notification_center_are_not_a_keys(monkeypatch, tmp_path):
+    """The Schedule hid a private task from a key while 'Task "<name>" failed',
+    with the error's words, went to it through the notification list and its events."""
+    from core import auth, notify
+    _wall(monkeypatch, {'a': {'id': 'a', 'name': 'water the plants'},
+                        'b': {'id': 'b', 'name': 'write in the diary', 'privacy_required': True}})
+    made = []
+    monkeypatch.setattr(notify, 'notify', lambda title, *a, **k: made.append((title, k.get('kept'))))
+    ev = lambda task_id, **d: SimpleNamespace(owner=None, get=lambda key, default=None: {'data': dict(d, task_id=task_id)}.get(key, default))
+    notify._on_task_error(ev('b', task='write in the diary', error='what went wrong'))
+    notify._on_task_error(ev('a', task='water the plants', error='no water'))
+    notify._on_task_error(ev(None, task='Chat Save', error='disk'))
+    notify._on_task_done(ev('b', task_name='write in the diary', status='cancelled'))
+    assert made == [('Task "write in the diary" failed', True), ('Task "water the plants" failed', False),
+                    ('Task "Chat Save" failed', False), ('Task "write in the diary" cancelled', True)]
+    src = (ROOT / 'core/continuity/executor.py').read_text(encoding='utf-8')
+    assert src.count('"task": task.get("name", "Unknown"), "task_id": task.get("id"),') == 7, "every error the executor reports says which task"
+    assert src.count('publish(Events.CONTINUITY_TASK_ERROR') == 7
+
+
+def test_a_kept_row_is_not_listed_counted_or_sent_to_a_key(monkeypatch, tmp_path):
+    from core import auth, notify
+    sent = []
+    monkeypatch.setattr(notify, '_rows', {'r1': {'id': 'r1', 'level': 'error', 'source': 'core', 'state': 'open', 'read': False,
+                                                 'updated': 2, 'title': 'Task "write in the diary" failed', 'kept': True},
+                                          'r2': {'id': 'r2', 'level': 'error', 'source': 'core', 'state': 'open', 'read': False,
+                                                 'updated': 1, 'title': 'Task "water the plants" failed'}})
+    monkeypatch.setattr(notify, '_load', lambda: None)
+    assert [r['id'] for r in notify.rows()] == ['r1', 'r2'], "the person: every row"
+    assert [r['id'] for r in notify.rows(stranger=True)] == ['r2']
+    assert notify.counts()['red'] == 2 and notify.counts(stranger=True)['red'] == 1
+    import core.event_bus as bus
+    monkeypatch.setattr(bus, 'publish', lambda event, data, **k: sent.append((event, data)))
+    notify._publish('notification', {'id': 'r1', 'title': 'x', 'kept': True})
+    notify._publish('notification', {'id': 'r2', 'title': 'y'})
+    assert sent[0][1].get('private') is True and 'private' not in sent[1][1]
+    _wall(monkeypatch, {})
+    assert auth.token_may_see({'type': 'notification', 'data': sent[0][1]}) is False
+    assert auth.token_may_see({'type': 'notification', 'data': sent[1][1]}) is True
+    assert auth.token_may_see({'type': 'notification_flash', 'data': {'message': 'said from a private context'}}) is False
+    route = (ROOT / 'core/routes/notifications.py').read_text(encoding='utf-8')
+    assert 'stranger=stranger),' in route and 'notify.counts(stranger=stranger)' in route
+
+
+def test_a_key_does_not_open_another_chat_or_move_the_voice_while_a_private_chat_has_them():
+    from core import auth
+    for path in ('/api/chats/work/activate', '/api/chats/work/landing'):
+        assert auth._POINTER_ACTIONS.match(path), path
+        assert auth._names_its_chat('POST', path, {}, {'chat': 'work'}) is False, "naming a chat does not spare it"
+    assert not auth._POINTER_ACTIONS.match('/api/chats/work/settings')
+    src = (ROOT / 'core/routes/chat.py').read_text(encoding='utf-8')
+    route = src.split('async def set_landing_chat(')[1].split('\n@router.', 1)[0]
+    assert route.index('kept_from_token(request, sm.get_landing_chat_name())') < route.index('sm.set_landing_chat(chat_name)')
+
+
+def test_a_key_gets_no_vault_names_from_the_piece_lists():
+    src = (ROOT / 'core/routes/content.py').read_text(encoding='utf-8')
+    pieces = src.split('async def get_prompt_components(')[1].split('\n@router.', 1)[0]
+    assert 'vault_pieces = {} if token_caller(request) else {' in pieces
+    usage = src.split('async def get_piece_usage(')[1].split('\n@router.', 1)[0]
+    assert 'if token_caller(request):' in usage and 'n not in vault_prompts' in usage and 'vault_keys.get(ctype, {})' in usage

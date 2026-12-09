@@ -1160,10 +1160,27 @@ def _chat_sealed(name) -> bool:
         return True
 
 
+def _chat_kept(name) -> bool:
+    """Is this a chat the caller is not told the name of? One the locked vault
+    hides; and for an API token a private one even while the vault is open (a
+    chat made private after a device was pointed at it). Cannot tell = yes."""
+    if _chat_sealed(name):
+        return True
+    if not acting.by_token():
+        return False
+    try:
+        from core.api_fastapi import get_system
+        s = get_system().llm_chat.session_manager.get_settings_for(str(name))
+        return bool(s is not None and s.get('private_chat'))
+    except Exception:
+        return True
+
+
 def public(row):
     """A row for the Devices page: every part with its schema and its values.
     A secret field reads 'set' or '' - never the secret, and a chat the locked
-    vault hides reads SEALED_CHAT - never its name."""
+    vault hides reads SEALED_CHAT - never its name (for an API token: any
+    private chat)."""
     held = _secrets().status(row['id'])
     parts = []
     for part in row.get('parts', []):
@@ -1195,7 +1212,7 @@ def public(row):
                 values[f['key']] = values[f['was']]
         unreadable = []
         for field in schema:
-            if field.get('local_chat') and values.get(field['key']) and _chat_sealed(values[field['key']]):
+            if field.get('local_chat') and values.get(field['key']) and _chat_kept(values[field['key']]):
                 values[field['key']] = SEALED_CHAT
             if field.get('secret'):
                 state = held.get(f"{part['driver']}.{field['key']}")

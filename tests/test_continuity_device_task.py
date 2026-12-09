@@ -159,7 +159,7 @@ def test_device_task_failure_is_loud():
         r = ex.run(task)
     assert r["success"] is False
     assert r["errors"] == ["esp32 is offline"]
-    assert published and published[0][1] == {"task": "Card backup", "error": "esp32 is offline"}
+    assert published and published[0][1] == {"task": "Card backup", "task_id": "1", "error": "esp32 is offline"}
 
 
 def test_device_task_crash_is_a_result_not_an_exception():

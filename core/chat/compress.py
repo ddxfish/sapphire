@@ -974,8 +974,9 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
         if _job.get("running"):
             if not _mine():
                 return False, "Another person's compress job is running. Try again when it has finished."
-            return False, (f"A compress job is already running "
-                           f"(chat '{_job.get('chat')}')")
+            # no chat's name: the job may be on a private chat, and these words
+            # go back to whoever asked (an API token, her own turn in another chat)
+            return False, "A compress job is already running. Try again when it has finished."
         _job = {"running": True, "done": False, "chat": chat_name,
                 "mode": mode, "started": datetime.now().isoformat()}
         _job_owner = acting.person()

@@ -2175,9 +2175,18 @@ class ChatSessionManager:
                         # every refusal; a toast per turn would bury the user.
                         if eff_name not in self._degraded_toasted:
                             self._degraded_toasted.add(eff_name)
+                            # A private chat is not named: the row made from
+                            # this sat in an API token's notification list
+                            # with the chat's name in it. Cannot tell = private.
+                            try:
+                                _pv = bool((self.get_settings_for(eff_name) or {}).get('private_chat'))
+                            except Exception:
+                                _pv = True
                             publish(Events.CONTINUITY_TASK_ERROR, {
                                 "task": "Chat Save",
-                                "error": (f"Chat '{eff_name}' has unreadable rows and is "
+                                "private": _pv,
+                                "error": (("A private chat" if _pv else f"Chat '{eff_name}'")
+                                          + " has unreadable rows and is "
                                           f"READ-ONLY — new messages are NOT being saved. "
                                           f"Repair it from Chat Manager, or clear/start a "
                                           f"new chat.")
@@ -2185,6 +2194,7 @@ class ChatSessionManager:
                     else:
                         publish(Events.CONTINUITY_TASK_ERROR, {
                             "task": "Chat Save",
+                            "private": bool(sealed),
                             # Rare since lock flushes first (flush_for_seal):
                             # only a write racing the seal lands here, and
                             # that delta is NOT kept — say so plainly.

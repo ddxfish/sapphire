@@ -16,8 +16,8 @@
     "gameroom_story/referee.py": "sha256:f28074452bcdcf5dbe2ef03cc7663ce06c8989831c1c3e07621c84ef19a965d4",
     "gameroom_story/render.py": "sha256:a8a141142561dde035d3d219fa302def007dc04bb999c29dbdaf3ee3bf752388",
     "gameroom_story/rooms.py": "sha256:0bb6c3f170ac5f141198f913edd684310c4dd0b88d8e7db67fc3bebaf47d0e4a",
-    "gameroom_story/session.py": "sha256:0f91b07ca3b3ef799cc8072de232ee50ab9577dee1a54cb8e5eb439a9fd2c84a",
-    "gameroom_story/state.py": "sha256:32cc6b79bad1f4a20beea239abcc89c7e2c65b51c058006137360e319a2345fa",
+    "gameroom_story/session.py": "sha256:46b2c07d63c7a1a2d7d4dba09a8a599f72ed2b8011120befe54018fd586de226",
+    "gameroom_story/state.py": "sha256:d247d68a0a5b4d0d5ef9bac43cfd9d273f01aa78804058d6effe0648689547b1",
     "hooks/boot.py": "sha256:5017aa79612604416874e5527ea0d5f3f2b3be4297fce224e9658a4f8c0292bd",
     "hooks/costume.py": "sha256:abc31221475d359e83b61ddcea05a00532731bd01d5f7211ce8214567598ce19",
     "hooks/ghost.py": "sha256:d8c1227452e893ca612b42cffcb4028c2a9493c6b62b0349db7f8d6521bb3ee6",
@@ -67,5 +67,5 @@
     "tools/story_info.py": "sha256:5fb5f37f6342509549e0c3aabee8446a6216a5d0a59fb413fc24664d25b60ad4",
     "tools/story_tools.py": "sha256:a77e584e936ec54837dc0ce1030baef7a3bbf9fc6d7a346815aae0c2c3399a9a"
   },
-  "signature": "ySGfyxOu8OHgF0krk8IQQ9ZCxa0Rea3aylc+8vdhik2bG/aEw9CtqCztkicMSFCsMxjcjYT1dY+Ih+19iFAZDQ=="
+  "signature": "bYkFBQKnnjvNto3eyEv5fDl4x6s0MreC0heZhadGF6Plq0mCBa053reEKQr98UJhLzooq52vMbRbzQY4xC2vDg=="
 }

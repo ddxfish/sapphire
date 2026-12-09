@@ -326,7 +326,7 @@ class ContinuityExecutor:
             if missing is not None:
                 why = token_perms.refusal(missing, f"The device task '{task.get('name')}'")
                 logger.warning(f"[Continuity] Device task '{task.get('name')}' not run: the API key {key['id']} lacks '{missing[0]}'")
-                publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "error": why})
+                publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": why})
                 return {"success": False, "task_id": task.get("id"), "task_name": task.get("name"),
                         "started_at": datetime.now().isoformat(), "completed_at": datetime.now().isoformat(),
                         "responses": [], "errors": [why]}
@@ -601,7 +601,7 @@ class ContinuityExecutor:
         error_msg = f"{prefix}: {friendly or e}"
         logger.error(f"[Continuity] {error_msg}", exc_info=True)
         result["errors"].append(error_msg)
-        publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "error": friendly or str(e)})
+        publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": friendly or str(e)})
 
     def _run_background(self, task: Dict[str, Any], result: Dict[str, Any],
                         progress_cb=None, response_cb=None, cancel_event=None) -> Dict[str, Any]:
@@ -799,7 +799,7 @@ class ContinuityExecutor:
             error_msg = f"Persistent chat task failed: {e}"
             logger.error(f"[Continuity] {error_msg}", exc_info=True)
             result["errors"].append(error_msg)
-            publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "error": str(e)})
+            publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": str(e)})
             result["completed_at"] = datetime.now().isoformat()
             return result
 
@@ -1074,7 +1074,7 @@ class ContinuityExecutor:
                                 "saved to the chat (deleted, locked in the vault, or busy).")
                         result["errors"].append(lost)
                         publish(Events.CONTINUITY_TASK_ERROR,
-                                {"task": task.get("name", "Unknown"), "error": lost})
+                                {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": lost})
                 else:
                     # Fallback to simple pair if new_messages not available
                     session_manager.append_to_chat(target_chat, msg, response or "")
@@ -1090,7 +1090,7 @@ class ContinuityExecutor:
                         result["cancelled"] = True
                     else:
                         publish(Events.CONTINUITY_TASK_ERROR, {
-                            "task": task.get("name", "Unknown"),
+                            "task": task.get("name", "Unknown"), "task_id": task.get("id"),
                             "error": degraded,
                         })
 
@@ -1226,7 +1226,7 @@ class ContinuityExecutor:
             logger.error(f"[Continuity] Plugin task '{task.get('name')}' failed: {e}", exc_info=True)
             result["errors"].append(str(e))
             publish(Events.CONTINUITY_TASK_ERROR, {
-                "task": task.get("name", "Unknown"),
+                "task": task.get("name", "Unknown"), "task_id": task.get("id"),
                 "error": str(e),
             })
 
@@ -1275,7 +1275,7 @@ class ContinuityExecutor:
             except Exception as _e: logger.error(f"[Continuity] Response callback failed: {_e}")
         if not ok:
             result["errors"].append(text or where)
-            publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"),
+            publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"),
                                                    "error": text or f"{where} failed"})
         if progress_cb:
             progress_cb(1, 1)

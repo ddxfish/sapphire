@@ -705,6 +705,10 @@ async def handle_cancel(request: Request, _=Depends(require_login), system=Depen
                 return {"status": "cancelled", "message": f"The room '{requested_chat}' was stopped.", "room": st}
         except Exception as e:
             logger.warning(f"CANCEL: room stop for '{requested_chat}' failed: {e}")
+        if not requested_chat and token_caller(request):
+            # an API token's "stop everything" is everything it is shown: a
+            # private chat's reply (a room seat, a task, a call) is not its to end
+            _ext = set(_ext) | {c for c in system.llm_chat.streaming_chats() if kept_from_token(request, c)}
         count = system.llm_chat.cancel_streams(chat_name=requested_chat,
                                                exclude_chats=(None if requested_chat else _ext))
         if count == 0:
@@ -982,6 +986,8 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
         with _pv_reader.reading(_pv_reader.person_reads(request)):
             prompt_names = prompts.list_prompts()
             _hidden_prompts = prompts.hidden_prompt_kinds()
+            if token_caller(request):       # an API token: no private chat's story costume (its name holds the chat's)
+                _hidden_prompts = {n: k for n, k in _hidden_prompts.items() if not prompts.costume_kept(n)}
             pack_sources = prompt_packs.get_sources()
             user_prompt_names = set(prompts.prompt_manager._monoliths) | set(prompts.prompt_manager._scenario_presets)
             prompt_list = []
@@ -2056,8 +2062,10 @@ async def activate_chat(chat_name: str, request: Request, _=Depends(require_logi
 async def get_active_chat(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Get active chat name - and where voice lands right now (the same, unless a room is open)."""
     from core.chat.history import landing_chat
-    return {"active_chat": system.llm_chat.get_active_chat(),
-            "landing": landing_chat(system.llm_chat.session_manager)}
+    landing = landing_chat(system.llm_chat.session_manager)
+    if kept_from_token(request, landing):
+        landing = None              # a private room has the person's voice: an API token is not told its name
+    return {"active_chat": system.llm_chat.get_active_chat(), "landing": landing}
 
 
 @router.post("/api/chats/{chat_name}/landing")
@@ -2073,6 +2081,11 @@ async def set_landing_chat(chat_name: str, request: Request, _=Depends(require_l
         data = {}
     on = bool((data or {}).get('on', True)) if isinstance(data, dict) else True
     sm = system.llm_chat.session_manager
+    if kept_from_token(request, sm.get_landing_chat_name()):
+        # a private room has the person's voice: an API token neither moves it
+        # nor is told its name (the gate refuses this route while the OPEN chat
+        # is private; the landing chat is another pointer)
+        raise HTTPException(status_code=403, detail="A private chat has the voice, and API tokens can't read or use private chats.")
     if on:
         if not sm.set_landing_chat(chat_name):
             raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")

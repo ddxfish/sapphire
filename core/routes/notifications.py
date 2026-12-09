@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from core import notify
-from core.auth import require_login
+from core.auth import require_login, token_caller
 from core.request_context import session_origin
 
 logger = logging.getLogger(__name__)
@@ -22,11 +22,12 @@ router = APIRouter()
 
 
 @router.get("/api/notifications")
-async def list_notifications(level: str = '', source: str = '', unread: Optional[bool] = None,
+async def list_notifications(request: Request, level: str = '', source: str = '', unread: Optional[bool] = None,
                              limit: int = notify.RING, _=Depends(require_login)):      # the bell counts the whole ring
+    stranger = token_caller(request)        # an API token: no row about a private task (notify.py `kept`)
     return {"rows": notify.rows(level=level or None, source=source or None, unread=unread,
-                                limit=max(1, min(int(limit), notify.RING))),
-            "counts": notify.counts()}
+                                limit=max(1, min(int(limit), notify.RING)), stranger=stranger),
+            "counts": notify.counts(stranger=stranger)}
 
 
 @router.post("/api/notifications")
@@ -45,23 +46,26 @@ async def post_notification(request: Request, _=Depends(require_login)):
                         source=str(body.get('source') or 'web'), go=body.get('go'),
                         key=body.get('key'), origin=session_origin.get(),
                         owner=acting.person())              # a toast this person's own tab painted: their row
-    return {"id": rid, "row": notify.get(rid), "counts": notify.counts()}
+    return {"id": rid, "row": notify.get(rid), "counts": notify.counts(stranger=token_caller(request))}
 
 
 @router.post("/api/notifications/read")
-async def read_all(_=Depends(require_login)):
-    return {"read": notify.mark_all_read(origin=session_origin.get()), "counts": notify.counts()}
+async def read_all(request: Request, _=Depends(require_login)):
+    stranger = token_caller(request)
+    return {"read": notify.mark_all_read(origin=session_origin.get(), stranger=stranger),
+            "counts": notify.counts(stranger=stranger)}
 
 
 @router.post("/api/notifications/{rid}/read")
-async def read_one(rid: str, _=Depends(require_login)):
-    if not notify.mark_read(rid, origin=session_origin.get()):
+async def read_one(rid: str, request: Request, _=Depends(require_login)):
+    stranger = token_caller(request)
+    if not notify.mark_read(rid, origin=session_origin.get(), stranger=stranger):
         raise HTTPException(status_code=404, detail="no such notification")
-    return {"counts": notify.counts()}
+    return {"counts": notify.counts(stranger=stranger)}
 
 
 @router.post("/api/notifications/{rid}/repair")
-async def repair_one(rid: str, _=Depends(require_login)):
+async def repair_one(rid: str, request: Request, _=Depends(require_login)):
     origin = session_origin.get()
     try:
         ok, words = await asyncio.to_thread(notify.repair, rid, origin)
@@ -69,20 +73,23 @@ async def repair_one(rid: str, _=Depends(require_login)):
         raise HTTPException(status_code=404, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))
-    return {"ok": ok, "message": words, "row": notify.get(rid), "counts": notify.counts()}
+    return {"ok": ok, "message": words, "row": notify.get(rid), "counts": notify.counts(stranger=token_caller(request))}
 
 
 @router.delete("/api/notifications/{rid}")
-async def dismiss_one(rid: str, _=Depends(require_login)):
+async def dismiss_one(rid: str, request: Request, _=Depends(require_login)):
+    stranger = token_caller(request)
     try:
-        gone = notify.dismiss(rid, origin=session_origin.get())
+        gone = notify.dismiss(rid, origin=session_origin.get(), stranger=stranger)
     except ValueError:
         raise HTTPException(status_code=409, detail="still active: it goes when its work ends")
     if not gone:
         raise HTTPException(status_code=404, detail="no such notification")
-    return {"counts": notify.counts()}
+    return {"counts": notify.counts(stranger=stranger)}
 
 
 @router.delete("/api/notifications")
-async def clear_all(_=Depends(require_login)):
-    return {"cleared": notify.clear(origin=session_origin.get()), "counts": notify.counts()}
+async def clear_all(request: Request, _=Depends(require_login)):
+    stranger = token_caller(request)
+    return {"cleared": notify.clear(origin=session_origin.get(), stranger=stranger),
+            "counts": notify.counts(stranger=stranger)}

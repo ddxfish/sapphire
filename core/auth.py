@@ -159,8 +159,12 @@ _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/
 # were not on the list, so a token changed the brain of a private chat that
 # was open (v3 rung 4 hunt). Only these exact routes: reading the lists of
 # prompts, toolsets and personas stays open to a token.
+# Opening another chat takes the person's screen off the open one (and ends
+# its voice), and the landing route moves where their voice lands and answers
+# with both names: neither was listed (Blue hunt, the re-check of wave P5a).
 _POINTER_ACTIONS = re.compile(r'^/api/(toolsets/[^/]+/activate|prompts/[^/]+/load|spice-sets/[^/]+/activate'
-                              r'|personas/[^/]+/load|personas/from-chat)$')
+                              r'|personas/[^/]+/load|personas/from-chat'
+                              r'|chats/[^/]+/activate|chats/[^/]+/landing)$')
 # The routes on the list above that serve the chat a request NAMES in place of
 # the open one, and WHERE each reads the name. Only these, and only when the
 # name is given there, are spared the open-chat check. Any name anywhere used
@@ -364,6 +368,21 @@ def kept_from_token(request, chat_name) -> bool:
         return True
 
 
+def open_chat_kept(request) -> bool:
+    """For an API token: is the chat on screen one it is never shown (a private
+    one)? Always False for a browser. For the lists a token may read that also
+    say what the open chat wears as `current` (prompts, spices, spice sets):
+    they are not refused whole as the routes on _POINTER_ROUTES are, so they
+    answer as if the open chat wore the defaults. Cannot tell = kept."""
+    if not getattr(getattr(request, 'state', None), 'api_token', False):
+        return False
+    try:
+        from core.api_fastapi import get_system
+        return bool((get_system().llm_chat.session_manager.get_chat_settings() or {}).get('private_chat'))
+    except Exception:
+        return True
+
+
 def token_may_see(event, reader=None) -> bool:
     """The same wall for a token's EVENT STREAM, which the gate below only sees
     open: no event that names a private chat, and none at all while the open
@@ -392,6 +411,17 @@ def token_may_see(event, reader=None) -> bool:
     except Exception:
         return True                           # no chat store yet (setup, boot): nothing private to carry
     try:
+        data = event.get('data') if isinstance(event.get('data'), dict) else {}
+        if data.get('private') is True:       # it says so itself (spoken words with no chat to name)
+            return False
+        # a scheduled task's events carry its id; the same event type with none
+        # is not a task's (a telegram session, the wake word, a chat save, which
+        # says `private` itself when the chat is)
+        if (str(event.get('type') or '').startswith('continuity_task') and data.get('task_id')
+                and task_kept(data.get('task_id'), sm)):
+            return False
+        if event.get('type') == 'notification_flash':
+            return False                      # a passing toast for the person's own page: private-context words become one (core/notify.py)
         for name in chats_named(event.get('type'), event.get('data')):
             s = sm.get_settings_for(name)
             if s is not None and s.get('private_chat'):
@@ -399,6 +429,24 @@ def token_may_see(event, reader=None) -> bool:
         return not (sm.get_chat_settings() or {}).get('private_chat')
     except Exception:
         return False
+
+
+def task_kept(task_id, sm) -> bool:
+    """For the wall above, and for the notification rows made from the same
+    events (core/notify.py): a scheduled task's own events (starting,
+    complete, error, progress) name the task and carry its error text, never a
+    chat. Is the task one a token is not shown (core/routes/system._kept_task:
+    marked private, or answering in a private chat)? The list hid it while its
+    events and its rows went out (Blue hunt). `sm`: the chat store of the
+    task's person. A task that is gone cannot be judged = yes."""
+    from core.api_fastapi import get_system
+    task = get_system().continuity_scheduler.get_task(task_id)
+    if not isinstance(task, dict) or task.get('privacy_required'):
+        return True
+    target = task.get('chat_target')
+    if not target:
+        return False
+    return bool(sm.is_chat_hidden(target) or (sm.get_settings_for(target) or {}).get('private_chat'))
 
 
 async def token_gate(request: HTTPConnection):

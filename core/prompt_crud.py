@@ -3,6 +3,7 @@ import logging
 import time
 from .prompt_manager import prompt_manager
 from . import prompt_state
+from core import acting
 from core.name_problem import Problem, TAKEN, ASLEEP
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,50 @@ def hidden_prompt_kinds():
     if prompt_vault.reader_ok():     # a vault shadow exists only for a reader who sees it
         shadow |= set(prompt_vault.overlay_monoliths()) | set(prompt_vault.overlay_presets())
     return {n: k for n, k in hidden.items() if n not in shadow}
+
+
+def costume_kept(name) -> bool:
+    """Is this the story costume of a PRIVATE chat's playthrough? A rendered
+    costume is a row on its chat (it seals with the chat) and an entry in the
+    one pack every chat can name, called `<role>@<chat>`. With the vault open
+    an API token read a private playthrough's costume text, and the chat's
+    name in the costume's, from the prompt list (Blue hunt).
+
+    Judged on the chat's privacy NOW: the flag stored on the costume is the
+    chat's privacy when it was rendered, and a chat made private afterwards
+    kept an "ordinary" costume until its next story action. A costume that
+    names no chat (rendered before the pack carried it) goes by its flag.
+    Cannot tell = kept. An ORDINARY chat's costume is never kept, whatever
+    persona it embeds: a story a token itself runs in an ordinary chat reads
+    its own costume as ever."""
+    try:
+        from core import prompt_packs
+        entry = prompt_packs.overlay_monoliths().get(name)
+        if not isinstance(entry, dict) or entry.get('kind') != 'story':
+            return False
+        chat = entry.get('chat')
+        if not chat:
+            return bool(entry.get('privacy_required'))
+        from core.api_fastapi import get_system
+        s = get_system().llm_chat.session_manager.get_settings_for(chat)
+        return not (isinstance(s, dict) and not s.get('private_chat'))
+    except Exception:
+        return True
+
+
+def for_token(name):
+    """A prompt as an API token reads it (get_prompt is what every other lane
+    reads). Two things differ:
+    - `default` is no stored prompt: it is the outfit the person wears now,
+      which is a private chat's persona while they sit in one, and after,
+      until they dress again. A token gets what a task wears (task_default):
+      the outfit while it is ordinary, else the factory one.
+    - the costume of a private chat's playthrough does not exist."""
+    if name == 'default':
+        return dict(task_default())
+    if costume_kept(name):
+        return None
+    return get_prompt(name)
 
 
 def visible_components():
@@ -203,8 +248,21 @@ def get_prompt(name: str):
     monos = prompt_manager.monoliths
     presets = prompt_manager.scenario_presets
     if name in monos or name in presets:
+        # A private chat's story costume (costume_kept: judged on the chat NOW).
+        # Whatever asks through an API token's door gets nothing: the routes
+        # that read a prompt, and the ones that put one on a chat, a task or a
+        # persona, which a token used to wear the costume on an ordinary chat
+        # and read it back in a turn (Blue hunt, the second re-check of P5a).
+        # Everyone else gets it marked private: the flag stored on it is the
+        # chat's privacy when it was rendered, so a chat made private since
+        # had a costume any ordinary lane could wear to a cloud model.
+        costume = name in monos and costume_kept(name)
+        if costume and acting.by_token():
+            return None
         vault = prompt_vault.reader_ok() and prompt_vault.vault_has_prompt(name)
         if name in monos:
+            if costume:
+                return dict(_monolith_result(name, monos[name], vault=vault), privacy_required=True)
             return _monolith_result(name, monos[name], vault=vault)
         return _preset_result(name, presets[name], vault=vault)
     if prompt_vault.vault_has_prompt(name):

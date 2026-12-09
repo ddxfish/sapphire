@@ -100,6 +100,8 @@ def _publish(event, data, owner=None):
     """`owner`: whose tabs this goes to (a person, acting.EVERYONE). None: everyone's."""
     try:
         from core.event_bus import publish
+        if isinstance(data, dict) and data.get('kept') is True:
+            data = dict(data, private=True)      # a kept row's events say so: an API token's stream leaves them out (auth.token_may_see)
         publish(event, data, ephemeral=True,     # tabs fetch the list on connect; no replay
                 owner=acting.EVERYONE if owner is None else owner)
     except Exception as e:
@@ -206,7 +208,7 @@ def _prune_locked():
 
 def notify(title, level='info', body='', source='core', go=None, key=None,
            private=False, origin=None, state='open', progress=None, once=False, action=None,
-           phase=None, owner=None):
+           phase=None, owner=None, kept=False):
     """A row, and the toast its level earns. Returns the row id, or None for a
     flash (private=True). A key makes the row re-fire instead of piling up:
     the row with that key is updated, marked unread and moved to the front.
@@ -220,7 +222,10 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
     line behind another); the stall watch sets 'stalled' (watch()).
     owner: whose row it is (a person): theirs alone to see and handle, and a
     key is theirs too (two people's `task:Morning` are two rows). None: the
-    house's, which everyone sees."""
+    house's, which everyone sees.
+    kept: the row is about something an API token is never shown (a private
+    task): the person sees it as any row; a token's list and its event stream
+    do not carry it."""
     level = level if level in LEVELS else 'info'
     phase = phase if phase in PHASES and state == 'active' else None
     title = _text(title, TITLE_MAX).strip() or 'Notification'
@@ -254,6 +259,7 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
                 row['go'] = _clean_go(go)
             if action is not None:
                 row['action'] = _clean_action(action)
+            row.pop('kept', None)
         else:
             row = {'id': uuid.uuid4().hex[:12], 'ts': now, 'updated': now, 'level': level,
                    'title': title, 'body': body, 'source': _text(source or 'core', 64),
@@ -262,6 +268,8 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
                    'action': _clean_action(action), 'phase': phase}
             if pid is not None:
                 row[acting.PERSON_KEY] = pid
+        if kept:
+            row['kept'] = True
         _rows[row['id']] = row
         _prune_locked()
         _save_locked()
@@ -584,13 +592,14 @@ def get(rid):
         return _out(r) if r and _mine(r, me) else None
 
 
-def rows(level=None, source=None, unread=None, limit=RING):
+def rows(level=None, source=None, unread=None, limit=RING, stranger=False):
     """Active first, then newest first. level: one name, or several comma-joined.
-    The rows of whoever is asking and the house's (see _mine)."""
+    The rows of whoever is asking and the house's (see _mine). stranger: an
+    API token is asking, which gets no kept row."""
     _load()
     me = acting.person()
     with _lock:
-        out = [r for r in _rows.values() if _mine(r, me)]
+        out = [r for r in _rows.values() if _mine(r, me) and not (stranger and r.get('kept'))]
     if level:
         want = {l.strip() for l in str(level).split(',') if l.strip()}
         out = [r for r in out if r['level'] in want]
@@ -602,15 +611,16 @@ def rows(level=None, source=None, unread=None, limit=RING):
     return [_out(r) for r in out[:max(1, int(limit))]]
 
 
-def counts():
+def counts(stranger=False):
     """What the sidebar wears: red = unread error + critical, yellow = unread
-    warning, active = rows in flight. Info and success never count."""
+    warning, active = rows in flight. Info and success never count.
+    stranger: an API token is asking; kept rows are not counted for it."""
     _load()
     me = acting.person()
     with _lock:
         red = yellow = active = 0
         for r in _rows.values():
-            if not _mine(r, me):
+            if not _mine(r, me) or (stranger and r.get('kept')):
                 continue
             if r['state'] == 'active':
                 active += 1
@@ -622,12 +632,12 @@ def counts():
     return {'red': red, 'yellow': yellow, 'active': active}
 
 
-def mark_read(rid, origin=None):
+def mark_read(rid, origin=None, stranger=False):
     _load()
     me = acting.person()
     with _lock:
         r = _rows.get(rid)
-        if not r or not _mine(r, me):
+        if not r or not _mine(r, me) or (stranger and r.get('kept')):
             return False
         if not r['read']:
             r['read'] = True
@@ -650,13 +660,14 @@ def _tell_the_others(event, house_rows, me, origin):
     return me
 
 
-def mark_all_read(origin=None):
+def mark_all_read(origin=None, stranger=False):
     """Opening the Notifications page: everything read, the counts go to zero.
-    Everything of whoever is asking, and the house's."""
+    Everything of whoever is asking, and the house's. stranger: an API token,
+    which leaves the kept rows it is not shown as they are."""
     _load()
     me = acting.person()
     with _lock:
-        changed = [r for r in _rows.values() if not r['read'] and _mine(r, me)]
+        changed = [r for r in _rows.values() if not r['read'] and _mine(r, me) and not (stranger and r.get('kept'))]
         for r in changed:
             r['read'] = True
         if changed:
@@ -666,13 +677,13 @@ def mark_all_read(origin=None):
     return len(changed)
 
 
-def dismiss(rid, origin=None):
+def dismiss(rid, origin=None, stranger=False):
     """Remove one row. An active row refuses (ValueError): it goes when its work ends."""
     _load()
     me = acting.person()
     with _lock:
         r = _rows.get(rid)
-        if not r or not _mine(r, me):
+        if not r or not _mine(r, me) or (stranger and r.get('kept')):
             return False
         if r['state'] == 'active':
             raise ValueError('still active')
@@ -690,13 +701,16 @@ def forget(key):
             dismiss(r['id'])
 
 
-def clear(origin=None):
+def clear(origin=None, stranger=False):
     """Remove every row that is not active: of whoever is asking, and the
-    house's. Another person's rows are theirs to clear."""
+    house's. Another person's rows are theirs to clear. stranger: an API
+    token, whose Clear all leaves the kept rows it is not shown (it erased a
+    private task's failure before the person had seen it)."""
     _load()
     me = acting.person()
     with _lock:
-        gone = [k for k, r in _rows.items() if r['state'] != 'active' and _mine(r, me)]
+        gone = [k for k, r in _rows.items() if r['state'] != 'active' and _mine(r, me)
+                and not (stranger and r.get('kept'))]
         house = [k for k in gone if acting.PERSON_KEY not in _rows[k]]
         for k in gone:
             del _rows[k]
@@ -834,6 +848,33 @@ def _theirs(event):
     return None if who is None or who is acting.EVERYONE else who
 
 
+def kept_task(task_id, owner=None) -> bool:
+    """Is this a task an API token is never shown (a private one)? A row about
+    it is then `kept`. The Schedule's list, activity and events hid such a task
+    from a token while the rows made here ('Task "<name>" failed', with the
+    error's words) went to it through the notification list and its events
+    (Blue hunt, the re-check of wave P5a). `owner`: the task's person, whose
+    chat store is asked. Cannot tell = kept."""
+    try:
+        from core.auth import task_kept
+        from core.api_fastapi import get_system
+        chat = get_system().llm_chat
+        of = getattr(chat, 'manager_for', None)
+        return task_kept(task_id, of(owner) if owner is not None and callable(of) else chat.session_manager) is not False
+    except Exception:
+        return True
+
+
+def _task_kept(event) -> bool:
+    """kept_task for a bus event. One that says `private` itself is kept (a
+    chat save that failed in a private chat). One that names no task id is not
+    a scheduled task's (a telegram session, the wake word): an ordinary row."""
+    d = event.get('data') or {}
+    if d.get('private') is True:
+        return True
+    return bool(d.get('task_id')) and kept_task(d.get('task_id'), _theirs(event))
+
+
 def _on_task_error(event):
     d = event.get('data') or {}
     # Two publishers: the executor says `task` and `error`; the scheduler's
@@ -845,7 +886,7 @@ def _on_task_error(event):
         return          # the scheduler's echo of errors the executor already reported, each in its own event
     why = d.get('error') or details.get('exception') or 'failed'
     notify(f'Task "{task}" failed', 'error', str(why),
-           key=f"task:{task}", go={'view': 'scheduled'}, owner=_theirs(event))
+           key=f"task:{task}", go={'view': 'scheduled'}, owner=_theirs(event), kept=_task_kept(event))
 
 
 def _on_health_alert(event):
@@ -868,7 +909,8 @@ def _on_webhook(event):
     """The log: a webhook hit, by path and task. Never the payload."""
     d = event.get('data') or {}
     notify(f"Webhook fired: /{d.get('path') or '?'}", 'info',
-           f"{d.get('method') or ''} task {d.get('task_id') or '?'}".strip(), owner=_theirs(event))
+           f"{d.get('method') or ''} task {d.get('task_id') or '?'}".strip(), owner=_theirs(event),
+           kept=_task_kept(event))
 
 
 def _on_task_done(event):
@@ -881,7 +923,8 @@ def _on_task_done(event):
     status = d.get('status') or 'complete'
     if status == 'complete' and not (d.get('details') or {}).get('responses'):
         return
-    notify(f'Task "{d.get("task_name") or "Unknown"}" {status}', 'info', go={'view': 'scheduled'}, owner=_theirs(event))
+    notify(f'Task "{d.get("task_name") or "Unknown"}" {status}', 'info', go={'view': 'scheduled'}, owner=_theirs(event),
+           kept=_task_kept(event))
 
 
 def _on_stt_error(event):

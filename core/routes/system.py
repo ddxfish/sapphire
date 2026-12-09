@@ -666,6 +666,22 @@ def _kept_task(system, task, request) -> bool:
     return token_caller(request) and _task_private(system, task)
 
 
+def _rows_shown(system, rows, request) -> list:
+    """Task activity and timeline rows as a caller gets them. An API token is
+    never shown a private task's: the list hid the task (_kept_task) while its
+    name, its runs and its error text were served here (Blue hunt). A row
+    whose task is gone cannot be judged, so a token does not get it."""
+    if not token_caller(request):
+        return rows
+    get = system.continuity_scheduler.get_task
+    shown = []
+    for row in rows or []:
+        task = get(row.get("task_id")) if isinstance(row, dict) else None
+        if task and not _task_private(system, task):
+            shown.append(row)
+    return shown
+
+
 def _by_key(task: dict) -> dict:
     """A task an API key made or shaped (scheduler._keep_key), as the page is
     told: `by_key` = {name, gone, may} in place of the key's id. It runs with
@@ -912,7 +928,7 @@ async def get_continuity_status(request: Request, _=Depends(require_login), syst
     """Get continuity scheduler status."""
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         return {"running": False}
-    return system.continuity_scheduler.get_status()
+    return system.continuity_scheduler.get_status(shown=lambda t: not _kept_task(system, t, request))
 
 
 @router.get("/api/continuity/activity")
@@ -921,7 +937,7 @@ async def get_continuity_activity(request: Request, _=Depends(require_login), sy
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         return {"activity": []}
     limit = int(request.query_params.get("limit", 50))
-    return {"activity": system.continuity_scheduler.get_activity(limit)}
+    return {"activity": _rows_shown(system, system.continuity_scheduler.get_activity(limit), request)}
 
 
 @router.get("/api/continuity/timeline")
@@ -930,7 +946,7 @@ async def get_continuity_timeline(request: Request, _=Depends(require_login), sy
     if not hasattr(system, 'continuity_scheduler') or not system.continuity_scheduler:
         return {"timeline": []}
     hours = int(request.query_params.get("hours", 24))
-    return {"timeline": system.continuity_scheduler.get_timeline(hours)}
+    return {"timeline": _rows_shown(system, system.continuity_scheduler.get_timeline(hours), request)}
 
 
 @router.get("/api/continuity/merged-timeline")
@@ -940,7 +956,11 @@ async def get_continuity_merged_timeline(request: Request, _=Depends(require_log
         return {"now": None, "past": [], "future": []}
     hours_back = int(request.query_params.get("hours_back", 12))
     hours_ahead = int(request.query_params.get("hours_ahead", 12))
-    return system.continuity_scheduler.get_merged_timeline(hours_back, hours_ahead)
+    merged = system.continuity_scheduler.get_merged_timeline(hours_back, hours_ahead)
+    if isinstance(merged, dict):
+        merged = {**merged, "past": _rows_shown(system, merged.get("past"), request),
+                  "future": _rows_shown(system, merged.get("future"), request)}
+    return merged
 
 
 # =============================================================================

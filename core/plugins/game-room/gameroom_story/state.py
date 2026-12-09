@@ -65,6 +65,10 @@ def get_dynamic():
                             # kind 'story': hidden from every prompt picker; the
                             # engine activates costumes by exact name (unfiltered).
                             "kind": "story",
+                            # whose playthrough: core judges a costume by this
+                            # chat's privacy NOW (prompt_crud.costume_kept), not
+                            # by the flag it was rendered with
+                            "chat": chat,
                         }
         except Exception as e:              # one person's unreadable store never costs the others their costumes
             logger.warning(f"[STORY] dynamic monolith read failed: {e}")

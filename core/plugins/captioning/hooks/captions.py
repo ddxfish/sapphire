@@ -32,6 +32,11 @@ def tts_chunk_text(event):
         "text": event.tts_text or "",
         "boundary": event.metadata.get("boundary"),
         "pause_after_ms": event.metadata.get("pause_after_ms"),
+        # the words carry no chat name. An API token's event stream is judged
+        # on this (core/auth.token_may_see): a private chat's spoken text went
+        # to a listening token whenever that chat was not the one on screen.
+        # Not known to be ordinary = private.
+        "private": getattr(event, "chat_private", None) is not False,
     }, ephemeral=True)
 
 
