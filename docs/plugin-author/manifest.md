@@ -184,10 +184,10 @@ A plugin that makes large files (videos, renders, audio) keeps them out of Sapph
 
 - `path` is inside your plugin's own data folder, `user/<plugin name>/`. `""` means the whole folder. Several entries are fine (working files out, finished work under its own switch).
 - `files` (optional) narrows an entry to files with those names anywhere under the folder: `"files": ["*.mp4", "*.wav"]` leaves out the large renders and keeps the small project files beside them. A name pattern, never a path, and never `*`.
-- `setting` is one of your own boolean settings. Off or never set: the folder is left out of every backup. On: it is in.
+- `setting` is one of your own settings, declared with `"type": "boolean"` in the same manifest: a rule naming a setting you do not have is ignored (the folder is backed up). Off or never set: the folder is left out of every backup. On: it is in.
 - It applies whether your plugin is enabled or not: the files are still there.
 - A path that leaves your folder (`..`, an absolute path), an entry with no `setting`, or a plugin whose name is one of Sapphire's own data folders is ignored, and that data stays in every backup.
-- Tell the person: while the switch is off, a restore does not bring these files back.
+- Tell the person: while the switch is off no backup holds these files. A restore on the same computer leaves them where they are; a lost disk or another computer does not have them.
 
 ### Cleanup Paths (Uninstall)
 

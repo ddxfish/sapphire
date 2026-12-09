@@ -2,6 +2,9 @@
 - Stabilizing for half way mark to test
 - Backups are media-aware like Comfy, can exclude media folders
 - Backup UI shows warn on big backups
+- Backups exclude media when specified (music video, comfy, etc)
+- Backups warn on giant size
+- Backups have new media registry for plugins that want to exclude or offer that option
 # 2.17.10 - Removals and events
 - Making events have owners
 - Removing old features like toolmaker

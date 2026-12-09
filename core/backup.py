@@ -102,6 +102,12 @@ def _privacy_why(rel: str):
     # (tools/mcp-bridge.py). The same class: a working bearer token.
     if rel.endswith('mcp-persona.token'):
         return 'keys and tokens'
+    # ANY file named *.token. The two above were listed one by one, and a
+    # plugin's own (an OAuth token kept as a plain file at the top of user/) rode
+    # in every backup, sealed or plain, to every device and offsite (found in
+    # a real archive, 2026-12-09). A token is a working credential by its name.
+    if base.lower().endswith('.token'):
+        return 'keys and tokens'
     # .instance.lock - where the instance lock lived before 2026-10-27. A
     # runner from before then still holds it (byte-locked on Windows) until
     # it is fully restarted: runtime state, never data (hunt 20).
@@ -207,8 +213,8 @@ def _media_rule(plugin, entry, band=None):
     if band != 'system':
         try:
             from core import paths
-            if plugin in {k.split('/')[0] for k in paths.HOMES}:
-                return None
+            if plugin in {k.split('/')[0] for k in paths.HOMES} | {'tools', 'functions'}:
+                return None                 # core's own folders (tools/ and functions/ are the person's code, not in HOMES)
         except Exception:
             return None
     return plugin, '/'.join([plugin] + parts), setting.strip(), tuple(f.strip() for f in files)
@@ -233,13 +239,19 @@ def _read_media_rules() -> list:
     rules = list(_BUILT_IN_MEDIA)
     try:
         from core.plugin_loader import plugin_loader
-        for info in plugin_loader.get_all_plugin_info():
-            if not isinstance(info, dict):
-                continue
-            declared = ((info.get('manifest') or {}).get('capabilities') or {}).get('backup_media')
+        infos = [i for i in plugin_loader.get_all_plugin_info() if isinstance(i, dict)]
+        shipped = {i.get('name') for i in infos if i.get('band') == 'system'}
+        for info in infos:
+            if info.get('band') != 'system' and info.get('name') in shipped:
+                continue                    # a user plugin carrying a shipped plugin's name declares nothing for its folder
+            caps = (info.get('manifest') or {}).get('capabilities') or {}
+            declared = caps.get('backup_media')
+            # the switch must be one of the plugin's OWN on/off settings: a rule
+            # naming a setting that does not exist could never be switched back on
+            switches = {s.get('key') for s in (caps.get('settings') or []) if isinstance(s, dict) and s.get('type') == 'boolean'}
             for entry in (declared if isinstance(declared, list) else []):
                 rule = _media_rule(info.get('name'), entry, info.get('band'))
-                if rule and rule not in rules:
+                if rule and rule[2] in switches and rule not in rules:
                     rules.append(rule)
     except Exception as e:
         logger.debug(f"[BACKUP] the plugins' media declarations could not be read ({type(e).__name__}): the shipped rule only")
@@ -260,8 +272,8 @@ def _plugin_media_why(rel: str):
             continue                        # only files of those names; the folders are walked as ever
         try:
             from core.plugin_loader import plugin_loader
-            if not plugin_loader.get_plugin_settings(plugin).get(setting):
-                return rule                 # its "include in backups" is off (or never set): left out
+            if plugin_loader.get_plugin_settings(plugin).get(setting) is not True:
+                return rule                 # its "include in backups" is off (or never set, or not a yes): left out
         except Exception as e:
             logger.warning(f"[BACKUP] the backup switch of '{plugin}' could not be read ({e}): its media is left out")
             return rule
@@ -752,6 +764,8 @@ class Backup:
                                body=f"It {'; '.join(gaps)}. See the log for why.")
             else:
                 _level, _words = size_note(size_mb, tops)
+                if _level == 'warning' and dest_dir is not None:
+                    _level = 'info'         # a copy made for somewhere else (offsite): whoever asked for it has its own row
                 if _level == 'warning':
                     _notify.finish(nid, title=f"Backup created, and it is large: {filename} ({size_mb:.0f} MB)",
                                    body=_words, level='warning')          # to every tab: nobody was looking at a nightly one

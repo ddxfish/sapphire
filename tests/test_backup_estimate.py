@@ -38,6 +38,9 @@ def test_privacy_floor_always_excluded():
     assert _privacy_excluded("mcp_client.json")
     assert _privacy_excluded("sapphire-health.token")
     assert _privacy_excluded("mcp-persona.token")                     # the MCP bridge's bearer token
+    # any *.token file, wherever a plugin keeps it (one kept its OAuth token at the top of user/: it was in every backup)
+    assert _privacy_excluded("some-plugin-oauth.token") and _privacy_excluded("plugin_state/thing/Session.TOKEN")
+    assert not _privacy_excluded("metrics/token_usage.db") and not _privacy_excluded("notes/tokens.md")
     assert not _privacy_excluded("mcp-persona.tools.json")            # its tool list: no secret
     assert _privacy_excluded("browser/sapphire/Default/Cookies")      # the browser plugin's live sessions
     assert not _privacy_excluded("browsers.json")
@@ -202,8 +205,11 @@ def _plugins(monkeypatch, infos, settings):
     monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: dict(settings.get(name) or {}))
 
 
-def _plugin(name, entries, band='user', enabled=True):
-    return {'name': name, 'band': band, 'enabled': enabled, 'manifest': {'capabilities': {'backup_media': entries}}}
+def _plugin(name, entries, band='user', enabled=True, switches=None):
+    """A plugin that declares media, with each rule's switch among its own on/off settings (as a real one has)."""
+    keys = switches if switches is not None else sorted({e.get('setting') for e in entries if isinstance(e, dict) and isinstance(e.get('setting'), str)})
+    return {'name': name, 'band': band, 'enabled': enabled, 'manifest': {'capabilities': {
+        'backup_media': entries, 'settings': [{'key': k, 'type': 'boolean', 'default': False} for k in keys]}}}
 
 
 def test_a_plugin_declares_the_media_it_keeps_out_of_backups(monkeypatch):
@@ -339,3 +345,34 @@ def test_a_finished_backup_says_when_it_is_large_and_of_what(monkeypatch):
     import json
     defaults = json.loads((Path(__file__).resolve().parent.parent / 'core/settings_defaults.json').read_text(encoding='utf-8'))
     assert '"BACKUPS_MAX_SIZE_WARN_MB": 500' in json.dumps(defaults)
+
+
+def test_a_rule_needs_a_real_switch_of_the_plugins_own_and_a_yes_is_a_yes(monkeypatch):
+    """A rule naming a setting the plugin does not have could never be switched back on: it is no rule, and the
+    folder is backed up. And only `true` brings media in: the word "false" saved as text counted as on."""
+    said = {}
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '', 'setting': 'no_such_setting'}], switches=['backup_videos'])], said)
+    assert not _is_excluded("musicvideo/a.mp4", []), "no rule: backed up"
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '', 'setting': 'backup_videos'}])], said)
+    assert _is_excluded("musicvideo/a.mp4", [])
+    for not_a_yes in ('false', 'true', 1, 'on', None, 0):
+        said['musicvideo'] = {'backup_videos': not_a_yes}
+        assert _is_excluded("musicvideo/a.mp4", []), repr(not_a_yes)
+    said['musicvideo'] = {'backup_videos': True}
+    assert not _is_excluded("musicvideo/a.mp4", [])
+
+
+def test_a_user_plugin_cannot_borrow_a_shipped_plugins_name_or_the_persons_code_folders(monkeypatch):
+    from core import backup
+    _plugins(monkeypatch, [_plugin('wardrobe', [], band='system'),
+                           _plugin('wardrobe', [{'path': '', 'setting': 'x'}], band='user')], {})
+    assert not _is_excluded("wardrobe/outfit.png", []), "the shipped plugin's folder is not a user plugin's to leave out"
+    for name in ('tools', 'functions'):
+        assert backup._media_rule(name, {'path': '', 'setting': 's'}, 'user') is None, name
+
+
+def test_a_copy_made_for_somewhere_else_is_never_a_warning_of_its_own():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / 'core/backup.py').read_text(encoding='utf-8')
+    made = src.split('def create_backup(')[1].split('\n    def ', 1)[0]
+    assert "if _level == 'warning' and dest_dir is not None:" in made, "the offsite copy's own row says it; two yellow rows for one upload is noise"

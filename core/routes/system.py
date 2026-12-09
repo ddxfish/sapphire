@@ -258,7 +258,9 @@ async def estimate_backup(request: Request, _=Depends(require_login)):
         extra = []
     clean = None if patterns is None else [str(p).strip() for p in patterns if str(p).strip()]
     extra = [str(p).strip() for p in extra if str(p).strip()]
-    return backup_manager.estimate_size(patterns=clean, extra_patterns=extra)
+    # On a worker thread: it walks the whole data folder (the page asks on
+    # opening now), and on the event loop every voice turn and page waited for it.
+    return await asyncio.to_thread(backup_manager.estimate_size, patterns=clean, extra_patterns=extra)
 
 
 def _schedule_restart():

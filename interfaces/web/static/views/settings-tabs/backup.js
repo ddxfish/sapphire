@@ -114,7 +114,7 @@ export default {
             <div class="backup-section-divider" style="margin-top:16px">
                 <h4 style="margin:0 0 8px;font-size:var(--font-sm)">Restore from a file</h4>
                 <div style="font-size:var(--font-xs);color:var(--text-muted);margin-bottom:6px;line-height:1.6">
-                    Upload a backup (<code>.tar.gz</code> or <code>.sapphirebak</code>) of a <code>user/</code> folder. Sapphire checks it, then restarts and swaps it in. Your current data is kept as <code>user.old</code> for rollback.
+                    Upload a backup (<code>.tar.gz</code> or <code>.sapphirebak</code>) of a <code>user/</code> folder. Sapphire checks it, then restarts and swaps it in. What it replaces is kept as <code>user.old</code>; what a backup never holds (models, a plugin&rsquo;s media, your excluded folders, this computer&rsquo;s logins) stays where it is.
                 </div>
                 <button class="btn-sm" id="backup-restore-upload">Choose a backup file…</button>
                 <input type="file" id="backup-restore-file" accept=".tar.gz,.gz,.sapphirebak" style="display:none">
@@ -233,7 +233,7 @@ export default {
                     + `<span style="white-space:nowrap">${fmtSize(s.bytes)} &middot; ${s.files} file${s.files === 1 ? '' : 's'}</span></div>`;
             };
             box.innerHTML = `<div style="font-size:var(--font-sm);font-weight:600;margin-bottom:4px">Left out of a backup right now`
-                + ` <span style="font-weight:400;color:var(--text-muted)">(${fmtSize(r.excluded_bytes)} in all; a restore does not bring these back)</span></div>`
+                + ` <span style="font-weight:400;color:var(--text-muted)">(${fmtSize(r.excluded_bytes)} in all; no backup holds these. A restore on this computer leaves them where they are)</span></div>`
                 + rows.map(line).join('');
         };
 
@@ -290,7 +290,7 @@ export default {
                 password = await passwordPrompt(`"${f.name}" looks encrypted. Enter the backup password:`);
                 if (password === null) { upInput.value = ''; return; }
             }
-            if (!confirm(`Restore from "${f.name}"?\n\nThis RESTARTS Sapphire and replaces your current user data.\nYour current data is kept as "user.old" for rollback.`)) {
+            if (!confirm(`Restore from "${f.name}"?\n\nThis RESTARTS Sapphire and replaces your current user data.\nWhat the backup replaces is kept as \"user.old\". What a backup never holds (models, a plugin's media, your excluded folders, this computer's logins) is not replaced: it stays where it is.`)) {
                 upInput.value = ''; return;
             }
             const fd = new FormData();
@@ -483,7 +483,7 @@ export default {
                 border:1px solid ${ok ? 'rgba(108,204,108,0.5)' : 'var(--danger,#e06c6c)'}">
                 <div style="flex:1;font-size:var(--font-sm)">
                     ${ok
-                        ? `&#10003; <strong>Restore complete.</strong> Your data was restored${src ? ` from <code>${esc(src)}</code>` : ''}. The previous data is kept in <code>user.old</code>.`
+                        ? `&#10003; <strong>Restore complete.</strong> Your data was restored${src ? ` from <code>${esc(src)}</code>` : ''}. What it replaced is kept in <code>user.old</code>.${r.kept ? ` What backups never hold (${r.kept} folder${r.kept === 1 ? '' : 's'} or file${r.kept === 1 ? '' : 's'}: models, a plugin&rsquo;s media, your excluded folders) stayed where it was.` : ''}${r.left ? ` ${r.left} file${r.left === 1 ? '' : 's'} that this backup also holds ${r.left === 1 ? 'was' : 'were'} restored from it; the newer cop${r.left === 1 ? 'y is' : 'ies are'} in <code>user.old</code>.` : ''}${r.not_kept_count ? ` <strong style="color:var(--warning,#d9a441)">${r.not_kept_count} could not be put back and ${r.not_kept_count === 1 ? 'is' : 'are'} still in <code>user.old</code>: ${(r.not_kept || []).map(esc).join(', ')}. Move ${r.not_kept_count === 1 ? 'it' : 'them'} into <code>user/</code> by hand before you delete <code>user.old</code>.</strong>` : ''}`
                         : `&#10007; <strong>Restore failed</strong> &mdash; your data was left untouched (rolled back).${r.error ? ` <span style="color:var(--text-secondary)">${esc(r.error)}</span>` : ''}`}
                 </div>
                 <button class="btn-icon" id="restore-banner-x" title="Dismiss" style="flex:none">&#10005;</button>
@@ -575,7 +575,7 @@ export default {
                     password = await passwordPrompt(`"${filename}" is encrypted. Enter the backup password:`);
                     if (password === null) return;
                 }
-                if (!confirm(`Restore "${filename}"?\n\nThis RESTARTS Sapphire and replaces your current user data.\nYour current data is kept as "user.old" for rollback.`)) return;
+                if (!confirm(`Restore "${filename}"?\n\nThis RESTARTS Sapphire and replaces your current user data.\nWhat the backup replaces is kept as \"user.old\". What a backup never holds (models, a plugin's media, your excluded folders, this computer's logins) is not replaced: it stays where it is.`)) return;
                 try {
                     const res = await fetch('/api/backup/restore', {
                         method: 'POST',

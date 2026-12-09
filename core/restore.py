@@ -7,6 +7,7 @@
 # user/ is preserved as user.old for rollback; a broken restore never loops.
 import json
 import logging
+import os
 import shutil
 import tarfile
 import time
@@ -30,11 +31,17 @@ USER_OLD_PREV = paths.beside("user.old.prev")
 RESULT = RESTORE_DIR / "last_restore_result.json"
 
 
-def _write_result(ok: bool, source: str = "", error: str = ""):
+def _write_result(ok: bool, source: str = "", error: str = "", kept: int = 0, left: int = 0, not_kept=()):
     try:
         RESTORE_DIR.mkdir(parents=True, exist_ok=True)
         RESULT.write_text(json.dumps({
             "ok": bool(ok), "source": source, "error": error,
+            # what a backup never holds (_keep_in_place): how many folders and
+            # files stayed in place; how many the archive ALSO held (its copy
+            # was restored, the newer one is in user.old); which could not be
+            # moved and are in user.old (the first few names)
+            "kept": int(kept or 0), "left": int(left or 0),
+            "not_kept": [str(n)[:200] for n in list(not_kept or ())[:12]], "not_kept_count": len(list(not_kept or ())),
             "ts": time.strftime("%Y-%m-%d_%H%M%S"),
         }), encoding="utf-8")
     except Exception:
@@ -97,6 +104,138 @@ def validate_tar(path):
     return roots
 
 
+# ── What a backup does not hold, a restore does not touch ───────────────────
+# A restore swaps the whole data folder for the archive's. Everything a backup
+# leaves out (downloaded models, her browser's logins, a plugin's media, the
+# person's own excluded folders, this machine's MCP and health tokens) went
+# into user.old with the rest, and the third restore after that deleted it.
+# "Left out of backups" meant "lost at the next restore": 39 GB of models to
+# download again, and since plugins can keep their media out (2026-12-09), a
+# person's finished videos. The list is made HERE, in the running app (it
+# needs the plugins' declarations and the person's patterns, which the runner
+# that applies the restore does not have), and rides in the marker.
+_NOT_KEPT = ('half-written and set-aside files', "this machine's config folder")     # the second has its own step below
+
+
+def left_out_now(user_dir=None) -> list:
+    """Every folder and file in the data folder that a backup leaves out right
+    now, by the backup's own rule (core/backup._excluded_why): whole folders
+    where the rule takes a folder, single files where it takes files. Paths
+    relative to user/, forward slashes. Never raises: a list that cannot be
+    made is empty, and the restore is then the plain swap it always was."""
+    out = []
+    try:
+        from core import backup
+        patterns = backup._exclude_patterns_setting()
+        root = str(user_dir or USER)
+
+        def stays(rel):
+            why = backup._excluded_why(rel, patterns)
+            if why is None:
+                return None
+            return not (why.get('kind') == 'always' and why.get('name') in _NOT_KEPT)
+
+        for folder, dirs, files in os.walk(root):
+            here = os.path.relpath(folder, root).replace(os.sep, '/')
+            here = '' if here == '.' else here + '/'
+            walk_into = []
+            for d in dirs:
+                if os.path.islink(os.path.join(folder, d)):
+                    out.append(here + d)        # a link: no backup holds one (the archive filter drops links), so it stays
+                    continue
+                verdict = stays(here + d)
+                if verdict is None:
+                    walk_into.append(d)         # not left out as a folder: look inside
+                elif verdict:
+                    out.append(here + d)        # the whole folder stays
+            dirs[:] = walk_into
+            for f in files:
+                if os.path.islink(os.path.join(folder, f)) or stays(here + f):
+                    out.append(here + f)
+    except Exception as e:
+        logger.warning(f"[Restore] could not list what backups leave out ({type(e).__name__}): this restore keeps nothing in place")
+        return []
+    return out
+
+
+def _keep_in_place(rels, old_user: Path, new_user: Path, log=print) -> dict:
+    """After the swap: move back what a backup never holds, from the folder
+    that was just set aside into the restored one. {'kept', 'left', 'failed'}.
+
+    A path the restored folder lacks is moved whole. A FOLDER both have is
+    merged: an older archive may hold part of it (made while its plugin's
+    "include in backups" was on, or before the person excluded it), and
+    skipping the whole folder left everything made since only in user.old,
+    unsaid, to be deleted two restores later (the re-check of 2026-12-09).
+    A FILE both have is the archive's to restore: the live copy stays in
+    user.old and is counted in `left`. One that cannot be moved stays in
+    user.old and is named in `failed`. Never raises."""
+    out = {'kept': 0, 'left': 0, 'failed': []}
+
+    def failed(rel, e):
+        out['failed'].append(rel)
+        log(f"[Restore] could not keep '{rel}' in place ({type(e).__name__ if isinstance(e, Exception) else e}): it is in user.old")
+
+    def merge(src: Path, dst: Path, rel: str):
+        if not os.path.lexists(dst):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            replace_with_retry(src, dst, attempts=5, delay=0.2)
+            out['kept'] += 1
+        elif src.is_dir() and not src.is_symlink() and dst.is_dir() and not dst.is_symlink():
+            for name in sorted(os.listdir(src)):
+                try:
+                    merge(src / name, dst / name, f"{rel}/{name}")
+                except Exception as e:
+                    failed(f"{rel}/{name}", e)
+        else:
+            out['left'] += 1                    # the archive holds this one: its copy is the one restored
+
+    for rel in rels if isinstance(rels, list) else []:
+        try:
+            # A path INSIDE the data folder and nothing else. The names come
+            # from the live folder: a colon, a backslash or a tilde in one is
+            # a file's own name on Linux ("render 10:30.mp4"), not a reason to
+            # leave it behind.
+            if not isinstance(rel, str) or not rel:
+                continue
+            parts = rel.split('/')
+            if any(p in ('', '.', '..') for p in parts) or os.path.isabs(rel) or Path(rel).drive or Path(rel).anchor:
+                failed(rel, 'not a path inside the data folder')
+                continue
+            src = old_user / rel
+            if not os.path.lexists(src):
+                continue
+            merge(src, new_user / rel, rel)
+        except Exception as e:
+            failed(str(rel), e)
+    return out
+
+
+def _keep_marker() -> Path:
+    return RESTORE_DIR / "pending_keep.json"
+
+
+def _finish_keep(log=print):
+    """A keep step that a stop interrupted (the swap was done, the request's
+    marker already gone): finish it at the next start. Without this the list
+    was lost with the marker and those folders stayed in user.old for good."""
+    marker = _keep_marker()
+    if not marker.exists():
+        return None
+    try:
+        info = json.loads(marker.read_text(encoding="utf-8"))
+        stats = _keep_in_place(info.get("keep"), USER_OLD, USER, log)
+        _write_result(True, str(info.get("source") or ""), kept=stats['kept'], left=stats['left'], not_kept=stats['failed'])
+        log(f"[Restore] finished keeping in place what backups never hold ({stats['kept']} kept)")
+    except Exception as e:
+        log(f"[Restore] could not finish keeping things in place ({type(e).__name__}): they are in user.old")
+    try:
+        marker.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return None
+
+
 def request_restore(staged_tar, source: str = "", trusted: bool = False) -> None:
     """Record a pending restore — `staged_tar` is an already-validated plaintext
     .tar.gz; it's moved into place and a marker written for main.py to apply.
@@ -122,6 +261,7 @@ def request_restore(staged_tar, source: str = "", trusted: bool = False) -> None
     MARKER.write_text(json.dumps({
         "staged": str(STAGED), "source": source, "trusted": bool(trusted),
         "ts": time.strftime("%Y-%m-%d_%H%M%S"),
+        "keep": left_out_now(),             # what backups never hold: it stays in place (an older runner ignores this)
     }), encoding="utf-8")
 
 
@@ -235,7 +375,7 @@ def apply_pending_restore(log=print):
     """Called by main.py before spawning sapphire.py. No-op without a marker.
     Returns True (applied) / False (failed, rolled back) / None (nothing to do)."""
     if not MARKER.exists():
-        return None
+        return _finish_keep(log)        # nothing asked for; a keep step a stop interrupted is finished
     try:
         info = json.loads(MARKER.read_text(encoding="utf-8"))
         if not isinstance(info, dict):
@@ -301,13 +441,25 @@ def apply_pending_restore(log=print):
         replace_with_retry(new_user, USER, attempts=20, delay=0.25)   # AV scans a fresh tree
 
         shutil.rmtree(USER_NEW, ignore_errors=True)
+        try:        # the keep list outlives the request's marker: a stop during the keep step is finished at the next start
+            _keep_marker().write_text(json.dumps({"keep": info.get("keep"), "source": source}), encoding="utf-8")
+        except Exception:
+            pass
         MARKER.unlink(missing_ok=True)
         try:
             staged.unlink()
         except OSError:
             pass
-        log("[Restore] applied — previous user/ preserved at user.old (delete it once you're happy)")
-        _write_result(True, source)
+        stats = _keep_in_place(info.get("keep"), USER_OLD, USER, log)
+        try:
+            _keep_marker().unlink(missing_ok=True)
+        except OSError:
+            pass
+        log("[Restore] applied — what it replaced is in user.old (delete it once you're happy)"
+            + (f"; {stats['kept']} folder(s) and file(s) that backups never hold stayed in place" if stats['kept'] else "")
+            + (f"; {stats['left']} that this backup also holds were restored from it (the newer copies are in user.old)" if stats['left'] else "")
+            + (f"; {len(stats['failed'])} could NOT be moved and are in user.old: {', '.join(stats['failed'][:5])}" if stats['failed'] else ""))
+        _write_result(True, source, kept=stats['kept'], left=stats['left'], not_kept=stats['failed'])
         return True
     except Exception as e:
         # If we moved user aside but didn't finish, put it back.

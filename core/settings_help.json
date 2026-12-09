@@ -78,7 +78,7 @@
   },
   "BACKUPS_MAX_SIZE_WARN_MB": {
     "short": "Warn when a backup grows past this size (MB)",
-    "long": "A backup larger than this many megabytes ends with a warning in the notification center that names the largest folders in it, and the Backup page shows a warning beside its size check, so you can leave large folders out. From 100 MB the notification already lists the largest folders, as an info. It never blocks a backup. Set 0 for no warning."
+    "long": "A finished backup FILE larger than this many megabytes ends with a warning in the notification center that names the largest folders in it. The Backup page flags its size check (the size before compression) against the same number, so the page can warn a little earlier than the notification. From 100 MB the notification already lists the largest folders, as an info. It never blocks a backup. Set 0 for no warning."
   },
   "BACKUPS_ENCRYPT_LOCAL": {
     "short": "Encrypt local backups with your backup password (off by default)",

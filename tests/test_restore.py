@@ -4,6 +4,7 @@ The most destructive op in the app — it swaps the live user/ dir. These lock i
 extract-before-swap, the user.old/.prev rollback rotation, trusted symlink
 restore, the result-file feedback, and the never-touch-user/-on-failure invariant.
 """
+import json
 import os
 import tarfile
 
@@ -333,3 +334,186 @@ def test_the_config_folders_name_follows_where_the_install_keeps_it(env, monkeyp
     (env / "user" / "cfg" / "sapphire" / "secret_key").write_text("todays-login-hash")
     assert _restore(env, _archive_of(env, "new"))[0] is True
     assert (env / "user" / "cfg" / "sapphire" / "secret_key").read_text() == "todays-login-hash"
+
+
+# ── what a backup does not hold, a restore does not touch (2026-12-09) ──
+
+def _rules(monkeypatch, patterns=()):
+    """The backup's rule with one plugin declaring media, and the person's own patterns."""
+    from core import backup
+    from core.plugin_loader import plugin_loader
+    monkeypatch.setattr(backup, '_RULES', [0.0, ()])
+    monkeypatch.setattr(plugin_loader, 'get_all_plugin_info', lambda: [
+        {'name': 'musicvideo', 'band': 'user', 'manifest': {'capabilities': {
+            'settings': [{'key': 'backup_videos', 'type': 'boolean'}, {'key': 'backup_working', 'type': 'boolean'}],
+            'backup_media': [{'path': '', 'files': ['*.mp4'], 'setting': 'backup_videos'},
+                             {'path': '_sets', 'setting': 'backup_working'}]}}}])
+    monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: {})
+    monkeypatch.setattr(backup, '_exclude_patterns_setting', lambda: list(patterns))
+
+
+def _tree(root, files):
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+
+LIVE_TREE = {
+    'f.txt': 'OLD', 'memory/mind.db': 'old memory',
+    'models/hf/big.bin': 'forty gigabytes', 'browser/Default/Cookies': 'logins',
+    'musicvideo/song/song.mp4': 'the finished video', 'musicvideo/song/state.json': 'old project',
+    'musicvideo/_sets/still.png': 'a working still', 'comfyui/outputs/a.png': 'a picture',
+    'piper-voices/a.onnx': 'a voice', 'mcp-persona.token': 'a token', 'plugin_state/x.json.tmp.1a2b': 'half written',
+}
+
+
+def test_the_list_of_what_stays_is_the_backups_own_rule(env, monkeypatch):
+    _rules(monkeypatch, patterns=['piper-voices'])
+    _tree(R.USER, LIVE_TREE)
+    assert sorted(R.left_out_now()) == ['browser', 'comfyui/outputs', 'mcp-persona.token', 'models', 'musicvideo/_sets',
+                                        'musicvideo/song/song.mp4', 'piper-voices']
+    monkeypatch.setattr('core.backup._excluded_why', lambda rel, p: (_ for _ in ()).throw(RuntimeError('boom')))
+    assert R.left_out_now() == [], "a list that cannot be made is empty: the restore is the plain swap it was"
+
+
+def test_a_restore_leaves_in_place_what_a_backup_never_holds(env, monkeypatch):
+    """It swapped the whole folder: models, the browser's logins, a plugin's media, the person's excluded folders
+    and this machine's tokens all went into user.old, and the third restore after that deleted them."""
+    _rules(monkeypatch, patterns=['piper-voices'])
+    _tree(R.USER, LIVE_TREE)
+    src = env / 'src' / 'user'
+    _tree(src, {'f.txt': 'NEW', 'memory/mind.db': 'restored memory', 'musicvideo/song/state.json': 'restored project'})
+    arc = env / 'b.tar.gz'
+    with tarfile.open(arc, 'w:gz') as t:
+        t.add(src, arcname='user')
+    R.request_restore(arc, source='backup:test', trusted=True)
+    said = []
+    assert R.apply_pending_restore(said.append) is True
+    read = lambda rel: (R.USER / rel).read_text()
+    assert read('f.txt') == 'NEW' and read('memory/mind.db') == 'restored memory', "what the archive holds is restored"
+    assert read('musicvideo/song/state.json') == 'restored project'
+    assert read('models/hf/big.bin') == 'forty gigabytes' and read('browser/Default/Cookies') == 'logins'
+    assert read('musicvideo/song/song.mp4') == 'the finished video' and read('musicvideo/_sets/still.png') == 'a working still'
+    assert read('comfyui/outputs/a.png') == 'a picture' and read('piper-voices/a.onnx') == 'a voice' and read('mcp-persona.token') == 'a token'
+    assert not (R.USER / 'plugin_state').exists(), "a half-written file is not carried"
+    assert (R.USER_OLD / 'f.txt').read_text() == 'OLD' and (R.USER_OLD / 'memory/mind.db').read_text() == 'old memory', "the rollback copy"
+    assert not (R.USER_OLD / 'models').exists() and not (R.USER_OLD / 'musicvideo/song/song.mp4').exists(), "moved, not copied"
+    res = R.read_restore_result()
+    assert res['ok'] is True and res['kept'] == 7 and res['left'] == 0 and res['not_kept'] == []
+    assert any('7 folder(s) and file(s) that backups never hold stayed in place' in line for line in said)
+
+
+def test_where_the_archive_holds_a_left_out_path_the_archives_copy_is_restored(env, monkeypatch):
+    """A backup made BEFORE the folder was left out still holds it: that copy is what a restore of it means."""
+    _rules(monkeypatch)
+    _tree(R.USER, {'musicvideo/song/song.mp4': 'todays cut', 'models/x.bin': 'm'})
+    src = env / 'src' / 'user'
+    _tree(src, {'musicvideo/song/song.mp4': 'last weeks cut'})
+    arc = env / 'b.tar.gz'
+    with tarfile.open(arc, 'w:gz') as t:
+        t.add(src, arcname='user')
+    R.request_restore(arc, source='backup:old', trusted=True)
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert (R.USER / 'musicvideo/song/song.mp4').read_text() == 'last weeks cut'
+    assert (R.USER_OLD / 'musicvideo/song/song.mp4').read_text() == 'todays cut', "nothing is thrown away: it is in user.old"
+    assert (R.USER / 'models/x.bin').read_text() == 'm'
+    res = R.read_restore_result()
+    assert res['kept'] == 1 and res['left'] == 1, "said: one stayed, one was the archive's to restore"
+
+
+def test_only_paths_inside_the_data_folder_are_moved_and_one_failure_stops_nothing(env, monkeypatch):
+    old, new = env / 'old', env / 'new'
+    _tree(old, {'models/x.bin': 'm', 'a/b.mp4': 'v', 'stuck/c.mp4': 's'})
+    new.mkdir()
+    (env / 'outside.txt').write_text('not ours')
+    real = R.replace_with_retry
+    def sticky(src, dst, **k):
+        if 'stuck' in str(src):
+            raise PermissionError('held open')
+        return real(src, dst, **k)
+    monkeypatch.setattr(R, 'replace_with_retry', sticky)
+    said = []
+    got = R._keep_in_place(['models', 'a/b.mp4', 'stuck/c.mp4', '../outside.txt', '/etc/passwd', 'a//b', '', 7, 'gone/never.bin'],
+                           old, new, said.append)
+    assert got['kept'] == 2 and (new / 'models/x.bin').exists() and (new / 'a/b.mp4').exists()
+    assert (old / 'stuck/c.mp4').exists() and any("'stuck/c.mp4'" in line and 'user.old' in line for line in said)
+    assert got['failed'] == ['stuck/c.mp4', '../outside.txt', '/etc/passwd', 'a//b'], "what could not be kept is NAMED, never dropped unsaid"
+    assert (env / 'outside.txt').exists() and not (new / 'outside.txt').exists()
+    assert R._keep_in_place(None, old, new)['kept'] == 0 and R._keep_in_place('models', old, new)['kept'] == 0
+
+
+def test_a_restore_asked_for_by_an_older_marker_is_the_plain_swap(env):
+    R.USER.mkdir()
+    (R.USER / 'f.txt').write_text('OLD')
+    _tree(R.USER, {'models/x.bin': 'm'})
+    arc = _backup(env, 's', 'NEW')
+    R.request_restore(arc, source='backup:test', trusted=True)
+    info = json.loads(R.MARKER.read_text())
+    info.pop('keep')
+    R.MARKER.write_text(json.dumps(info))
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert not (R.USER / 'models').exists() and (R.USER_OLD / 'models/x.bin').exists()
+    assert R.read_restore_result()['kept'] == 0
+
+
+def test_a_folder_the_archive_holds_part_of_is_merged_not_skipped(env, monkeypatch):
+    """An older backup made while "include in backups" was on holds part of the folder. The keep step saw the folder
+    in the restored tree and skipped ALL of the live one: everything made since stayed only in user.old, unsaid,
+    and two restores later it was deleted (the re-check of 2026-12-09)."""
+    old, new = env / 'old', env / 'new'
+    _tree(old, {'comfyui/outputs/monday.png': 'monday, newer edit', 'comfyui/outputs/friday.png': 'made since',
+                'comfyui/outputs/sets/a.png': 'made since too'})
+    _tree(new, {'comfyui/outputs/monday.png': 'monday, as the archive holds it'})
+    said = []
+    got = R._keep_in_place(['comfyui/outputs'], old, new, said.append)
+    assert (new / 'comfyui/outputs/friday.png').read_text() == 'made since' and (new / 'comfyui/outputs/sets/a.png').exists()
+    assert (new / 'comfyui/outputs/monday.png').read_text() == 'monday, as the archive holds it', "the archive's copy is the one restored"
+    assert (old / 'comfyui/outputs/monday.png').read_text() == 'monday, newer edit', "and the newer one is not thrown away"
+    assert got == {'kept': 2, 'left': 1, 'failed': []}
+
+
+def test_a_files_own_name_is_no_reason_to_leave_it_behind(env):
+    """Names come from the live folder: a colon, a backslash or a tilde is a file's name on Linux."""
+    old, new = env / 'old', env / 'new'
+    names = ['renders/take 10:30.mp4', 'renders/a\\b.mp4', '~drafts/x.mp4', 'notes: old/y.mp4']
+    _tree(old, {n: 'v' for n in names})
+    new.mkdir()
+    got = R._keep_in_place(list(names), old, new)
+    assert got == {'kept': 4, 'left': 0, 'failed': []} and all((new / n).exists() for n in names)
+
+
+def test_a_link_stays_too_since_no_backup_holds_one(env, monkeypatch):
+    _rules(monkeypatch)
+    _tree(R.USER, {'f.txt': 'x', 'plugins/real/plugin.json': '{}'})
+    (env / 'elsewhere').mkdir()
+    os.symlink(env / 'elsewhere', R.USER / 'plugins' / 'linked-plugin')
+    os.symlink(R.USER / 'f.txt', R.USER / 'shortcut.txt')
+    assert sorted(R.left_out_now()) == ['plugins/linked-plugin', 'shortcut.txt']
+    arc = _backup(env, 's', 'NEW')
+    R.request_restore(arc, source='backup:test', trusted=True)
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert os.path.islink(R.USER / 'plugins' / 'linked-plugin') and os.path.islink(R.USER / 'shortcut.txt')
+
+
+def test_what_could_not_be_kept_is_in_the_result_and_a_keep_a_stop_cut_short_is_finished(env, monkeypatch):
+    _rules(monkeypatch)
+    _tree(R.USER, {'f.txt': 'OLD', 'models/a.bin': 'm', 'musicvideo/song/song.mp4': 'v'})
+    arc = _backup(env, 's', 'NEW')
+    R.request_restore(arc, source='backup:test', trusted=True)
+    real = R.replace_with_retry
+    def sticky(src, dst, **k):
+        if str(src).endswith('song.mp4'):
+            raise PermissionError('held open')
+        return real(src, dst, **k)
+    monkeypatch.setattr(R, 'replace_with_retry', sticky)
+    assert R.apply_pending_restore(lambda m: None) is True
+    res = R.read_restore_result()
+    assert res['ok'] is True and res['kept'] == 1 and res['not_kept'] == ['musicvideo/song/song.mp4'] and res['not_kept_count'] == 1
+    assert not R._keep_marker().exists()
+    # a stop between the swap and the keep step: the list is on disk, and the next start finishes it
+    monkeypatch.setattr(R, 'replace_with_retry', real)
+    R._keep_marker().write_text(json.dumps({'keep': ['musicvideo/song/song.mp4'], 'source': 'backup:test'}))
+    assert R.apply_pending_restore(lambda m: None) is None, "no restore was asked for"
+    assert (R.USER / 'musicvideo/song/song.mp4').read_text() == 'v' and not R._keep_marker().exists()
+    assert R.read_restore_result()['kept'] == 1
