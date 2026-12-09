@@ -54,9 +54,21 @@ def execute(function_name, arguments, config):
         # (fail-open matches the store's own posture).
         def _hidden(chat):
             try:
-                return bool(sm and sm.is_chat_hidden(chat))
+                if sm and sm.is_chat_hidden(chat):
+                    return True
             except Exception:
                 return False
+            # A PRIVATE chat's playthrough is its own turn's alone, vault open
+            # or not: "hidden" is true only while sealed, so an ordinary chat's
+            # turn was handed every private chat's name, story and place, read
+            # from its decrypted save (Blue hunt, 2026-12-08). Unreadable = kept.
+            if chat == active_chat:
+                return False
+            try:
+                s = sm.read_chat_settings(chat) if sm else None
+                return not isinstance(s, dict) or bool(s.get('private_chat'))
+            except Exception:
+                return True
 
         lines = []
         for chat, entry in (st.get_active() or {}).items():

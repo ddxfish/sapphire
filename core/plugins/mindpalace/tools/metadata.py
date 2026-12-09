@@ -346,10 +346,17 @@ def merge_derived(old, fresh: dict, anchor=None) -> dict:
     # provider beside a chat's model). The editor is named on its own key.
     fresh = dict(fresh)
     editor = fresh.get('model')
+    # ...but the PRIVATE mark is one-way: words rewritten in a private chat are
+    # a private chat's words, whoever first wrote the row. Dropped with the
+    # rest, the row kept its public mark and a later switch to a far embedder
+    # sent the new words out (Blue hunt, 2026-12-08).
+    private_edit = fresh.get('chat') == '__private__'
     for k in PROVENANCE_KEYS:
         fresh.pop(k, None)
     if editor:
         old['edited_by'] = editor
+    if private_edit:
+        old['chat'] = '__private__'
     old.update(fresh)
     if verdict:
         old.pop('event_dates', None)

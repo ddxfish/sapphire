@@ -836,8 +836,15 @@ def _theirs(event):
 
 def _on_task_error(event):
     d = event.get('data') or {}
-    task = d.get('task') or 'Unknown'
-    notify(f'Task "{task}" failed', 'error', d.get('error') or 'failed',
+    # Two publishers: the executor says `task` and `error`; the scheduler's
+    # activity entry says `task_name` and keeps the words under `details`. Read
+    # as one shape, every failure also posted 'Task "Unknown" failed'.
+    task = d.get('task') or d.get('task_name') or 'Unknown'
+    details = d.get('details') if isinstance(d.get('details'), dict) else {}
+    if 'error' not in d and details.get('errors'):
+        return          # the scheduler's echo of errors the executor already reported, each in its own event
+    why = d.get('error') or details.get('exception') or 'failed'
+    notify(f'Task "{task}" failed', 'error', str(why),
            key=f"task:{task}", go={'view': 'scheduled'}, owner=_theirs(event))
 
 

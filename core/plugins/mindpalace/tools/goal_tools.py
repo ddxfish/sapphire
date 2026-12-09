@@ -606,6 +606,12 @@ def _update(scope, goal_id, title=None, description=None, priority=None,
         if not changes:
             return ("Nothing to update — pass title, description, instructions, "
                     "priority, status, due, or progress_note.", False)
+        # One-way: words written in a PRIVATE CHAT make it a private chat's row.
+        # A goal born in an ordinary chat kept its old mark, and a retitle
+        # nulls its vector: the next sweep (a house thread, no private flag)
+        # sent the new words to a far embedder (Blue hunt, 2026-12-08).
+        if any(v is not None for v in (title, description, instructions)) and pt.in_private_turn():
+            meta['chat'] = pt.PRIVATE_CHAT
         _write_meta(cursor, pt, g['id'], meta, importance)
         # One-way: a goal whose WORDS a private model wrote is private (a
         # status or priority change is not words).

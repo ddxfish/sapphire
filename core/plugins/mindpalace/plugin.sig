@@ -67,7 +67,7 @@
     "tools/daily.py": "sha256:25bce92325d1e32f5ea27f1b5a6ac60827e9dad5357c6f4e9e59d39d22842ba2",
     "tools/dynamics.py": "sha256:71fb926e557a7660a35014ecbfb211760f4a3e536a35337565d570fa580e0fa6",
     "tools/geonames.py": "sha256:64855b21f83168189b0cdfa4cbf0b2af9d1a87c9b97c4b80ae82960cc3cf0a74",
-    "tools/goal_tools.py": "sha256:c074684a6b751a70dcd7c37f82e42a75e12ad192cbc085f353348a256a82fa95",
+    "tools/goal_tools.py": "sha256:b98946d9040a13271772a69f0def3f0321f3da0d80ae1f597f7229854cf32721",
     "tools/handles.py": "sha256:b58757f2b6f8b23e890e5e8bf783be60bd10cb024962042c24d97b4b4d08b325",
     "tools/ids.py": "sha256:914bc5811a9d0df1a0481d721bffe94dbf6b51f1249abe3d54adae1d7cfdddcc",
     "tools/import_tools.py": "sha256:ce09d265ba1e4f1d67d0ee3d62a47932477e937d0df40cc489e2b379c1fbb600",
@@ -75,11 +75,11 @@
     "tools/layer_api.py": "sha256:812f88526e23c1d41c57016adc8e09b7249d8ff1eb80667aa4ae2b7ba4dae096",
     "tools/ledger.py": "sha256:7cee5dd3358cdbff91a079d10c98f54852ab160515b80a8c2b9361515e357600",
     "tools/librarian.py": "sha256:50778fe52501ce955e12ed4ba69a46a6c4fcb30cb4f93319a39b82eef1849c81",
-    "tools/librarian_tools.py": "sha256:a0ca5ce8d030b9c4148d9cbef9f0ffaae4796a7e416f7118569617fa8167f2a6",
+    "tools/librarian_tools.py": "sha256:8c281b78db88ccff562ef7065a2006ad8ccad723421c895953d25dd93283027c",
     "tools/library.py": "sha256:9f232c1aad10733badbdc772e9860e704e4e9d2490b023faad72bb8be85d4b3d",
     "tools/library_tools.py": "sha256:278a8745b3e9bfb873070ec374c657ba7936392121cb35ed0a64110a540f6a77",
-    "tools/metadata.py": "sha256:357e88459b5ef59bb2333b087fd68a2006ff5ac61b0a9cb885c6469f776e9972",
-    "tools/palace_tools.py": "sha256:75c5cdcc2afa222dad2f88ccb3e9b7b58d6445c007636b21c5f7de470a94f6ae",
+    "tools/metadata.py": "sha256:3fbd5a3d196f231f7f382b7cec7f5a9bc7c606e076d66b8027ea32e64428d68c",
+    "tools/palace_tools.py": "sha256:089c1dd425fd08479acae7442ee1c633dd555666b4354192a8ad4e0ec0ffd322",
     "tools/prompt_audit.py": "sha256:1f7a1bf73ef8e128e48141e35c5aea9e6bd83125036d009d2c96eb9c1d514f62",
     "tools/self_tools.py": "sha256:c8a6d01b4dc5254ec380afb4063b525d10f0b83d617c5e7d1873e07631a6da2f",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
@@ -88,5 +88,5 @@
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "+vHnMWhzYWBKwt6AT3KvsGHnKq/Aj41KDSsFPu8rD5++z/ngYo98uuuKpp9pWcMA9eTYL23fC1ZkVoctUU4wCQ=="
+  "signature": "KIFaqu2u+ybOLzVywieuvRSzTudsdF7CWxaPxsJdz9KJd0zFgDGoJl2q8DyK2Uh2v5Zp7yUD/mk9GYM3mxkKAA=="
 }

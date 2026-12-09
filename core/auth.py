@@ -149,7 +149,11 @@ _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/
                    # private chat is open), its pieces, tools and spice; and the game room, whose
                    # routes act on the open chat when they are given no session
                    '/api/system/status', '/api/system/prompt', '/api/toolsets/current', '/api/functions',
-                   '/api/plugin/game-room')
+                   '/api/plugin/game-room',
+                   # the status plugin's page answers about the OPEN chat (its name, its prompt, persona,
+                   # model, scopes, toolset, the context meter): a key read a private chat's through it
+                   # (Blue hunt, 2026-12-08)
+                   '/api/plugin/status')
 # The same, for routes that carry a name in the middle: each re-dresses the
 # OPEN chat (its toolset, prompt, spice set, persona) and names no chat. They
 # were not on the list, so a token changed the brain of a private chat that
@@ -157,6 +161,43 @@ _POINTER_ROUTES = ('/api/history', '/api/chat', '/api/cancel', '/api/status', '/
 # prompts, toolsets and personas stays open to a token.
 _POINTER_ACTIONS = re.compile(r'^/api/(toolsets/[^/]+/activate|prompts/[^/]+/load|spice-sets/[^/]+/activate'
                               r'|personas/[^/]+/load|personas/from-chat)$')
+# The routes on the list above that serve the chat a request NAMES in place of
+# the open one, and WHERE each reads the name. Only these, and only when the
+# name is given there, are spared the open-chat check. Any name anywhere used
+# to spare every pointer route: a key sent `"chat": "default"` to POST
+# /api/chat (which reads no name) and talked INTO the open private chat, read
+# its status with `?chat=default`, and could replace its messages through
+# /api/history/import (Blue hunt, 2026-12-08: the re-check of wave P1).
+_SERVES_NAMED = {
+    ('GET', '/api/history'): 'query', ('GET', '/api/history/raw'): 'query',
+    ('DELETE', '/api/history/messages'): 'query',
+    ('POST', '/api/history/messages/remove-last-assistant'): 'query',
+    ('POST', '/api/history/messages/remove-from-assistant'): 'query',
+    ('POST', '/api/history/messages/edit'): 'query',
+    ('POST', '/api/commands/run'): 'query',
+    ('POST', '/api/cancel'): 'query', ('GET', '/api/chat/queue'): 'query',
+    ('POST', '/api/chat/queue/drop'): 'body', ('POST', '/api/chat/stream'): 'body',
+    ('POST', '/api/chat/attach'): 'body',
+    ('POST', '/api/tts'): 'body', ('POST', '/api/tts/stream'): 'body',
+}
+
+
+def _names_its_chat(method, path, query, body) -> bool:
+    """Does this request name a chat where its route reads one? (Whether that
+    chat is private was asked already: a private name is a 404.)"""
+    said = lambda d, key: isinstance(d, dict) and isinstance(d.get(key), str) and bool(d[key].strip())
+    where = _SERVES_NAMED.get((method, path))
+    if where is None and method == 'DELETE' and path.startswith('/api/history/tool-call/'):
+        where = 'query'
+    if where == 'query':
+        return bool((query.get('chat') or '').strip())
+    if where == 'body':
+        return said(body, 'chat')
+    if path == '/api/plugin/game-room' or path.startswith('/api/plugin/game-room/'):
+        return bool((query.get('session') or '').strip()) or said(body, 'session')      # its name for the chat a game runs in
+    return False
+
+
 # Keys that name a chat, in a query or a JSON body. `session` is the game
 # room's name for the chat a game or story runs in: it was not read here, so a
 # token named ANY chat on some fifty routes, a private one included (4T-0).
@@ -401,6 +442,7 @@ async def token_gate(request: HTTPConnection):
             named.add(q[key])
     if (q.get('scope') or '').startswith('__rag__:'):
         named.add(q['scope'][8:])
+    body = None
     if request.method in ('POST', 'PUT', 'DELETE', 'PATCH') and 'json' in request.headers.get('content-type', ''):
         try:
             body = await request.json()
@@ -418,7 +460,8 @@ async def token_gate(request: HTTPConnection):
         path = request.url.path
         pointer = (path == '/api/chats/active' or any(path == p or path.startswith(p + '/') for p in _POINTER_ROUTES)
                    or bool(_POINTER_ACTIONS.match(path)))
-        if pointer and not named and (sm.get_chat_settings() or {}).get('private_chat'):
+        if (pointer and (sm.get_chat_settings() or {}).get('private_chat')
+                and not _names_its_chat(request.method, path, q, body)):
             raise HTTPException(status_code=403, detail=TOKEN_PRIVATE_MSG)
     except HTTPException:
         raise

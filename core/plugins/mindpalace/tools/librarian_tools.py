@@ -521,7 +521,11 @@ def _insert_derived(cursor, pt, md, src_row, content, layer, scope,
     # sending it to an embedder off this machine (pt._from_private_chat).
     if cursor.execute(
             'SELECT 1 FROM chunks WHERE %s AND id IN (%s) LIMIT 1'
-            % (pt._from_private_chat(''), ','.join('?' * len(src_ids))), src_ids).fetchone() is not None:
+            % (pt._from_private_chat(''), ','.join('?' * len(src_ids))), src_ids).fetchone() is not None \
+            or pt.in_private_turn():
+        # ...or written BY a private chat's turn (atomize, merge and promote take
+        # new words from her): the mark was taken off whenever no source carried
+        # it, and the next sweep sent those words to a far embedder (Blue hunt).
         meta['chat'] = pt.PRIVATE_CHAT
     else:
         meta.pop('chat', None) if meta.get('chat') == pt.PRIVATE_CHAT else None

@@ -136,6 +136,58 @@ def test_a_token_acting_on_the_open_chat_is_refused_while_that_chat_is_private(s
     assert _gate(_request('/api/health', headers=BEARER)) is None
 
 
+def test_naming_an_ordinary_chat_does_not_open_the_open_private_one(sm):
+    """Any name anywhere spared every route on the list from the open-chat
+    check, and most of them read no name: a key sent "chat": "desk" to POST
+    /api/chat and talked INTO the open private chat (getting its reply
+    back), read its status with ?chat=desk, and could replace its messages
+    through /api/history/import (Blue hunt, 2026-12-08). A name spares the
+    check only where the route serves the named chat, given where it reads it."""
+    sm.active = 'bedroom'
+    post = lambda path, **kw: _request(path, 'POST', BEARER, **kw)
+    # routes that read no name: the dummy name changes nothing
+    assert _refused(post('/api/chat', body={'text': 'hi', 'chat': 'desk'})) == 403
+    assert _refused(post('/api/chat', body={'text': 'hi'}, query={'chat': 'desk'})) == 403
+    assert _refused(_request('/api/status', headers=BEARER, query={'chat': 'desk'})) == 403
+    assert _refused(_request('/api/init', headers=BEARER, query={'chat': 'desk'})) == 403
+    assert _refused(post('/api/history/import', body={'chat': 'desk', 'messages': []})) == 403
+    assert _refused(_request('/api/plugin/status/full', headers=BEARER, query={'chat': 'desk'})) == 403
+    assert _refused(_request('/api/system/status', headers=BEARER, query={'chat': 'desk'})) == 403
+    assert _refused(_request('/api/functions', headers=BEARER, query={'session': 'desk'})) == 403
+    assert _refused(post('/api/toolsets/work/activate', body={'chat': 'desk'})) == 403
+    # routes that DO serve a named chat: the name counts only where each reads it
+    assert _refused(post('/api/chat/stream', body={'text': 'hi'}, query={'chat': 'desk'})) == 403      # it reads the body
+    assert _refused(_request('/api/history', headers=BEARER, query={'session': 'desk'})) == 403          # it reads ?chat=
+    assert _refused(post('/api/cancel', body={'chat': 'desk'})) == 403                                   # it reads ?chat=
+    assert _gate(post('/api/cancel', query={'chat': 'desk'})) is None
+    assert _gate(post('/api/chat/queue/drop', body={'chat': 'desk', 'ticket': 't1'})) is None
+    assert _gate(post('/api/tts', body={'chat': 'desk', 'text': 'hello'})) is None
+    assert _gate(post('/api/commands/run', body={'line': '/help'}, query={'chat': 'desk'})) is None
+    assert _gate(_request('/api/history/tool-call/abc', 'DELETE', BEARER, query={'chat': 'desk'})) is None
+    # the game room names its chat `session`
+    assert _gate(_request('/api/plugin/game-room/state', headers=BEARER, query={'session': 'desk'})) is None
+    assert _refused(_request('/api/plugin/game-room/state', headers=BEARER, query={'chat': 'desk'})) == 403
+
+
+def test_every_route_spared_by_a_name_reads_that_name(sm):
+    """The list is a promise about the routes: each one on it takes its chat
+    from the place the list says. A route added to it that reads no name is
+    the hole above again."""
+    import re
+    from pathlib import Path
+    root = Path(auth.__file__).resolve().parent
+    src = {p.name: p.read_text(encoding='utf-8') for p in (root / 'routes').glob('*.py')}
+    for (method, path), where in auth._SERVES_NAMED.items():
+        deco = f'@router.{method.lower()}("{path}")'
+        owner = next((text for text in src.values() if deco in text), None)
+        assert owner is not None, f"{method} {path} is on the list and no route has it"
+        body = owner.split(deco, 1)[1].split('\n@router.', 1)[0]
+        if where == 'query':
+            assert re.search(r"chat: str = None|query_params\.get\('chat'\)|_edit_target\(request, system\)", body), (method, path)
+        else:
+            assert re.search(r"data\.get\('chat'\)|body\.get\('chat'\)|get\(\"chat\"\)", body), (method, path)
+
+
 def test_the_open_chat_is_a_tokens_to_use_while_it_is_ordinary(sm):
     assert _gate(_request('/api/history', headers=BEARER)) is None
     assert _gate(_request('/api/chat', 'POST', BEARER, body={'text': 'hi'})) is None

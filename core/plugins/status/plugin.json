@@ -29,7 +29,7 @@
     ],
     "routes": [
       {"method": "GET", "path": "full", "handler": "routes/status.py:get_full_status", "class": "system"},
-      {"method": "GET", "path": "logs", "handler": "routes/status.py:get_logs", "class": "system"}
+      {"method": "GET", "path": "logs", "handler": "routes/status.py:get_logs", "browser": true}
     ]
   }
 }

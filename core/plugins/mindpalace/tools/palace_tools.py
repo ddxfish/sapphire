@@ -1042,6 +1042,16 @@ def _renumber_ledger(cursor):
 PRIVATE_CHAT = '__private__'    # meta.chat of a row written in a private chat (metadata._context_fields)
 
 
+def in_private_turn() -> bool:
+    """Is a private chat's turn writing? Any doubt reads as yes: the cost of
+    a wrong yes is a row found by keywords until a near embedder has it."""
+    try:
+        from core.chat.function_manager import scope_private
+        return bool(scope_private.get())
+    except Exception:
+        return True
+
+
 def _from_private_chat(alias='') -> str:
     """SQL test: was this row written in a private chat? Its durable mark is
     `meta.chat` (it rides every save, whatever embedder was active, and an

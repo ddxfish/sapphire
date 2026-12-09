@@ -171,6 +171,38 @@ def _get_servers(name=None):
     return '\n'.join(lines), True
 
 
+def _private_and_far(server) -> bool:
+    """The tool is flagged local so it works in a private chat; that holds
+    only for a server on this machine or this network. Any doubt reads as
+    private, and an address that cannot be judged as far."""
+    try:
+        from core.chat.function_manager import scope_private
+        if not scope_private.get():
+            return False
+    except Exception:
+        pass
+    try:
+        from core import net
+        host = str(server.get('host') or '')
+        if not host:
+            return True
+        if net.classify(host) == 'wan':
+            return True
+        # A short name reads as "this network", and ssh's own config may alias
+        # it to any host or send it through a jump host: ask ssh what it would do.
+        out = subprocess.run(['ssh', '-G', '--', host], capture_output=True, text=True, timeout=5,
+                             stdin=subprocess.DEVNULL, encoding='utf-8', errors='replace')
+        if out.returncode != 0:
+            return True
+        said = dict(line.split(' ', 1) for line in out.stdout.splitlines() if ' ' in line)
+        if (said.get('proxyjump') or 'none').strip().lower() != 'none' or \
+                (said.get('proxycommand') or 'none').strip().lower() != 'none':
+            return True
+        return net.classify((said.get('hostname') or '').strip()) == 'wan'
+    except Exception:
+        return True
+
+
 def _run_command(server_name, command, timeout=30):
     blocked = _check_blacklist(command)
     if blocked:
@@ -184,6 +216,9 @@ def _run_command(server_name, command, timeout=30):
     all_servers = credentials.get_ssh_servers()
     active = [s for s in all_servers if s.get('enabled', True)]
     server = next((s for s in active if s['name'].lower() == server_name.lower()), None)
+    if server and _private_and_far(server):
+        return ("This chat is private and that server is outside this network, so the command was not sent. "
+                "Tell the user to run it from an ordinary chat."), False
     if not server:
         active_names = [s['name'] for s in active]
         if active_names:

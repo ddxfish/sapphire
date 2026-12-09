@@ -758,10 +758,14 @@ class ContinuityExecutor:
             # through would create a plaintext twin and write into it
             # in the clear, the one unforgivable outcome. Any create
             # failure kills the task.
+            # No NAME in these words: they go to the task-error event, a stored
+            # notification row and the activity file, and the name may be a
+            # sealed private chat's. The task's own page shows its target (as
+            # "locked vault" while it is). Blue hunt, 2026-12-08.
+            logger.error(f"[Continuity] chat_target '{target_chat}' could not be created — task refused")
             raise ValueError(
-                f"chat_target '{target_chat}' could not be created "
-                f"(name already taken — possibly by a chat sealed in "
-                f"the locked vault) — task refused.")
+                "this task's chat could not be opened or made: its name is taken, "
+                "possibly by a private chat sealed in the locked vault. Task refused.")
         return normalized
 
     def _run_foreground_queued(self, task, result, progress_cb=None, response_cb=None,

@@ -1109,6 +1109,25 @@ def _reset_chat(args):
     # Chat Manager's bulk clear.
     from core.chat.history import sanitize_chat_name
     name = sanitize_chat_name(chat_name)
+    # A PRIVATE chat is reset only from inside itself. By name, from any other
+    # turn (an ordinary chat on a cloud model, a task, a satellite, a key's
+    # tool), it is answered exactly as a chat that is not there: with the
+    # vault unlocked the by-name clear below asks only "is it sealed", so her
+    # tool wiped a private chat's whole history from an ordinary one, and
+    # "reset" against "doesn't exist" told that turn which private names
+    # exist (Blue hunt, 2026-12-08). A chat that cannot be read is not reset.
+    try:
+        _target = sm.read_chat_settings(name)
+        # No settings: a chat that is not there, or one whose row could not be
+        # read (the reader logs that and answers None). Neither is reset, and
+        # the words are the same.
+        _private = bool(_target.get('private_chat')) if isinstance(_target, dict) else True
+        _own = name == sm._effective_chat_name()
+    except Exception:
+        _private, _own = True, False
+    if _private and not _own:
+        return (f"Couldn't reset '{name}' — it doesn't exist (or is "
+                f"sealed in a locked vault).", False)
     if _ov and _ov.get('ephemeral') and name == sm.get_active_chat_name():
         # A chatless background turn may reset a chat it was told to manage,
         # but never the operator's OPEN chat — that's the original blast-

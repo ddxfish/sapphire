@@ -91,6 +91,17 @@ def _send(msg_type, params=None, timeout=None):
     s = _settings()
     host = s.get("host") or "127.0.0.1"
     port = int(s.get("port") or 9877)
+    # Flagged local (Blender on your own machine); the setting takes any host.
+    # In a private chat nothing is sent to one outside this network (Blue hunt).
+    try:
+        from core.chat.function_manager import scope_private
+        private = bool(scope_private.get())
+    except Exception:
+        private = True
+    if private:
+        from core import net
+        if net.classify(str(host)) == 'wan':
+            raise ConnectionError("this chat is private and Blender is set to a host outside this network: nothing was sent")
     timeout = timeout or float(s.get("timeout") or 120)
     payload = json.dumps({"type": msg_type, "params": params or {}}).encode() + b"\n"
     with socket.create_connection((host, port), timeout=5) as sock:

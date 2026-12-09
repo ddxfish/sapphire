@@ -1787,6 +1787,25 @@ def text_of(result):
     return str(result.get('text') or '') if isinstance(result, dict) else str(result)
 
 
+PRIVATE_MSG = ("Devices are not used from a private chat: an action can speak in another room, send a message "
+               "from the phone, or hand words to another Sapphire, and none of that stays in this chat. "
+               "Nothing was done. Tell the user to ask from an ordinary chat.")
+
+
+def _private_turn() -> bool:
+    """Is a private chat's turn asking? The tool is flagged local so her list
+    of devices still reads there; an ACTION is refused. Before this nothing
+    in the engine or any driver asked: `say` put a private chat's words on
+    every speaker, the phone sent them as a text message, and another
+    Sapphire's `ask` put them in a chat on another computer (Blue hunt,
+    2026-12-08: three scouts). Any doubt reads as yes."""
+    try:
+        from core.chat.function_manager import scope_private
+        return bool(scope_private.get())
+    except Exception:
+        return True
+
+
 def run(device_id=None, capability=None, action=None, value=None, owner=False, again=False):
     """device_action. Every level of missing or wrong argument answers with
     the list one level up, so a wrong guess costs one call, never a dead end.
@@ -1797,6 +1816,8 @@ def run(device_id=None, capability=None, action=None, value=None, owner=False, a
     made itself (a hub call read again, _reread): it is not read a third time."""
     if not _slug(device_id):
         return list_text()
+    if not owner and _private_turn():
+        return PRIVATE_MSG, False
     if _slug(device_id) == ALL:
         return _run_all(capability, action, value)
     try:

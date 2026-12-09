@@ -202,6 +202,26 @@ def execute(function_name, arguments, config=None, plugin_settings=None, credent
     return f"Unknown function: {function_name}", False
 
 
+def _private_and_far(api_url) -> bool:
+    """The tool is flagged local ("your own SD box") so it works in a private
+    chat. That holds only while the address is this machine or this network:
+    the setting takes any address, and the prompt is the private chat's
+    words (Blue hunt, 2026-12-08; ComfyUI has had this guard). Any doubt
+    reads as private, an address that cannot be judged as far."""
+    try:
+        from core.chat.function_manager import scope_private
+        if not scope_private.get():
+            return False
+    except Exception:
+        pass
+    try:
+        from urllib.parse import urlsplit
+        from core import net
+        return net.classify(urlsplit(str(api_url)).hostname or '') == 'wan'
+    except Exception:
+        return True
+
+
 def _call_sdserver(api_url, payload, timeout):
     """POST to sd-server's A1111-compatible txt2img. Returns image bytes or raises."""
     import requests
@@ -254,6 +274,9 @@ def _exec_generate(arguments, plugin_settings=None):
     negative = cfg.get("default_negative", "")
     api_url = cfg.get("api_url", _DEFAULTS["api_url"])
     timeout = int(cfg.get("timeout", 180))
+    if _private_and_far(api_url):
+        return ("This chat is private and the image server is outside this network, so nothing was sent. "
+                "Tell the user to ask from an ordinary chat, or to point the plugin at a server on this network."), False
 
     # Client-assigned seeds → recipe is always complete + reproducible.
     base_seed = arguments.get("seed")

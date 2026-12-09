@@ -145,6 +145,7 @@ def resolve(source, *, private_key=None) -> Resolved:
     if s.startswith('doc:'):
         return _library_image(s[4:].strip(), private_key)
     if s.startswith(('http://', 'https://')):
+        _private_turn_stays_here(s)
         return _fetch(s)
     p = Path(s)
     if p.is_absolute():
@@ -221,6 +222,30 @@ def _file(p: Path) -> Resolved:
         raise ImageError(f"no file at {p}")
     raw = p.read_bytes()
     return Resolved(raw, media_type(raw), p.name, 'file')
+
+
+def _private_turn_stays_here(url):
+    """A tool that takes an image by address is flagged local when all it does
+    is read a picture. In a PRIVATE chat that holds only for a picture that
+    is already here or on this network: fetching a web address is a request
+    off the box that the model composed (the meme tool did it, flagged local;
+    Blue hunt, 2026-12-08). Any doubt reads as private, and an address that
+    cannot be judged as far."""
+    try:
+        from core.chat.function_manager import scope_private
+        if not scope_private.get():
+            return
+    except Exception:
+        pass
+    try:
+        from urllib.parse import urlsplit
+        from core import net
+        far = net.classify(urlsplit(url).hostname or '') == 'wan'
+    except Exception:
+        far = True
+    if far:
+        raise ImageError("This chat is private, so an image has to be one that is already here (img:<id>, doc:<N> "
+                         "or a file path), not a web address. Nothing was fetched.")
 
 
 def _fetch(url) -> Resolved:

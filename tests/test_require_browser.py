@@ -162,6 +162,7 @@ PLUGIN_BROWSER_ONLY = {
     ('remembrance', 'DELETE', 'backup/{backup_id}'),
     ('mindpalace', 'DELETE', 'scopes/{name}'),
     ('mcp_client', 'POST', 'servers'),             # its body names a command, and the plugin launches it
+    ('status', 'GET', 'logs'),                      # the log file holds chat names (private ones too): never over a key (Blue hunt)
     ('bitcoin', 'DELETE', 'wallet/{scope}'),
 
     # ── part three (R4-3, 2026-12-05): all 342 manifest routes read against the rule ──

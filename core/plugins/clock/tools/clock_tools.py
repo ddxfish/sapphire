@@ -407,6 +407,20 @@ def _set_alarm(arguments):
     name = (arguments.get('name') or '').strip()
     if not name:
         return "name is required.", False
+    # An alarm is a scheduled task: its NAME is stored unencrypted, shown on the
+    # Schedule page while the vault is locked, and put in a notification row
+    # when it fires. `schedule_task` is refused in a private chat for exactly
+    # that; this was the side door (Blue hunt, 2026-12-08). Deleting one is fine.
+    if not arguments.get('delete'):
+        try:
+            from functions.schedule_tool import _private_chat
+            private = _private_chat()
+        except Exception:
+            private = True
+        if private:
+            return ("No alarm was set: this chat is private, and an alarm's name is stored unencrypted and "
+                    "shown on the Schedule page even while the vault is locked. Tell the user they can set it "
+                    "themselves, or ask you again from an ordinary chat."), False
     delete = bool(arguments.get('delete', False))
     task_name = f"{_ALARM_PREFIX}{name}"
 
