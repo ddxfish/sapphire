@@ -787,10 +787,10 @@ def test_the_tool_descriptions_carry_the_fleet(host):
     core.status('desktop'), core.status('fm1')
     built = {t['function']['name']: t['function'] for t in tools.get_tools()}
     d = built['device_action']
-    assert d['description'].endswith(' Devices now: desktop (Office) online: shell, lamp · fm1 offline: shell, lamp.')
+    assert d['description'].endswith(' Devices: desktop (Office): shell, lamp · fm1: shell, lamp.')
     assert d['parameters']['properties']['device']['enum'] == ['desktop', 'fm1']
     assert built['device_status']['parameters']['properties']['device']['enum'] == ['desktop', 'fm1']
-    assert 'Devices now' not in tools.TOOLS[2]['function']['description']    # the static schema is untouched
+    assert 'Devices:' not in tools.TOOLS[2]['function']['description']       # the static schema is untouched
     for i in range(9):
         _add(f'box{i}')
     many = {t['function']['name']: t['function'] for t in tools.get_tools()}['device_action']
@@ -809,10 +809,33 @@ def test_a_change_asks_for_the_descriptions_again(host):
         core.remove('desktop')
         assert asked == [1, 1, 1]
         _add()
+        assert asked == [1, 1, 1, 1]
         core.status('desktop')                                               # offline -> online: a flip
-        assert asked == [1, 1, 1, 1, 1]
-        core.status('desktop')                                               # still online: nothing to say
-        assert asked == [1, 1, 1, 1, 1]
+        assert asked == [1, 1, 1, 1]                                         # ...is not a change to the tool text
+
+
+def test_the_tool_text_is_the_same_whoever_is_online(host):
+    """The cache buster (2026-12): a tool's schema is the front of the cached
+    prompt, and `device_action` said "online"/"offline" per device, rebuilt on
+    every flip. A pendant falling asleep re-read every chat's whole prompt."""
+    tools = _tools()
+    _add()
+    _add('fm1', host='dead')
+    before = json.dumps(tools.get_tools(), sort_keys=True)
+    asked = []
+    with patch.object(core, '_function_manager',
+                      lambda: types.SimpleNamespace(refresh_core_tool_descriptions=lambda: asked.append(1))):
+        assert core.status('desktop')['online'] is True                      # believed offline until asked: a flip
+        core.status('fm1'), core.status('fm1')                               # two misses: offline for sure
+        health.told('desktop', {'online': False}), health.told('desktop', {'online': False})
+        assert health.view('desktop')['online'] is False                     # and back down again
+        health.seen('desktop')                                               # it checked itself back in
+        assert health.view('desktop')['online'] is True
+    assert asked == []                                                       # nobody asked for a rebuild
+    assert json.dumps(tools.get_tools(), sort_keys=True) == before           # and a rebuild would say the same
+    for word in ('online', 'offline'):
+        assert word not in tools.get_tools()[2]['function']['description']
+    assert 'online' in tools.execute('device_list', {}, None)[0]             # where she reads it: a tool result
 
 
 def test_no_tool_can_change_a_device(host):

@@ -165,4 +165,17 @@ ok(ta.focused === 3, 'refocusing the already-active target is allowed');
 g.focusUnlessEditing(null);
 ok(true, 'null target is a no-op');
 
+// ── echoTouchesForm: which settings echo repaints a form ──
+const look = ['background', 'motion'];
+ok(g.echoTouchesForm({ custom_context: 'x' }, look), 'a Custom Context saved elsewhere repaints');
+ok(g.echoTouchesForm({ custom_context: '' }, look), 'emptied counts too: the key decides, not the value');
+ok(g.echoTouchesForm({ llm_primary: 'a', llm_model: 'b' }, look), 'the model pair still repaints');
+ok(g.echoTouchesForm({ background: 'x', voice: 'v' }, look), 'a look key beside a form key repaints');
+ok(!g.echoTouchesForm({ background: 'x', motion: 'y' }, look), 'a look-only echo is painted by hand: no refetch');
+ok(!g.echoTouchesForm({}, look) && !g.echoTouchesForm(null, look) && !g.echoTouchesForm(undefined),
+    'nothing nested: nothing to repaint');
+ok(!g.echoTouchesForm(['custom_context'], look) && !g.echoTouchesForm('custom_context', look),
+    'only an object of settings counts');
+ok(g.echoTouchesForm({ motion: 'y' }), 'no painted keys named: every key counts');
+
 console.log(`dom-guard corpus: ${n} checks passed`);

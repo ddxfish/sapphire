@@ -79,7 +79,7 @@ def test_the_keeper_asks_every_enabled_device_and_keeps_asking(rig):
     n = len(rig.asked)
     assert until(lambda: len(rig.asked) >= n + 2)       # the clock came round again
     assert health.view('pi')['online'] is True
-    assert rig.retold == 2                              # two devices went online: told twice, no more
+    assert rig.retold == 0                              # two devices went online: the tool text is not rebuilt
 
 
 def test_a_device_that_is_down_is_asked_less_often(rig):

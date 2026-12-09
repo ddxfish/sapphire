@@ -166,8 +166,10 @@ def _changed():
 
 
 def retell():
-    """The device tools' descriptions name the devices, what each can do,
-    and whether it is online (functions/devices.py get_tools). Rebuild them.
+    """The device tools' descriptions name the devices and what each can do
+    (functions/devices.py get_tools). Rebuild them: a device was added,
+    changed or removed, or a driver registered. NEVER for a device going
+    online or offline: that text is the front of the cached prompt.
     Never raises: before the system is up there is nothing to rebuild."""
     try:
         _function_manager().refresh_core_tool_descriptions()

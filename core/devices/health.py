@@ -118,8 +118,7 @@ def told(device_id, result):
         out = _view_locked(b)
     if flipped:
         logger.info(f"[DEVICES] {device_id}: {'online' if out['online'] else 'offline'}")
-        _engine().retell()                   # the tool descriptions say who is online
-        _tell(device_id, out['online'])
+        _tell(device_id, out['online'])      # the tool text is NOT rebuilt: it never says who is online
     return out
 
 
@@ -170,7 +169,6 @@ def seen(device_id):
         if not was:
             logger.info(f"[DEVICES] {device_id}: online (it checked in)")
             _wake.set()
-            _engine().retell()
             _tell(device_id, True)      # the probe that follows finds it online already and says nothing
     except Exception as e:
         logger.warning(f"[DEVICES] health: seen({device_id}) failed: {e}")

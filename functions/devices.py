@@ -3,12 +3,19 @@
 Thin doors into core/devices/engine.py.
 
 The descriptions carry the fleet (get_tools): each device's name, where it
-is, whether it is online, and what it can do; with ten devices or fewer the
-device argument is an enum of their names. The engine asks for a rebuild
-(engine.retell) when a device is added, changed or removed, when a driver
-registers, and when one goes online or offline. So she can go from a wish to
-device_action(device) in one call, and that answer holds everything she
-needs for the second: status, every action, the value each takes.
+is, and what it can do; with ten devices or fewer the device argument is an
+enum of their names. The engine asks for a rebuild (engine.retell) when a
+device is added, changed or removed and when a driver registers: things a
+person does. So she can go from a wish to device_action(device) in one call,
+and that answer holds everything she needs for the second: status, every
+action, the value each takes.
+
+WHO IS ONLINE IS NEVER IN THIS TEXT. A tool's schema is the front of the
+prompt every provider caches: one changed word there and the whole prompt,
+history included, is read again at full price, in every chat that has the
+tool. A pendant falling asleep did exactly that. Online and offline come
+from device_list, device_status and device_action's own answers: tool
+results, at the end of the prompt.
 
 She cannot add, change, or remove a device or a premade command. Only the
 Settings > Devices page can.
@@ -80,7 +87,8 @@ FLEET_MAX = 10          # devices named in the description before "and N more"
 
 
 def _fleet_line(fleet):
-    """One device per clause: name, place, online or offline, what it can do."""
+    """One device per clause: name, place, what it can do. Never whether it is
+    online (see the note at the top)."""
     said = []
     for d in fleet[:FLEET_MAX]:
         if d.get('every'):
@@ -88,7 +96,7 @@ def _fleet_line(fleet):
             continue
         where = f" ({d['location']})" if d['location'] else ''
         caps = ', '.join(d['caps']) or 'nothing yet'
-        said.append(f"{d['id']}{where} {'online' if d['online'] else 'offline'}: {caps}")
+        said.append(f"{d['id']}{where}: {caps}")
     more = f" · and {len(fleet) - FLEET_MAX} more: device_list" if len(fleet) > FLEET_MAX else ''
     return ' · '.join(said) + more
 
@@ -107,7 +115,7 @@ def get_tools():
         return tools
     by_name = {t['function']['name']: t['function'] for t in tools}
     if fleet:
-        by_name['device_action']['description'] += " Devices now: " + _fleet_line(fleet) + "."
+        by_name['device_action']['description'] += " Devices: " + _fleet_line(fleet) + "."
     else:
         by_name['device_action']['description'] += " No devices yet: the user adds them in Settings > Devices."
     names = [d['id'] for d in fleet]

@@ -11,6 +11,44 @@ from typing import Any, Dict, List
 from core.chat.llm_errors import is_error_row
 
 
+def _n(v) -> int:
+    """A stored count as a number; anything else (a hand-edited row) is 0."""
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
+
+
+def _count_call(block: Dict[str, Any], msg: Dict[str, Any]) -> None:
+    """One model call's usage into the TURN this bubble is showing.
+
+    Every assistant row of a turn (each tool-call row, then the final one) is
+    stored with its own call's usage. A bubble shows the last row's metadata,
+    so the footer said "cache 99%" for a six-call turn whose first call read
+    nothing from the cache (2026-12). The fold: `turn` = how many calls, the
+    sum of each kind of input and of the output, and the FIRST call apart
+    (the one that tells whether the cache held between turns). It is made
+    from the rows, so it is true for old history, a forced final answer and a
+    stopped turn alike. A final row ends a turn: a bubble that holds two
+    turns (no person's line between them) counts the last one."""
+    meta = msg.get("metadata")
+    tok = meta.get("tokens") if isinstance(meta, dict) else None
+    if not isinstance(tok, dict):
+        block.pop("_turn", None)            # not a generation (an import, a plugin's row): no numbers to carry
+        block.pop("_turn_done", None)
+        return
+    if block.pop("_turn_done", False):
+        block.pop("_turn", None)
+    call = {"prompt": _n(tok.get("prompt")), "cache_read": _n(tok.get("cache_read_tokens")),
+            "cache_write": _n(tok.get("cache_write_tokens")), "completion": _n(tok.get("content"))}
+    turn = block.get("_turn")
+    if turn is None:
+        turn = block["_turn"] = {"calls": 0, "prompt": 0, "cache_read": 0, "cache_write": 0, "completion": 0,
+                                 "first": {k: call[k] for k in ("prompt", "cache_read", "cache_write")}}
+    turn["calls"] += 1
+    for k, v in call.items():
+        turn[k] += v
+    if not msg.get("tool_calls"):
+        block["_turn_done"] = True
+
+
 def format_messages_for_display(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Transform canonical message structure into display format for the UI.
 
@@ -50,6 +88,9 @@ def format_messages_for_display(messages: List[Dict[str, Any]]) -> List[Dict[str
         }
         if block.get("metadata"):
             result["metadata"] = block["metadata"]
+            if block.get("_turn") and isinstance(block["metadata"], dict):
+                # a COPY: the stored row's own metadata is never written to
+                result["metadata"] = {**block["metadata"], "turn": block["_turn"]}
         if block.get("persona"):
             result["persona"] = block["persona"]
         if block.get("speaker"):
@@ -204,6 +245,7 @@ def format_messages_for_display(messages: List[Dict[str, Any]]) -> List[Dict[str
 
             if msg.get("metadata"):
                 current_block["metadata"] = msg["metadata"]
+                _count_call(current_block, msg)
 
             if msg.get("persona") and "persona" not in current_block:
                 current_block["persona"] = msg["persona"]

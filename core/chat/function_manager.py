@@ -824,7 +824,7 @@ class FunctionManager:
         (not settings-derived) or it would go stale on a settings save until a full
         reload. Today all such flags are static, so this is safe.
         """
-        updated = 0
+        changed = []
         with self._tools_lock:
             for module_name, info in self.function_modules.items():
                 if info.get('_plugin') != plugin_name:
@@ -842,17 +842,31 @@ class FunctionManager:
                                  and 'name' in t['function']}
                 for tool in info['tools']:
                     new = fresh_by_name.get(tool['function']['name'])
-                    if not new:
-                        continue
-                    # Update schema fields in place; never touch 'name' (membership
-                    # and execution_map are keyed on it).
-                    for key in ('description', 'parameters'):
-                        if key in new['function']:
-                            tool['function'][key] = new['function'][key]
-                    updated += 1
-        if updated:
-            logger.info(f"Plugin '{plugin_name}' tool schemas refreshed ({updated} tool(s))")
-        return updated
+                    if new and self._copy_schema(tool, new):
+                        changed.append(tool['function']['name'])
+        self._say_tool_text_changed(changed)
+        return len(changed)
+
+    @staticmethod
+    def _copy_schema(tool, new) -> bool:
+        """Copy a rebuilt description/parameters onto the live tool dict, in
+        place. Never touches 'name' (membership and execution_map are keyed on
+        it). True only when the text really changed."""
+        was = False
+        for key in ('description', 'parameters'):
+            if key in new['function'] and tool['function'].get(key) != new['function'][key]:
+                tool['function'][key] = new['function'][key]
+                was = True
+        return was
+
+    @staticmethod
+    def _say_tool_text_changed(names):
+        """One line per rebuild that changed something, naming the tools. A
+        tool's text is the front of the cached prompt: after this line, every
+        chat that has one of these tools reads its whole prompt again once.
+        Seen often in the log = something live is in a tool's text."""
+        if names:
+            logger.info(f"[CACHE] tool text changed: {', '.join(sorted(names))}")
 
     # ── Loop guard (per-tool, per-turn) ──────────────────────────────────────
     # A tool schema may declare a top-level `loop_warn_after: N` (+ optional
@@ -921,8 +935,9 @@ class FunctionManager:
         """Re-run get_tools() for every loaded tool module that defines one (the
         scene tool's live menu, etc.) and copy the fresh description/parameters onto
         the EXISTING tool dicts in place — so a core tool's description can react to
-        external state (a scene upload/delete) without a restart. Never raises."""
-        updated = 0
+        external state (a scene upload/delete) without a restart. Never raises.
+        Returns how many tools' text really changed (0 = the cache is untouched)."""
+        changed = []
         try:
             with self._tools_lock:
                 for module_name, info in self.function_modules.items():
@@ -939,17 +954,12 @@ class FunctionManager:
                                      and 'name' in t['function']}
                     for tool in info.get('tools', []):
                         new = fresh_by_name.get(tool['function']['name'])
-                        if not new:
-                            continue
-                        for key in ('description', 'parameters'):
-                            if key in new['function']:
-                                tool['function'][key] = new['function'][key]
-                        updated += 1
+                        if new and self._copy_schema(tool, new):
+                            changed.append(tool['function']['name'])
         except Exception as e:
             logger.warning(f"refresh_core_tool_descriptions failed: {e}")
-        if updated:
-            logger.info(f"Tool descriptions refreshed ({updated} tool(s))")
-        return updated
+        self._say_tool_text_changed(changed)
+        return len(changed)
 
     def register_dynamic_tools(self, module_name: str, tools: list, executor, plugin_name: str = '', emoji: str = ''):
         """Register tools from a dynamic source (MCP servers, runtime generators, etc.).

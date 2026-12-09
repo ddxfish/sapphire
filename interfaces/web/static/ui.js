@@ -6,6 +6,7 @@ import * as Streaming from './ui-streaming.js';
 import * as api from './api.js';
 import { lockAnsweredAskCards } from './shared/ask-marker.js';
 import { goTo } from './shared/notify.js';
+import { usage } from './shared/usage.js';
 
 // DOM references. The chat surface is JS-rendered at boot (surface/surface.js)
 // so #chat-container / #chatbg-overlay don't exist at module-eval time —
@@ -422,8 +423,6 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
         const meta = msg.metadata;
         const parts = [];
         const tok = meta.tokens || {};
-        const cumTok = meta.cumulative_tokens || null;
-        const fmt = n => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n;
 
         // Timestamp — the message's own DB time (every message has one, so
         // this works retroactively on pre-metrics history). Time-only today,
@@ -453,28 +452,11 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
             parts.push(String(meta.model).split('/').pop());
         }
 
-        // "in" = TOTAL input: uncached prompt + cache reads. The raw provider
-        // `prompt` field is NON-cached input only (both providers normalize
-        // to that convention) — displaying it raw made "in" collapse on cache
-        // hits and balloon after edits invalidated the prefix (2026-08-08).
-        // "out" = cumulative completion across the tool loop when >1 call.
-        const prompt = tok.prompt || 0;
-        const cacheRead = tok.cache_read_tokens || 0;
-        const cacheWrite = tok.cache_write_tokens || 0;
-        const totalIn = prompt + cacheRead;
-        const out = (cumTok && cumTok.iterations > 1) ? (cumTok.completion || 0) : (tok.content || 0);
-        if (totalIn || out) {
-            parts.push(`${fmt(totalIn)} in / ${fmt(out)} out`);
-        }
-        if (cacheRead > 0) {
-            const pct = totalIn > 0 ? Math.round((cacheRead / totalIn) * 100) : 0;
-            parts.push(`cache ${pct}%`);
-        } else if (cacheWrite > 0) {
-            parts.push('cache miss');
-        }
-        if (cumTok && cumTok.iterations > 1) {
-            parts.push(`${cumTok.iterations} calls`);
-        }
+        // The token and cache numbers: shared/usage.js, one rule for the line
+        // and the detail. "in" = the last call's whole input (new + cached +
+        // written to cache); the cache % and "out" are the TURN's, every call.
+        const used = usage(meta);
+        parts.push(...used.line);
 
         if (parts.length > 0) {
             const metaDiv = createElem('div', { class: 'message-metadata' });
@@ -494,16 +476,7 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
                 if (meta.start_time && meta.end_time) {
                     rows.push(`${String(meta.start_time).slice(0, 10)} ${String(meta.start_time).slice(11, 19)} → ${String(meta.end_time).slice(11, 19)}`);
                 }
-                rows.push(`in: ${totalIn} total (${prompt} prompt + ${cacheRead} cached)`
-                    + (cacheWrite ? ` · ${cacheWrite} cache-written` : ''));
-                rows.push(`out: ${tok.content || 0} content`
-                    + (tok.thinking ? ` · ~${tok.thinking} thinking` : ''));
-                if (cumTok && cumTok.iterations > 1) {
-                    rows.push(`${cumTok.iterations} calls · Σ ${fmt(cumTok.prompt + (cumTok.cache_read || 0))} in / ${fmt(cumTok.completion || 0)} out / ${fmt(cumTok.total || 0)} total`);
-                }
-                if (tok.estimated) {
-                    rows.push('counts estimated — provider sent no usage');
-                }
+                rows.push(...used.rows);
                 const detail = createElem('div', { class: 'message-metadata-detail' });
                 rows.forEach(r => detail.appendChild(createElem('div', {}, r)));
                 metaDiv.appendChild(detail);

@@ -503,3 +503,40 @@ class TestExecuteWithSuccess:
             result, success = self._run(mgr, allowed_tools=set(), with_success=True)
             assert success is False
             fn.assert_not_called()
+
+
+# =============================================================================
+# A rebuild of tool text: the front of the cached prompt (2026-12)
+# =============================================================================
+
+class TestToolTextRebuild:
+    """A tool's description and parameters are the first thing in the prompt a
+    provider caches. A rebuild that changed nothing must be silent and count
+    as nothing; one that changed something says which tool, once."""
+
+    @staticmethod
+    def _tool(name, text):
+        return {'type': 'function', 'function': {'name': name, 'description': text,
+                                                 'parameters': {'type': 'object', 'properties': {}}}}
+
+    def _mgr(self, said, plugin=''):
+        live = [self._tool('lamp', 'Lamp.'), self._tool('door', 'Door.')]
+        info = {'tools': live, 'get_tools': lambda: [self._tool('lamp', said['lamp']), self._tool('door', 'Door.')]}
+        if plugin:
+            info['_plugin'] = plugin
+        return _bare(modules={'m': info}), live
+
+    @pytest.mark.parametrize('plugin', ['', 'house'])
+    def test_same_text_is_silent_and_changed_text_names_the_tool(self, plugin, caplog):
+        said = {'lamp': 'Lamp.'}
+        mgr, live = self._mgr(said, plugin)
+        run = (lambda: mgr.refresh_plugin_tools(plugin)) if plugin else mgr.refresh_core_tool_descriptions
+        with caplog.at_level('INFO', logger='core.chat.function_manager'):
+            assert run() == 0
+            assert caplog.records == []                              # nothing changed: not a word
+            said['lamp'] = 'Lamp. Rooms: den.'
+            assert run() == 1
+            assert [r.getMessage() for r in caplog.records] == ['[CACHE] tool text changed: lamp']
+            assert live[0]['function']['description'] == 'Lamp. Rooms: den.'     # in place, the same dict
+            assert run() == 0                                        # said once, not on every rebuild
+            assert len(caplog.records) == 1

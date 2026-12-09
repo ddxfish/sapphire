@@ -343,6 +343,29 @@ How it behaves:
 Always keep a static `TOOLS` as the fallback. Plugins without `get_tools()` are
 unaffected — the settings-save refresh is a clean no-op for them.
 
+### Nothing live in a tool's text
+
+A tool's `description` and `parameters` are the **first thing in the prompt**, ahead
+of the system prompt and the whole conversation. Every provider's prompt cache (Claude's,
+OpenAI's, a local server's) reads a prompt from the front and stops at the first changed
+word. So one changed word in one tool's text makes the next turn re-read everything, at
+full price and full latency, **in every chat that has that tool on**.
+
+- **Fine:** text that changes when a *person* changes something. A setting saved, a
+  device added, a workflow uploaded. One re-read per edit.
+- **Never:** anything that changes by itself. Who is online, a count, a time, a queue
+  length, the last result, today's date. Return those from a tool call instead (a
+  `..._list` or `..._status` tool): a tool *result* sits at the end of the prompt and
+  costs nothing.
+- **Per-item options** (the controls one workflow has, the actions one device takes)
+  go in a result too. Take them as one static `object` argument and refuse an unknown
+  name at call time, naming the valid ones.
+
+Sapphire logs one line whenever a rebuild really changed a tool's text:
+`[CACHE] tool text changed: your_tool`. A rebuild that produced the same text is silent
+and costs nothing. If you see that line when nobody touched a setting, something live
+is in your description.
+
 ---
 
 ## Plugin State
@@ -474,7 +497,7 @@ Tools are added to toolsets and the AI calls them contextually. See [TOOLS.md](.
 - Expiry (core/chat/budget.py): per-tool `"expires"`: `"never"` | N (the person's turns) | `{"after": "superseded", "group", "hint"}`; file `TOOL_EXPIRES`; manifest top-level `"tool_expires"`; else global `TOOL_EXPIRES_AFTER` (0 = never). Only the wire copy of an OLD result becomes `[<tool> result left out of your view to save room: <first line> (<n> chars). <hint>]`; stored rows and the transcript stay whole. `FunctionManager.parse_expires`, `tool_meta(name)['expires']`.
 - Tool metadata: file-level `TOOL_CATEGORY = 'web'` (one of web, memory, knowledge, people, goals, files, system, devices, comms, media, meta_danger, agents — or the plugin's own name; missing = the plugin's name), per-tool `"category"` override, per-tool `"writes": True` on anything that changes state or acts. A category resolves like a toolset word (an agent's `toolset: 'web, files'`, `extra_toolsets`), groups the Toolsets picker, and names the scope its tools need (memory/knowledge/people/goals by category; any other tool = the one scope its plugin registered). `FunctionManager.tool_meta(name)`, `categories()`, `tools_in_category(cat, writes=None)`, `tool_scope(name)`; `resolve_tools(..., closed_scopes={...})` sheds tools whose scope is closed.
 - Networking: `from core import net` — `net.get/post/put/delete/request(url, ...)` (requests-shaped), `net.session_for(url)` (pooled, lane-fixed), `net.wan_session()` (WAN lane, browser profile). Host classification is syntactic, never resolves DNS: LAN = loopback / RFC1918 / link-local / `*.local` / `*.lan` / `*.home.arpa` / single-label names / registered direct hosts → direct, redirects refused by default; WAN = everything else → proxy env when SOCKS is on. Register LAN FQDNs: `core.socks_proxy.register_direct_hosts(zero_arg_callable, owner=plugin_name)`; keyed by owner (replace-on-reregister), auto-unregistered on plugin unload.
-- `get_tools()` live refresh: re-run on settings save; only `description`/`parameters` update in place; tool names never change; add/remove needs a reload. Keep a static `TOOLS` fallback.
+- `get_tools()` live refresh: re-run on settings save; only `description`/`parameters` update in place; tool names never change; add/remove needs a reload. Keep a static `TOOLS` fallback. Tool text is the front of the prompt cache: nothing live in it (online, counts, times), those go in a tool result; a real change logs `[CACHE] tool text changed: <tool>`.
 - PluginState (`plugin_loader.get_plugin_state(name)`): `get/save/delete/all/clear` (each call locked) + `update_with_lock(key, fn, default)` for read-modify-write; backed by `user/plugin_state/{name}.json`.
 - Paths: data under `user/` = `from core import paths` then `paths.user("folder", "file")` (never join `"user"` onto a root by hand). Code side: `from core.paths import PROJECT_ROOT, SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR, PLUGIN_STATE_DIR` — never count `.parent`s (a short chain lands on a real folder, fails silently). A standalone script: walk up to `sapphire.py`, put that folder on `sys.path`, then import `core.paths` (it imports nothing).
 - PluginChatState (`plugin_loader.get_chat_state(name)`): `put/get` (slot), `append` (returns seq), `append_many` (one transaction, all-or-none, returns seqs), `read_all`, `replace` (atomic renumber), `delete(chat[, key])`, `keys`, `get_all_chats(key)`, `meta`. Rows ride rename/vault/delete with the chat; on a hidden (sealed) chat reads return empty and writes RAISE. Rows survive a chat *clear* (register the `chat_cleared` hook to drop turn-anchored ones).

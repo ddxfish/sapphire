@@ -24,7 +24,7 @@ import {
     populateScopeOptions,
     readScopeSettings
 } from '../shared/scope-dropdowns.js';
-import { deferWhileEditing, editableFocused } from '../shared/dom-guard.js';
+import { deferWhileEditing, editableFocused, echoTouchesForm } from '../shared/dom-guard.js';
 import { providerOptions, refreshModelControls, readModel } from '../shared/llm-picker.js';
 import { initStage, setStageVisible } from '../surface/stage.js';
 
@@ -182,7 +182,12 @@ export default {
             }
             // Foreign lane's write never repaints THIS chat's sidebar either
             // (the guard above covered background/motion but not this leg).
-            if (('llm_primary' in s || 'llm_model' in s) && !foreign) {
+            // EVERY other key repaints it from truth, not the model pair alone:
+            // a Custom Context, a prompt, a voice or a scope saved in another
+            // tab used to stay stale here until a reload (2026-12). The words
+            // are refetched through the gated route, never read off the event;
+            // softSidebar holds while this tab is typing or saving.
+            if (!foreign && echoTouchesForm(s, ['background', 'motion'])) {
                 // The badge now, when the pair rode along (her switch_model
                 // tool, another tab, a room-sidebar save); a model-only PUT
                 // carries no provider, so the sidebar reload paints it from truth.

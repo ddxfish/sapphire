@@ -1764,6 +1764,18 @@ class StreamingChat:
                 budget.learn(_fit, (final_metadata or {}).get("tokens"))
                 forced_finish = getattr(forced_final_response, 'finish_reason', None)
                 _stamp_finish(final_metadata, forced_finish, final_content, provider_key)
+                # This call is a call like the others: the metrics table missed
+                # it (2026-12), so a turn that ran out of tool rounds was one
+                # call short in every total. The reply's own footer needs no
+                # total stamped here: it is folded from the turn's rows
+                # (display_format._count_call).
+                if final_metadata and final_metadata.get("tokens"):
+                    try:
+                        token_metrics.record(self.main_chat.session_manager.metrics_chat_label(), provider_key,
+                                             effective_model, "conversation", final_metadata,
+                                             estimated=final_metadata["tokens"].get("estimated", False))
+                    except Exception:
+                        pass  # Metrics are best-effort
 
                 if final_content:
                     full_final = final_content

@@ -23,3 +23,16 @@ def test_dom_guard_corpus_passes():
         pytest.fail(f"dom-guard corpus failed (exit {result.returncode}):\n"
                     f"--- stdout ---\n{result.stdout}\n--- stderr ---\n{result.stderr}")
     assert "passed" in result.stdout.lower(), result.stdout
+
+
+def test_the_chat_sidebar_repaints_on_any_settings_echo():
+    """Custom Context typed in one tab never reached another (2026-12): the
+    sidebar's listener refetched only when the echo carried the model pair.
+    The rule is in the corpus above (echoTouchesForm); this pins the wiring."""
+    src = (PROJECT_ROOT / "interfaces" / "web" / "static" / "views" / "chat.js").read_text(encoding="utf-8")
+    start = src.index("eventBus.on(eventBus.Events.CHAT_SETTINGS_CHANGED, (data) => {")
+    body = src[start:src.index("eventBus.on('scope_changed'", start)]
+    assert "if (!foreign && echoTouchesForm(s, ['background', 'motion'])) {" in body
+    assert "'llm_primary' in s" not in body            # the old gate is gone, not kept beside the new one
+    assert body.count("softSidebar();") == 1           # held while this tab types or saves: never loadSidebar()
+    assert "loadSidebar(" not in body

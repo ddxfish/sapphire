@@ -80,6 +80,16 @@ export function deferWhileEditing(root, fn, { busy } = {}) {
     return soft;
 }
 
+/** Does a settings echo (another tab's save, one of her tools, a background
+ *  lane) carry a key a FORM shows? `painted` = the keys the listener already
+ *  paints by hand (a chat's look), which need no refetch. The chat sidebar
+ *  asked this of the model keys alone, so a Custom Context typed in one tab
+ *  never reached another (2026-12). */
+export function echoTouchesForm(settings, painted = []) {
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false;
+    return Object.keys(settings).some(k => !painted.includes(k));
+}
+
 /** Snapshot the scrollTop of el and every scrolled ancestor — plus any inner
  *  scrollers named by selector (they die with the rebuild and are re-found
  *  after it). Returns restore(). */

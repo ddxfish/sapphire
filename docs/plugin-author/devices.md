@@ -8,9 +8,11 @@ Reference drivers: **`core/plugins/ssh`** (stored logins, user-written commands)
 
 ## What Sapphire sees
 
-Three tools. Their descriptions carry the fleet: every device's name, place,
-online or offline, and what it can do, so she usually starts at
-`device_action(device)` without a list call. With ten devices or fewer the
+Three tools. Their descriptions carry the fleet: every device's name, place
+and what it can do, so she usually starts at `device_action(device)` without
+a list call. Whether a device is online is never in that text (it would
+[cost every chat its prompt cache](tools.md#dynamic-tool-descriptions) each
+time a device dropped off): she reads it in the answers below. With ten devices or fewer the
 device argument is an enum of their names.
 
 ```
