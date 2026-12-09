@@ -249,12 +249,19 @@ def _explain(e, provider_key):
     if 'tool' in err and any(k in err for k in ('not support', "doesn't support", 'unsupported')):
         return out("This model can't use tools. Pick one that can in Settings › LLM, or set the chat's "
                    "Toolset to none in the chat sidebar.")
+    # A request the provider's content filter refused outright (no reply at
+    # all): it read as "turned the request down (400)" with the filter's name
+    # only under Details.
+    if any(k in err for k in ('content_filter', 'content filter', 'content management policy', 'content policy',
+                              'safety system', 'moderation', 'responsibleai')):
+        return out(f"{Who}'s content filter refused this request. What it said is under Details. "
+                   f"Rewording it, or another provider in the chat sidebar, may get through.")
     return out(f"{Who} turned the request down ({status}). Try again, or pick another provider "
                f"in the chat sidebar.", known=False)
 
 
 def explain_finish(finish, said, provider_key=None, model=None):
-    """{'text', 'go'} when a generation ended on the reply token ceiling, else
+    """{'text', 'go', 'limit'} when a generation ended on the reply token ceiling, else
     None. Not an exception: the words stay and the row is a real reply, so this
     rides beside it (metadata.cutoff) instead of replacing it. `said` = the
     reply has visible words (False = a reasoning model thought to the limit).
@@ -267,7 +274,7 @@ def explain_finish(finish, said, provider_key=None, model=None):
     where = f"for {str(model).split('/')[-1]} in Settings › LLM" if model else "for this provider in Settings › LLM"
     if not said:
         return {'text': f"The model used its whole reply budget thinking and never got to answer. Raise "
-                        f"Max Tokens {where}, or lower its reasoning effort.", 'go': go}
+                        f"Max Tokens {where}, or lower its reasoning effort.", 'go': go, 'limit': True}
     try:
         from core.chat.llm_providers.resolve import continues_in_place
         can = bool(provider_key) and continues_in_place(provider_key)
@@ -275,7 +282,32 @@ def explain_finish(finish, said, provider_key=None, model=None):
         can = False
     then = "Press Continue to pick up where it stopped" if can else "Ask it to go on in a new message"
     return {'text': f"This reply hit its length limit and was cut off. {then}, or raise Max Tokens {where}.",
-            'go': go}
+            'go': go, 'limit': True}
+
+
+def explain_block(finish, details=None, provider_key=None):
+    """{'text', 'category'} when a generation was STOPPED by the provider or
+    its safety check (base.BLOCK_FINISH), else None. The row is a real reply
+    (whatever words came before the stop stay); this rides beside it as
+    metadata.blocked. `details`: the provider's own word, when it gave one
+    (Claude's stop_details: a category, an explanation). Its words are shown
+    as given, as text, and never reworded into a reason we cannot know."""
+    from core.chat.llm_providers.base import BLOCK_FINISH
+    if not finish or str(finish).lower() not in BLOCK_FINISH:
+        return None
+    try:
+        name = _who(Exception(''), provider_key)[0]
+    except Exception:
+        name = None
+    who = name or 'The provider'
+    details = details if isinstance(details, dict) else {}
+    category = ' '.join(str(details.get('category') or '').split())[:60]
+    said = ' '.join(str(details.get('explanation') or '').split())[:300]
+    text = (f"{who}'s safety check stopped this reply ({category})." if category
+            else f"{who} stopped this reply ({finish}).")
+    if said:
+        text += f" It said: {said}"
+    return {'text': text, 'category': category}
 
 
 def is_context_error(e) -> bool:

@@ -387,7 +387,19 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
 
     // Cut off at the reply token ceiling (llm_errors.explain_finish): the words
     // stay, the why and a Fix it ride under them. Amber, not the error red.
-    const cutoff = role === 'assistant' && msg.metadata?.cutoff;
+    // A reply the provider or its safety check stopped (llm_errors.explain_block):
+    // whatever words came first stay, and the stop is said, in the provider's
+    // own words when it gave any. Text only: those words are not ours.
+    const blocked = role === 'assistant' && msg.metadata?.blocked;
+    if (blocked?.text) {
+        contentDiv.appendChild(createElem('div', { class: 'message-cutoff message-blocked row-note' },
+            `\u26D4 ${blocked.text}`));
+    }
+
+    // A reply kept from a turn that failed part way stored its note as a bare
+    // string until 2026-12: read both shapes.
+    const cutRaw = role === 'assistant' && msg.metadata?.cutoff;
+    const cutoff = typeof cutRaw === 'string' ? { text: cutRaw } : cutRaw;
     if (cutoff?.text) {
         const note = createElem('div', { class: 'message-cutoff row-note' }, `\u26A0\uFE0F ${cutoff.text}`);
         if (cutoff.go) {
@@ -403,6 +415,10 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
     const failed = role === 'assistant' && msg.metadata?.error;
     if (failed) {
         msgEl.classList.add('llm-error');
+        // a Stop before any reply (chat_streaming STOPPED_THINKING): the same
+        // kind of row (never sent to the model, Try again replaces it), but
+        // nothing went wrong, so it is not painted as a failure
+        if (failed.stopped) msgEl.classList.add('llm-stopped');
         const box = createElem('div', { class: 'llm-error-extra row-note' });
         if (failed.go) {
             const fix = createElem('button', { type: 'button', class: 'llm-error-fix' }, 'Fix it');
@@ -441,7 +457,10 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
         // the generation hit the model's reply token ceiling: the backend's
         // verdict (metadata.cutoff, llm_errors.explain_finish) - never a JS copy
         // of the finish list. An amber chip at the head of the line.
-        const cut = !!meta.cutoff;
+        // `limit` since 2026-12; a row from before it is a ceiling cut when it has
+        // a Fix it (`go`). A reply cut by an ERROR has neither: its note says why.
+        const cut = !!(meta.cutoff && typeof meta.cutoff === 'object' && (meta.cutoff.limit || meta.cutoff.go));
+        const blockedBy = meta.blocked && typeof meta.blocked === 'object' ? meta.blocked : null;
         if (meta.tokens_per_second) {
             const label = tok.estimated ? 'tok/s est' : 'tok/s';
             parts.push(`${meta.tokens_per_second} ${label}`);
@@ -465,6 +484,8 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
             const gen = !!meta.provider;
             if (gen) line.appendChild(createElem('span', { class: 'mm-chev' }, '▸'));
             if (cut) line.appendChild(createElem('span', { class: 'mm-cutoff', title: 'Cut off at the reply length limit (Max Tokens)' }, '\u26A0 token limit · '));
+            if (blockedBy) line.appendChild(createElem('span', { class: 'mm-cutoff mm-blocked', title: 'The provider stopped this reply' },
+                `\u26D4 blocked${blockedBy.category ? ': ' + blockedBy.category : ''} · `));
             line.appendChild(document.createTextNode(parts.join(' · ')));
             metaDiv.appendChild(line);
             if (gen) {

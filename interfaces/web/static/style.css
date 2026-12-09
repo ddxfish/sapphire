@@ -4366,6 +4366,8 @@ div.hb-response-summary {
     border-left: 3px solid var(--error);
     padding-left: 10px;
 }
+/* a Stop before any reply: the row a failed turn leaves, without the alarm */
+.message.llm-error.llm-stopped .message-content { border-left-color: var(--text-muted); color: var(--text-muted); font-style: italic; }
 .llm-error-extra {
     display: flex;
     flex-wrap: wrap;

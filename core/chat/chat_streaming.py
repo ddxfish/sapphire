@@ -10,7 +10,7 @@ from core.ui_markers import stage_cards, for_browser
 from core import think as _think
 from .llm_providers import LLMResponse, get_generation_params
 from .llm_providers.base import LENGTH_FINISH
-from .llm_errors import explain_finish, is_context_error
+from .llm_errors import explain_block, explain_finish, is_context_error
 from . import budget
 from core import documents
 from core.event_bus import publish, Events
@@ -110,13 +110,24 @@ def usage_metadata(provider_key, model, response, content, thinking, start, end)
     return meta
 
 
-def _stamp_finish(metadata, finish, content, provider_key, note=True):
+# The words of the row a Stop leaves when it came before any reply (the
+# thinking so far is kept beside them; see the cancel path).
+STOPPED_THINKING = "Stopped while thinking, before any reply."
+
+
+def _stamp_finish(metadata, finish, content, provider_key, note=True, response=None):
     """A row's metadata learns how its generation ended: `finish`, plus the
     cutoff words (llm_errors.explain_finish, ui.js renders them) when that was
-    the reply token ceiling. The one stamp every row builder here calls."""
+    the reply token ceiling, or `blocked` (llm_errors.explain_block) when the
+    provider or its safety check stopped it. `response`: the provider's
+    LLMResponse, for its own word on a block. The one stamp every row builder
+    here calls."""
     if metadata is None or not finish:
         return
     metadata["finish"] = finish
+    blocked = explain_block(finish, getattr(response, 'finish_details', None), provider_key)
+    if blocked:
+        metadata["blocked"] = blocked
     cutoff = (explain_finish(finish, bool((_think.split(content)[0] or '').strip()), provider_key,
                              metadata.get("model")) if note else None)
     if cutoff:
@@ -255,8 +266,10 @@ class StreamingChat:
             if sm._in_tool_cycle:
                 self._close_dangling_tool_calls()
             words, _meta = history_row(e, provider_key)
+            # {'text'}: the shape the page reads (ui.js). It was a bare string,
+            # so the note never drew and the footer said "token limit".
             sm.add_assistant_final(content=partial, thinking=thinking or None,
-                                   metadata={'cutoff': f"{words} What came before it is kept."})
+                                   metadata={'cutoff': {'text': f"{words} What came before it is kept."}})
             return True
         except Exception as se:
             logger.warning(f"[STREAMING] partial reply not kept: {se}")
@@ -1230,7 +1243,7 @@ class StreamingChat:
                 
                 # a tool-call row gets no "Press Continue" note: its bad-args result is the signal
                 _stamp_finish(metadata, finish, (prefill or '') + current_content if has_prefill else current_content,
-                              provider_key, note=not tool_calls)
+                              provider_key, note=not tool_calls, response=final_response)
 
                 # Accumulate tokens across iterations
                 if metadata and metadata.get("tokens"):
@@ -1688,6 +1701,20 @@ class StreamingChat:
                             )
                     except Exception as e:
                         logger.warning(f"[STREAMING] partial save on cancel failed: {e}")
+                elif (current_thinking or "").strip() and not in_place:
+                    # Stopped while she was still THINKING: no word of a reply
+                    # yet. The thinking she had is kept, in a row of its own
+                    # that is for the person and never for the model (the mark
+                    # a failed turn's row carries: history skips it, Try again
+                    # replaces it). Before 2026-12 nothing was saved and the
+                    # bubble vanished at Stop: with a reasoning model that is
+                    # most Stops.
+                    try:
+                        self.main_chat.session_manager.add_assistant_final(
+                            content=STOPPED_THINKING, thinking=current_thinking,
+                            metadata={'error': {'stopped': True}})
+                    except Exception as e:
+                        logger.warning(f"[STREAMING] thinking not kept on cancel: {e}")
                 yield {"type": "final", "text": save_content,
                        "cancelled": True, "error": False, "finish": finish}
                 return
@@ -1763,7 +1790,8 @@ class StreamingChat:
                 
                 budget.learn(_fit, (final_metadata or {}).get("tokens"))
                 forced_finish = getattr(forced_final_response, 'finish_reason', None)
-                _stamp_finish(final_metadata, forced_finish, final_content, provider_key)
+                _stamp_finish(final_metadata, forced_finish, final_content, provider_key,
+                              response=forced_final_response)
                 # This call is a call like the others: the metrics table missed
                 # it (2026-12), so a turn that ran out of tool rounds was one
                 # call short in every total. The reply's own footer needs no

@@ -51,7 +51,8 @@ def test_a_reply_cut_by_a_failure_is_kept_with_the_failure_as_its_note():
     e = ConnectionError("peer closed connection without sending complete message body")
     assert sc._keep_partial(e, 'lmstudio', 'The boat leaves at', 'thinking...')
     kw = main.session_manager.add_assistant_final.call_args.kwargs
-    assert kw['content'] == 'The boat leaves at' and 'kept' in kw['metadata']['cutoff']
+    assert kw['content'] == 'The boat leaves at' and 'kept' in kw['metadata']['cutoff']['text']
+    assert set(kw['metadata']['cutoff']) == {'text'}           # the page reads .text; no `limit`: it was an error, not the ceiling
     assert 'error' not in kw['metadata']                      # a real reply: she sees it, Continue can finish it
     assert not sc._keep_partial(e, 'lmstudio', '   ')          # nothing streamed: the error row, as before
     sc.llm_done = True

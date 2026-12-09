@@ -552,7 +552,8 @@ class ExecutionContext:
                 return None                                   # a stub response: nothing real to count
             meta = usage_metadata(self.provider_key, model, response_msg, content or '',
                                   getattr(response_msg, 'thinking', None), t0, t1)
-            _stamp_finish(meta, getattr(response_msg, 'finish_reason', None), content or '', self.provider_key)
+            _stamp_finish(meta, getattr(response_msg, 'finish_reason', None), content or '', self.provider_key,
+                          response=response_msg)
             return meta
         except Exception as e:
             logger.debug(f"[ExecCtx] row metadata skipped: {e}")

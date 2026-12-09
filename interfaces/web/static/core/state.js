@@ -87,6 +87,27 @@ export function setSendLabel(kind) {
     else btn.textContent = kind === 'boot' ? '\u23F3' : '...';
 }
 
+// A typed turn holds Send while it runs (send-handlers.js armLive). Whoever
+// ends the turn gives it back through setProc(false), which is the ONE place
+// the composer is released. Before 2026-12 the hold was undone only by the
+// send's own cleanup, and only if it still owned the abort slot: Stop cleared
+// that slot first (setProc(false) below), so Send came back disabled with
+// "..." on it and a mouse or a phone needed F5. Enter still sent.
+let sendHeld = false;
+export function holdSend() {
+    sendHeld = true;
+    const btn = elements?.sendBtn || document.getElementById('send-btn');
+    if (btn) btn.disabled = true;
+    setSendLabel('busy');
+}
+function freeSend() {
+    if (!sendHeld) return;              // never the boot hold, never a question card's lock
+    sendHeld = false;
+    const btn = elements?.sendBtn || document.getElementById('send-btn');
+    if (btn) btn.disabled = false;
+    setSendLabel('send');
+}
+
 export function setProc(proc) {
     isProc = proc;
     const { sendBtn, stopBtn } = elements;
@@ -98,6 +119,7 @@ export function setProc(proc) {
         stopBtn.style.display = 'none';
         currentAbortController = null;
         isCancelling = false;
+        freeSend();
     }
 }
 

@@ -19,7 +19,7 @@ import uuid
 from typing import Dict, Any, List, Optional, Generator
 
 import config
-from .base import BaseProvider, LLMResponse, ToolCall, retry_on_rate_limit, probe_failed
+from .base import BaseProvider, LLMResponse, ToolCall, block_details, retry_on_rate_limit, probe_failed
 
 logger = logging.getLogger(__name__)
 
@@ -464,6 +464,7 @@ class ClaudeProvider(BaseProvider):
         current_tool_id = None
         current_tool_name = None
         finish_reason = None
+        finish_details = None          # the safety check's own word when it stopped the reply (stop_details)
         usage = None
         
         in_thinking_block = False
@@ -545,6 +546,7 @@ class ClaudeProvider(BaseProvider):
                 elif event_type == "message_delta":
                     if hasattr(event, 'delta') and hasattr(event.delta, 'stop_reason'):
                         finish_reason = event.delta.stop_reason
+                        finish_details = block_details(event.delta) or finish_details
                     if hasattr(event, 'usage'):
                         # The SDK types input_tokens Optional (None, not
                         # absent): a gateway that sends only output_tokens
@@ -608,7 +610,8 @@ class ClaudeProvider(BaseProvider):
             content=full_content if full_content else None,
             tool_calls=final_tool_calls,
             finish_reason=finish_reason,
-            usage=usage
+            usage=usage,
+            finish_details=finish_details
         )
         
         # Build metadata
@@ -1020,5 +1023,6 @@ class ClaudeProvider(BaseProvider):
             content=final_content if final_content else None,
             tool_calls=tool_calls,
             finish_reason=response.stop_reason,
-            usage=usage
+            usage=usage,
+            finish_details=block_details(response)
         )

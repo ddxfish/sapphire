@@ -25,7 +25,7 @@ import {
     getIsCancelling,
     refresh,
     setHistLen,
-    setSendLabel,
+    holdSend,
     getDraftChat,
     setDraftChat,
     noteDraft
@@ -173,8 +173,7 @@ export async function handleSend({ refocus = true, text = null, attach = true } 
         setAbortController(ctl.controller);
         setIsCancelling(false);
         setProc(true);
-        sendBtn.disabled = true;
-        setSendLabel('busy');
+        holdSend();                 // given back by setProc(false), whoever calls it (state.js)
         ui.showStatus();
         ui.updateStatus('Generating...');
     };
@@ -188,9 +187,7 @@ export async function handleSend({ refocus = true, text = null, attach = true } 
         if (ctl.ticket) pending.delete(ctl.ticket);
         if (ctl.armed && ownsLive()) {
             ui.hideStatus();
-            sendBtn.disabled = false;
-            setSendLabel('send');
-            setProc(false);
+            setProc(false);         // frees Send too
         } else if (!ctl.armed && !getIsProc()) {
             ui.hideStatus();                    // the 'Connecting…' hint, nothing else was ours
         }

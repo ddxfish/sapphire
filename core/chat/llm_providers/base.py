@@ -211,6 +211,29 @@ class ToolCall:
 # 'incomplete' to 'length' itself (incomplete also means content filter).
 LENGTH_FINISH = ('length', 'max_tokens')
 
+# finish reasons that mean the reply was STOPPED by the provider or its safety
+# check, not ended by the model: Claude 'refusal' (with stop_details: a
+# category such as cyber or bio, and an explanation), openai-compat
+# 'content_filter', and Gemini's own names where a gateway passes them
+# through. Compared lower-case. A row that ended this way says so
+# (chat_streaming._stamp_finish -> metadata.blocked, drawn by ui.js).
+BLOCK_FINISH = ('refusal', 'content_filter', 'safety', 'prohibited_content', 'blocklist', 'recitation', 'spii')
+
+
+def block_details(source):
+    """{'category', 'explanation'} from a provider's own word on a reply it
+    stopped (Claude: `stop_details` on the message, or on a stream's final
+    delta), or None. Never raises: an SDK that predates the field has none."""
+    try:
+        d = getattr(source, 'stop_details', None)
+        if d is None:
+            return None
+        get = d.get if isinstance(d, dict) else (lambda k: getattr(d, k, None))
+        out = {k: str(get(k))[:400] for k in ('category', 'explanation') if get(k)}
+        return out or None
+    except Exception:
+        return None
+
 
 @dataclass
 class LLMResponse:
@@ -235,6 +258,9 @@ class LLMResponse:
     # visible answer (openai_compat's DashScope-style fallback). The web chat
     # renders it; outbound lanes (ExecutionContext) treat it as no answer.
     content_is_reasoning: bool = False
+    # What the provider said about a reply it stopped (BLOCK_FINISH), when it
+    # says anything: {'category', 'explanation'} (Claude's stop_details).
+    finish_details: Optional[Dict[str, Any]] = None
     
     @property
     def has_tool_calls(self) -> bool:
