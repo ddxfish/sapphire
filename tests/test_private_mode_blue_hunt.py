@@ -271,3 +271,230 @@ def test_ssh_asks_ssh_itself_where_a_short_name_goes(private_turn, monkeypatch):
     said['rc'] = 255
     assert ssh_tool._private_and_far({'host': 'prod', 'user': 'me'}) is True
 
+
+
+# ── wave P3: a scheduled task while the person is in private mode (Krem's own fear) ──
+
+def _chatless_run(monkeypatch, task, live_private, reply="the vault persona's reply"):
+    """One run of the chatless task lane with a stand-in turn: (result,
+    what the carrier was built with, every delivery the lane made)."""
+    import threading
+    import core.continuity.execution_context as ec
+    from core.continuity.executor import ContinuityExecutor
+
+    class _Ctx:
+        cancelled = False
+
+        def __init__(self, fm, engine, task_settings, **kw):
+            self._prompt_privacy_required = live_private       # what _build_prompt found: stored OR the prompt's own, live
+
+        def run(self, msg, images=None):
+            return reply
+
+    monkeypatch.setattr(ec, 'ExecutionContext', _Ctx)
+    carrier, out = [], []
+    sm = SimpleNamespace(make_ephemeral_override=lambda ts, privacy_required=False: carrier.append(privacy_required) or {})
+    ex = ContinuityExecutor.__new__(ContinuityExecutor)
+    ex.system = SimpleNamespace(llm_chat=SimpleNamespace(function_manager=None, tool_engine=None, session_manager=sm))
+    ex._voice_lock = threading.Lock()
+    ex._snapshot_voice, ex._apply_voice, ex._restore_voice = (lambda: {}), (lambda t: None), (lambda s: None)
+    ex._reply_channel = lambda t: None
+    ex._deliver = lambda task, response, private, cb, tts, browser, chat_settings=None: out.append((response, private))
+    result = ex._run_background(task, {"errors": [], "responses": []}, response_cb=lambda text: None)
+    return result, carrier, out
+
+
+def test_a_chatless_task_that_ran_private_delivers_as_private(monkeypatch):
+    """A heartbeat with no chat on the `default` prompt wears the outfit the
+    person wears NOW. Fired while they sat in a private chat on a vault
+    preset, it rendered that persona, and its reply was then handed out on the
+    STORED flag alone: kept in the plain tasks file (shown on the Schedule
+    page while the vault is locked), sent out as an event's answer, spoken
+    through any voice. The live privacy decides the carrier and every delivery."""
+    task = {'name': 'hourly', 'prompt': 'default', 'privacy_required': False, 'tts_enabled': True}
+    result, carrier, out = _chatless_run(monkeypatch, task, live_private=True)
+    assert carrier == [True], "the turn itself runs as a private one: hooks, tools and speech judge it so"
+    assert out == [("the vault persona's reply", True)]
+    assert result.get('private') is True and result['success'] is True
+
+
+def test_an_ordinary_chatless_task_is_delivered_as_ever(monkeypatch):
+    task = {'name': 'hourly', 'prompt': 'default', 'privacy_required': False}
+    result, carrier, out = _chatless_run(monkeypatch, task, live_private=False, reply='good morning')
+    assert carrier == [False] and out == [('good morning', False)] and 'private' not in result
+
+
+def test_a_task_stored_as_private_stays_private_whatever_is_worn(monkeypatch):
+    task = {'name': 'diary nudge', 'prompt': 'default', 'privacy_required': True}
+    result, carrier, out = _chatless_run(monkeypatch, task, live_private=False)
+    assert carrier == [True] and out[0][1] is True and result.get('private') is True
+
+
+def test_the_delivery_of_a_private_run_stores_sends_and_speaks_nothing_public(monkeypatch):
+    """What `private` means at the door every task's reply leaves by."""
+    from core.continuity import executor as exmod
+    from core.continuity.executor import ContinuityExecutor
+    sent, said, events = [], [], []
+    monkeypatch.setattr(exmod, 'publish', lambda name, data=None, **kw: events.append(name))
+    ex = ContinuityExecutor.__new__(ContinuityExecutor)
+    ex.system = SimpleNamespace(tts=SimpleNamespace(speak_sync=lambda text, chat_settings=None, voice=None: said.append(chat_settings)))
+    ex._task_voice = lambda task, chat_settings=None: {'voice': None, 'pitch': None, 'speed': None}
+    ex._deliver({'name': 't'}, 'her words', True, sent.append, True, False)
+    assert sent == [], "no reply callback: nothing to the tasks file's last_response, nothing to Telegram, Discord or mail"
+    assert said == [{'private_chat': True}], "her voice is judged as a private chat's: a cloud voice refuses"
+    ex._deliver({'name': 't'}, 'her words', True, sent.append, True, True)
+    assert events == [] and sent == [], "and never to the browser as text"
+
+
+def test_the_stamp_on_a_task_never_comes_from_what_is_worn_at_the_moment(monkeypatch):
+    """`default` is not a stored prompt: it is the outfit worn now. Stamped at
+    save time, a task saved while the person sat in a private chat was private
+    for good: local model only, nothing delivered, failing with no local model
+    up ("the morning reminder breaks because they were in private mode")."""
+    from core import prompts
+    from core.continuity.scheduler import ContinuityScheduler
+    monkeypatch.setattr(prompts, 'get_prompt', lambda name: {'name': name, 'privacy_required': True})
+    assert ContinuityScheduler._prompt_requires_privacy('default') is False
+    assert ContinuityScheduler._prompt_requires_privacy('a-private-preset') is True, "a NAMED private prompt still stamps"
+
+
+def test_a_key_that_runs_a_task_is_not_handed_a_private_runs_reply():
+    src = (ROOT / 'core/routes/system.py').read_text(encoding='utf-8')
+    body = src.split('def run_continuity_task(')[1].split('\n@router.', 1)[0]
+    assert 'if token_caller(request) and isinstance(result, dict) and result.get("private"):' in body
+    assert '"responses": []' in body
+
+
+# ── wave P3: a private chat held open by a reply that will not stop, after a lock ──
+
+class _Held:
+    """The store's own methods over a stand-in state: the open chat is private and the vault is locked."""
+    def __init__(self, sealed=True):
+        from core.chat.history import ChatSessionManager
+        self.current_settings = {'private_chat': True, 'custom_context': 'what I told her in private', 'prompt': 'midnight'}
+        self._sealed = sealed
+        self.get_chat_settings = ChatSessionManager.get_chat_settings.__get__(self)
+        self._inside_the_open_chats_turn = ChatSessionManager._inside_the_open_chats_turn
+
+    def pointer_sealed(self):
+        return self._sealed
+
+
+def test_only_the_stuck_turn_itself_reads_the_held_chats_settings():
+    """Locked, a reply still holding the pointer: every reader of "the open
+    chat" gets the flag alone (each gate still sees a private chat). The turn
+    that holds it reads its own."""
+    from core.chat import stream_brain
+    held = _Held()
+    assert held.get_chat_settings() == {'private_chat': True}
+    token = stream_brain.set_own({'system_prompt': 'x', 'tools': []})
+    try:
+        assert held.get_chat_settings()['custom_context'] == 'what I told her in private'
+    finally:
+        stream_brain.reset_own(token)
+    assert _Held(sealed=False).get_chat_settings()['prompt'] == 'midnight', "unlocked, or an ordinary chat: as ever"
+
+
+def test_a_held_chat_is_not_cleared_and_no_persona_is_made_from_it():
+    hist = (ROOT / 'core/chat/history.py').read_text(encoding='utf-8')
+    clear = hist.split('    def clear(self):')[-1].split('\n    def ', 1)[0]          # the store's, not the history buffer's
+    assert clear.index('if eff_name == self.active_chat_name and self.pointer_sealed():') < clear.index('eff_chat.clear()')
+    assert clear.index('self.pointer_sealed():') < clear.index('DELETE FROM tool_images')
+    content = (ROOT / 'core/routes/content.py').read_text(encoding='utf-8')
+    route = content.split('async def create_persona_from_chat(')[1].split('\n@router.', 1)[0]
+    assert route.index('pointer_sealed() is True') < route.index('get_chat_settings()')
+
+
+def test_the_eviction_lands_when_the_pointer_is_free():
+    """It was retried only when NO stream ran anywhere: a call, a room seat or
+    a cadence turn overlapping the stuck turn's end left the private chat
+    open and sealed until the whole house fell quiet."""
+    hist = (ROOT / 'core/chat/history.py').read_text(encoding='utf-8')
+    end = hist.split('    def end_streaming(')[1].split('\n    @contextmanager', 1)[0]
+    assert '_pointer_free = self._pointer_streams == 0' in end
+    assert 'if _no_streams or _pointer_free:' in end
+
+
+def test_a_null_is_not_a_release():
+    """`private_chat: null` in a settings write read as False: the chat was decrypted."""
+    hist = (ROOT / 'core/chat/history.py').read_text(encoding='utf-8')
+    assert hist.count("get('private_chat', 0) is None:") == 2, "both settings writers"
+
+
+def test_making_a_chat_private_says_so_when_it_could_not_be_encrypted(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core.routes import chat as routes
+    from core import notify
+    shown = []
+    monkeypatch.setattr(notify, 'flash', lambda message, level='info', **kw: shown.append((level, message)))
+    refuses = SimpleNamespace(private_unsealed=lambda name: "🔒 This chat is marked private, but it could not be encrypted, "
+                              "so nothing more is written to it until that is fixed. /repair can check it.")
+    routes._say_if_not_encrypted(refuses, 'diary', {'private_chat': True})
+    assert len(shown) == 1 and shown[0][0] == 'warning' and 'still stored unencrypted' in shown[0][1]
+    routes._say_if_not_encrypted(refuses, 'diary', {'voice': 'amy'})                 # not a flip: not asked
+    routes._say_if_not_encrypted(SimpleNamespace(private_unsealed=lambda name: None), 'diary', {'private_chat': True})
+    assert len(shown) == 1
+
+
+# ── wave P3, the re-check (an Opus scout on the nine fixes) ──
+
+def test_a_task_into_an_ordinary_chat_delivers_on_the_runs_live_privacy_too():
+    """The chatless lane was fixed and the lane beside it was not: a task that
+    answers into a chat ran local-only on the live flag and still sent its
+    reply out on the stored one."""
+    src = (ROOT / 'core/continuity/executor.py').read_text(encoding='utf-8')
+    lane = src.split('# P3-T5: privacy is the TASK\'s chat\'s, never the operator\'s. And')[1][:900]
+    assert 'or getattr(ctx, "_prompt_privacy_required", False) is True)' in lane
+    assert 'self._deliver(task, response, _private,' in lane and 'result["private"] = True' in lane
+
+
+def test_a_schedule_run_for_each_person_is_private_if_any_run_was():
+    from core.continuity.executor import ContinuityExecutor
+    merged = ContinuityExecutor._merged([{'success': True, 'private': True, 'responses': [{'output': 'hers'}], 'errors': []},
+                                         {'success': True, 'responses': [{'output': 'his'}], 'errors': []}])
+    assert merged.get('private') is True, "the merged answer carries her reply: a key is not handed it"
+    plain = ContinuityExecutor._merged([{'success': True, 'responses': [], 'errors': []}] * 2)
+    assert 'private' not in plain
+
+
+def test_unticking_private_on_a_default_task_does_not_depend_on_what_is_worn(monkeypatch):
+    from core import prompts
+    from core.continuity.scheduler import ContinuityScheduler
+    monkeypatch.setattr(prompts, 'get_prompt', lambda name: {'name': name, 'privacy_required': True})
+    assert ContinuityScheduler._prompt_known_public('default') is True
+    assert ContinuityScheduler._prompt_known_public('a-private-preset') is False
+
+
+def test_the_by_name_reader_of_the_open_chat_is_behind_the_same_wall():
+    from core.chat.history import ChatSessionManager
+    held = _Held()
+    held.active_chat_name = 'diary'
+    held.get_settings_for = ChatSessionManager.get_settings_for.__get__(held)
+    assert held.get_settings_for('diary') == {'private_chat': True}
+
+
+def test_a_refused_clear_is_said_not_reported_as_done():
+    """clear() answered None when it refused: the route said "All chat history
+    cleared" and told every tab, her tool said "Chat reset", and the rows came
+    back at the unlock."""
+    hist = (ROOT / 'core/chat/history.py').read_text(encoding='utf-8')
+    clear = hist.split('    def clear(self):')[-1].split('\n    def ', 1)[0]
+    assert clear.count('return False') == 2 and clear.rstrip().endswith(
+        'return True         # False above: it refused and nothing was touched (the callers say so)')
+    assert 'elif sm.clear() is False:' in (ROOT / 'core/routes/chat.py').read_text(encoding='utf-8')
+    assert 'if sm.clear() is False:' in (ROOT / 'functions/meta.py').read_text(encoding='utf-8')
+    assert 'if self.session_manager.clear() is False:' in (ROOT / 'core/chat/chat.py').read_text(encoding='utf-8')
+
+
+def test_an_agent_says_whether_its_chat_is_private():
+    """Unsaid, its vault reader followed the prompt's live privacy alone: an
+    ordinary chat's agent on `default`, started while the person wore a vault
+    outfit, opened the vault and reported into that chat."""
+    src = (ROOT / 'core/plugins/agents/agent_kind.py').read_text(encoding='utf-8')
+    assert "task_settings['chat_private'] = bool(self.privacy)" in src
+    assert src.index("task_settings['chat_private'] = bool(self.privacy)") < src.index("ctx = ExecutionContext(fm, te, task_settings,")
+
+
+def test_private_chat_is_true_or_false_at_the_door():
+    route = (ROOT / 'core/routes/chat.py').read_text(encoding='utf-8')
+    assert "if 'private_chat' in new_settings and not isinstance(new_settings['private_chat'], bool):" in route

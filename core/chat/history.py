@@ -1457,13 +1457,14 @@ class ChatSessionManager:
         Sets the chat's idle event on its 1→0 and the global no-streams
         event when the total reaches 0 so waiters proceed immediately.
         """
-        _no_streams = False
+        _no_streams = _pointer_free = False
         with self._lock:
             cur = getattr(self, '_streaming_count', 0)
             self._streaming_count = cur - 1 if cur > 0 else 0
             if not pinned:
                 p = getattr(self, '_pointer_streams', 0)
                 self._pointer_streams = p - 1 if p > 0 else 0
+                _pointer_free = self._pointer_streams == 0
             name = chat_name or getattr(self, 'active_chat_name', None)
             if name:
                 m = self._chat_streams_map()
@@ -1490,7 +1491,11 @@ class ChatSessionManager:
         # when unsealed or active isn't private) and never raises. Outside
         # the lock: the eviction publishes a switch event — keep bus fan-out
         # out of the history lock.
-        if _no_streams:
+        # ...and the POINTER's own 1→0 is enough (set_active_chat asks only
+        # that): waiting for every stream anywhere, a call, a room seat or a
+        # cadence turn overlapping the stuck turn's end left the private chat
+        # open and sealed until the whole house next fell quiet.
+        if _no_streams or _pointer_free:
             try:
                 if _vault_sealed():
                     self.evict_private_active()
@@ -5412,12 +5417,21 @@ class ChatSessionManager:
                 # message before reaching here; this is the belt.
                 logger.warning("[EPHEMERAL] clear() refused — this turn has "
                                "no chat (background task)")
-                return
+                return False
         except ImportError:
             pass
         with self._lock:
             eff_chat = self._effective_chat()
             eff_name = self._effective_chat_name()
+            if eff_name == self.active_chat_name and self.pointer_sealed():
+                # Locked, with a reply that would not stop still on this private
+                # chat. The save below is refused (no key), but the buffer was
+                # emptied and the chat's images deleted all the same, and an
+                # unlock before the eviction landed then wrote the empty list
+                # over the stored rows (Blue hunt, the P2 re-check). Nothing is
+                # touched: unlock, then clear.
+                logger.warning("[VAULT] clear refused — the open chat is private and the vault is locked")
+                return False
             eff_chat.clear()
             eff_chat._in_tool_cycle = False
             # Clear means WIPE, not window-resync: reset the watermark offset to 0
@@ -5449,6 +5463,7 @@ class ChatSessionManager:
                                            chat_name=eff_name))
         except Exception as e:
             logger.warning(f"chat_cleared hook dispatch failed: {e}")
+        return True         # False above: it refused and nothing was touched (the callers say so)
 
     def edit_message_by_content(self, role: str, original_content: str, new_content: str) -> bool:
         """Edit message and save."""
@@ -5469,7 +5484,27 @@ class ChatSessionManager:
                 return dict(o["settings"])
         except Exception:
             pass
+        if self.pointer_sealed() and not self._inside_the_open_chats_turn():
+            # Locked, and a reply that would not stop still holds the pointer on
+            # a private chat: its settings sit decrypted in memory (Custom
+            # Context, the prompt's name, its scopes). Only that turn is handed
+            # them. Every other reader of "the open chat" gets the flag alone,
+            # so each gate still sees a private chat and nothing else is served:
+            # /api/status did this by hand, and the status page, /api/init, the
+            # toolset and spice routes and persona-from-chat did not (Blue hunt,
+            # the P2 re-check).
+            return {'private_chat': True}
         return self.current_settings.copy()
+
+    @staticmethod
+    def _inside_the_open_chats_turn() -> bool:
+        """Is this context the open chat's own turn (it wears the brain it built:
+        core/chat/chat_streaming.py)? A thread it starts is not."""
+        try:
+            from core.chat.stream_brain import get_own
+            return get_own() is not None
+        except Exception:
+            return False
 
     def metrics_chat_label(self) -> str:
         """Chat label for the token-metrics deposit. token_usage.db is
@@ -5496,6 +5531,8 @@ class ChatSessionManager:
         """Read a specific chat's settings from disk (does NOT activate it).
         Returns None if the chat doesn't exist."""
         if chat_name and chat_name == self.active_chat_name:
+            if self.pointer_sealed() and not self._inside_the_open_chats_turn():
+                return {'private_chat': True}       # locked, held by a stuck reply: the flag alone (get_chat_settings)
             return self.current_settings.copy()
         self._ensure_db()
         try:
@@ -5584,6 +5621,10 @@ class ChatSessionManager:
                                    "names a sealed vault prompt")
                     return False
                 was_priv = bool(self.current_settings.get('private_chat'))
+                if settings.get('private_chat', 0) is None:
+                    # null is not a choice: read as False it RELEASED the chat
+                    # (decrypted it), and stored it would unmark a private one
+                    settings = {k: v for k, v in settings.items() if k != 'private_chat'}
                 new_priv = bool(settings.get('private_chat', was_priv))
                 # Ruling F1 refusal LIFTED (v1.3, 2026-08-15): game/story
                 # chats may be private now — their journals/saves live in
@@ -5691,6 +5732,8 @@ class ChatSessionManager:
                                    "names a sealed vault prompt")
                     return False
                 was_priv = bool(s.get('private_chat'))
+                if patch.get('private_chat', 0) is None:
+                    patch = {k: v for k, v in patch.items() if k != 'private_chat'}     # null is not a release (see the twin)
                 new_priv = bool(patch.get('private_chat', was_priv))
                 # Ruling F1 refusal LIFTED (v1.3, 2026-08-15) — see the
                 # update_chat_settings twin.

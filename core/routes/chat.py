@@ -1238,8 +1238,11 @@ async def remove_history_messages(request: Request, _=Depends(require_login), sy
             if target != sm.get_active_chat_name():          # a rail bound by name: that chat, never the pointer's
                 if not sm.clear_chat(target):
                     raise HTTPException(status_code=409, detail=f"'{target}' could not be cleared (streaming, or sealed)")
-            else:
-                sm.clear()
+            elif sm.clear() is False:
+                # it refused (a private chat held after a lock): the route said
+                # "cleared" and told every tab so, and the rows came back at unlock
+                raise HTTPException(status_code=409, detail="This chat is private and the vault is locked. "
+                                                            "Unlock it, then clear it.")
             origin = request.headers.get('X-Session-ID')
             publish(Events.CHAT_CLEARED, {"chat_name": target, "origin": origin})
             return {"status": "success", "message": "All chat history cleared."}
@@ -2203,6 +2206,29 @@ async def chat_ghost_last(chat_name: str, _=Depends(require_login), system=Depen
             "ghost": got[1] if got else None, "at": got[0] if got else None}
 
 
+def _say_if_not_encrypted(session_manager, chat_name, new_settings):
+    """A chat was just MADE private: if it could not be encrypted, the person
+    is told at the click. The flag stays by ruling and nothing more is written
+    to the chat in plain text (ChatSessionManager.private_unsealed), but what
+    it already holds is still plain on disk: the flip answered success and
+    showed the chat as private with nothing said (Blue hunt, the P2 re-check).
+    A passing toast, never a stored row. Never raises."""
+    try:
+        if (new_settings or {}).get('private_chat') is not True:
+            return
+        words = session_manager.private_unsealed(chat_name)
+        if isinstance(words, str) and words:
+            from core import notify
+            if "Couldn't check" in words:
+                words = ("🔒 This chat is marked private, but I couldn't check that it was encrypted. "
+                         "Its next message will check again.")
+            notify.flash(words.replace("so nothing more is written to it until that is fixed",
+                                       "so what it already holds is still stored unencrypted, "
+                                       "and nothing more is written to it until that is fixed"), 'warning', seconds=20)
+    except Exception as e:
+        logger.debug(f"[VAULT] the not-encrypted notice was not shown: {e}")
+
+
 @router.put("/api/chats/{chat_name}/settings")
 async def update_chat_settings(chat_name: str, request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Update settings for active chat."""
@@ -2214,6 +2240,10 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
         session_manager = system.llm_chat.session_manager
         from core.chat.request_keys import from_a_request
         new_settings = from_a_request(data["settings"])     # the keys only code writes are dropped; the stored ones stay
+        if 'private_chat' in new_settings and not isinstance(new_settings['private_chat'], bool):
+            # true or false, nothing else: 1 or "false" read as true in the store while the
+            # checks here ask `is True`, so the flip skipped the busy check; null read as a release
+            raise HTTPException(status_code=400, detail="private_chat is true or false.")
 
         # User activity for the vault idle clock (ruling 2026-08-15). The
         # PERSON's: an API key doing this every few minutes kept the vault
@@ -2340,6 +2370,7 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
             # tmp/chat-surface-plan.md.)
             if not session_manager.set_named_chat_settings(chat_name, new_settings):
                 raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
+            _say_if_not_encrypted(session_manager, chat_name, new_settings)
             origin = request.headers.get('X-Session-ID')
             publish(Events.CHAT_SETTINGS_CHANGED, {"chat": chat_name, "settings": new_settings, "origin": origin})
             return {"status": "success", "message": f"Settings updated for '{chat_name}'",
@@ -2351,6 +2382,7 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
         if not session_manager.update_chat_settings(new_settings,
                                                     expected_active=chat_name):
             raise HTTPException(status_code=500, detail="Failed to update settings")
+        _say_if_not_encrypted(session_manager, chat_name, new_settings)
 
         # Cosmetic-only writes (scene modal motion/background clicks) skip
         # the full brain re-apply — prompt, scope reset, spice re-roll (a

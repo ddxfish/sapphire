@@ -513,6 +513,13 @@ class ContinuityScheduler:
         Unresolvable (or any error) → False: the carrier this feeds is
         OR-ed with the LIVE derivation at run time, so a miss here can
         only under-stamp at edit time, never weaken an existing True."""
+        if name == 'default':
+            # Not a stored prompt: the outfit the person wears at this moment
+            # (core/prompt_crud.get_prompt). Its privacy is read at each RUN.
+            # Stamped here, a task saved while they sat in a private chat was
+            # private for good: local model only, nothing delivered, failing
+            # with no local model up, whatever they wore later (Blue hunt).
+            return False
         try:
             from core import prompts
             p = prompts.get_prompt(name)
@@ -523,6 +530,8 @@ class ContinuityScheduler:
     @staticmethod
     def _prompt_known_public(name: str) -> bool:
         """The prompt resolves right now and does not require privacy."""
+        if name == 'default':
+            return True         # the outfit worn at the moment is not this task's privacy: see _prompt_requires_privacy
         try:
             from core import prompts
             p = prompts.get_prompt(name)

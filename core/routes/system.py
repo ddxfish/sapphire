@@ -882,6 +882,13 @@ def run_continuity_task(task_id: str, request: Request, _=Depends(require_login)
             if missing is not None:
                 raise HTTPException(status_code=403, detail=token_perms.refusal(missing, "Running this task"))
     result = system.continuity_scheduler.run_task_now(task_id)
+    if token_caller(request) and isinstance(result, dict) and result.get("private"):
+        # Private only at RUN time (a task on `default` while the person wears a
+        # private outfit, a prompt moved into the vault since): the check above
+        # reads what is stored and let the key run it, and the answer carried
+        # her reply (Blue hunt, 2026-12-08).
+        result = {**result, "responses": [],
+                  "detail": "This run was private: its reply is not shown to an API token."}
     return result
 
 

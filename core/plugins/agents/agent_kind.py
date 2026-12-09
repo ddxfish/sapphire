@@ -235,6 +235,12 @@ class Agent(BaseAgent):
             **scope_settings,
             **tool_rule,
         }
+        # Whether its chat is private, said outright (ExecutionContext: the vault
+        # is read for a PRIVATE chat's run only). Left unsaid, the run's vault
+        # reader followed the prompt's live privacy alone: an agent of an
+        # ORDINARY chat on `default`, started while the person wore a vault
+        # outfit, opened the vault and reported into that chat (Blue hunt).
+        task_settings['chat_private'] = bool(self.privacy)
         if self.privacy:
             # the same carrier the continuity executor uses (Phase 0):
             # ExecutionContext gates provider selection AND network tools off it

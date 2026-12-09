@@ -1217,6 +1217,10 @@ async def create_persona_from_chat(request: Request, _=Depends(require_login), s
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
 
+    if system.llm_chat.session_manager.pointer_sealed() is True:
+        # locked, a reply that would not stop still holding a private chat: its
+        # settings are not read into a plaintext persona
+        raise HTTPException(status_code=409, detail="This chat is private and the vault is locked. Unlock it first.")
     chat_settings = system.llm_chat.session_manager.get_chat_settings()
     # Personas are one plaintext file, shown in every chat. A private chat's
     # Custom Context is words typed in private: it does not ride along (it

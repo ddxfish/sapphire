@@ -1095,7 +1095,8 @@ def _reset_chat(args):
                     "nothing was reset. Name the target instead: "
                     "reset_chat(chat_name='...', reason='...').", False)
         logger.info("AI INITIATED CHAT RESET")       # never her reason: it describes the conversation
-        sm.clear()  # clears + persists the EFFECTIVE chat and publishes CHAT_CLEARED
+        if sm.clear() is False:  # clears + persists the EFFECTIVE chat and publishes CHAT_CLEARED
+            return "The chat could not be reset right now: nothing was changed.", False
         if not _ov:
             # Transient TTL prompt pieces are process-GLOBAL and ride the
             # operator's live prompt — only an operator-lane reset clears

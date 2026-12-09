@@ -283,6 +283,10 @@ class ContinuityExecutor:
         out['success'] = all(isinstance(r, dict) and r.get('success') for r in runs)
         out['responses'] = [x for r in runs if isinstance(r, dict) for x in (r.get('responses') or [])]
         out['errors'] = [x for r in runs if isinstance(r, dict) for x in (r.get('errors') or [])]
+        if any(isinstance(r, dict) and r.get('private') for r in runs):
+            out['private'] = True           # one person's private run makes the merged answer private (it carries their reply)
+        else:
+            out.pop('private', None)
         return out
 
     def _run(self, task: Dict[str, Any], event_data: str = None,
@@ -643,10 +647,23 @@ class ContinuityExecutor:
                     # makes chatlessness first-class: writers refuse loudly,
                     # readers see the task's declared settings. Same span
                     # discipline as the foreground lane — ctx.run only.
+                    # Its privacy is the LIVE one (what the context found when it
+                    # built the prompt: the stored flag OR the prompt's own, and
+                    # `default` is the outfit the person wears NOW). The carrier
+                    # and the delivery below took the STORED flag alone: a
+                    # heartbeat on `default`, fired while the person sat in a
+                    # private chat wearing a vault preset, rendered that persona
+                    # and then stored her reply in the plain tasks file, sent it
+                    # out as an event's answer and spoke it through any voice
+                    # (Blue hunt, 2026-12-08: Krem's own fear, found by a scout).
+                    _private = bool(task_settings.get("privacy_required")) \
+                        or getattr(ctx, "_prompt_privacy_required", False) is True
+                    if _private:
+                        result["private"] = True
                     from core.chat import stream_brain
                     _brain_token = stream_brain.set_override(
                         self.system.llm_chat.session_manager
-                            .make_ephemeral_override(task_settings))
+                            .make_ephemeral_override(task_settings, privacy_required=_private))
                     try:
                         response = ctx.run(msg, images=_ev_images)
                     finally:
@@ -655,9 +672,9 @@ class ContinuityExecutor:
                     if getattr(ctx, "cancelled", False):
                         result["cancelled"] = True   # response is "" — nothing below fires
 
-                    # P3-T5 (background/ephemeral path — no target chat):
-                    # privacy_required is the carrier.
-                    self._deliver(task, response, bool(task_settings.get("privacy_required")),
+                    # P3-T5 (background/ephemeral path — no target chat): the
+                    # run's own privacy (above) decides every delivery.
+                    self._deliver(task, response, _private,
                                   response_cb, tts_enabled, browser_tts)
 
                     result["responses"].append({
@@ -1077,9 +1094,16 @@ class ContinuityExecutor:
                             "error": degraded,
                         })
 
-                # P3-T5: privacy is the TASK's chat's, never the operator's.
-                self._deliver(task, response,
-                              bool(chat_settings.get("private_chat")) or bool(task_settings.get("privacy_required")),
+                # P3-T5: privacy is the TASK's chat's, never the operator's. And
+                # the run's own LIVE one, as in the chatless lane: a prompt that
+                # became private after the task was saved (or `default` while a
+                # private outfit is worn) ran local-only, and its reply still
+                # went out on the stored flag (Blue hunt, the P3 re-check).
+                _private = (bool(chat_settings.get("private_chat")) or bool(task_settings.get("privacy_required"))
+                            or getattr(ctx, "_prompt_privacy_required", False) is True)
+                if _private:
+                    result["private"] = True
+                self._deliver(task, response, _private,
                               response_cb, tts_enabled, browser_tts, chat_settings=chat_settings)
 
                 result["responses"].append({

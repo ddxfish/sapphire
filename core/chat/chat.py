@@ -1012,7 +1012,8 @@ class LLMChat:
         ).as_tuple()
 
     def reset(self):
-        self.session_manager.clear()
+        if self.session_manager.clear() is False:
+            return False            # it refused: nothing was cleared, nothing else is reset
         from core.chat.function_manager import reset_scopes
         reset_scopes()
         return True
