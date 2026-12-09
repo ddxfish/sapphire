@@ -717,6 +717,15 @@ def lock(reason="", wait=False) -> bool:
         revalidate_active(reason="vault locked")
     except Exception as e:
         logger.warning(f"[VAULT] live prompt re-render after lock failed: {e}")
+    # ...and the vault's piece KEYS leave the outfit, last: the re-render above
+    # puts a worn preset on again with every key it lists, and with an ordinary
+    # chat open nothing else drops them (the eviction only runs for a private
+    # one). Asked of the sealed sidecar, the key being gone (holds_piece).
+    try:
+        from core import prompt_state
+        prompt_state.drop_vault_pieces()
+    except Exception as e:
+        logger.warning(f"[VAULT] vault pieces not taken out of the worn outfit after lock: {e}")
     try:
         from core import ghost_messages
         ghost_messages.forget_all()       # the sidebar's "last ghost" memory, every chat

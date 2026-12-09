@@ -541,6 +541,24 @@ class StreamingChat:
                 except Exception:
                     pass
 
+            # EVERY lane of a TURN: a chat marked private is encrypted before this
+            # turn writes a row to it (ChatSessionManager.private_unsealed), asked
+            # by name. What reaches a chat without a turn of its own (a task's
+            # transcript, a room's lines, a tool image, a plugin's chat data)
+            # asks at its own writer in the store.
+            try:
+                _unsealed = self.main_chat.session_manager.private_unsealed(
+                    getattr(self, "target_chat", None) or self.active_chat_name)
+            except Exception as _ue:
+                logger.warning(f"[VAULT] the encrypted-before-writing check failed, turn refused: {type(_ue).__name__}")
+                _unsealed = ("🔒 Couldn't check that this private chat is encrypted, so nothing was sent. "
+                             "Try again in a moment.")
+            if isinstance(_unsealed, str) and _unsealed:
+                yield {"type": "content", "text": _unsealed}
+                yield self._emit_llm_done(tts_pump, refused=True)
+                yield {"type": "final", "text": _unsealed, "cancelled": False, "error": True}
+                return
+
             # A1: if this stream has an EXPLICIT target chat (driver/phone — web
             # passes None), install a per-context brain override so the whole turn
             # — messages, provider, persona, tools, scopes — runs in THAT chat from

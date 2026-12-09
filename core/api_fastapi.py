@@ -885,6 +885,17 @@ def _apply_prompt_setting(system, settings: dict):
             logger.info(f"Outfit put on: {prompt_name}")
         else:
             logger.error(f"Preset '{prompt_name}' failed to apply — the outfit worn is kept")
+        if not (settings or {}).get('private_chat'):
+            # ...and again AFTER it: putting the preset on wears every key it
+            # lists, the vault's among them (the full view), which undid the
+            # drop above for an ordinary chat on a preset with a vault piece
+            # (Blue hunt, the P2 re-check). Their text never rendered there;
+            # their names rode the outfit.
+            try:
+                from core import prompt_state
+                prompt_state.drop_vault_pieces()
+            except Exception as e:
+                logger.warning(f"could not clear vault pieces after the outfit was put on: {e}")
     # Vault names and names a locked vault may hold stay off the bus (every
     # open tab receives it): the pages only need to know to look again.
     from core.brain import may_name

@@ -2737,6 +2737,9 @@ class ChatSessionManager:
         write."""
         if self.is_streaming(chat_name):
             return False, "Chat is streaming — try again in a moment"
+        _unsealed = self.private_unsealed(chat_name)
+        if isinstance(_unsealed, str):
+            return False, _unsealed      # marked private and not encrypted: never rewritten in plain text
         if chat_name in self._rows_degraded:
             # F2 latch: trim/compress must not rewrite over unreadable rows.
             return False, (f"Chat '{chat_name}' is degraded (unreadable rows) "
@@ -3210,9 +3213,25 @@ class ChatSessionManager:
         """Raise if this chat can't accept plugin data right now."""
         if self._vault_hidden(chat_name):
             raise RuntimeError("plugin data write refused — chat hidden (vault sealed)")
-        if not conn.execute("SELECT 1 FROM chats WHERE name = ?",
-                            (chat_name,)).fetchone():
+        row = conn.execute("SELECT settings, vaulted FROM chats WHERE name = ?", (chat_name,)).fetchone()
+        if not row:
             raise ValueError(f"Chat '{chat_name}' not found")
+        if not row["vaulted"]:
+            # Marked private and not encrypted, with the vault open: a story's
+            # journal or a game's save would be stored in plain text under a
+            # private chat (the payload picks its form from `vaulted`). Only
+            # asked here, never encrypted here: a transaction is open. The
+            # chat's next turn encrypts it (private_unsealed) or says why not.
+            try:
+                from core import prompt_vault
+                vs = prompt_vault.vault_status()
+                s = self._settings_dict(row["settings"], chat_name)
+                plain_private = bool(vs.get('exists') and vs.get('unlocked')
+                                     and isinstance(s, dict) and s.get("private_chat"))
+            except Exception:
+                plain_private = True
+            if plain_private:
+                raise RuntimeError("plugin data write refused — chat is marked private and is not encrypted yet")
 
     def _plugin_data_decode(self, value, chat_name: str):
         """Stored value → Python object; None = unreadable (logged in the
@@ -4466,13 +4485,71 @@ class ChatSessionManager:
             logger.error(f"unvault_chat failed: {e}")
             return False, str(e)
 
+    def private_unsealed(self, chat_name: str) -> Optional[str]:
+        """A chat MARKED private must be ENCRYPTED before a turn writes to it.
+        None when it is, or when the question does not arise (no vault, a
+        locked one, an ordinary chat, a chat that is not there). Else it is
+        encrypted now; and if that fails, the words for the person: the turn
+        is refused, nothing is written.
+
+        Making a chat private sets the flag first and encrypts second. When
+        the encryption failed the flag stayed by ruling (the private rules
+        still apply, the unlock sweep retries), and every writer chooses its
+        form from `vaulted`: the chat showed as private and stored each new
+        message in plain text, for ever when the failure was a latched one
+        (Blue hunt, 2026-12-08). The words name no chat: a task's refusal
+        goes to places a name must not."""
+        try:
+            from core import prompt_vault
+            vs = prompt_vault.vault_status()
+            if not chat_name or not (vs.get('exists') and vs.get('unlocked')):
+                return None
+            self._ensure_db()
+            with self._get_connection() as conn:
+                row = conn.execute("SELECT settings, vaulted FROM chats WHERE name = ?", (chat_name,)).fetchone()
+            if not row or row["vaulted"]:
+                return None
+            s = self._settings_dict(row["settings"], chat_name)
+            marked = isinstance(s, dict) and s.get("private_chat")
+            if not marked and chat_name == self.active_chat_name:
+                # a flip whose save failed: memory says private, the store does not yet
+                marked = bool((self.current_settings or {}).get("private_chat"))
+            if not marked:
+                return None
+        except Exception as e:
+            logger.warning(f"[VAULT] could not check that a private chat is encrypted, turn refused: {type(e).__name__}")
+            return ("🔒 Couldn't check that this private chat is encrypted, so nothing was sent. "
+                    "Try again in a moment.")
+        ok, err = self.vault_chat(chat_name)
+        if ok:
+            logger.info("[VAULT] a chat marked private was not encrypted yet: encrypted before its turn")
+            return None
+        logger.warning(f"[VAULT] a chat marked private could not be encrypted, turn refused: {err}")
+        if chat_name in self._rows_degraded:
+            why = "It has messages that can't be read: /repair can check it."
+        elif 'latched' in (err or '') or 'conversion' in (err or ''):
+            why = "Its older storage could not be converted."
+        else:
+            why = "The reason is in the log (search for [VAULT])."
+        return ("🔒 This chat is marked private, but it could not be encrypted, so nothing more is "
+                f"written to it until that is fixed. {why}")
+
     def vault_pending_private(self) -> int:
         """Encrypt every private-flagged chat still at vaulted=0 — the
-        pre-encryption legacy, or an earlier pass that failed. Also heals the
-        inverse stranding (vaulted=1 with the private flag OFF — a raced flip
-        left seal and flag disagreeing; the FLAG is truth everywhere else, so
-        decrypt back to public). Runs at every unlock (self-healing ratchet).
-        Returns the count encrypted."""
+        pre-encryption legacy, or an earlier pass that failed. Runs at every
+        unlock (self-healing ratchet). Returns the count encrypted.
+
+        IT NEVER DECRYPTS. It used to "heal" the inverse (vaulted=1 with the
+        private flag not set) by decrypting the chat back to public, on the
+        rule "the flag is truth". The rule since 2026-11-26 is the opposite
+        (_settings_dict: a vaulted chat IS private, whatever its settings
+        say), and "not set" here meant absent as well as False: a private
+        chat whose settings had been rewritten without the key was turned
+        into a plaintext, listed, cloud-eligible chat at the next unlock,
+        with one log line and no way back (Blue hunt, 2026-12-08). A release
+        is the person's click in Chat Manager and nothing else; such a chat
+        stays encrypted and reads as private, has the flag written back (its
+        settings stay encrypted), and is counted in the log."""
         self._ensure_db()
         pending, stranded = [], []
         try:
@@ -4488,9 +4565,7 @@ class ChatSessionManager:
                 s = self._settings_dict(r["settings"], r["name"])
                 if not r["vaulted"] and s and s.get("private_chat"):
                     pending.append(r["name"])
-                elif r["vaulted"] and s and not s.get("private_chat"):
-                    # G6 inverse: unreadable settings (s is None) are skipped
-                    # — never heal what can't be verified.
+                elif r["vaulted"] and s is not None and not s.get("private_chat"):
                     stranded.append(r["name"])
         except Exception as e:
             logger.warning(f"pending-private scan failed: {e}")
@@ -4502,13 +4577,16 @@ class ChatSessionManager:
                 n += 1
             else:
                 logger.warning(f"[VAULT] deferred encrypt of a pending chat failed: {err}")
+        stamped = 0
         for name in stranded:
-            ok, err = self.unvault_chat(name)
-            if ok:
-                logger.warning("[VAULT] healed a raced flip — decrypted a "
-                               "sealed chat whose flag said public")
-            else:
-                logger.warning(f"[VAULT] raced-flip heal failed: {err}")
+            # the flag is written back (the by-name writer reads a vaulted row
+            # as private and saves what it read): seal and flag agree again
+            if self.set_named_chat_settings(name, {"private_chat": True}, touch_updated=False):
+                stamped += 1
+        if stranded:
+            logger.warning(f"[VAULT] {len(stranded)} encrypted chat(s) whose settings did not say private: kept "
+                           f"encrypted, and the flag written back on {stamped}. To release one, use the key "
+                           f"icon in Chat Manager.")
         if n:
             logger.info(f"[VAULT] encrypted {n} pending private chat(s) at unlock")
         return n
@@ -4989,6 +5067,12 @@ class ChatSessionManager:
             # Sealed vault: a background writer must not touch (or reveal) a
             # hidden chat. Loud — this is the cron/daemon write path.
             logger.warning("append refused — target chat is sealed in a locked vault")
+            return False
+
+        if isinstance(self.private_unsealed(chat_name), str):
+            # A task's transcript, a room's lines: they never pass the turn's own
+            # check, and this writer picks its form from `vaulted` alone.
+            logger.warning("append refused — target chat is marked private and could not be encrypted")
             return False
 
         if chat_name in self._rows_degraded:
@@ -5589,7 +5673,13 @@ class ChatSessionManager:
                 # Funnel, NOT bare json.loads: a vaulted chat's ciphertext
                 # would parse-fail to {} and this write would clobber the
                 # encrypted settings with a plaintext partial.
-                s = self._settings_dict(row['settings'], chat_name)
+                # `vaulted=`: a vaulted chat IS private, whatever its settings
+                # say. Read raw, an encrypted chat whose settings lacked the
+                # flag was "not private" HERE alone: the key icon's release
+                # (it writes by name) decrypted nothing, wrote False and
+                # answered 200. Read this way the release releases, and any
+                # other write puts the flag back (Blue hunt, the P2 re-check).
+                s = self._settings_dict(row['settings'], chat_name, vaulted=bool(row['vaulted']))
                 if s is None:
                     return False   # vaulted + sealed = absent, even for writers
                 # Sealed vault: legacy plaintext private chats = absent too.
@@ -6063,6 +6153,9 @@ class ChatSessionManager:
         owner = chat_name if chat_name is not None else self.active_chat_name
         if not owner:
             logger.info(f"Tool image '{image_id}' dropped — no owning chat (background turn)")
+            return False
+        if isinstance(self.private_unsealed(owner), str):
+            logger.warning(f"Tool image '{image_id}' dropped: its chat is marked private and could not be encrypted")
             return False
         try:
             with self._get_connection() as conn:

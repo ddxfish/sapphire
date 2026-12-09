@@ -394,7 +394,8 @@ def test_a_ticket_is_no_way_round_the_private_wall(monkeypatch):
     import types
     import core.api_fastapi as api
     from core.routes import chat as routes
-    sm = types.SimpleNamespace(is_chat_hidden=lambda c: False,
+    sm = types.SimpleNamespace(is_chat_hidden=lambda c: False, pointer_sealed=lambda: False,
+                               get_active_chat_name=lambda: 'desk',
                                read_chat_settings=lambda c: {'private_chat': c == 'diary'},
                                get_settings_for=lambda c: {'private_chat': c == 'diary'})
     system = types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=sm))

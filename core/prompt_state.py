@@ -143,7 +143,12 @@ def drop_vault_pieces() -> bool:
     A single-value component that wore a vault piece goes back to its default."""
     try:
         from core import prompt_vault
-        held = prompt_vault.vault_has_piece
+        # holds_piece, not vault_has_piece: at a LOCK the key is dropped before
+        # the eviction calls this, and vault_has_piece is False once locked, so
+        # the vault's piece keys stayed in the worn outfit and rode `default`
+        # to the pages and to an ordinary turn's prompt tools (names, no text;
+        # Blue hunt, 2026-12-08). The sealed sidecar answers while locked.
+        held = prompt_vault.holds_piece
     except Exception:
         return False
     dropped = False

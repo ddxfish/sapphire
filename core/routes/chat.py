@@ -596,6 +596,17 @@ def _viewer_response(turn, viewer, first=None):
     )
 
 
+def _stuck_sealed(sm, chat) -> bool:
+    """Is `chat` the open chat, private, with the vault locked (a reply that
+    would not stop still holds it)? Its reply so far sits decrypted in the
+    turn's ring: not replayed to a tab. Only THAT chat: a turn on any other
+    chat is followed as ever (Blue hunt, the P2 re-check)."""
+    try:
+        return bool(chat) and chat == sm.get_active_chat_name() and sm.pointer_sealed() is True
+    except Exception:
+        return True
+
+
 @router.post("/api/chat/attach")
 async def handle_chat_attach(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Reattach a viewer to the live turn on a chat (server-owned turns).
@@ -618,7 +629,7 @@ async def handle_chat_attach(request: Request, _=Depends(require_login), system=
         e = _ticket_lookup(ticket)
         if e is None:
             return JSONResponse({"error": "That message is not known here any more (a restart, or long ago)."}, status_code=404)
-        if e.get('chat') and _sm.is_chat_hidden(e['chat']):
+        if e.get('chat') and (_sm.is_chat_hidden(e['chat']) or _stuck_sealed(_sm, e['chat'])):
             return JSONResponse({"error": "That chat is sealed in a locked vault."}, status_code=409)
         if e.get('chat') and kept_from_token(request, e['chat']):
             # the request names a ticket, not a chat, so the token gate saw nothing to refuse:
@@ -653,6 +664,8 @@ async def handle_chat_attach(request: Request, _=Depends(require_login), system=
             return JSONResponse({"error": f"Chat '{chat}' not found."}, status_code=404)
     else:
         chat = _sm.get_active_chat_name()
+    if _stuck_sealed(_sm, chat):
+        return JSONResponse({"error": "That chat is sealed in a locked vault."}, status_code=409)
     turn = system.llm_chat.live_turn(chat)
     if turn is None:
         return Response(status_code=204)
@@ -1330,6 +1343,8 @@ async def get_raw_history(request: Request, chat: str = None, _=Depends(require_
         if data is None:
             raise HTTPException(status_code=404, detail=f"Chat '{chat}' not found")
         return data.get("messages") or []
+    if sm.pointer_sealed() is True:
+        return []               # as the display history answers (get_messages_for_display)
     return sm.get_messages()
 
 
@@ -2101,6 +2116,12 @@ async def get_chat_settings(chat_name: str, request: Request, _=Depends(require_
     try:
         session_manager = system.llm_chat.session_manager
         if chat_name == session_manager.active_chat_name:
+            if session_manager.pointer_sealed() is True:
+                # locked, and a reply that would not stop still holds the pointer
+                # on a private chat: its settings (Custom Context, the prompt's
+                # name) are decrypted in memory and were served here; "locked"
+                # has to mean locked (Blue hunt, 2026-12-08). As a sealed chat answers.
+                raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
             return {"settings": _backfill_persona_visuals(session_manager.get_chat_settings())}
 
         settings = session_manager.read_chat_settings(chat_name)
@@ -2139,6 +2160,8 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
             sess["system_prompt"], sess["tools"] = b.system_prompt, b.tools
             token = stream_brain.set_override(sess)
         else:
+            if sm.pointer_sealed() is True:
+                raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")      # locked means locked
             # the open chat: its own turn builds its brain too, and wears it the same way
             b = build_brain(llm.function_manager, sm.get_chat_settings() or {}, single_tools=True, timed=True)
             if b.prompt is not None:
