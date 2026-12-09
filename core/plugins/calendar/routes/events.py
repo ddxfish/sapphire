@@ -41,7 +41,10 @@ def list_calendars(**_):
         sync.ensure_google()                # a Google account's calendar shows before the page was ever opened
     except Exception as e:
         logger.debug(f"[calendar] Google accounts not checked: {e}")
-    return {'calendars': _calendars()}
+    found = _calendars()
+    # `options`: the same list under the name a Triggers task field reads (a
+    # reminder task's Calendar dropdown, shared/trigger-editor/trigger-event.js)
+    return {'calendars': found, 'options': found}
 
 
 def put_calendar(name, **_):

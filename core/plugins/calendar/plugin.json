@@ -1,7 +1,7 @@
 {
   "name": "calendar",
   "short_display_name": "Calendar",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "A calendar that lives on this machine, with a Calendar page (year, month, week, day). Add accounts (Google, iCloud, Fastmail, Nextcloud, Yahoo, any CalDAV server) or a calendar address, and she can list, add, change and delete events",
   "author": "sapphire",
   "url": "https://sapphireblue.dev",
@@ -18,6 +18,35 @@
       "nav": "apps"
     },
     "tools": ["tools/calendar_tools.py"],
+    "daemon": {
+      "entry": "daemon.py",
+      "event_sources": [
+        {
+          "name": "calendar_reminder",
+          "label": "Calendar: Reminder",
+          "description": "Runs this task before each event on a calendar, once per event. Make two tasks for two reminders (a day ahead and 30 minutes ahead). The task's chat, persona, voice and Active Hours decide what a reminder becomes.",
+          "task_fields": [
+            {
+              "key": "calendar",
+              "type": "select",
+              "label": "Calendar",
+              "required": true,
+              "dynamic": "/api/plugin/calendar/calendars",
+              "help": "Every event on this calendar gets a reminder, linked calendars (Google, CalDAV, a calendar address) included. The run is pointed at it: add the calendar tools to the task's toolset to let her look closer."
+            },
+            {
+              "key": "minutes_before",
+              "type": "number",
+              "label": "Minutes before",
+              "min": 0,
+              "max": 10080,
+              "default": 30,
+              "help": "How long before an event starts. 1440 is a day. An all-day event has no hour: it counts from the first of this task's Active Hours that day (8:00 when none are set). Outside the Active Hours nothing is said: a reminder that came due earlier is said when they open, if the event has not started."
+            }
+          ]
+        }
+      ]
+    },
     "cleanup_paths": ["plugin_state/gcal-csrf.json"],
     "scopes": [
       {

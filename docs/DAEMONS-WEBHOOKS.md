@@ -171,6 +171,39 @@ Memory scope: finances
 
 ---
 
+## Calendar
+
+Source **Calendar: Reminder** runs the task before each event on a calendar, once per event. It has no filters: the task's two settings are the whole rule.
+
+### Source Settings
+
+| Setting | Description |
+|---------|-------------|
+| Calendar | Every event on this calendar gets a reminder, linked calendars (Google, CalDAV, a calendar address) included (required) |
+| Minutes before | How long before an event starts. 1440 is a day; a week at most. Default 30 |
+
+- **Two reminders = two tasks**, for example 1440 and 30.
+- **All-day events** count from the first of the task's Active Hours that day (8:00 when it has none).
+- **Active Hours are kept**: nothing is said outside them. A reminder that came due earlier is said when they open, if the event has not started.
+- **An event must be on the calendar before its reminder's moment.** One added for twenty minutes from now does not ring a thirty-minute reminder, and a new task says nothing about what had already come due.
+- The run is pointed at that calendar: with the calendar tools in the task's toolset she can look at the rest of the day, or move the event if you ask.
+- Leave **Chat** empty for a spoken reminder that keeps nothing, or name a chat to have it land there.
+
+### Example: Tell Me Half an Hour Ahead
+
+```
+Source: Calendar: Reminder
+Calendar: default
+Minutes before: 30
+Message: "Tell me about this event in one or two spoken sentences."
+Active hours: 8 to 22
+Voice: on
+```
+
+More in the Calendar plugin's own page (Reminders).
+
+---
+
 ## Telegram
 
 ### Available Filters

@@ -90,8 +90,27 @@ If you used your own client with the old Google Calendar plugin, your connection
 - On the Calendar page the person invites by typing addresses (the page is the person, so no whitelist), takes guests off with the × on their name, and answers an invitation with "Your answer".
 - She cannot add, change or remove an account or a link. Only a person can, so nothing she reads can hand your calendar a new login or point it at a new address.
 
+## Reminders
+
+A reminder is a task, not a setting on an event: **Triggers > Daemons > + Daemon**, source **Calendar: Reminder**.
+
+- **Calendar**: every event on it gets a reminder, linked calendars included.
+- **Minutes before**: how long before an event starts (1440 is a day, at most a week).
+- For two reminders make two tasks, for example one a day ahead and one 30 minutes ahead.
+- The task decides what a reminder becomes: its chat (or none: she speaks it and nothing is kept), persona, voice, Active Hours and instructions. Give the task a toolset with the calendar tools and the run reads that calendar with them (the rest of the day, or moving the event when asked).
+- **An all-day event** has no hour, so it counts from the first of the task's Active Hours that day (8:00 when none are set). With Active Hours from 11, a 30-minute reminder is said at 11:00 and a one-day reminder at 11:00 the day before.
+- **Outside the Active Hours nothing is said.** A reminder that came due earlier is said when they open, if the event has not started (an all-day event: if its day is not over).
+- Each event is said once per task. Move an event and it is said again for its new time.
+- **A reminder has a moment** (the start, less the minutes). An event added today gets its reminder if it was added before that moment: one typed in for twenty minutes from now does not ring a thirty-minute reminder. In the same way a new task, or one switched back on, says nothing about what had already come due: it starts with the next moment.
+- If Sapphire was not running at the moment, or the Active Hours were shut, the reminder is said late, as long as the event has not started. "0 minutes" means at the start; a reminder may come up to two minutes after it.
+- While a reminder task exists, its calendar's linked accounts are fetched every 30 minutes in the background, so an event added in Google or on a CalDAV server is known within that time. With no reminder task, nothing is fetched unless someone looks, as before.
+- If a task could not take a reminder, a row in the notification bell says so, naming the task. It is tried again each minute until the event starts. A reminder the task took and then failed to run (its model was down, its chat was locked away) shows in the task's activity and is not sent again.
+
+**Her whole week when she wakes:** add `calendar_range` to the wake tools on the Self page (Mind > Self). `read_self` then carries today and the next seven days of that chat's calendar, real events with their ids. The chat needs a calendar and the calendar tools.
+
 ## Privacy
 
+- A reminder hands the event's title, time, place and the first 300 characters of its notes to the reminder task's model, the same words her calendar tools show in a chat. No event title is written to the log, and the bell row for an undelivered reminder names the task only.
 - The calendar file is `user/plugin_state/calendar_events.db`. It is not inside any chat's vault.
 - A private chat can read the calendar but not change it, and nothing is fetched from an account or an address while it reads: it sees the copy already here, and is told so.
 - A CalDAV account's password is kept in Sapphire's credentials file, scrambled with this machine's key, never in the calendar file. It is only ever sent to the server it was saved for: changing an account's address or user name asks for the password again.
@@ -108,7 +127,7 @@ If you used your own client with the old Google Calendar plugin, your connection
 
 ## Not in this version
 
-Reminders, drag to move, Microsoft accounts, guests on CalDAV events, invitations from an event kept only on this machine (no Google link), and a repeat rule the page's form cannot express (it is kept and shown, not edited). On a linked repeating event the page moves, renames or deletes one occurrence or the whole series; its repeat rule is not edited on the page.
+A reminder set on one event alone (reminders are per calendar, see above; an alarm that came with a linked event is kept on its server and not read here), drag to move, Microsoft accounts, guests on CalDAV events, invitations from an event kept only on this machine (no Google link), and a repeat rule the page's form cannot express (it is kept and shown, not edited). On a linked repeating event the page moves, renames or deletes one occurrence or the whole series; its repeat rule is not edited on the page.
 
 ## Reference for AI
 
@@ -119,5 +138,8 @@ Reminders, drag to move, Microsoft accounts, guests on CalDAV events, invitation
 - `save_to`: `local` or a linked calendar's name. Left out, the event goes where the person chose.
 - If a listing ends with a line saying a linked calendar could not be refreshed, its events are a copy from the time given.
 - Scope: the chat's calendar (`gcal_scope`). `none` turns the tools off.
+- `calendar_range()` with no arguments: today and the next 7 days. It is a good wake tool (`read_self`).
+- A message starting `Calendar reminder:` came from a reminder task, not from the person: an event on the named calendar starts soon. It carries the event id; `calendar_range` shows the rest of the day. You were given it to tell the person, unless the task's instructions say otherwise.
+- Reminders are tasks a person makes (Triggers > Daemons, source Calendar: Reminder): per calendar, N minutes ahead. You cannot set one on a single event.
 - Guests can only be invited on a Google calendar. On a CalDAV event `attendees`, `add_guests`, `remove_guests` and `rsvp` are refused in words.
 - Files: `api.py` (the one set of operations), `store.py` (SQLite), `repeat.py` (repeat rules), `sources.py` (one module per kind of link: `gcal.py` over `google.py`, `dav.py` over `caldav.py`, `ics.py`), `icsw.py` (writing calendar files), `accounts.py` and `connect.py` (accounts), `sync.py`, `routes/` (page, accounts, links, Google sign-in), `web/` (the Accounts panel and the Settings card), `app/` (the page).

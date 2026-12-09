@@ -375,19 +375,27 @@ class ContinuityExecutor:
             # Extracted to a list so adding a new event-emitting plugin only touches this table,
             # not the surrounding logic. (Future: move this into the scope manifest capability
             # so plugins can self-declare `"event_source_keyword": "discord"`.)
+            # The third name is the payload field that holds the scope's value.
             _EVENT_SOURCE_SCOPE_MAP = [
-                ("discord",  "discord_scope"),
-                ("telegram", "telegram_scope"),
-                ("email",    "email_scope"),
+                ("discord",  "discord_scope",  "account"),
+                ("telegram", "telegram_scope", "account"),
+                ("email",    "email_scope",    "account"),
             ]
             try:
                 obj = json.loads(event_data) if isinstance(event_data, str) else event_data
-                if isinstance(obj, dict) and obj.get("account"):
-                    trigger = task.get("trigger_config", {})
-                    source = trigger.get("source", "") or trigger.get("event_source", "")
-                    for keyword, scope_key in _EVENT_SOURCE_SCOPE_MAP:
-                        if keyword in source and not task.get(scope_key):
-                            task[scope_key] = obj["account"]
+                trigger = task.get("trigger_config", {})
+                source = trigger.get("source", "") or trigger.get("event_source", "")
+                # A calendar reminder runs on the calendar its task watches: the
+                # task's own Calendar field (the editor's scope box beside it
+                # defaults to `default`, so the field wins). From the TASK,
+                # never from the event: anyone who can post an event to this
+                # source (POST /api/events/emit) would choose the calendar.
+                if source == "calendar_reminder" and str(trigger.get("calendar") or "").strip():
+                    task["gcal_scope"] = str(trigger["calendar"]).strip()
+                if isinstance(obj, dict):
+                    for keyword, scope_key, field in _EVENT_SOURCE_SCOPE_MAP:
+                        if keyword in source and obj.get(field) and not task.get(scope_key):
+                            task[scope_key] = obj[field]
                             # Discord needs channel_id for auto-reply targeting
                             if keyword == "discord" and obj.get("channel_id"):
                                 task["_discord_reply_channel_id"] = obj["channel_id"]

@@ -84,6 +84,13 @@ CREATE TABLE IF NOT EXISTS meta (
     key         TEXT PRIMARY KEY,
     value       TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reminded (
+    task        TEXT NOT NULL,
+    event       TEXT NOT NULL,
+    occ         TEXT NOT NULL,
+    at          REAL NOT NULL,
+    PRIMARY KEY (task, event, occ)
+);
 """
 
 # Columns added after 1.0: a database from before gets them on first open.
@@ -385,6 +392,31 @@ class Store:
             rows = self._c().execute("SELECT * FROM events WHERE source = ? AND series = ? ORDER BY start",
                                      (str(source), str(series))).fetchall()
         return [_row(r) for r in rows]
+
+    # -- reminders said (daemon.py): one row per task, event and occurrence start --
+
+    def reminded(self, task, event, occ):
+        with self._lock:
+            return self._c().execute("SELECT 1 FROM reminded WHERE task = ? AND event = ? AND occ = ?",
+                                     (str(task), str(event), str(occ))).fetchone() is not None
+
+    def set_reminded(self, task, event, occ):
+        with self._lock:
+            c = self._c()
+            c.execute("INSERT OR IGNORE INTO reminded (task, event, occ, at) VALUES (?, ?, ?, ?)",
+                      (str(task), str(event), str(occ), time.time()))
+            c.commit()
+
+    def prune_reminded(self, said_before, started_before):
+        """Forget what was said before `said_before` (a time) about an
+        occurrence that started before `started_before` ('YYYY-MM-DD'). Both:
+        a reminder said a week ahead must hold until its event has passed."""
+        with self._lock:
+            c = self._c()
+            n = c.execute("DELETE FROM reminded WHERE at < ? AND substr(occ, 1, 10) < ?",
+                          (float(said_before), str(started_before))).rowcount
+            c.commit()
+        return n
 
     # -- small settings -----------------------------------------------------
 
