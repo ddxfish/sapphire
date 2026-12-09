@@ -47,9 +47,16 @@ def resolve_profile():
         return None, "Social is off for this chat (Mind > Social is none)."
     if v in table:
         return v, None
-    if len(table) == 1:
-        return next(iter(table)), None
-    return None, f"No profile chosen for this chat: the person picks one in Mind > Social ({', '.join(sorted(table))})."
+    if v == 'default':
+        # nobody picked one: with a single profile there is nothing to pick
+        if len(table) == 1:
+            return next(iter(table)), None
+        return None, f"No profile chosen for this chat: the person picks one in Mind > Social ({', '.join(sorted(table))})."
+    # The chat NAMES a profile and it is gone (deleted, renamed). It used to
+    # fall through to "the one profile left" and post under that one's
+    # accounts: only the implicit default may do that.
+    return None, (f"This chat's social profile '{v}' no longer exists: the person picks one in Mind > Social "
+                  f"({', '.join(sorted(table))}). Nothing was posted.")
 
 
 def pick(profile, names=''):

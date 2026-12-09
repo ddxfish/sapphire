@@ -153,6 +153,7 @@ def test_the_librarys_start_up_work_is_done_for_every_person_as_them(monkeypatch
     monkeypatch.setattr(lt, '_lib', lambda: Lib())
     acting.nobody(lt._boot_resume)()
     steps = [s for who, door, s in seen if who == 'alice']
-    assert 'merge_migrated_duplicates' in steps and 'resume_pending' in steps and 'scan_all' in steps
+    assert 'tidy_migrated_titles' in steps and 'resume_pending' in steps and 'scan_all' in steps
+    assert 'merge_migrated_duplicates' not in steps, "nothing at boot deletes a document: the fold is the person's re-migrate"
     assert [s for who, door, s in seen if who == 'bob'] == steps        # the same work, again, as Bob
     assert {door for _, door, _ in seen} == {'boot'} and seen[0][0] == 'alice' and len(seen) == 2 * len(steps)

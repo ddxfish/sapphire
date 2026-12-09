@@ -196,7 +196,10 @@ def test_the_wake_word_as_stop_button_mutes_the_open_chats_speech_and_no_call():
     det.system = SimpleNamespace(tts=SimpleNamespace(_is_playing=True, stop=MagicMock()), llm_chat=chat,
                                  _conversation_manager=calls)
     fired = []
+    # no reply of this process is named: a pump another test left live in this worker, known to be an ordinary
+    # chat's, made the stop an "ordinary" one that carries no chat name (this test then passed only alone)
     with patch('core.hooks.hook_runner.has_handlers', return_value=True), \
+         patch('core.tts.stream_pump.stopped', return_value=[]), \
          patch('core.hooks.hook_runner.fire', side_effect=lambda name, ev: fired.append((name, ev.metadata))):
         assert det._stop_her_voice() is True
     chat.stop_tts_streams.assert_called_once_with(chat_name='main', exclude_chats=None)

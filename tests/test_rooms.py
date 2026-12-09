@@ -776,6 +776,11 @@ def test_her_turn_is_one_ask_with_the_lines_since_her_last(world, monkeypatch, c
     rooms.say(chat, 'Secret.')
     assert _wait(lambda: 'private' in rows[-2]['content'] and not rooms.state(chat)['running'])
     assert rows[-2]['speaker'] == 'room' and len(door.cues) == 5
+    # a PRIVATE room cleared tells her box nothing, not even its name (2026-12-09: it sent the name)
+    rooms.clear(chat)
+    time.sleep(0.3)
+    assert door.told == []
+    world.llm_chat.session_manager.chats[chat]['settings']['private_chat'] = False
     # the room cleared: her box sets her room chat aside and starts a fresh one (room_reset
     # through her door, nothing of hers wiped); closed: set aside only
     rooms.clear(chat)

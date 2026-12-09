@@ -27,7 +27,11 @@ def get_sheet(query=None, **_):
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500
     scope = (query or {}).get('scope') or 'default'
-    with pt._get_connection() as conn, pt.as_user():   # the app is the person: every row
+    # the app is the person: every row. An API token is a stranger at the pages
+    # (palace_tools.page_read): the sheet's own sections are public by design,
+    # but its dashboard lists events and people, and read private-model ones
+    # to a key here.
+    with pt._get_connection() as conn, (pt.as_reader(False) if pt.token_at_the_page() else pt.as_user()):
         cursor = conn.cursor()
         current = st._current_sections(cursor, scope)
         history = st._history_counts(cursor, scope)
@@ -176,6 +180,14 @@ def get_ledger(query=None, request=None, **_):
         parent_id = int(q['parent_id']) if q.get('parent_id') else None
     except (ValueError, TypeError):
         return {'error': 'limit/offset/parent_id must be integers'}, 400
+    # A ledger row copies memory text (ledger._gate holds her own reads to the
+    # same mark as the memories). An API token is a stranger at the pages
+    # (palace_tools.page_read): no row marked for private models, in the list,
+    # under a parent, or in any count. This page had no such filter: a memory
+    # saved in a private chat was read back by a key from here (seen on the
+    # wire by the canary flight, 2026-12-09).
+    kept = {a: (f' AND COALESCE({a}.wr_private, 0) = 0' if pt.token_at_the_page() else '') for a in ('l', 'c', 'n', 'rp')}
+    bare = ' AND COALESCE(wr_private, 0) = 0' if pt.token_at_the_page() else ''
     with pt._get_connection() as conn:
         cur = conn.cursor()
         if parent_id:
@@ -184,31 +196,31 @@ def get_ledger(query=None, request=None, **_):
             rows = cur.execute(
                 'SELECT l.id, l.ts, l.actor, l.action, l.layer, l.target, '
                 '  l.summary, l.detail, '
-                '  (SELECT COUNT(*) FROM ledger c WHERE c.parent_id = l.id) '
-                'FROM ledger l WHERE l.parent_id = ? AND l.scope = ? '
+                f'  (SELECT COUNT(*) FROM ledger c WHERE c.parent_id = l.id{kept["c"]}) '
+                f'FROM ledger l WHERE l.parent_id = ? AND l.scope = ?{kept["l"]} '
                 'ORDER BY l.id', (parent_id, scope)).fetchall()
             return {'rows': [_ledger_row(r[:8], r[8], person=person) for r in rows]}
         rows = cur.execute(
             'SELECT l.id, l.ts, l.actor, l.action, l.layer, l.target, l.summary, l.detail, '
-            '  (SELECT COUNT(*) FROM ledger c WHERE c.parent_id = l.id), '
+            f'  (SELECT COUNT(*) FROM ledger c WHERE c.parent_id = l.id{kept["c"]}), '
             "  (SELECT n.id FROM ledger n WHERE n.parent_id = l.id "
-            "   AND n.action = 'noted' ORDER BY n.id DESC LIMIT 1), "
+            f"   AND n.action = 'noted'{kept['n']} ORDER BY n.id DESC LIMIT 1), "
             "  (SELECT n.detail FROM ledger n WHERE n.parent_id = l.id "
-            "   AND n.action = 'noted' ORDER BY n.id DESC LIMIT 1), "
+            f"   AND n.action = 'noted'{kept['n']} ORDER BY n.id DESC LIMIT 1), "
             "  (SELECT rp.summary FROM ledger rp WHERE rp.parent_id = l.id "
-            "   AND rp.action = 'report' ORDER BY rp.id DESC LIMIT 1) "
-            'FROM ledger l WHERE l.scope = ? AND l.parent_id IS NULL '
+            f"   AND rp.action = 'report'{kept['rp']} ORDER BY rp.id DESC LIMIT 1) "
+            f'FROM ledger l WHERE l.scope = ? AND l.parent_id IS NULL{kept["l"]} '
             'ORDER BY l.id DESC LIMIT ? OFFSET ?', (scope, limit, offset)).fetchall()
         total = cur.execute(
-            'SELECT COUNT(*) FROM ledger WHERE scope = ? AND parent_id IS NULL',
+            f'SELECT COUNT(*) FROM ledger WHERE scope = ? AND parent_id IS NULL{bare}',
             (scope,)).fetchone()[0]
         week = cur.execute(
-            'SELECT COUNT(*) FROM ledger WHERE scope = ? AND parent_id IS NULL '
+            f'SELECT COUNT(*) FROM ledger WHERE scope = ? AND parent_id IS NULL{bare} '
             'AND ts >= ?', (scope, st._cutoff(7))).fetchone()[0]
         last_read = lg.last_read_ts(cur, scope)
         # Unread uses the same exclusion rule as her sheet tail: her own 'ai'
         # rows don't count (she was there), pass children fold into parents.
-        unread_where = f'scope = ? AND {lg.SHEET_WHERE}'
+        unread_where = f'scope = ? AND {lg.SHEET_WHERE}{bare}'
         if last_read:
             unread = cur.execute(
                 f'SELECT COUNT(*) FROM ledger WHERE {unread_where} AND ts > ?',
@@ -245,7 +257,7 @@ def patch_ledger_reason(lid=None, body=None, **_):
         row = cur.execute(
             'SELECT actor, layer, wr_private FROM ledger WHERE id = ? AND scope = ?',
             (lid, scope)).fetchone()
-        if not row:
+        if not row or (row[2] and pt.token_at_the_page()):      # an API token: a row it is not shown takes no note from it
             return {'error': 'not found'}, 404
         if row[0] == 'ai':
             return {'error': "her own rows keep the reason she gave"}, 403

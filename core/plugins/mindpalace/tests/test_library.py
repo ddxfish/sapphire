@@ -1469,6 +1469,12 @@ def test_merge_migrated_duplicates_keeps_richer(library):
     assert b in alive and hand in alive                # shelved copy + hand-made kept
     assert a not in alive                              # bare duplicate merged away
     assert library.merge_migrated_duplicates() == 0    # idempotent
+    # merged away INTO THE TRASH: it deleted the copy for good, at every boot (the memory-safety hunt, 2026-12-09)
+    with library.get_connection() as conn:
+        assert [r[0] for r in conn.execute('SELECT id FROM documents_trash').fetchall()] == [a]
+    assert library.restore_document(a)[0]
+    with library.get_connection() as conn:
+        assert a in {r[0] for r in conn.execute('SELECT id FROM documents').fetchall()}
 
 
 def test_the_first_open_is_one_callers_work(library, monkeypatch):

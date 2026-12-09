@@ -93,6 +93,8 @@ def update_goal(gid=None, body=None, **_):
     scope = (b.get('scope') or '').strip()
     if not scope:
         return {'error': 'scope required'}, 400
+    if pt.kept_row(gid):
+        return {'error': 'Goal not found'}, 404     # an API token: not a goal it is shown
     msg, ok = gt._update(scope, gid,
                          title=b.get('title'), description=b.get('description'),
                          priority=b.get('priority'), status=b.get('status'),
@@ -115,6 +117,8 @@ def delete_goal(gid=None, query=None, **_):
     scope = (q.get('scope') or '').strip()
     if not scope:
         return {'error': 'scope required'}, 400
+    if pt.kept_row(gid):
+        return {'error': 'Goal not found'}, 404     # an API token: not a goal it is shown
     with pt._get_connection() as conn:
         cursor = conn.cursor()
         g = gt._get_goal(cursor, gid, scope)

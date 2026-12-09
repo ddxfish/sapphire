@@ -21,8 +21,12 @@ def _pt():
 
 
 def _kept(did) -> bool:
-    """Is this document one an API token is not shown (marked for private
-    models)? Always False for the person. Cannot tell = kept."""
+    """Is this document one an API token is not shown: marked for private
+    models, or KEYED (its text and its key word are the person's)? The house
+    rule for a stranger is both (library._DOC_STRANGER, which the trash
+    already used); this asked only the first, so a key read keyed documents
+    whole: the catalog, the text, the download, the picture (the random-sample
+    hunt, 2026-12-09). Always False for the person. Cannot tell = kept."""
     if not _pt().token_at_the_page():
         return False
     try:
@@ -30,8 +34,8 @@ def _kept(did) -> bool:
             # by the number it has now: the routes below open a document by the number it had
             # before the renumbering too (library.doc_number), and the check must name the same one
             did = _lib().doc_number(conn, did)
-            row = conn.execute('SELECT wr_private FROM documents WHERE id = ?', (int(did),)).fetchone()
-        return bool(row and row[0])
+            row = conn.execute('SELECT wr_private, private_key FROM documents WHERE id = ?', (int(did),)).fetchone()
+        return bool(row and (row[0] or row[1] is not None))
     except Exception:
         return True
 
@@ -273,6 +277,8 @@ def update_document(did=None, body=None, **_):
     scope = (b.pop('scope', None) or '').strip()
     if not scope:
         return {'error': 'scope required'}, 400
+    if _kept(did):
+        return {'error': 'Not found'}, 404          # an API token: a private or keyed document is not its to re-title
     ok, err = _lib().update_document(scope, did, **b)
     return ({'success': True} if ok else ({'error': err}, 400))
 
@@ -294,6 +300,8 @@ def delete_document(did=None, query=None, **_):
     scope = (q.get('scope') or '').strip()
     if not scope:
         return {'error': 'scope required'}, 400
+    if _kept(did):
+        return {'error': 'Not found'}, 404          # an API token: nor its to delete
     # To the trash (library.trash_document): the person restores it or deletes it for good on
     # Mind > Memories > Trash, and after its 30 days it goes by itself, files and all.
     lib, pt = _lib(), _pt()
@@ -383,6 +391,8 @@ def image_meta(did=None, body=None, **_):
     """Lightbox annotations: people tags + notes. Regenerates the working
     form — annotations become searchable the moment they're saved."""
     b = body or {}
+    if _kept(did):
+        return {'error': 'Not found'}, 404          # an API token: nor its to annotate
     ok, err = _lib().update_image_meta(
         b.get('scope') or 'default', did,
         people=b.get('people'), notes=b.get('notes'))

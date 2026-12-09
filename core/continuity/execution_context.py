@@ -252,7 +252,18 @@ class ExecutionContext:
                                "or give the task another prompt.")
         if opens:
             with prompt_vault.reading(True):
-                prompt_data = prompts.get_prompt(prompt_name)
+                if prompt_name == 'default' and chat_private is None:
+                    # A task with NO CHAT that the person marked Private. The
+                    # open read asked for `default` itself: the outfit the
+                    # person wears NOW, vault pieces rendered. So while they sat
+                    # in a private chat, their private heartbeat ran as that
+                    # chat's vault persona (seen by the canary flight,
+                    # 2026-12-09: the chat's vault piece in a chatless task's
+                    # system prompt). The ruling holds for it too: a task never
+                    # wears a private outfit. It still RUNS private (the flag).
+                    prompt_data = prompts.task_default()
+                else:
+                    prompt_data = prompts.get_prompt(prompt_name)
             # What was just read is what runs: if IT is private, so is the run.
             # (For `default` the first read above is the task's outfit, which
             # is never private; a caller that says only "the chat is private"

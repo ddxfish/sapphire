@@ -402,7 +402,7 @@
         "method": "POST",
         "path": "days/private",
         "handler": "routes/daily_routes.py:set_day_private",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "POST",
@@ -438,13 +438,13 @@
         "method": "POST",
         "path": "chunks/{cid}/private",
         "handler": "routes/browse.py:set_private",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "POST",
         "path": "entities/{eid}/private",
         "handler": "routes/browse.py:set_entity_private",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "POST",
@@ -510,19 +510,19 @@
         "method": "GET",
         "path": "librarian/preview",
         "handler": "routes/browse.py:charter_preview",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "GET",
         "path": "librarian/report",
         "handler": "routes/browse.py:librarian_report",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "GET",
         "path": "librarian/dedup-preview",
         "handler": "routes/browse.py:librarian_dedup_preview",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "GET",
@@ -678,7 +678,7 @@
         "method": "GET",
         "path": "import/removed",
         "handler": "routes/import_routes.py:removed",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "POST",
@@ -720,7 +720,7 @@
         "method": "GET",
         "path": "dedup/candidates",
         "handler": "routes/browse.py:dedup_candidates",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "GET",
@@ -822,7 +822,7 @@
         "method": "POST",
         "path": "library/documents/{did}/private",
         "handler": "routes/library_routes.py:set_document_private",
-        "class": "shape"
+        "browser": true
       },
       {
         "method": "GET",
@@ -864,7 +864,7 @@
         "method": "POST",
         "path": "console/peek",
         "handler": "routes/library_routes.py:peek",
-        "class": "shape"
+        "browser": true
       }
     ]
   },

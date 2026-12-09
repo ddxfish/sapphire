@@ -537,9 +537,47 @@ def _safe_rename_corrupted(db_path):
     if move_db_aside(db_path, target):
         logger.error(f"[MINDPALACE] Corrupted DB preserved at {target} — "
                      f"fresh DB will be created; re-run import_v2 to recover copied data")
+        _say_set_aside(target, True)
         return True
     logger.error(f"[MINDPALACE] Could not preserve corrupted DB at {target}")
+    _say_set_aside(target, False)
     return False
+
+
+_SAID_ASIDE = set()      # (the memory file's folder, set aside or not) said this run
+
+
+def _say_set_aside(target, moved):
+    """Tell the person, loudly, that her memory file failed its check. This was a
+    line in the log and nothing else: the file was set aside, an EMPTY one took
+    its place, she went on writing into it, and the nightly backup check saw a
+    healthy database (the memory-safety hunt, 2026-12-09). The row names the
+    file, never a memory's words. A failure to say it is itself only logged:
+    it must not stop the open. Said once per run for each case: a move that
+    keeps failing is re-tried on every palace call, and each try re-posted
+    the row and published it again."""
+    said = (str(target.parent), bool(moved))       # by the memory's own folder: one person's notice never silences another's
+    if said in _SAID_ASIDE:
+        return
+    _SAID_ASIDE.add(said)
+    try:
+        from core import notify
+        if moved:
+            notify.notify(
+                "Her memory file failed its check and was set aside", 'critical',
+                f"The Mind Palace database did not pass its integrity check when it was opened. It was kept WHOLE as "
+                f"'{target.name}' beside the new file, and a new EMPTY memory was started. Nothing was deleted, but "
+                f"she is not reading her old memories now, and what she saves goes into the empty file. Before she "
+                f"writes much more: stop Sapphire and restore a backup, or put the set-aside file back.",
+                source='mindpalace', key='mindpalace:set-aside')
+        else:
+            notify.notify(
+                "Her memory file failed its check and could not be set aside", 'critical',
+                "The Mind Palace database did not pass its integrity check and could not be moved (a file held open). "
+                "Her memory is closed until this is fixed: nothing was changed. Stop Sapphire and restore a backup.",
+                source='mindpalace', key='mindpalace:set-aside')
+    except Exception as e:
+        logger.error(f"[MINDPALACE] could not post the notice about the set-aside database: {e}")
 
 
 def _setup_fts(cursor):
@@ -1375,6 +1413,54 @@ def page_cond(alias='c') -> str:
         return ''
     p = f'{alias}.' if alias else ''
     return f'(NOT {_private_chunk(alias)} AND {p}private_key IS NULL)'
+
+
+# A WRITE by number. The pages' read routes leave out what a key is not shown;
+# their write routes took any number. The palace has one counter, so numbers
+# are guessable: a key trashed, re-titled and annotated rows it could never
+# read, and the trash page hid them from it too (the re-check of 2026-12-09).
+# For a key, a row it is not shown does not exist: the route answers as for a
+# number that names nothing.
+
+def kept_row(cid) -> bool:
+    """For an API token: is memory row `cid` (a memory, a goal, a day's piece)
+    one it is not shown? Always False for the person. Cannot tell = kept."""
+    if not token_at_the_page():
+        return False
+    try:
+        cid = int(cid)
+        with as_reader(False), _get_connection() as conn:
+            if not conn.execute('SELECT 1 FROM chunks WHERE id = ?', (cid,)).fetchone():
+                return False                    # no such row: the route says so itself
+            return not conn.execute(f'SELECT 1 FROM chunks c WHERE c.id = ? AND {page_cond("c")}', (cid,)).fetchone()
+    except Exception:
+        return True
+
+
+def kept_entity(eid) -> bool:
+    """For an API token: is this a person, place or thing marked private (it
+    does not exist for a token on the read routes)? Cannot tell = kept."""
+    if not token_at_the_page():
+        return False
+    try:
+        with _get_connection() as conn:
+            row = conn.execute('SELECT wr_private FROM entities WHERE id = ?', (int(eid),)).fetchone()
+        return bool(row and row[0])
+    except Exception:
+        return True
+
+
+def kept_day(scope, source) -> bool:
+    """For an API token: is any piece of this day one it is not shown?"""
+    if not token_at_the_page():
+        return False
+    try:
+        with _get_connection() as conn:
+            ids = [r[0] for r in conn.execute(
+                "SELECT id FROM chunks WHERE layer = 'daily' AND scope = ? AND source = ?", (scope, source)).fetchall()]
+        return any(kept_row(i) for i in ids)
+    except Exception:
+        return True
 
 
 def _turn_writer():
@@ -2513,6 +2599,8 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
                 meta = md.save_meta(content, exclude_names=exclude)
             except Exception as e:
                 logger.warning(f"[MINDPALACE] Metadata stamping failed (save continues): {e}")
+                if in_private_turn():
+                    meta['chat'] = PRIVATE_CHAT      # the mark survives a failed stamping
             meta['added_by'] = added_by or _added_by()   # always lands, even on meta failure
             if when_iso:
                 meta['when'], meta['when_src'] = when_iso, 'ai'

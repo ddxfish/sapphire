@@ -1973,8 +1973,10 @@ def merge_migrated_duplicates():
     """v1 and v2 could both hold the same note — different import keys, so
     idempotency correctly let both in. Exact-content duplicates among
     MIGRATED docs only: keep the richer copy (shelved > described > oldest),
-    drop the rest. Hand-made and watched docs are never touched. Idempotent
-    — clean store = no-op."""
+    and put the rest IN THE TRASH (30 days to bring one back; it used to
+    delete them for good). Hand-made and watched docs are never touched.
+    Idempotent — clean store = no-op. Run by the person's re-migrate only,
+    never on its own (it ran at every boot)."""
     import hashlib
     try:
         groups = {}
@@ -2003,11 +2005,11 @@ def merge_migrated_duplicates():
                 # drawer or never had one.
                 if _c is not None and keeper_cid is not None and _c != keeper_cid:
                     continue
-                ok, _err = delete_document(scope, did)
+                ok, _err = trash_document(scope, did, by='user')
                 if ok:
                     merged += 1
-                    logger.info(f"[LIBRARY] merged duplicate migrated doc "
-                                f"{did} → kept {keeper}")
+                    logger.info(f"[LIBRARY] duplicate migrated doc {did} put in the trash "
+                                f"→ kept {keeper}")
         return merged
     except Exception as e:
         logger.warning(f"[LIBRARY] duplicate merge skipped: {e}")
@@ -2247,14 +2249,14 @@ def migration_report():
 def catalog_data(scope, public_only=False):
     """Structured catalog for the Library tab: categories → topics → docs,
     plus unfiled docs and live job states (import progress chips).
-    public_only: leave out documents marked for private models (the page read
-    by an API token, which is not the person)."""
+    public_only: leave out documents marked for private models and keyed
+    documents (the page read by an API token, which is not the person)."""
     with get_connection() as conn:
         cur = conn.cursor()
 
         def _docs(where, params):
             if public_only:
-                where = f'({where}) AND d.wr_private = 0'
+                where = f'({where}) AND COALESCE(d.wr_private, 0) = 0 AND d.private_key IS NULL'
             out = []
             for r in cur.execute(
                     f'SELECT d.id, d.title, d.author, d.kind, d.description, '
@@ -2298,9 +2300,11 @@ def catalog_data(scope, public_only=False):
                 for r in cur.execute(
                     'SELECT j.doc_id, j.stage, j.cursor, j.total, j.state, '
                     'j.error FROM jobs j JOIN documents d ON d.id = j.doc_id '
-                    "WHERE d.scope = ? AND j.state != 'done'", (scope,)).fetchall()]
+                    "WHERE d.scope = ? AND j.state != 'done'"
+                    + (' AND COALESCE(d.wr_private, 0) = 0 AND d.private_key IS NULL' if public_only else ''),
+                    (scope,)).fetchall()]
         total = cur.execute('SELECT COUNT(*) FROM documents WHERE scope = ?'
-                            + (' AND wr_private = 0' if public_only else ''),
+                            + (' AND COALESCE(wr_private, 0) = 0 AND private_key IS NULL' if public_only else ''),
                             (scope,)).fetchone()[0]
     return {'categories': cats, 'unfiled': unfiled, 'jobs': jobs,
             'total': total}

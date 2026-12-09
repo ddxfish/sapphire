@@ -332,6 +332,8 @@ def delete_chunk(cid=None, query=None, **_):
         cid = int(cid)
     except (TypeError, ValueError):
         return {'error': 'Invalid chunk id'}, 400
+    if pt.kept_row(cid):
+        return {'error': 'Not found'}, 404          # an API token: a row it is not shown is not its to delete
     with pt._get_connection() as conn:
         cur = conn.cursor()
         row = cur.execute('SELECT layer, scope, content, meta, private_key, wr_private '
@@ -364,6 +366,8 @@ def toggle_favorite(cid=None, body=None, **_):
         cid = int(cid)
     except (TypeError, ValueError):
         return {'error': 'Invalid chunk id'}, 400
+    if pt.kept_row(cid):
+        return {'error': 'Not found'}, 404          # an API token: not a row it is shown
     fav = bool((body or {}).get('favorite'))
     with pt._get_connection() as conn:
         cur = conn.cursor()
@@ -574,6 +578,8 @@ def update_entity(eid=None, body=None, **_):
         eid = int(eid)
     except (TypeError, ValueError):
         return {'error': 'Invalid entity id'}, 400
+    if pt.kept_entity(eid):
+        return {'error': 'Not found'}, 404          # an API token: a private person does not exist for it
     b = body or {}
     kind = b.get('kind')
     if kind is not None:
@@ -698,6 +704,8 @@ def delete_entity(eid=None, **_):
         eid = int(eid)
     except (TypeError, ValueError):
         return {'error': 'Invalid entity id'}, 400
+    if pt.kept_entity(eid):
+        return {'error': 'Not found'}, 404          # an API token: a private person does not exist for it
     with pt._get_connection() as conn:
         cur = conn.cursor()
         row = cur.execute('SELECT name, scope, wr_private FROM entities WHERE id = ?',
@@ -1190,6 +1198,8 @@ def merge_entities(body=None, **_):
         return {'error': 'keeper and loser entity ids required'}, 400
     if keeper == loser:
         return {'error': 'keeper and loser must differ'}, 400
+    if pt.kept_entity(keeper) or pt.kept_entity(loser):
+        return {'error': 'Not found'}, 404          # an API token: neither may be one it is not shown
     with pt._get_connection() as conn:
         cur = conn.cursor()
         rows = {r[0]: r for r in cur.execute(
@@ -1812,6 +1822,8 @@ def unprune_chunk(cid=None, **_):
         cid = int(cid)
     except (TypeError, ValueError):
         return {'error': 'Invalid chunk id'}, 400
+    if pt.kept_row(cid):
+        return {'error': 'Not found'}, 404          # an API token: not a row it is shown
     with pt._get_connection() as conn:
         cur = conn.cursor()
         row = cur.execute('SELECT layer, scope, meta, content, private_key FROM chunks '

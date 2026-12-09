@@ -416,8 +416,13 @@ def _boot_resume():
     except Exception as e:
         logger.warning(f"[LIBRARY] boot migration skipped: {e}")
     try:
+        # Titles only. The exact-duplicate fold ran here too, at EVERY boot,
+        # and deleted a document for good (no trash, no ledger line) whenever
+        # two migrated ones held the same text: a copy restored from the trash
+        # beside its re-migrated twin lost one of the two at the next start.
+        # Nothing automatic deletes what she has recorded. The fold is the
+        # person's own "re-migrate" now, and it folds into the trash.
         _lib().tidy_migrated_titles()
-        _lib().merge_migrated_duplicates()
     except Exception as e:
         logger.warning(f"[LIBRARY] migration polish skipped: {e}")
     try:

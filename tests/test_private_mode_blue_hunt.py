@@ -550,8 +550,16 @@ def test_a_task_the_person_marked_private_still_runs_private(outfit, monkeypatch
     outfit['privacy_required'] = True
     ctx = ExecutionContext.__new__(ExecutionContext)
     ctx.task_settings = {'prompt': 'default', 'privacy_required': True}
-    ctx._build_prompt()
+    outfit['content'] = 'You are the midnight persona. SECRET-VAULT-TEXT'
+    text = ctx._build_prompt()
     assert ctx._prompt_privacy_required is True
+    # ...and in the FACTORY outfit: its second, open read asked for `default` itself and rendered the vault persona
+    # of the private chat the person was sitting in (the chat's vault piece in a chatless task's prompt: seen by
+    # the canary flight, 2026-12-09)
+    assert 'midnight' not in text and 'SECRET-VAULT-TEXT' not in text
+    outfit['privacy_required'] = False
+    assert 'midnight persona' in ExecutionContext.__new__(ExecutionContext).__class__._build_prompt(ctx), \
+        "an ordinary outfit is still what it wears"
 
 
 def test_a_named_private_prompt_on_a_task_is_private_as_ever(monkeypatch):

@@ -186,6 +186,14 @@ PLUGIN_BROWSER_ONLY = {
     # runs what the caller supplies, or reads any folder on the machine
     ('mindpalace', 'POST', 'wake-tools'), ('mindpalace', 'PUT', 'wake-tools/{wid}'),   # any enabled tool, run at every wake
     ('mindpalace', 'POST', 'library/folders'),                  # the library pointed at any folder, its files readable back
+    # her memory as the PERSON reads it, and the marks that keep a row from a model that is not private: a key
+    # with the "shape" tick read private-model rows through the console and the librarian's previews, and could
+    # release a row it is never shown (the census and the random-sample hunt, 2026-12-09)
+    ('mindpalace', 'POST', 'console/peek'), ('mindpalace', 'GET', 'librarian/report'),
+    ('mindpalace', 'GET', 'librarian/dedup-preview'), ('mindpalace', 'GET', 'dedup/candidates'),
+    ('mindpalace', 'GET', 'librarian/preview'), ('mindpalace', 'GET', 'import/removed'),
+    ('mindpalace', 'POST', 'chunks/{cid}/private'), ('mindpalace', 'POST', 'entities/{eid}/private'),
+    ('mindpalace', 'POST', 'library/documents/{did}/private'), ('mindpalace', 'POST', 'days/private'),
     # wipes, and a confirmation taken off
     ('mindpalace', 'POST', 'maintenance'), ('mindpalace', 'POST', 'import/scrub'),
     ('mindpalace', 'DELETE', 'library/folders/{fid}'),

@@ -9,7 +9,7 @@
     "app/room-host.js": "sha256:d85ab7848643c041553397153665a0aeb1239812db03a2a9a09ff8d763c4ae06",
     "app/settings-modal.js": "sha256:f6a1b13aab708c64b59f30b4582130567599ab0fe89e5e98b2b57ed398f48027",
     "app/story-room.js": "sha256:b3a7121b8f6e2ee69354feb8f8168c0554437c86a46c00bd4ea308290464886f",
-    "gameroom_core.py": "sha256:f466c1cc77c804c54b17c78a5ac569b7813963bd1506ce813e31d7b8cb4d14d4",
+    "gameroom_core.py": "sha256:e8dd863d2e4dd36617361fe97d805be65cde03defc7e1bc547468a758573082e",
     "gameroom_glass.py": "sha256:aad99e137e72f64f1f97adea057b908c26f4a350abe0bba8195b7389c1da23f5",
     "gameroom_story/__init__.py": "sha256:fea74002f94883c47018fdb57f8ce29176b3175d004a5d9366c0384fdc1a27ac",
     "gameroom_story/art.py": "sha256:146aca2bbf0baac9819fb64617c90908c334b6200d23a7012bf41f8899b7285d",
@@ -67,5 +67,5 @@
     "tools/story_info.py": "sha256:5fb5f37f6342509549e0c3aabee8446a6216a5d0a59fb413fc24664d25b60ad4",
     "tools/story_tools.py": "sha256:a77e584e936ec54837dc0ce1030baef7a3bbf9fc6d7a346815aae0c2c3399a9a"
   },
-  "signature": "bYkFBQKnnjvNto3eyEv5fDl4x6s0MreC0heZhadGF6Plq0mCBa053reEKQr98UJhLzooq52vMbRbzQY4xC2vDg=="
+  "signature": "egj2roZr89cTGCd2wR/BMLJ1ASlOihZTF/bDua3N1dJy11ALG/BhqwMctPcFMIld8TCR/xcQm/XAAj3cEQ+rAQ=="
 }

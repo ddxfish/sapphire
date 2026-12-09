@@ -9,7 +9,7 @@
     "app/index.js": "sha256:4cb338919e44419477b33752993aa53bd8d1f946b54c44f1a2ea092924740b98",
     "daemon.py": "sha256:4ed2b0db286b76cf6a28b38a384238e231a835503af9e4a7c3a24763c16f5c5c",
     "index.py": "sha256:51065e94379db0c8685e9a684a5bd42eb4cc0115d586d5b7be3776f7df8e8ea6",
-    "mailbox.py": "sha256:66695eb33734deae95dfb37da023913fe3324b28391158410dcf452e81824735",
+    "mailbox.py": "sha256:658dac052110b710ba7f6bfc5b885b5407452ed91c894ebd3ee5e29d4db133fe",
     "message.py": "sha256:7044c09af7ccd1ea49ddf33682ea7979e657cd6a62d98c3293fce445dc106478",
     "plugin.json": "sha256:4cdb10a5dddf08048f3b64ba4b39a9aeca68443807258a0d30a75d1dbfb91079",
     "routes/mail.py": "sha256:66489420996ec75d76f6f42485805ad5413bca8204671f6bd2aa15b97d142c2c",
@@ -27,9 +27,9 @@
     "tests/test_email_search.py": "sha256:4718564859c5641b300743ecaf24ac3562be187d8d8caacc889565083281a7e9",
     "tests/test_email_setup.py": "sha256:8a84aead7a554dcf15c667639e54b9efa0caf66478c34f0f4959619470443ee7",
     "tests/test_email_tools.py": "sha256:c174a6bc360e6317e1fd3f42d5103feb7cd0398f06fef76e0e0b504425462cbe",
-    "tools/email_tool.py": "sha256:0b530de804ce0cea8108cdd53df81812b6a231ed025fe80192460b8935006444",
+    "tools/email_tool.py": "sha256:844efd486d243b42acb1a83b85e55086925507acbaf8e4a472ae75d09d540da6",
     "unattended.py": "sha256:98a38acf7c55fba2c38749b451369c022765b2d1e2b165e21c54d0b9089a147f",
     "web/index.js": "sha256:a1746977db3e6d1fc8017c5168b36c95d7f9a47fcbfbad0e49d46f901d8a27e3"
   },
-  "signature": "nN76CMKo28+RAEBl+EvsiAgQdNHfM8LuSTOzd/JNCVx8baOnDs45bfd15mXpIhLs858aNNF2s5sknBMPK649DA=="
+  "signature": "yuQiaPPBAV4qemI++bhYbZJIk/+LIm7GQqVODGmx2oji/DZ91HaSMZh5YrJ09qgZK/CrblZiU/F3MkfYqGJxBg=="
 }

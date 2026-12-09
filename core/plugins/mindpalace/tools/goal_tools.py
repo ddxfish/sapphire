@@ -195,7 +195,7 @@ def _insert_goal_chunk(cursor, pt, scope, title, meta, created=None,
         base = md.save_meta(title, exclude_names={h.lower() for h in hits})
     except Exception as e:
         logger.warning(f"[GOALS] Meta stamping failed (write continues): {e}")
-        base = {}
+        base = {'chat': pt.PRIVATE_CHAT} if pt.in_private_turn() else {}     # the mark survives a failed stamping
     base['added_by'] = pt._added_by()
     base.update(meta)
     importance = PERMANENT_IMPORTANCE if meta.get('permanent') else None

@@ -45,14 +45,19 @@ class _SM:
         return {'desk': 2, 'bedroom': 5}
 
 
-def _request(path, method='GET', headers=None, logged_in=False, query=None, params=None, body=None, pw=None):
+def _request(path, method='GET', headers=None, logged_in=False, query=None, params=None, body=None, pw=None,
+             label='application/json', length=None):
+    from starlette.datastructures import QueryParams
     async def json():
         return body
+    said = {'content-type': label} if body is not None and label else {}
+    if length is not None:
+        said['content-length'] = str(length)
     return types.SimpleNamespace(
         session={'logged_in': True, 'pw': pw or HASH[:29]} if logged_in else {},
-        headers={**(headers or {}), **({'content-type': 'application/json'} if body is not None else {})},
+        headers={**(headers or {}), **said},
         url=types.SimpleNamespace(path=path), method=method, state=types.SimpleNamespace(), scope={'type': 'http'},
-        query_params=query or {}, path_params=params or {}, json=json)
+        query_params=QueryParams(query or {}), path_params=params or {}, json=json)     # the real class: the gate reads every value sent
 
 
 @pytest.fixture
@@ -381,3 +386,55 @@ def test_the_composer_tells_the_vault_someone_is_typing():
     assert 'if (input.value) vaultTouch();' in send
     api = (static / "shared" / "vault-api.js").read_text(encoding='utf-8')
     assert "now - _lastTouch < 20000" in api and "post('/api/vault/touch')" in api
+
+
+# ── a name the gate read differently from the route (the random-sample hunt, 2026-12-09) ──
+
+def test_a_name_with_a_space_around_it_is_the_same_chat(sm):
+    """Routes strip a chat's name; the gate looked it up byte for byte. `?chat=%20bedroom` was no chat here and the
+    private one there: a key read a private chat's whole history."""
+    assert _refused(_request('/api/history', headers=BEARER, query={'chat': ' bedroom'})) == 404
+    assert _refused(_request('/api/history', headers=BEARER, query={'chat': 'bedroom  '})) == 404
+    assert _refused(_request('/api/plugin/game-room/play/holdem/state', headers=BEARER, query={'session': '\tbedroom'})) == 404
+    assert _refused(_request('/api/chats/x/export', headers=BEARER, params={'chat_name': ' bedroom'})) == 404
+    assert _refused(_request('/api/chat/stream', 'POST', BEARER, body={'chat': ' bedroom ', 'text': 'hi'})) == 404
+    assert _refused(_request('/api/embedding/integrity', headers=BEARER, query={'scope': ' __rag__:bedroom'})) == 404
+    assert _gate(_request('/api/history', headers=BEARER, query={'chat': ' desk'})) is None, "an ordinary chat: as ever"
+
+
+def test_every_name_sent_is_read_not_only_one_of_them(sm):
+    from starlette.datastructures import QueryParams
+    for sent in ('chat=desk&chat=bedroom', 'chat=bedroom&chat=desk'):
+        req = _request('/api/history', headers=BEARER)
+        req.query_params = QueryParams(sent)
+        assert _refused(req) == 404, sent
+
+
+def test_a_body_is_read_whatever_its_label_says(sm):
+    """A route's request.json() never asks for the content type. A key sent the name labelled text/plain, the gate
+    read no body, and the key talked into a private chat and was answered."""
+    for label in ('text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', ''):
+        req = _request('/api/chat/stream', 'POST', BEARER, body={'chat': 'bedroom', 'text': 'hi'}, label=label, length=40)
+        assert _refused(req) == 404, label
+    req = _request('/api/plugin/game-room/play/holdem/act', 'POST', BEARER, body={'session': 'bedroom'}, label='text/plain')
+    assert _refused(req) == 404, "no length said: read to see"
+
+
+def test_a_number_is_a_name_too(sm):
+    sm.chats['123'] = {'private_chat': True}
+    assert _refused(_request('/api/plugin/game-room/play/holdem/act', 'POST', BEARER, body={'session': 123})) == 404
+    assert _gate(_request('/api/plugin/game-room/play/holdem/act', 'POST', BEARER, body={'session': True})) is None
+
+
+def test_an_upload_too_big_to_hold_is_not_read_unless_it_says_it_is_json(sm):
+    read = []
+    req = _request('/api/backup/upload', 'POST', BEARER, body={'chat': 'bedroom'}, label='multipart/form-data; boundary=x',
+                   length=auth._GATE_READS + 1)
+    inner = req.json
+    async def json():
+        read.append(1)
+        return await inner()
+    req.json = json
+    assert _gate(req) is None and read == [], "left for the route: a 2 GB backup is not held in memory to look for a name"
+    req = _request('/api/history/import', 'POST', BEARER, body={'chat': 'bedroom'}, length=auth._GATE_READS + 1)
+    assert _refused(req) == 404, "a body that says it is JSON is read at any size, as before"

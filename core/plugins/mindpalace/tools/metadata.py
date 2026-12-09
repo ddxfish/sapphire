@@ -83,11 +83,15 @@ def _context_fields() -> dict:
         from core.chat.function_manager import tool_context, scope_private
         ctx = tool_context.get()
         fields = {k: v for k, v in dict(ctx).items() if v} if ctx else {}
-        if fields.get('chat') and scope_private.get():
+        # The mark follows the TURN being private, not the turn having a chat's
+        # name: a private agent and a private task with no chat write with no
+        # name, and their rows went unmarked (a goal's title then left for a
+        # far embedder at the next sweep; the memory-safety hunt, 2026-12-09).
+        if scope_private.get():
             fields['chat'] = '__private__'
         return fields
     except Exception:
-        return {}
+        return {'chat': '__private__'}      # cannot tell: marked (a wrong mark keeps a row near, never sends it out)
 
 
 def temporal_refs(content: str) -> list:

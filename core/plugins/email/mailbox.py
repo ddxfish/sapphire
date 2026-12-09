@@ -843,6 +843,9 @@ def send(scope, creds, msg, rcpts, after=None, wait=True, name_refused=False) ->
     except (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException):
         _hang_up(smtp)
         raise                      # the server said no: nothing went out
+    except (UnicodeError, ValueError, TypeError, smtplib.SMTPNotSupportedError):
+        _hang_up(smtp)
+        raise                      # the mail could not be put on the wire at all (an address, a header): nothing went out
     except Exception as e:
         # The line failed while the mail was on its way. The server may or
         # may not have taken it: whoever reports this must not call it "not sent".

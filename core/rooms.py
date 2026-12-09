@@ -569,6 +569,13 @@ def _reset_guests(chat, room, closed):
     fresh one for the next cue (her door's room_reset). Nothing of hers is
     wiped, no turn of hers runs, the host can read but never tamper (Krem
     2026-10-12). Not waited for; a door that fails is a line in the log."""
+    try:
+        said = settings_of(chat)
+        if not isinstance(said, dict) or said.get('private_chat'):
+            return              # a private room's name stays on this machine, as its words and briefs do (_brief_guests);
+                                # settings that cannot be read (None: sealed, gone, a failed read) = private
+    except Exception:
+        return                  # cannot tell = private
     for seat in [x for x in room['seats'] if x.get('kind') == GUEST and x.get('chat')]:
         def go(seat=seat):
             try:

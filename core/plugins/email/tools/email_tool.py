@@ -706,6 +706,9 @@ def _attachments(sources, reply=False):
     return out, None
 
 
+UNCLEAR = "NOT CERTAIN it was sent."     # the words of a send that may have gone out (_deliver)
+
+
 def _deliver(scope, creds, msg, pairs, what):
     """SMTP out + the Sent copy. (text, ok)."""
     try:
@@ -724,6 +727,16 @@ def _deliver(scope, creds, msg, pairs, what):
             return f"{what} failed: the mail server does not let this account send (code {e.smtp_code}).", False
         return f"{what} failed: the mail server answered with an error (code {e.smtp_code}).", False
     except Exception as e:
+        if getattr(e, 'unclear', False):
+            # The line failed while the mail was on its way (mailbox.send): the
+            # server may have taken it. Told as "failed", she sent it again and
+            # the mail went out twice; the daemon and the page already say
+            # "not certain" here. UNCLEAR is what the caller keeps its claim on.
+            logger.error(f"[EMAIL] {what}: the connection failed mid-send ({type(e).__name__}); it may have gone out")
+            return (f"{what}: {UNCLEAR} The connection to the mail server failed while the mail was on its way, "
+                    f"so it may or may not have been delivered, and no copy was put in Sent either way. Do NOT "
+                    f"send it again yourself: tell the person it is uncertain, so they can ask the recipient or "
+                    f"send it again knowingly."), False
         words = getattr(e, 'words', '')
         if words:
             logger.error(f"[EMAIL] {what}: {type(e).__name__}")
@@ -813,9 +826,9 @@ def _send_email(body='', to=None, reply_to=None, reply_all=False, subject=None,
 
     note, ok = _deliver(scope, creds, msg, to_pairs + cc_pairs + bcc_pairs, "Send")
     if not ok:
-        if claimed:
+        if claimed and UNCLEAR not in note:
             unattended.release(creds['address'], reply_to)       # nothing went out: it may be answered later
-        return note, False
+        return note, False                                       # (an unclear send keeps its claim: one answer per mail)
     if reply_to:
         try:
             with Mailbox(scope, creds) as mb:

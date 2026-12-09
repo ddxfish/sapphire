@@ -1,3 +1,5 @@
+# 2.17.11 - Half way to v3
+- Stabilizing for half way mark to test
 # 2.17.10 - Removals and events
 - Making events have owners
 - Removing old features like toolmaker

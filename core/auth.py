@@ -202,6 +202,17 @@ def _names_its_chat(method, path, query, body) -> bool:
     return False
 
 
+_GATE_READS = 32 * 1024 * 1024      # a body with no JSON label is read up to this size (uploads are larger)
+
+
+def _small_enough(request) -> bool:
+    """May the gate hold this body to look for a chat's name? No length said = yes (it is read to see)."""
+    try:
+        return int(request.headers.get('content-length') or 0) <= _GATE_READS
+    except (TypeError, ValueError):
+        return False
+
+
 # Keys that name a chat, in a query or a JSON body. `session` is the game
 # room's name for the chat a game or story runs in: it was not read here, so a
 # token named ANY chat on some fifty routes, a private one included (4T-0).
@@ -480,26 +491,47 @@ async def token_gate(request: HTTPConnection):
     except Exception:
         return                                # no chat store yet (setup, boot): nothing private to reach
     named = set()
+
+    def name(value):
+        """A chat name as it was sent AND as a route may clean it. The gate
+        looked a name up byte for byte while routes strip it: `?chat=%20diary`
+        named no chat here and the private one there, so a key read a private
+        chat's whole history; a number (`"session": 123`) was not read at all
+        (the random-sample hunt of 2026-12-09)."""
+        if isinstance(value, bool) or value is None:
+            return
+        if isinstance(value, (int, float)):
+            value = str(value)
+        if isinstance(value, str) and value:
+            named.add(value)
+            if value.strip():
+                named.add(value.strip())
+
     params = request.path_params
     for key in ('chat_name', 'chat'):
-        if params.get(key):
-            named.add(str(params[key]))
+        name(params.get(key))
     q = request.query_params
     for key in ('chat', 'session'):
-        if q.get(key):
-            named.add(q[key])
-    if (q.get('scope') or '').startswith('__rag__:'):
-        named.add(q['scope'][8:])
+        for value in q.getlist(key):            # every one sent: a route reads one of them, not always the one read here
+            name(value)
+    for value in q.getlist('scope'):
+        if value.strip().startswith('__rag__:'):
+            name(value.strip()[8:])
     body = None
-    if request.method in ('POST', 'PUT', 'DELETE', 'PATCH') and 'json' in request.headers.get('content-type', ''):
+    # The body is read WHATEVER its content type says: a route's
+    # `request.json()` never asks, so a key sent `{"chat": "diary"}` labelled
+    # text/plain, the gate read nothing, and the key talked into a private
+    # chat and was answered. A body too big to hold (an upload) is not read
+    # unless it says it is JSON.
+    if request.method in ('POST', 'PUT', 'DELETE', 'PATCH') and (
+            'json' in request.headers.get('content-type', '') or _small_enough(request)):
         try:
             body = await request.json()
             if isinstance(body, dict):
                 for key in _CHAT_KEYS:          # chat_target: the chat a scheduled task answers in
-                    if isinstance(body.get(key), str) and body[key]:
-                        named.add(body[key])
+                    name(body.get(key))
         except Exception:
-            pass
+            body = None
     try:
         for name in named:
             s = sm.get_settings_for(name)

@@ -1242,7 +1242,8 @@ def decide(engine, state, cfg, gcfg=None):
         return fallback
     decision = engine.validate_decision(data, view)
     if not decision:
-        logger.warning(f'game-room: AI decision failed validation: {data}')
+        # kinds and sizes only, never her words (the comment above: this can be a PRIVATE session's reply)
+        logger.warning(f"game-room: AI decision failed validation (keys {sorted(data) if isinstance(data, dict) else type(data).__name__})")
         _line_down(state, f"{view['my_name']} tried a move the rules don't allow.")
         return fallback
     state.pop('line_down', None)

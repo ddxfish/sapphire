@@ -148,6 +148,8 @@ def delete_day(query=None, **_):
     scope, source = _target(query)
     if not scope:
         return {'error': 'scope and source are required'}, 400
+    if pt.kept_day(scope, source):
+        return {'error': 'Not found'}, 404          # an API token: a day it is not shown is not its to delete
     with pt._get_connection() as conn:
         cur = conn.cursor()
         private = cur.execute("SELECT MAX(wr_private) FROM chunks WHERE layer = 'daily' AND scope = ? "
@@ -212,6 +214,8 @@ def tag_day(body=None, **_):
     action = b.get('action')
     if not scope or action not in ('unlink', 'link', 'hide_date', 'show_dates'):
         return {'error': 'scope, source and an action (unlink, link, hide_date, show_dates) are required'}, 400
+    if pt.kept_day(scope, source):
+        return {'error': 'Not found'}, 404          # an API token: nor its to tag
     day = source[4:14]
     with pt._get_connection() as conn:
         cur = conn.cursor()

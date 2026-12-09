@@ -827,12 +827,103 @@ def test_an_api_token_is_shown_no_private_goal_document_or_day(palace):
 def test_the_persons_workbench_reads_are_not_what_every_key_reads():
     """The duplicate finder, the librarian's previews and last report, the
     removed rows of an import and the console's peek show memory text with no
-    gate of their own: they are the person's tools. Their class asks for a tick."""
+    gate of their own (the peek reads as the person, private-model rows
+    included): they are the person's tools. They asked for the "shape" tick,
+    and a key holding it read private-model rows through them. They are the
+    person's own browser's now, and so are the switches that release a row
+    from its private mark (a key could release a row it is never shown)."""
     routes = {(r['method'], r['path']): r for r in
               json.loads((PLUGIN / 'plugin.json').read_text(encoding='utf-8'))['capabilities']['routes']}
     for key in (('GET', 'dedup/candidates'), ('GET', 'librarian/dedup-preview'), ('GET', 'librarian/preview'),
-                ('GET', 'librarian/report'), ('GET', 'import/removed'), ('POST', 'console/peek')):
-        assert routes[key].get('class') == 'shape', key
+                ('GET', 'librarian/report'), ('GET', 'import/removed'), ('POST', 'console/peek'),
+                ('POST', 'chunks/{cid}/private'), ('POST', 'entities/{eid}/private'),
+                ('POST', 'library/documents/{did}/private'), ('POST', 'days/private')):
+        assert routes[key].get('browser') is True and 'class' not in routes[key], key
     for key in (('GET', 'chunks'), ('GET', 'entities'), ('GET', 'entities/{eid}'), ('GET', 'days'), ('GET', 'goals'),
                 ('GET', 'library/catalog'), ('GET', 'library/documents/{did}')):
         assert routes[key].get('class') == 'read', key
+
+
+def test_a_key_is_not_shown_a_keyed_document_or_a_private_ledger_row(palace, monkeypatch):
+    """The library's check for a key asked only the private-model mark: a KEYED document was listed, read and
+    downloaded. And the ledger page had no filter at all: a ledger row copies memory text, so a memory saved in a
+    private chat was read back by a key from there (seen on the wire by the canary flight, 2026-12-09)."""
+    from plugins.mindpalace.routes import library_routes, self_routes
+    from plugins.mindpalace.tools import library, ledger
+    doc_plain, _ = library.import_note('s', 'An ordinary note', 'ordinary words')
+    doc_keyed, _ = library.import_note('s', 'A keyed note', 'words behind a key', private_key='rose')
+    assert library_routes._kept(doc_keyed) is False and library_routes._kept(doc_plain) is False, "the person: every document"
+    assert _as_token(library_routes._kept, doc_keyed) is True
+    assert _as_token(library_routes._kept, doc_plain) is False
+    listed = json.dumps(_as_token(library_routes.catalog, query={'scope': 's'}))
+    assert 'An ordinary note' in listed and 'A keyed note' not in listed
+    assert 'A keyed note' in json.dumps(library_routes.catalog(query={'scope': 's'}))
+    with palace._get_connection() as conn:
+        ledger.record('s', 'user', 'saved', 'episodic', '1', 'an ordinary row', cursor=conn.cursor())
+        ledger.record('s', 'ai', 'saved', 'episodic', '2', 'said in a private chat', cursor=conn.cursor(), private=True)
+        conn.commit()
+    mine = self_routes.get_ledger(query={'scope': 's'})
+    theirs = _as_token(self_routes.get_ledger, query={'scope': 's'})
+    assert 'said in a private chat' in json.dumps(mine) and mine['total'] == 2
+    assert 'said in a private chat' not in json.dumps(theirs) and 'an ordinary row' in json.dumps(theirs)
+    assert theirs['total'] == 1 and theirs['week'] == 1
+
+
+def test_a_private_turn_with_no_chat_still_marks_what_it_writes(palace):
+    """The private-chat mark was stamped only when the turn had a chat's NAME. A private agent and a private task
+    with no chat write with none: their rows went unmarked, and a goal's title then left for an embedder off the
+    machine at the next sweep (the memory-safety hunt, 2026-12-09)."""
+    from plugins.mindpalace.tools import metadata as md
+    fm.tool_context.set({'provider': LOCAL, 'model': 'm'})          # a turn with no chat
+    tok = fm.scope_private.set(True)
+    try:
+        assert md._context_fields().get('chat') == '__private__'
+    finally:
+        fm.scope_private.reset(tok)
+    assert 'chat' not in md._context_fields(), "an ordinary turn with no chat: no mark"
+    fm.tool_context.set({'provider': LOCAL, 'model': 'm', 'chat': 'kitchen'})
+    assert md._context_fields().get('chat') == 'kitchen'
+    src = (PLUGIN / 'tools' / 'goal_tools.py').read_text(encoding='utf-8')
+    assert "base = {'chat': pt.PRIVATE_CHAT} if pt.in_private_turn() else {}" in src, "the mark survives a failed stamping"
+    assert "meta['chat'] = PRIVATE_CHAT      # the mark survives a failed stamping" in (PLUGIN / 'tools' / 'palace_tools.py').read_text(encoding='utf-8')
+
+
+def test_the_sheets_dashboard_is_read_as_a_stranger_by_a_key():
+    src = (PLUGIN / 'routes' / 'self_routes.py').read_text(encoding='utf-8')
+    sheet = src.split('def get_sheet(')[1].split('\ndef ', 1)[0]
+    assert '(pt.as_reader(False) if pt.token_at_the_page() else pt.as_user())' in sheet
+    assert sheet.count('pt.as_user()') == 1
+
+
+def test_a_key_cannot_write_by_number_what_it_is_not_shown(palace):
+    """The read routes left private-model and keyed rows out for a key; the write routes took any number. One id
+    counter makes numbers guessable: a key trashed, re-titled and annotated rows it could never read, and the
+    trash page hid them from it too (the re-check of 2026-12-09)."""
+    from plugins.mindpalace.routes import browse, goals_routes, library_routes
+    from plugins.mindpalace.tools import library
+    turn(LOCAL)
+    _save('the private thought about the clinic')
+    turn(CLOUD)
+    _save('an ordinary thought about the garden')
+    with palace._get_connection() as conn:
+        rows = dict(conn.execute("SELECT wr_private, id FROM chunks WHERE layer != 'self'").fetchall())
+    private, plain = rows[1], rows[0]
+    fm.tool_context.set(None)
+    assert palace.kept_row(private) is False, "the person: every row"
+    assert _as_token(palace.kept_row, private) is True and _as_token(palace.kept_row, plain) is False
+    assert _as_token(palace.kept_row, 999999) is False, "no such row: the route says so itself"
+    assert _as_token(browse.delete_chunk, cid=private) == ({'error': 'Not found'}, 404)
+    assert _as_token(browse.toggle_favorite, cid=private, body={'favorite': True}) == ({'error': 'Not found'}, 404)
+    assert _as_token(goals_routes.delete_goal, gid=private, query={'scope': 'default'}) == ({'error': 'Goal not found'}, 404)
+    with palace._get_connection() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM chunks WHERE id = ?', (private,)).fetchone()[0] == 1, "still there"
+    keyed, _ = library.import_note('s', 'A keyed note', 'words behind a key', private_key='rose')
+    assert _as_token(library_routes.update_document, did=keyed, body={'scope': 's', 'title': 'renamed by a key'}) == ({'error': 'Not found'}, 404)
+    assert _as_token(library_routes.delete_document, did=keyed, query={'scope': 's'}) == ({'error': 'Not found'}, 404)
+    assert _as_token(library_routes.image_meta, did=keyed, body={'scope': 's', 'notes': 'x'}) == ({'error': 'Not found'}, 404)
+    with library.get_connection() as conn:
+        assert conn.execute('SELECT title FROM documents WHERE id = ?', (keyed,)).fetchone()[0] == 'A keyed note'
+    src = (PLUGIN / 'routes' / 'browse.py').read_text(encoding='utf-8')
+    assert src.count('pt.kept_row(cid)') == 3 and src.count('pt.kept_entity(') == 4
+    assert (PLUGIN / 'routes' / 'daily_routes.py').read_text(encoding='utf-8').count('pt.kept_day(scope, source)') == 2
+    assert 'row[2] and pt.token_at_the_page()' in (PLUGIN / 'routes' / 'self_routes.py').read_text(encoding='utf-8')

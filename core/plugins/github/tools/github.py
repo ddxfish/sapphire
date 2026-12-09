@@ -168,6 +168,17 @@ def _headers(pat: str) -> dict:
     }
 
 
+def _quoted(path) -> str:
+    """A file's path as part of a URL. Pasted in raw, `notes/C#.md` was sent as
+    `notes/C` (everything after `#` is a fragment and never leaves; `?` starts
+    a query): a write or a DELETE landed on another file."""
+    from urllib.parse import quote
+    parts = [p for p in str(path or '').split('/') if p not in ('', '.')]
+    if '..' in parts:
+        raise ValueError("a file path can't contain '..'")       # the client folds `..`: it reached other endpoints
+    return quote('/'.join(parts), safe='/')
+
+
 def _api(method: str, path: str, pat: str, params=None, body=None, raw=False):
     """Call api.github.com. Returns (data, error_str_or_None).
     If raw=True, returns the raw response text (used for file content reads)."""
@@ -210,10 +221,15 @@ def _api(method: str, path: str, pat: str, params=None, body=None, raw=False):
 
 
 def _resolve_repo(repo: str, username: str) -> str:
-    """Allow 'name' (your own) or 'owner/name'. Returns 'owner/name' form."""
-    if '/' not in repo:
-        return f"{username}/{repo}"
-    return repo
+    """Allow 'name' (your own) or 'owner/name'. Returns 'owner/name' form.
+    A repo is a NAME: it is pasted into the URL, and `me/notes#x` or
+    `name?x` cut the address short as a raw file path did (_quoted)."""
+    import re
+    repo = str(repo or '').strip()
+    full = repo if '/' in repo else f"{username}/{repo}"
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', full) or '..' in full.split('/'):
+        raise ValueError(f"'{repo}' is not a repository name (use name or owner/name)")
+    return full
 
 
 # ─── github_repo actions ──────────────────────────────────────────────────────
@@ -293,7 +309,7 @@ def _file_read(args, username, pat):
     params = {}
     if args.get('ref'):
         params['ref'] = args['ref']
-    data, err = _api('GET', f'/repos/{full}/contents/{path}', pat, params=params)
+    data, err = _api('GET', f'/repos/{full}/contents/{_quoted(path)}', pat, params=params)
     if err:
         return err, False
     if isinstance(data, list):
@@ -327,11 +343,11 @@ def _file_write(args, username, pat):
 
     # If the file already exists, we need its SHA to update it.
     params = {'ref': branch} if branch else None
-    existing, _ = _api('GET', f'/repos/{full}/contents/{path}', pat, params=params)
+    existing, _ = _api('GET', f'/repos/{full}/contents/{_quoted(path)}', pat, params=params)
     if isinstance(existing, dict) and existing.get('sha'):
         body['sha'] = existing['sha']
 
-    data, err = _api('PUT', f'/repos/{full}/contents/{path}', pat, body=body)
+    data, err = _api('PUT', f'/repos/{full}/contents/{_quoted(path)}', pat, body=body)
     if err:
         return err, False
     commit_url = (data.get('commit') or {}).get('html_url', '')
@@ -348,7 +364,7 @@ def _file_delete(args, username, pat):
     full = _resolve_repo(repo, username)
 
     params = {'ref': branch} if branch else None
-    existing, err = _api('GET', f'/repos/{full}/contents/{path}', pat, params=params)
+    existing, err = _api('GET', f'/repos/{full}/contents/{_quoted(path)}', pat, params=params)
     if err:
         return err, False
     if not isinstance(existing, dict) or not existing.get('sha'):
@@ -357,7 +373,7 @@ def _file_delete(args, username, pat):
     body = {'message': msg, 'sha': existing['sha']}
     if branch:
         body['branch'] = branch
-    data, err = _api('DELETE', f'/repos/{full}/contents/{path}', pat, body=body)
+    data, err = _api('DELETE', f'/repos/{full}/contents/{_quoted(path)}', pat, body=body)
     if err:
         return err, False
     return f"Deleted {full}/{path}.", True
@@ -719,6 +735,8 @@ def execute(function_name, arguments, config, plugin_settings=None):
 
     try:
         return handler(arguments, username, pat)
+    except ValueError as e:
+        return f"{e}", False            # a name or a path she gave that cannot be one (_resolve_repo, _quoted)
     except Exception as e:
         logger.exception(f"github plugin: {function_name}/{action} failed")
         return f"Internal error in {function_name}/{action}: {e}", False

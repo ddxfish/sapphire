@@ -372,6 +372,7 @@
   "core/plugins/mindpalace/tools/library.py::_vis_space_warned": "HOUSE log-once flag (scout-read 2026-12-05)",
   "core/plugins/mindpalace/tools/library_tools.py::_boot_timer": "HOUSE boot resume timer (unsure: it resumes only the one library) (scout-read 2026-12-05)",
   "core/plugins/mindpalace/tools/palace_tools.py::LAYER_KEYS": "PURE a constant (scout-read 2026-12-04, not re-read by Claude)",
+  "core/plugins/mindpalace/tools/palace_tools.py::_SAID_ASIDE": "STORE (the memory file's folder, moved or not): the set-aside notice already said this run; no words of hers",
   "core/plugins/mindpalace/tools/palace_tools.py::_backfill_stop": "HOUSE shutdown flag for backfill sweeps: the process's (scout-read 2026-12-05)",
   "core/plugins/mindpalace/tools/palace_tools.py::_last_query_vec": "PURE (provider, text) -> vector for 30 s; it does keep the last person's query text in memory (scout-read 2026-12-05)",
   "core/plugins/mindpalace/tools/palace_tools.py::_mem_matrix_gen": "STORE re-embed counter in every store's matrix stamp: one palace's write invalidates all (speed only) (scout-read 2026-12-05)",
