@@ -190,3 +190,152 @@ def test_comfyui_media_is_out_unless_its_plugin_says_in(monkeypatch):
     monkeypatch.setattr(plugin_loader, 'get_plugin_settings', boom)
     assert _is_excluded("comfyui/outputs/x.mp4", [])                # cannot tell: as shipped, out
     assert not _is_excluded("memory/library.db", [])                # and nothing else is touched
+
+
+# ── any plugin's media, declared in its manifest (2026-12-09) ──
+
+def _plugins(monkeypatch, infos, settings):
+    from core import backup
+    from core.plugin_loader import plugin_loader
+    monkeypatch.setattr(backup, '_RULES', [0.0, ()])            # the rules are read from the manifests every 2 s: read them now
+    monkeypatch.setattr(plugin_loader, 'get_all_plugin_info', lambda: infos)
+    monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: dict(settings.get(name) or {}))
+
+
+def _plugin(name, entries, band='user', enabled=True):
+    return {'name': name, 'band': band, 'enabled': enabled, 'manifest': {'capabilities': {'backup_media': entries}}}
+
+
+def test_a_plugin_declares_the_media_it_keeps_out_of_backups(monkeypatch):
+    """The rule was hard-coded to ComfyUI's one folder. The music video maker kept 3.2 GB in its own folder: every
+    nightly archive carried it and the offsite copy was refused each day for its size."""
+    said = {}
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '', 'setting': 'backup_media'}])], said)
+    assert _is_excluded("musicvideo", []) and _is_excluded("musicvideo/last_call/final.mp4", [])
+    assert not _is_excluded("musicvideo-old/final.mp4", []), "no false prefix match"
+    assert not _is_excluded("memory/mind.db", []) and not _is_excluded("history/chats.db", [])
+    said['musicvideo'] = {'backup_media': True}
+    assert not _is_excluded("musicvideo/last_call/final.mp4", []), "its own switch brings it back in"
+
+
+def test_a_plugin_may_keep_the_finished_work_in_and_the_working_files_out(monkeypatch):
+    said = {'musicvideo': {'backup_finals': True}}
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '_sets', 'setting': 'backup_working'},
+                                                  {'path': 'finals/', 'setting': 'backup_finals'}])], said)
+    assert _is_excluded("musicvideo/_sets/still-001.png", [])
+    assert not _is_excluded("musicvideo/finals/last_call.mp4", [])
+    assert not _is_excluded("musicvideo/songs.json", []), "what it did not declare is backed up as ever"
+
+
+def test_a_plugin_that_is_switched_off_still_has_its_files(monkeypatch):
+    _plugins(monkeypatch, [_plugin('vidavatar', [{'path': 'clips', 'setting': 'backup_clips'}], enabled=False)], {})
+    assert _is_excluded("vidavatar/clips/a.mp4", [])
+
+
+def test_a_plugin_cannot_take_anything_but_its_own_folder_out_of_backups(monkeypatch):
+    """A declaration that reaches out of user/<plugin name>/ is ignored, and so is one from a plugin that did not
+    ship with Sapphire and carries the name of one of core's own folders: a plugin called `memory` would have taken
+    her memory out of every backup. Ignored = that data stays in every backup."""
+    from core import backup
+    bad = [{'path': '../memory', 'setting': 's'}, {'path': '/etc', 'setting': 's'}, {'path': 'C:\\\\x', 'setting': 's'},
+           {'path': '~/x', 'setting': 's'}, {'path': 'a/../../history', 'setting': 's'}, {'path': 'clips'},
+           {'path': 'clips', 'setting': ''}, {'path': 7, 'setting': 's'}, 'clips']
+    for entry in bad:
+        assert backup._media_rule('musicvideo', entry, 'user') is None, entry
+    for core_name in ('memory', 'history', 'documents', 'prompts', 'settings', 'plugins', 'plugin_state', 'webui', 'backups'):
+        assert backup._media_rule(core_name, {'path': '', 'setting': 's'}, 'user') is None, core_name
+    assert backup._media_rule('comfyui', {'path': 'outputs', 'setting': 'backup_outputs'}, 'system') == \
+        ('comfyui', 'comfyui/outputs', 'backup_outputs', ()), "a plugin that ships with Sapphire owns its shipped folder"
+    assert backup._media_rule('musicvideo', {'path': './_sets/', 'setting': ' keep '}, 'user') == ('musicvideo', 'musicvideo/_sets', 'keep', ())
+    for files in (['*'], ['*.*'], ['a/b.mp4'], 'x', [7], ['']):
+        assert backup._media_rule('musicvideo', {'path': '', 'setting': 's', 'files': files}, 'user') is None, files
+    _plugins(monkeypatch, [_plugin('memory', [{'path': '', 'setting': 'x'}]), _plugin('musicvideo', bad)], {})
+    assert not _is_excluded("memory/mind.db", []) and not _is_excluded("musicvideo/a.mp4", [])
+
+
+def test_with_no_plugin_list_to_read_the_shipped_rule_still_holds(monkeypatch):
+    from core import backup
+    from core.plugin_loader import plugin_loader
+    monkeypatch.setattr(backup, '_RULES', [0.0, ()])
+    monkeypatch.setattr(plugin_loader, 'get_all_plugin_info', lambda: (_ for _ in ()).throw(RuntimeError('not scanned')))
+    monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: {})
+    assert _is_excluded("comfyui/outputs/x.mp4", []) and not _is_excluded("memory/mind.db", [])
+    import json
+    from pathlib import Path
+    manifest = json.loads((Path(__file__).resolve().parent.parent / 'core/plugins/comfyui/plugin.json').read_text(encoding='utf-8'))
+    assert manifest['capabilities']['backup_media'] == [{'path': 'outputs', 'setting': 'backup_outputs'}]
+    assert any(s.get('key') == 'backup_outputs' for s in manifest['capabilities']['settings'])
+
+
+def test_a_plugin_may_leave_out_only_the_large_files_and_keep_the_project_beside_them(monkeypatch):
+    """The music video maker keeps each song's small project files beside its one large video."""
+    said = {}
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '', 'files': ['*.mp4', '*.wav'], 'setting': 'backup_videos'},
+                                                  {'path': '_sets', 'setting': 'backup_working'}])], said)
+    assert _is_excluded("musicvideo/last_call/last_call.mp4", []) and _is_excluded("musicvideo/last_call/takes/Song.WAV", [])
+    assert not _is_excluded("musicvideo/last_call/state.json", []) and not _is_excluded("musicvideo/last_call/thumbnail.jpg", [])
+    assert not _is_excluded("musicvideo", []) and not _is_excluded("musicvideo/last_call", []), "the folders are still walked"
+    assert _is_excluded("musicvideo/_sets", []) and _is_excluded("musicvideo/_sets/still-001.png", [])
+    said['musicvideo'] = {'backup_videos': True}
+    assert not _is_excluded("musicvideo/last_call/last_call.mp4", []) and _is_excluded("musicvideo/_sets/still-001.png", [])
+
+
+# ── what is left out, said from the rule itself; and a backup that says how large it is (2026-12-09) ──
+
+def test_the_rule_says_why_a_path_is_left_out(monkeypatch):
+    from core.backup import _excluded_why
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '', 'files': ['*.mp4'], 'setting': 'backup_videos'}])], {})
+    assert _excluded_why("memory/mind.db", []) is None
+    assert _excluded_why("browser/Default/Cookies", [])['kind'] == 'always'
+    assert _excluded_why("plugin_state/x.json.tmp.1a2b", []) == {'kind': 'always', 'name': 'half-written and set-aside files'}
+    assert _excluded_why("models/hf/x.onnx", []) == {'kind': 'cache', 'name': 'models/'}
+    assert _excluded_why("comfyui/outputs/a.png", []) == {'kind': 'plugin', 'name': 'comfyui/outputs/', 'plugin': 'comfyui', 'setting': 'backup_outputs'}
+    assert _excluded_why("musicvideo/last_call/last_call.mp4", []) == {
+        'kind': 'plugin', 'name': 'musicvideo/ (*.mp4)', 'plugin': 'musicvideo', 'setting': 'backup_videos'}
+    assert _excluded_why("piper-voices/a.onnx", ["piper-voices"]) == {'kind': 'pattern', 'name': 'piper-voices'}
+    assert _excluded_why("person-id.json", ["*"]) is None, "never left out by a pattern of the person's own"
+    for rel in ("memory/mind.db", "browser/x", "models/x", "comfyui/outputs/a.png", "piper-voices/a.onnx", "x.tmp"):
+        assert _is_excluded(rel, ["piper-voices"]) is (_excluded_why(rel, ["piper-voices"]) is not None)
+
+
+def test_the_size_check_lists_what_is_left_out_from_the_files_themselves(tmp_path, monkeypatch):
+    """The page's note about what a backup leaves out was typed by hand; a plugin's 3 GB was in neither list."""
+    from core import backup
+    _plugins(monkeypatch, [_plugin('musicvideo', [{'path': '', 'files': ['*.mp4'], 'setting': 'backup_videos'}])], {})
+    user = tmp_path / 'user'
+    for rel, size in (("memory/mind.db", 500), ("musicvideo/song/song.mp4", 4000), ("musicvideo/song/state.json", 30),
+                      ("models/hf/big.bin", 9000), ("browser/Default/Cookies", 700), ("piper-voices/a.onnx", 250)):
+        p = user / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x" * size)
+    monkeypatch.setattr(backup.backup_manager, 'user_dir', user)
+    r = backup.backup_manager.estimate_size(patterns=["piper-voices"])
+    assert r["total_bytes"] == 530 and r["excluded_bytes"] == 4000 + 9000 + 700 + 250
+    got = [(s["kind"], s["name"], s["bytes"], s["files"]) for s in r["skipped"]]
+    assert got == [('cache', 'models/', 9000, 1), ('plugin', 'musicvideo/ (*.mp4)', 4000, 1),
+                   ('always', "her browser's logins and cache (browser/)", 700, 1), ('pattern', 'piper-voices', 250, 1)], got
+    assert r["skipped"][1]["plugin"] == 'musicvideo' and r["skipped"][1]["setting"] == 'backup_videos'
+    assert r["info_mb"] == 100
+
+
+def test_a_finished_backup_says_when_it_is_large_and_of_what(monkeypatch):
+    """A backup grew to 3.4 GB and nobody saw it until the offsite copy was refused every day for its size."""
+    import config
+    from core import backup
+    monkeypatch.setattr(config, 'BACKUPS_MAX_SIZE_WARN_MB', 500, raising=False)
+    tops = {'musicvideo': 3200 * 1024 * 1024, 'memory': 73 * 1024 * 1024, 'wardrobe': 50 * 1024 * 1024,
+            'history': 24 * 1024 * 1024, 'avatar': 21 * 1024 * 1024}
+    assert backup.size_note(40, tops) == (None, '')
+    level, words = backup.size_note(150, tops)
+    assert level == 'info' and words.startswith("Largest in it (before compression): musicvideo 3.1 GB, memory 73 MB, wardrobe 50 MB, history 24 MB.")
+    assert 'avatar' not in words and 'Settings > Backup' in words
+    assert backup.size_note(3400, tops)[0] == 'warning'
+    monkeypatch.setattr(config, 'BACKUPS_MAX_SIZE_WARN_MB', 0, raising=False)
+    assert backup.size_note(3400, tops)[0] == 'info', "0 = no warning; it still says what is large"
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / 'core/backup.py').read_text(encoding='utf-8')
+    made = src.split('def create_backup(')[1].split('\n    def ', 1)[0]
+    assert "_level, _words = size_note(size_mb, tops)" in made and "level='warning')" in made and "level='info', origin=_origin)" in made
+    import json
+    defaults = json.loads((Path(__file__).resolve().parent.parent / 'core/settings_defaults.json').read_text(encoding='utf-8'))
+    assert '"BACKUPS_MAX_SIZE_WARN_MB": 500' in json.dumps(defaults)

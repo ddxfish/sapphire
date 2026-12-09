@@ -78,35 +78,41 @@ _QUARANTINE_NAME = re.compile(r'\.bad-[0-9T-]+$')      # x.bad-<timestamp>
 
 
 def _privacy_excluded(rel: str) -> bool:
+    return _privacy_why(rel) is not None
+
+
+def _privacy_why(rel: str):
+    """What kind of always-left-out thing this is (words for the Backup page),
+    or None. The one copy of the privacy floor."""
     # By the file's own NAME, and only the shapes the writers really make. The
     # old test was "'.tmp.' or '.bad-' anywhere in the path", which silently left
     # out a person's plan.tmp.txt, the.bad-guys.md, and everything under a
     # folder named like either (2026-12-01).
     base = rel.rsplit('/', 1)[-1]
     if _QUARANTINE_NAME.search(base) or _TEMP_NAME.search(base):
-        return True
+        return 'half-written and set-aside files'
     if rel.endswith('_mcp_key.json') or rel.endswith('mcp_client.json'):
-        return True
+        return 'keys and tokens'
     # sapphire-health.token — bearer API token minted for the health-check
     # script (user/sapphire-health.sh). Live credential; same class as the
     # MCP keys above, and local backups are plaintext by design.
     if rel.endswith('sapphire-health.token'):
-        return True
+        return 'keys and tokens'
     # mcp-persona.token - the API token the MCP bridge speaks with
     # (tools/mcp-bridge.py). The same class: a working bearer token.
     if rel.endswith('mcp-persona.token'):
-        return True
+        return 'keys and tokens'
     # .instance.lock - where the instance lock lived before 2026-10-27. A
     # runner from before then still holds it (byte-locked on Windows) until
     # it is fully restarted: runtime state, never data (hunt 20).
     if rel == '.instance.lock':
-        return True
+        return 'half-written and set-aside files'
     # browser/ — the browser plugin's Chromium profiles (2026-10-25): live
     # session cookies for every site she or the user logged into there, plus
     # history and cache. Same class as the keys above; a restore simply
     # starts her browser logged out.
     if rel == 'browser' or rel.startswith('browser/'):
-        return True
+        return "her browser's logins and cache (browser/)"
     # .config/ - the machine's config folder, where an install keeps it INSIDE
     # the data folder (the managed image: XDG_CONFIG_HOME=<user>/.config). It
     # holds the login, the API tokens, the credential store AND the salt that
@@ -115,11 +121,11 @@ def _privacy_excluded(rel: str) -> bool:
     # and a restore keeps the live one (core/restore.py). Also left here by a
     # restore of such an archive onto an ordinary install, where it is inert.
     if rel == '.config' or rel.startswith('.config/'):
-        return True
+        return "this machine's config folder"
     name = _config_folder_name()            # wherever else inside user/ an operator pointed it
     if name and (rel == name or rel.startswith(name + '/')):
-        return True
-    return False
+        return "this machine's config folder"
+    return None
 
 
 _config_name = None
@@ -161,17 +167,133 @@ def _cache_excluded(rel: str) -> bool:
 # setting `backup_outputs`) brings the folder back in. The workflows beside it
 # are small and hand-made: always backed up.
 _COMFY_MEDIA = 'comfyui/outputs'
+# The rule every plugin can use, not only ComfyUI (2026-12-09: the music video
+# maker kept 3.2 GB in its own folder, every nightly archive carried it, and
+# the offsite copy was refused each day for its size). A plugin DECLARES its
+# media folders in its manifest:
+#     "capabilities": {"backup_media": [{"path": "outputs", "setting": "backup_outputs"}]}
+# `path` is inside the plugin's OWN data folder, user/<plugin name>/ ("" = all
+# of it); `setting` is the plugin's own on/off setting ("Include in backups").
+# Declared = left out of every backup until that setting is on. An optional
+# `"files": ["*.mp4"]` narrows it to files of those names anywhere under the
+# folder (the music video maker keeps each song's small project files beside
+# its one large video: the project is backed up, the video is not).
+# (plugin, folder under user/, setting, file names): the shipped one, known before any manifest is read.
+_BUILT_IN_MEDIA = (('comfyui', _COMFY_MEDIA, 'backup_outputs', ()),)
+
+
+def _media_rule(plugin, entry, band=None):
+    """One `backup_media` entry as (plugin, folder under user/, setting, file
+    names), or None when it is not a rule this plugin may make. A plugin leaves out of
+    backups ONLY a folder inside its own data folder. It cannot reach out of
+    it (`..`, an absolute path), and a plugin that did not ship with Sapphire
+    cannot claim one of core's own folders by carrying its name (a plugin
+    called `memory` would have taken her memory out of every backup). A
+    refused entry changes nothing: that data stays in every backup."""
+    if not isinstance(entry, dict) or not isinstance(plugin, str) or not plugin.strip():
+        return None
+    setting, path, files = entry.get('setting'), entry.get('path', ''), entry.get('files', [])
+    if not isinstance(setting, str) or not setting.strip() or not isinstance(path, str):
+        return None
+    if not isinstance(files, list) or not all(isinstance(f, str) and f.strip() and '/' not in f and '\\' not in f
+                                              and f.strip() not in ('*', '*.*') for f in files):
+        return None                         # a name pattern, never a path; and never "everything" (that is `path` alone)
+    raw = path.strip().replace('\\', '/')
+    parts = [p for p in raw.split('/') if p not in ('', '.')]
+    if raw.startswith(('/', '~')) or ':' in raw or '..' in parts:
+        return None
+    if '/' in plugin or plugin in ('.', '..'):
+        return None
+    if band != 'system':
+        try:
+            from core import paths
+            if plugin in {k.split('/')[0] for k in paths.HOMES}:
+                return None
+        except Exception:
+            return None
+    return plugin, '/'.join([plugin] + parts), setting.strip(), tuple(f.strip() for f in files)
+
+
+_RULES = [0.0, ()]          # (when read, the rules): asked once per file of a backup, read from the manifests every 2 s
+
+
+def _media_rules() -> list:
+    """Every media folder a plugin keeps out of backups: the shipped one and
+    what the installed plugins declare (enabled or not: a plugin switched off
+    still has its files)."""
+    now = time.monotonic()
+    if _RULES[1] and now - _RULES[0] < 2.0:
+        return list(_RULES[1])
+    rules = _read_media_rules()
+    _RULES[0], _RULES[1] = now, tuple(rules)
+    return rules
+
+
+def _read_media_rules() -> list:
+    rules = list(_BUILT_IN_MEDIA)
+    try:
+        from core.plugin_loader import plugin_loader
+        for info in plugin_loader.get_all_plugin_info():
+            if not isinstance(info, dict):
+                continue
+            declared = ((info.get('manifest') or {}).get('capabilities') or {}).get('backup_media')
+            for entry in (declared if isinstance(declared, list) else []):
+                rule = _media_rule(info.get('name'), entry, info.get('band'))
+                if rule and rule not in rules:
+                    rules.append(rule)
+    except Exception as e:
+        logger.debug(f"[BACKUP] the plugins' media declarations could not be read ({type(e).__name__}): the shipped rule only")
+    return rules
 
 
 def _plugin_media_excluded(rel: str) -> bool:
-    if not (rel == _COMFY_MEDIA or rel.startswith(_COMFY_MEDIA + '/')):
-        return False
+    return _plugin_media_why(rel) is not None
+
+
+def _plugin_media_why(rel: str):
+    """The plugin's rule that leaves this path out: (plugin, folder, setting, file names), or None."""
+    for rule in _media_rules():
+        plugin, folder, setting, files = rule
+        if not (rel == folder or rel.startswith(folder + '/')):
+            continue
+        if files and (rel == folder or not any(fnmatch.fnmatchcase(rel.rsplit('/', 1)[-1].lower(), f.lower()) for f in files)):
+            continue                        # only files of those names; the folders are walked as ever
+        try:
+            from core.plugin_loader import plugin_loader
+            if not plugin_loader.get_plugin_settings(plugin).get(setting):
+                return rule                 # its "include in backups" is off (or never set): left out
+        except Exception as e:
+            logger.warning(f"[BACKUP] the backup switch of '{plugin}' could not be read ({e}): its media is left out")
+            return rule
+    return None
+
+
+# A backup that grows is not noticed until something fails on its size (an
+# offsite copy refused every day, 2026-12-09). From INFO_MB a finished backup's
+# row says what the largest folders in it are; from the warning size
+# (BACKUPS_MAX_SIZE_WARN_MB) the row is a warning.
+INFO_MB = 100
+
+
+def _mb(n) -> str:
+    n = float(n) / (1024 * 1024)
+    return f"{n / 1024:.1f} GB" if n >= 1024 else f"{n:.0f} MB"
+
+
+def size_note(size_mb, tops):
+    """(level, words) for a finished backup of this size, or (None, '') when it
+    is small. `tops`: {top-level name: bytes that went in, before compression}."""
     try:
-        from core.plugin_loader import plugin_loader
-        return not plugin_loader.get_plugin_settings('comfyui').get('backup_outputs')
-    except Exception as e:
-        logger.warning(f"[BACKUP] ComfyUI's backup switch could not be read ({e}): its files are left out")
-        return True
+        warn_mb = float(getattr(config, 'BACKUPS_MAX_SIZE_WARN_MB', 500) or 0)
+    except (TypeError, ValueError):
+        warn_mb = 500.0
+    big = warn_mb > 0 and size_mb >= warn_mb
+    if not big and size_mb < INFO_MB:
+        return None, ''
+    largest = sorted(((v, k) for k, v in (tops or {}).items() if v > 0), reverse=True)[:4]
+    words = ("Largest in it (before compression): " + ", ".join(f"{k} {_mb(v)}" for v, k in largest) + ". ") if largest else ""
+    words += "Settings > Backup lists what is in it and what can be left out."
+    return ('warning' if big else 'info'), words
 
 
 def _exclude_patterns_setting():
@@ -194,14 +316,28 @@ def _is_excluded(rel: str, user_patterns=None) -> bool:
     (always) plus user-defined fnmatch globs (`*` crosses `/`, e.g. `rag/*`,
     `*.log`). Shared by the tar filter and the size estimator so the preview
     matches the real backup exactly."""
-    if _privacy_excluded(rel):
-        return True
-    if _cache_excluded(rel):
-        return True
-    if _plugin_media_excluded(rel):
-        return True
+    return _excluded_why(rel, user_patterns) is not None
+
+
+def _excluded_why(rel: str, user_patterns=None):
+    """WHY a `user/`-relative path is left out of a backup, or None when it is
+    in. {'kind', 'name'} and, for a plugin's media, 'plugin' and 'setting'.
+    kind: 'always' (the privacy floor), 'cache' (re-downloaded or re-uploaded),
+    'plugin' (a plugin's media, until its own switch is on), 'pattern' (one of
+    the person's own). _is_excluded is this, asked yes or no: the Backup page
+    lists what is left out from the same rule that leaves it out."""
+    if _privacy_excluded(rel):          # asked by its own name: the one question "is this on the privacy floor"
+        return {'kind': 'always', 'name': _privacy_why(rel) or 'never in a backup'}
+    for d in _CACHE_FLOOR:
+        if rel == d or rel.startswith(d + '/'):
+            return {'kind': 'cache', 'name': d + '/'}
+    rule = _plugin_media_why(rel)
+    if rule:
+        plugin, folder, setting, files = rule
+        return {'kind': 'plugin', 'name': folder + '/' + (' (' + ', '.join(files) + ')' if files else ''),
+                'plugin': plugin, 'setting': setting}
     if rel == _FOLDER_ID:
-        return False                    # never left out by a pattern of the person's own (see _FOLDER_ID)
+        return None                     # never left out by a pattern of the person's own (see _FOLDER_ID)
     for pat in (user_patterns or []):
         if not pat:
             continue
@@ -209,8 +345,8 @@ def _is_excluded(rel: str, user_patterns=None) -> bool:
         # Bare name → exclude the whole subtree (`piper-voices` skips
         # `piper-voices/...`); plus normal fnmatch globs (`rag/*`, `*.log`).
         if rel == p or rel.startswith(p + '/') or fnmatch.fnmatch(rel, pat):
-            return True
-    return False
+            return {'kind': 'pattern', 'name': pat}
+    return None
 
 
 class _NoLinks(dict):
@@ -517,6 +653,7 @@ class Backup:
                 return tarinfo
             kept_files = [0]
             skipped_files = [0]
+            tops = {}                       # top-level name -> bytes that went in (for the size note at the end)
             base_filter = _filter_db_files
             def _counting_filter(tarinfo):
                 ti = base_filter(tarinfo)
@@ -535,6 +672,8 @@ class Backup:
                             logger.warning(f"Backup skipping unreadable file {ti.name}: {pe}")
                             return None
                     kept_files[0] += 1
+                    _top = ti.name[len("user/"):].split('/', 1)[0] if ti.name.startswith("user/") else ti.name
+                    tops[_top] = tops.get(_top, 0) + int(ti.size or 0)
                     if kept_files[0] % 200 == 0:
                         _notify.tick(nid, text=f"{kept_files[0]} files so far")
                 return ti
@@ -554,6 +693,11 @@ class Backup:
                         continue
                     tar.add(_snap, arcname=f"user/{_rel}", recursive=False)
                     kept_files[0] += 1
+                    try:
+                        _top = _rel.as_posix().split('/', 1)[0]
+                        tops[_top] = tops.get(_top, 0) + _snap.stat().st_size
+                    except OSError:
+                        pass
             shutil.rmtree(staging_dir, ignore_errors=True)
             staging_dir = None
             if skipped_files[0]:
@@ -607,7 +751,16 @@ class Backup:
                 _notify.finish(nid, failed=True, title=f"Backup incomplete: {filename}",
                                body=f"It {'; '.join(gaps)}. See the log for why.")
             else:
-                _notify.finish(nid, title=f"Backup created: {filename} ({size_mb:.0f} MB)", origin=_origin)
+                _level, _words = size_note(size_mb, tops)
+                if _level == 'warning':
+                    _notify.finish(nid, title=f"Backup created, and it is large: {filename} ({size_mb:.0f} MB)",
+                                   body=_words, level='warning')          # to every tab: nobody was looking at a nightly one
+                elif _level == 'info':
+                    _notify.finish(nid, title=f"Backup created: {filename} ({size_mb:.0f} MB)", body=_words,
+                                   level='info', origin=_origin)
+                else:
+                    _notify.finish(nid, title=f"Backup created: {filename} ({size_mb:.0f} MB)", origin=_origin,
+                                   body=f"{kept_files[0]} files in it.")      # the row kept its last tick ("1200 files so far")
             if dest_dir is None:
                 self.ensure_openers()
             return filename
@@ -899,6 +1052,7 @@ class Backup:
         total = 0
         excluded = 0
         breakdown = {}
+        skipped = {}
         if self.user_dir.exists():
             for root, _dirs, files in os.walk(self.user_dir):
                 for fn in files:
@@ -908,8 +1062,12 @@ class Backup:
                         sz = fp.stat().st_size
                     except (OSError, ValueError):
                         continue
-                    if _is_excluded(rel, all_patterns):
+                    why = _excluded_why(rel, all_patterns)
+                    if why is not None:
                         excluded += sz
+                        row = skipped.setdefault((why['kind'], why['name']), dict(why, bytes=0, files=0))
+                        row['bytes'] += sz
+                        row['files'] += 1
                         continue
                     total += sz
                     # Top-level entry (du --max-depth=1 style): history, rag,
@@ -917,7 +1075,7 @@ class Backup:
                     top = rel.split('/', 1)[0]
                     breakdown[top] = breakdown.get(top, 0) + sz
 
-        warn_mb = float(getattr(config, 'BACKUPS_MAX_SIZE_WARN_MB', 2048) or 0)
+        warn_mb = float(getattr(config, 'BACKUPS_MAX_SIZE_WARN_MB', 500) or 0)
         breakdown_list = sorted(
             ({"name": k, "bytes": v} for k, v in breakdown.items()),
             key=lambda x: x["bytes"], reverse=True,
@@ -926,6 +1084,11 @@ class Backup:
             "total_bytes": total,
             "excluded_bytes": excluded,
             "breakdown": breakdown_list,
+            # What is left out and why, largest first: read from the files on
+            # disk by the same rule that leaves them out, never a typed list
+            # (the page's note was one, and a plugin's 3 GB was in neither).
+            "skipped": sorted(skipped.values(), key=lambda r: r["bytes"], reverse=True),
+            "info_mb": INFO_MB,
             "warn_mb": warn_mb,
             "over_warn": bool(warn_mb > 0 and total > warn_mb * 1024 * 1024),
         }

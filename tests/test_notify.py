@@ -617,3 +617,21 @@ class TestOwners:
             assert sorted(r['body'] for r in n.rows(level='error')) == ['disk', 'no model']
         with two_people.bob():
             assert sorted(r['body'] for r in n.rows(level='error')) == ['disk', 'no voice']
+
+
+def test_work_that_ended_well_may_end_as_an_info_or_a_warning(n, seen):
+    """A backup that was made and is very large is not a failure and not a plain success."""
+    rid = n.begin('Making a daily backup', key='backup:daily')
+    n.finish(rid, title='Backup created, and it is large: x (3400 MB)', body='Largest in it: musicvideo 3.1 GB.', level='warning')
+    row = n.get(rid)
+    assert row['state'] == 'done' and row['level'] == 'warning' and row['read'] is False
+    assert n.counts()['yellow'] == 1 and n.counts()['red'] == 0
+    rid2 = n.begin('Making a manual backup', key='backup:manual')
+    n.finish(rid2, title='Backup created', level='info')
+    assert n.get(rid2)['level'] == 'info'
+    rid3 = n.begin('x', key='k3')
+    n.finish(rid3, failed=True, level='info')
+    assert n.get(rid3)['level'] == 'error', "a failure is an error whatever else is said"
+    rid4 = n.begin('y', key='k4')
+    n.finish(rid4, level='critical')
+    assert n.get(rid4)['level'] == 'success', "only info and warning may stand in for success"

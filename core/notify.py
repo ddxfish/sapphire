@@ -338,11 +338,13 @@ def tick(rid, done=None, total=None, percent=None, text=None, phase=_KEEP):
     _publish('notification_progress', out, whose)
 
 
-def finish(rid, failed=False, body=None, title=None, origin=None, action=None):
+def finish(rid, failed=False, body=None, title=None, origin=None, action=None, level=None):
     """End an active row: done (success) or failed (error). Unread again, so
     the end toasts and a failure counts red. origin: the tab whose click did
     the work skips the echo (it flashed its own words). action: the button a
-    failed row wears (a retry, see repair()); a row that ended well wears none."""
+    failed row wears (a retry, see repair()); a row that ended well wears none.
+    level: for work that ended well but has something to say ('info', or
+    'warning', which counts yellow): a backup that was made and is very large."""
     with _lock:
         row = _rows.get(rid)
         if not row or row['state'] != 'active':
@@ -351,7 +353,8 @@ def finish(rid, failed=False, body=None, title=None, origin=None, action=None):
         p = dict(row.get('progress') or {})
         if not failed:
             p.update(percent=100, indeterminate=False)
-        row.update(state='failed' if failed else 'done', level='error' if failed else 'success',
+        done_level = level if (not failed and level in ('info', 'warning')) else 'success'
+        row.update(state='failed' if failed else 'done', level='error' if failed else done_level,
                    updated=time.time(), read=False, progress=p, phase=None,
                    action=_clean_action(action) if failed else None)
         if body is not None:

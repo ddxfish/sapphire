@@ -103,6 +103,7 @@ export default {
                     <span id="backup-size-result" style="font-size:var(--font-sm);color:var(--text-secondary)"></span>
                 </div>
                 <div id="backup-size-breakdown" style="margin-top:8px"></div>
+                <div id="backup-skipped" style="margin-top:12px"></div>
             </div>
 
             <div class="backup-section-divider">
@@ -210,7 +211,33 @@ export default {
             exTa.addEventListener('blur', () => { clearTimeout(saveT); saveExcludes(); });
         }
 
-        el.querySelector('#backup-checksize')?.addEventListener('click', async () => {
+        // What is left out RIGHT NOW, read from the files on disk by the rule that leaves
+        // them out (the fixed note above could not know a plugin's folder had grown to 3 GB).
+        const WHY = {
+            always: 'never in a backup',
+            cache: 'downloaded again when needed',
+            pattern: 'your own line above',
+        };
+        const renderSkipped = (r) => {
+            const box = el.querySelector('#backup-skipped');
+            if (!box) return;
+            const rows = (r.skipped || []).filter(s => s.bytes > 0);
+            if (!rows.length) { box.innerHTML = ''; return; }
+            const line = s => {
+                const why = s.kind === 'plugin'
+                    ? `made by the plugin <strong>${esc(s.plugin || '')}</strong>: its own &ldquo;include in backups&rdquo; setting brings it back (Settings &gt; Plugins)`
+                    : (WHY[s.kind] || '');
+                return `<div style="display:flex;justify-content:space-between;gap:12px;font-size:var(--font-xs);padding:4px 0;border-bottom:1px solid var(--border)">`
+                    + `<span style="overflow:hidden;text-overflow:ellipsis"><span style="font-family:var(--font-mono,monospace)">${esc(s.name)}</span>`
+                    + ` <span style="color:var(--text-muted)">&middot; ${why}</span></span>`
+                    + `<span style="white-space:nowrap">${fmtSize(s.bytes)} &middot; ${s.files} file${s.files === 1 ? '' : 's'}</span></div>`;
+            };
+            box.innerHTML = `<div style="font-size:var(--font-sm);font-weight:600;margin-bottom:4px">Left out of a backup right now`
+                + ` <span style="font-weight:400;color:var(--text-muted)">(${fmtSize(r.excluded_bytes)} in all; a restore does not bring these back)</span></div>`
+                + rows.map(line).join('');
+        };
+
+        const checkSize = async (quiet) => {
             const btn = el.querySelector('#backup-checksize');
             const result = el.querySelector('#backup-size-result');
             const breakdown = el.querySelector('#backup-size-breakdown');
@@ -222,9 +249,11 @@ export default {
                     body: JSON.stringify({ patterns })
                 });
                 const r = await res.json();
+                renderSkipped(r);
                 result.innerHTML = `Backup size: <strong>${fmtSize(r.total_bytes)}</strong>`
-                    + (r.excluded_bytes ? ` <span style="color:var(--text-muted)">(excluded ${fmtSize(r.excluded_bytes)})</span>` : '')
-                    + (r.over_warn ? ` <span style="color:var(--danger,#e06c6c)">⚠ over ${r.warn_mb} MB — trim excludes</span>` : '');
+                    + (r.excluded_bytes ? ` <span style="color:var(--text-muted)">(left out: ${fmtSize(r.excluded_bytes)}, listed below)</span>` : '')
+                    + (r.over_warn ? ` <span style="color:var(--danger,#e06c6c)">⚠ over ${r.warn_mb} MB: see what is large below and leave some of it out</span>` : '');
+                if (quiet) { breakdown.innerHTML = ''; return; }
                 const THRESH = 200 * 1024;  // hide the tiny stuff behind "see all"
                 const all = r.breakdown || [];
                 const big = all.filter(b => b.bytes >= THRESH);
@@ -243,9 +272,11 @@ export default {
                     seeAll.textContent = open ? `See all (${small.length} smaller)` : 'Show less';
                 });
             } catch (e) {
-                result.textContent = 'Estimate failed';
+                result.textContent = quiet ? '' : 'Estimate failed';
             } finally { btn.disabled = false; }
-        });
+        };
+        el.querySelector('#backup-checksize')?.addEventListener('click', () => checkSize(false));
+        if (el.querySelector('#backup-checksize')) checkSize(true);      // on opening the page: the size and what is left out, no click needed
 
         // Restore from an uploaded file
         const upBtn = el.querySelector('#backup-restore-upload');

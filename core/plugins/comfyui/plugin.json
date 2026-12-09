@@ -31,6 +31,7 @@
       {"method": "GET", "path": "file/{name}", "handler": "routes/api.py:file", "media": true, "class": "read"},
       {"method": "DELETE", "path": "outputs", "handler": "routes/api.py:clear_outputs", "browser": true}
     ],
+    "backup_media": [{"path": "outputs", "setting": "backup_outputs"}],
     "settings": [
       {
         "key": "comfy_url",
