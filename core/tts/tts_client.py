@@ -13,6 +13,7 @@ from core.audio.backend import sd
 import soundfile as sf
 from core.event_bus import publish, Events
 from core import acting
+from core.voice_privacy import is_private as _is_private
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +338,8 @@ class TTSClient:
         from core.hooks import hook_runner, HookEvent
         if hook_runner.has_handlers("pre_tts"):
             tts_event = HookEvent(tts_text=processed_text, config=config,
-                                  metadata={'tts_client': self})
+                                  metadata={'tts_client': self},
+                                  chat_private=_is_private(chat_settings))     # the chat these words belong to, not the open one
             hook_runner.fire("pre_tts", tts_event)
             if tts_event.skip_tts:
                 return False
@@ -358,7 +360,7 @@ class TTSClient:
         # TTS_STREAMING_ENABLED is on (the default since 2026-10-17). Falls back to
         # the existing blob path transparently otherwise. 2026-05-17.
         target = self._select_play_target()
-        target = self._voiced(target, self._own(chat_settings, voice))
+        target = self._voiced(target, self._own(chat_settings, voice), _is_private(chat_settings))
         acting.spawn(
             target=target,
             args=(processed_text, gen),
@@ -386,16 +388,48 @@ class TTSClient:
             own = {field: house[field] if value is None else value for field, value in own.items()}
         return own
 
-    def _voiced(self, play, own):
+    def _voiced(self, play, own, private=None):
         """play, run with this call's own voice on whichever thread runs it
-        (_cur reads it there)."""
+        (_cur reads it there), and with whether its words are a private chat's
+        (post_tts reads that there: the play thread has no chat of its own)."""
         def run(*args):
-            self._call.voice = own
+            self._call.voice, self._call.private = own, private
+            mine = self._private_play_begins(private)
             try:
                 return play(*args)
             finally:
-                self._call.voice = None
+                self._call.voice = self._call.private = None
+                self._private_play_ends(mine)
         return run
+
+    def _private_play_begins(self, private):
+        """Mark that a private chat's words are playing here. A mark of its
+        own for each play, taken off only by the play that put it on: one
+        shared True/False was cleared by a play that had been stopped and was
+        still unwinding, while the private reply that replaced it played on,
+        and the lock found nothing to stop (the P4 re-check). Anything but a
+        known ordinary chat counts as private."""
+        if private is False:
+            return None
+        mine = object()
+        self._private_play = mine
+        return mine
+
+    def _private_play_ends(self, mine):
+        if mine is not None and getattr(self, '_private_play', None) is mine:
+            self._private_play = None
+
+    def stop_if_private(self) -> bool:
+        """Stop what is playing here when it is a private chat's words. For
+        the vault's lock: a reply spoken after its turn ended (the wake word's
+        answer plays as one piece) held no lease, and went on playing on the
+        house speakers after the lock (Blue hunt). An ordinary chat's speech
+        is left alone. True when something was stopped."""
+        if getattr(self, '_private_play', None) is None:
+            return False
+        self._private_play = None
+        self.stop()
+        return True
 
     def _select_play_target(self):
         """Pick streaming vs blob playback path. Streaming only when the
@@ -455,7 +489,8 @@ class TTSClient:
         from core.hooks import hook_runner, HookEvent
         if hook_runner.has_handlers("pre_tts"):
             tts_event = HookEvent(tts_text=processed_text, config=config,
-                                  metadata={'tts_client': self})
+                                  metadata={'tts_client': self},
+                                  chat_private=_is_private(chat_settings))     # the chat these words belong to, not the open one
             hook_runner.fire("pre_tts", tts_event)
             if tts_event.skip_tts:
                 return False
@@ -472,11 +507,13 @@ class TTSClient:
         # Run synchronously on calling thread — no daemon, no race.
         # Same streaming-vs-blob dispatch as speak().
         target = self._select_play_target()
-        self._call.voice = self._own(chat_settings, voice)
+        self._call.voice, self._call.private = self._own(chat_settings, voice), _is_private(chat_settings)
+        mine = self._private_play_begins(self._call.private)
         try:
             target(processed_text)
         finally:
-            self._call.voice = None
+            self._call.voice = self._call.private = None
+            self._private_play_ends(mine)
         return True
         
     def _apply_pitch_shift(self, audio_data, samplerate, pitch=None):
@@ -650,7 +687,8 @@ class TTSClient:
             if hook_runner.has_handlers("post_tts"):
                 hook_runner.fire("post_tts", HookEvent(
                     tts_text=text, config=config,
-                    metadata={"duration": duration, "stopped_early": stopped_early}
+                    metadata={"duration": duration, "stopped_early": stopped_early},
+                    chat_private=getattr(self._call, 'private', None)
                 ))
 
         except Exception as e:
@@ -819,6 +857,7 @@ class TTSClient:
             if hook_runner.has_handlers("post_tts"):
                 hook_runner.fire("post_tts", HookEvent(
                     tts_text=text, config=config,
+                    chat_private=getattr(self._call, 'private', None),
                     metadata={
                         "duration": duration_total,
                         "stopped_early": stopped_early,
@@ -888,7 +927,8 @@ class TTSClient:
             return None, NOTHING_TO_SAY
         from core.hooks import hook_runner, HookEvent
         if hook_runner.has_handlers("pre_tts"):
-            event = HookEvent(tts_text=processed, config=config, metadata={'tts_client': self})
+            event = HookEvent(tts_text=processed, config=config, metadata={'tts_client': self},
+                              chat_private=_is_private(chat_settings))
             hook_runner.fire("pre_tts", event)
             if event.skip_tts:
                 return None, CANCELLED_BY_PLUGIN

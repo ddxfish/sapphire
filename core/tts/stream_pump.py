@@ -130,6 +130,61 @@ def stopped(stream_id=None):
     return None if me is None or me is acting.EVERYONE else reach(me)
 
 
+# Whether each spoken reply was a private chat's, by stream id (True, False,
+# None = could not be said when it started). Like _OWNERS it outlives the pump:
+# a reply made whole is over at the pump before the page has played it, and a
+# stop or a lock names it afterwards.
+_PRIVACY: "OrderedDict[str, object]" = OrderedDict()
+_PRIVATE_NAMED = 32          # how many recent private replies a lock names
+
+
+def _note_privacy(stream_id, private):
+    with _owners_lock:
+        _PRIVACY[str(stream_id)] = private
+        while len(_PRIVACY) > _OWNERS_MAX:
+            _PRIVACY.popitem(last=False)
+
+
+def privacy_of(stream_id):
+    """True / False for a reply this process spoke, None when it is not known."""
+    with _owners_lock:
+        return _PRIVACY.get(str(stream_id or ""))
+
+
+def stamp_for(streams):
+    """`chat_private` for a `tts_stop` about these replies: True when any is a
+    private chat's (or could not be said), False when every one is known and
+    ordinary, None when nothing here is known (the hook runner then judges).
+    A stop was judged on the OPEN chat: with a private chat open, the stop of
+    an ordinary room's or task's reply was withheld from a face that had been
+    handed the reply itself, and it went on talking (the P4 re-check)."""
+    with _owners_lock:
+        seen = [_PRIVACY[str(s)] for s in (streams or []) if str(s) in _PRIVACY]
+    if not seen:
+        return None                 # no reply this process spoke is named
+    return any(private is not False for private in seen)
+
+
+def stop_private() -> list:
+    """For the vault's lock: mute every live pump whose words are a private
+    chat's, or of unknown privacy, and that the acting person may stop
+    (theirs: their own and the house's). Returns the ids of those and of the
+    recent private replies already made (the newest _PRIVATE_NAMED): a page
+    still holds their audio in its queue, and a face is still drawing them."""
+    with _owners_lock:
+        recent = [sid for sid, private in reversed(_PRIVACY.items()) if private is not False]
+    ids = []
+    for sid in recent:
+        if not theirs(sid):
+            continue
+        pump = _LIVE.get(sid)
+        if pump is not None:
+            pump._skip_turn = True
+        if pump is not None or len(ids) < _PRIVATE_NAMED:
+            ids.append(sid)
+    return ids
+
+
 def stop_stream(stream_id) -> bool:
     """Mute one pump by id (no new synth; its drain bails as interrupted).
     Another person's pump is not theirs to mute."""
@@ -373,7 +428,14 @@ class StreamingTTSPump:
             # covers every pump owner — web turns and /api/tts/stream alike.
             # State mirrors the plugin skip_tts cancel; no hooks fired yet, so
             # none need closing.
-            from core.voice_privacy import tts_gate_reason
+            from core.voice_privacy import tts_gate_reason, is_private
+            # Whose words these are, for every hook this pump fires: taken HERE
+            # (the first push runs in the turn's own context) because the hooks
+            # fire from the pump's worker thread, where "this chat" was the OPEN
+            # one: a private room's reply, or a replay asked by name, handed its
+            # text and audio to plugins that are not privacy_aware (Blue hunt).
+            self._hook_private = is_private(self._chat_settings)
+            _note_privacy(self._stream_id, self._hook_private)
             _gate = tts_gate_reason(self._chat_settings)
             if _gate:
                 logger.info(f"[TTS-STREAM] {_gate} — streaming TTS skipped")
@@ -1054,6 +1116,7 @@ class StreamingTTSPump:
             tts_text=tts_text,
             config=config,
             metadata=metadata or {},
+            chat_private=getattr(self, '_hook_private', None),
         )
         try:
             hook_runner.fire(hook_name, ev)

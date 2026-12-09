@@ -2325,6 +2325,13 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
         # the cloud for its remaining rounds after the flip. Refused until the
         # chat is idle; nothing is cancelled for the person.
         if new_settings.get('private_chat') is True:
+            if chat_name in _live_call_chats(system):
+                # A call between two utterances is not "answering", so the busy
+                # check below let it through: the call went on in the private
+                # chat, its history in the model's context and her replies
+                # spoken down the line (Blue hunt). Calls use ordinary chats.
+                raise HTTPException(status_code=409,
+                                    detail="A phone call or voice channel is live on this chat. End it before making the chat private.")
             try:
                 _was = (system.llm_chat.session_manager.read_chat_settings(chat_name) or {}).get('private_chat')
                 _busy = (not _was) and (system.llm_chat.chat_busy(chat_name) is True or _summarising(chat_name))

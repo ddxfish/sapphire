@@ -476,6 +476,7 @@
   "core/tts/kokoro_files.py::last_error": "HOUSE why the last Kokoro model-file download failed (scout-read 2026-12-05)",
   "core/tts/stream_pump.py::_LIVE": "RANDOM stream id (uuid) (scout-read 2026-12-04, not re-read by Claude)",
   "core/tts/stream_pump.py::_OWNERS": "RANDOM stream id (uuid) -> (whose reply it is, when it started): the person in the value; bounded",
+  "core/tts/stream_pump.py::_PRIVACY": "RANDOM stream id (uuid) -> was that reply a private chat's (true, false, null = could not be said); bounded like _OWNERS; no words, no chat name",
   "core/tts/stream_pump.py::_SPEEDS": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/tts/tts_server.py::_busy": "HOUSE count of in-flight requests in the TTS server process (scout-read 2026-12-05)",
   "core/tts/tts_server.py::_kokoro_device": "HOUSE cuda or cpu the Kokoro model runs on (scout-read 2026-12-05)",

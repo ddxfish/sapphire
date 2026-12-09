@@ -77,6 +77,28 @@ def tts_gate_reason(chat_settings=None) -> str:
     return _gate(chat_settings, _reg, 'TTS', "the response text")
 
 
+def is_private(chat_settings=None):
+    """For a speech HOOK's event (`chat_private`): are these words a private
+    chat's? True or False from the settings of the chat they belong to (the
+    ones the gate above just judged); with none given, the effective chat's,
+    read HERE, in the caller's own context. None when it cannot be said: the
+    hook runner then judges for itself and fails closed.
+
+    A speech hook that carried no stamp was judged on the OPEN chat by the
+    runner: a private room speaking through a tab while the pointer sat on an
+    ordinary chat, a private task's spoken reply after its turn had ended, a
+    replay asked by name, and their text and audio went to plugins that are
+    not privacy_aware (Blue hunt, 2026-12-08: four scouts). Every core
+    listener is aware, so only store and user plugins were exposed."""
+    if isinstance(chat_settings, dict):
+        return bool(chat_settings.get('private_chat'))
+    try:
+        from core.api_fastapi import get_system
+        return bool((get_system().llm_chat.session_manager.get_chat_settings() or {}).get('private_chat'))
+    except Exception:
+        return None
+
+
 # ── voice belongs to the chat it was started in (Krem, 2026-11-26) ──
 # Speech takes seconds: the wake word, the sentence, the transcription. The
 # chat it was meant for used to be read only when the turn started, so if the

@@ -110,6 +110,22 @@ const _stopLegacyPlayer = () => {
     cleanup();
 };
 
+// The vault locked (main.js, tts_stopped surface 'private'): drop what this tab
+// holds of a private chat's speech. The stream it is playing, when the server
+// names it; and a whole-file reply, which carries no id: it cannot be told
+// from an ordinary one, and a lock is a moment to be quiet. Nothing is sent to
+// the server (the lock already muted the pumps), and the speakers are not this
+// tab's to stop. An ordinary chat's stream keeps playing.
+export const dropPrivate = (streamIds = []) => {
+    const named = new Set((streamIds || []).map(String));
+    if (_currentStreamId && named.has(String(_currentStreamId))) {
+        if (_textCtrl) { try { _textCtrl.abort(); } catch {} _textCtrl = null; }
+        _ttsStreamStop();
+        isStreaming = false;
+    }
+    if (player) _stopLegacyPlayer();
+};
+
 // chatWide: the person pressed stop meaning this chat's voice (the mic
 // button, Stop) - the server then mutes this chat's pumps too. Every other
 // caller stops only what this tab plays and the speakers (hunt 21).

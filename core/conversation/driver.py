@@ -272,6 +272,13 @@ class ConversationDriver:
             from core.voice_privacy import stt_gate_reason, tts_gate_reason
             # (a room: nothing is spoken at this door, the seats' own turns are gated where they speak)
             _gate = stt_gate_reason(_settings) or ('' if _room else tts_gate_reason(_settings))
+            if not _gate and self._chat_name and _settings.get('private_chat') is True:
+                # A CALL (a phone, a voice channel) is turned away from a private
+                # chat where it starts (manager.start_external), once. A chat
+                # made private while the call was live kept being served: local
+                # speech passes the two gates above, and her replies went down
+                # the line (Blue hunt). The desk's own hands-free is not a call.
+                _gate = "this chat is private now, and a call cannot go on in a private chat"
         except Exception:
             _gate = "voice privacy could not be checked"
         if _gate:
@@ -335,10 +342,11 @@ class ConversationDriver:
                 stt_event = HookEvent(input=text, config=_config,
                                       metadata={"system": self.system, "utterance": utterance,
                                                 "lane": 'call' if self._chat_name else 'conversation'})
-                if self._chat_name:
-                    # A call's own chat, not whatever the UI has open: privacy
-                    # is resolved for the chat this turn runs in.
-                    stt_event.chat_name = self._chat_name
+                if self._chat_name or _lands:
+                    # A call's own chat, or where the desk's voice lands (a
+                    # room on the screen): never whatever the pointer is on.
+                    # Privacy is resolved for the chat this turn runs in.
+                    stt_event.chat_name = self._chat_name or _lands
                 hook_runner.fire("post_stt", stt_event)
                 text = stt_event.input
                 if not (text and text.strip()):

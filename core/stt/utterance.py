@@ -48,7 +48,7 @@ def to_16k(audio, rate=None):
     return np.ascontiguousarray(a, dtype=np.float32)
 
 
-def heard(audio, *, rate=None, chat=None, lane=''):
+def heard(audio, *, rate=None, chat=None, lane='', private=None):
     """Fire `stt_audio` for this utterance. Returns its id, or None when no
     plugin listens or the audio could not be read.
 
@@ -59,6 +59,8 @@ def heard(audio, *, rate=None, chat=None, lane=''):
            runner resolves the active chat.
     lane:  wake | browser | conversation | call | device — plugins choose
            which voices they read (a call carries someone else's).
+    private: True/False when the lane already knows (the browser's mic is
+           judged on two chats: the one on the tab and the one voice lands in).
     """
     try:
         from core.hooks import hook_runner, HookEvent
@@ -72,6 +74,8 @@ def heard(audio, *, rate=None, chat=None, lane=''):
                                     "utterance": uid, "lane": lane})
         if chat:
             event.chat_name = chat
+        if private is not None:
+            event.chat_private = bool(private)
         hook_runner.fire("stt_audio", event)
         return uid
     except Exception as e:

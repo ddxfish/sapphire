@@ -196,6 +196,34 @@ def _stt_gate_for(system, chat=None) -> str:
     return '' if landing else stt_gate_reason(sm.get_chat_settings())
 
 
+def _words_private(system, chat=None) -> bool:
+    """Are words about to be spoken into `chat` (the chat on the caller's
+    screen) or into the chat voice lands in a PRIVATE chat's? The same two
+    chats the gate above judges, for the hooks that are handed the audio and
+    the transcript: they carried no chat and were judged on the pointer, so
+    with a private room on the tab and an ordinary chat open, the person's
+    voice went to plugins that are not privacy_aware (Blue hunt). A chat that
+    cannot be read counts as private."""
+    try:
+        from core.chat.history import landing_chat
+        sm = system.llm_chat.session_manager
+        named = (str(chat or '')).strip()
+        if named and (_gate_settings_for(system, named) or {}).get('private_chat'):
+            return True
+        try:
+            landing = landing_chat(sm)
+        except Exception:
+            landing = None
+        if landing and landing != named:
+            return bool((_gate_settings_for(system, landing) or {}).get('private_chat'))
+        if landing:
+            return False
+        # no landing to ask (or it could not be asked): the effective chat, as the gate does
+        return bool((sm.get_chat_settings() or {}).get('private_chat'))
+    except Exception:
+        return True
+
+
 def _gate_settings_for(system, chat):
     """Settings the TTS privacy gate should judge: the named chat's when the
     caller says which chat produced the text, else None (= the effective
@@ -437,9 +465,12 @@ async def tts_stop(request: Request, _=Depends(require_login), system=Depends(ge
         try:
             from core.hooks import hook_runner, HookEvent
             if hook_runner.has_handlers("tts_stop"):
-                hook_runner.fire("tts_stop", HookEvent(config=config, metadata={
-                    "stream_id": _sid, "chat_wide": _wide, "chat": _active, "system": system,
-                    "streams": stream_pump.stopped(_sid)}))
+                _streams = stream_pump.stopped(_sid)
+                _stamp = stream_pump.stamp_for(_streams)
+                hook_runner.fire("tts_stop", HookEvent(config=config, chat_private=_stamp, metadata={
+                    # (an ordinary reply's stop goes to every plugin: the open chat's name does not ride it)
+                    "stream_id": _sid, "chat_wide": _wide, "chat": None if _stamp is False else _active,
+                    "system": system, "streams": _streams}))
         except Exception as e:
             logger.warning(f"[TTS-STOP] tts_stop hook failed: {e!r}")
     # Conversation mode plays through a separate sink and the LLM may still be
@@ -589,7 +620,8 @@ async def handle_transcribe(request: Request, audio: UploadFile = File(...), cha
             f.write(contents)
         # stt_audio: plugins read the voice while Whisper reads the words.
         from core.stt.utterance import heard
-        utterance = await asyncio.to_thread(heard, contents, lane='browser')
+        _private = _words_private(system, chat)
+        utterance = await asyncio.to_thread(heard, contents, lane='browser', private=_private)
         try:
             transcribed_text = await asyncio.wait_for(
                 asyncio.to_thread(system.whisper_client.transcribe_file, temp_path),
@@ -626,7 +658,8 @@ async def handle_transcribe(request: Request, audio: UploadFile = File(...), cha
         if hook_runner.has_handlers("post_stt"):
             import config as _cfg
             stt_event = HookEvent(input=transcribed_text, config=_cfg,
-                                  metadata={"system": system, "utterance": utterance})
+                                  metadata={"system": system, "utterance": utterance},
+                                  chat_private=_private)        # the chats these words are for, not the open one
             hook_runner.fire("post_stt", stt_event)
             transcribed_text = stt_event.input
     except Exception as e:

@@ -290,9 +290,11 @@ class WakeWordDetector:
                 from core.hooks import hook_runner, HookEvent
                 if hook_runner.has_handlers("tts_stop"):
                     from core.tts import stream_pump
-                    hook_runner.fire("tts_stop", HookEvent(config=config, metadata={
-                        "stream_id": None, "chat_wide": True, "chat": chat, "system": system,
-                        "streams": stream_pump.stopped()}))
+                    _streams = stream_pump.stopped()
+                    _stamp = stream_pump.stamp_for(_streams)
+                    hook_runner.fire("tts_stop", HookEvent(config=config, chat_private=_stamp, metadata={
+                        "stream_id": None, "chat_wide": True, "chat": None if _stamp is False else chat,
+                        "system": system, "streams": _streams}))
         except Exception as e:
             logger.warning(f"Wakeword stop: could not mute the speech stream: {e}")
         return True
@@ -316,8 +318,12 @@ class WakeWordDetector:
         try:
             from core.routes.tts import _stt_gate_for
             gate = _stt_gate_for(self.system)
-        except Exception:
-            gate = ''
+        except Exception as e:
+            # A check that cannot be made is a refusal: read as "go on", the
+            # utterance was recorded and sent to the transcriber (a cloud one,
+            # maybe) before the later check dropped the words (Blue hunt).
+            logger.warning(f"[WAKE] the privacy check before recording failed: {type(e).__name__}")
+            gate = "the privacy of the chat your words are for could not be checked"
         if gate:
             logger.warning(f"[WAKE] {gate} — utterance not recorded")
             publish(Events.STT_ERROR, {"message": f"Wakeword heard — {gate}"})
@@ -411,6 +417,8 @@ class WakeWordDetector:
             if hook_runner.has_handlers("post_stt"):
                 stt_event = HookEvent(input=text, config=config,
                                       metadata={"system": self.system, "utterance": utterance})
+                if _landing:
+                    stt_event.chat_name = _landing      # where the words land (a room on the screen), as stt_audio above
                 hook_runner.fire("post_stt", stt_event)
                 text = stt_event.input
 

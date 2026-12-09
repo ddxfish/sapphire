@@ -620,3 +620,195 @@ def test_a_run_that_reads_a_private_prompt_with_the_vault_open_is_private(outfit
     text = ctx._build_prompt()
     assert ctx._prompt_privacy_required is True and 'midnight persona' in text
 
+
+
+# ── wave P4: speech ──
+
+def test_a_speech_hook_is_judged_on_the_chat_its_words_belong_to():
+    """A speech hook with no stamp was judged on the OPEN chat by the runner:
+    a private room speaking while the pointer sat on an ordinary chat, a
+    private task's spoken reply, a replay by name, and their text and audio
+    went to plugins that are not privacy_aware."""
+    from core import voice_privacy
+    assert voice_privacy.is_private({'private_chat': True}) is True
+    assert voice_privacy.is_private({'private_chat': False}) is False
+    assert voice_privacy.is_private({}) is False
+
+
+def test_the_stamp_decides_what_a_plugin_that_is_not_privacy_aware_is_handed():
+    from core.hooks import HookRunner, HookEvent
+    runner = HookRunner()
+    got = []
+    runner.register('pre_tts', lambda ev: got.append(('plain', ev.tts_text)), plugin_name='plain')
+    runner.register('pre_tts', lambda ev: got.append(('aware', ev.tts_text)), plugin_name='aware')
+    runner._privacy_aware = {'aware'}
+    runner._privacy_resolver = lambda name=None: ('default', False)        # the OPEN chat is an ordinary one
+    runner.fire('pre_tts', HookEvent(tts_text='a private reply', chat_private=True))
+    assert got == [('aware', 'a private reply')], "the stamp wins over the open chat"
+    del got[:]
+    runner.fire('pre_tts', HookEvent(tts_text='an ordinary reply', chat_private=False))
+    assert sorted(got) == [('aware', 'an ordinary reply'), ('plain', 'an ordinary reply')]
+
+
+def test_every_speech_hook_site_carries_the_stamp():
+    """Read once per site: a site that builds its event without the stamp is
+    judged on the pointer again."""
+    tts = (ROOT / 'core/tts/tts_client.py').read_text(encoding='utf-8')
+    assert tts.count("chat_private=_is_private(chat_settings)") == 3, "pre_tts in speak, speak_sync and render"
+    assert tts.count("chat_private=getattr(self._call, 'private', None)") == 2, "post_tts on both play paths"
+    pump = (ROOT / 'core/tts/stream_pump.py').read_text(encoding='utf-8')
+    assert "self._hook_private = is_private(self._chat_settings)" in pump
+    assert "chat_private=getattr(self, '_hook_private', None)," in pump
+    route = (ROOT / 'core/routes/tts.py').read_text(encoding='utf-8')
+    assert "heard, contents, lane='browser', private=_private)" in route and "chat_private=_private)" in route
+    wake = (ROOT / 'core/wakeword/wake_detector.py').read_text(encoding='utf-8')
+    assert "stt_event.chat_name = _landing" in wake
+    assert "stt_event.chat_name = self._chat_name or _lands" in (ROOT / 'core/conversation/driver.py').read_text(encoding='utf-8')
+    assert "event.chat_private = _words_private(system)" in (ROOT / 'core/stt/listen.py').read_text(encoding='utf-8')
+
+
+def test_the_play_thread_knows_whose_words_it_plays():
+    """post_tts fires on the play thread, which has no chat of its own."""
+    from core.tts.tts_client import TTSClient
+    import threading
+    c = TTSClient.__new__(TTSClient)
+    c._call = threading.local()
+    seen = []
+    run = c._voiced(lambda text: seen.append((getattr(c._call, 'private', None), c._private_play is not None)), {'voice': 'amy'}, True)
+    t = threading.Thread(target=run, args=('words',)); t.start(); t.join()
+    assert seen == [(True, True)] and c._private_play is None
+
+
+def test_the_mic_buttons_hooks_are_judged_on_both_chats_the_gate_judges(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core.routes import tts as routes
+    import core.chat.history as hist
+    chats = {'room': {'private_chat': True}, 'desk': {'private_chat': False}}
+    system = SimpleNamespace(llm_chat=SimpleNamespace(session_manager=SimpleNamespace(
+        get_settings_for=lambda name: chats.get(name), get_chat_settings=lambda: chats['desk'])))
+    monkeypatch.setattr(hist, 'landing_chat', lambda sm: 'desk')
+    assert routes._words_private(system, 'room') is True, "a private room on the tab, an ordinary chat open"
+    assert routes._words_private(system, 'desk') is False
+    monkeypatch.setattr(hist, 'landing_chat', lambda sm: 'room')
+    assert routes._words_private(system, None) is True, "voice lands in the private room"
+    assert routes._words_private(system, 'gone') is True, "a chat that cannot be read counts as private"
+
+
+def test_a_lock_silences_what_a_private_chat_is_still_saying(monkeypatch):
+    """A reply spoken after its turn ended holds no lease: the wake word's
+    private answer played out on the house speakers with the vault locked."""
+    import threading
+    from core.tts.tts_client import TTSClient
+    from core.tts import stream_pump
+    c = TTSClient.__new__(TTSClient)
+    stops = []
+    c.stop = lambda: stops.append(1)
+    c._private_play_begins(False)
+    assert c.stop_if_private() is False and stops == [], "an ordinary chat's speech is left alone"
+    c._private_play_begins(True)
+    assert c.stop_if_private() is True and stops == [1]
+    private, ordinary = SimpleNamespace(_hook_private=True, _skip_turn=False), SimpleNamespace(_hook_private=False, _skip_turn=False)
+    monkeypatch.setattr(stream_pump, '_LIVE', {'p1': private, 'o1': ordinary})
+    monkeypatch.setattr(stream_pump, '_PRIVACY', type(stream_pump._PRIVACY)())
+    stream_pump._note_privacy('p1', True)
+    stream_pump._note_privacy('o1', False)
+    assert stream_pump.stop_private() == ['p1'] and private._skip_turn is True and ordinary._skip_turn is False
+    pv = (ROOT / 'core/prompt_vault.py').read_text(encoding='utf-8')
+    lock = pv[pv.index("_handoff_active_chat()     # vaulted chats: evict a private active chat"):]
+    assert lock.index("_silence_private_speech()") < lock.index('_publish("vault_changed")')
+
+
+def test_a_chat_with_a_live_call_is_not_made_private_and_a_call_is_not_served_in_one():
+    route = (ROOT / 'core/routes/chat.py').read_text(encoding='utf-8')
+    flip = route[route.index("if chat_name in _live_call_chats(system):\n                # A call between two utterances"):]
+    assert flip.index("status_code=409") < flip.index("_busy = (not _was)")
+    driver = (ROOT / 'core/conversation/driver.py').read_text(encoding='utf-8')
+    assert "if not _gate and self._chat_name and _settings.get('private_chat') is True:" in driver
+
+
+def test_the_two_gates_that_failed_open_fail_closed():
+    wake = (ROOT / 'core/wakeword/wake_detector.py').read_text(encoding='utf-8')
+    block = wake[wake.index("gate = _stt_gate_for(self.system)"):][:700]
+    assert "gate = ''" not in block and 'could not be checked' in block
+    listen = (ROOT / 'core/stt/listen.py').read_text(encoding='utf-8')
+    assert "return ''" not in listen[listen.index("return _stt_gate_for(system)"):][:300]
+    assert listen.index("late = _stt_gate_for(system)") < listen.index("text = _words(system, path)")
+
+
+# ── wave P4, the re-check (an Opus scout): the lock's silencer and the stop's stamp ──
+
+def test_a_stopped_plays_unwinding_does_not_clear_the_private_mark_of_the_play_that_replaced_it():
+    """One shared True/False: speak(A) is stopped and still unwinding when
+    speak(B, private) starts; A's finally cleared the flag while B's private
+    reply played, and the lock found nothing to stop."""
+    from core.tts.tts_client import TTSClient
+    c = TTSClient.__new__(TTSClient)
+    stops = []
+    c.stop = lambda: stops.append(1)
+    a = c._private_play_begins(False)               # A: an ordinary chat's speech
+    b = c._private_play_begins(True)                # B: a private reply replaces it
+    c._private_play_ends(a)                         # A unwinds late
+    assert c.stop_if_private() is True and stops == [1], "B is still marked: the lock stops it"
+    c._private_play_ends(b)
+    assert c.stop_if_private() is False
+    late = c._private_play_begins(True)
+    newer = c._private_play_begins(True)
+    c._private_play_ends(late)                      # a stale PRIVATE play does not clear the newer one either
+    assert c._private_play is newer
+    assert c._private_play_begins(None) is not None, "privacy that could not be said counts as private"
+
+
+def test_the_pump_remembers_whether_a_reply_was_private_after_it_is_gone(monkeypatch):
+    """A reply made whole is over at the pump before the page has played it:
+    the lock saw only live pumps and named nothing to a tab holding the audio."""
+    from core import acting
+    from core.tts import stream_pump
+    monkeypatch.setattr(stream_pump, '_PRIVACY', type(stream_pump._PRIVACY)())
+    monkeypatch.setattr(stream_pump, '_OWNERS', type(stream_pump._OWNERS)())
+    live = SimpleNamespace(_hook_private=True, _skip_turn=False)
+    monkeypatch.setattr(stream_pump, '_LIVE', {'live-private': live})
+    for sid, private in (('gone-private', True), ('gone-ordinary', False), ('live-private', True), ('unknown', None)):
+        stream_pump._note_privacy(sid, private)
+    with acting.as_(acting.ONE, 'browser'):
+        ids = stream_pump.stop_private()
+    assert set(ids) == {'gone-private', 'live-private', 'unknown'} and live._skip_turn is True
+    assert stream_pump.privacy_of('gone-ordinary') is False and stream_pump.privacy_of('never-heard-of') is None
+
+
+def test_a_stop_is_judged_on_the_replies_it_names_not_on_the_open_chat(monkeypatch):
+    """With a private chat open, the stop of an ORDINARY room's or task's reply
+    was withheld from a face that had been handed the reply (its hooks are
+    stamped ordinary now): the face went on talking after Stop."""
+    from core.tts import stream_pump
+    monkeypatch.setattr(stream_pump, '_PRIVACY', type(stream_pump._PRIVACY)())
+    stream_pump._note_privacy('o1', False)
+    stream_pump._note_privacy('p1', True)
+    stream_pump._note_privacy('u1', None)
+    assert stream_pump.stamp_for(['o1']) is False
+    assert stream_pump.stamp_for(['o1', 'p1']) is True
+    assert stream_pump.stamp_for(['u1']) is True
+    assert stream_pump.stamp_for(['never-heard-of']) is None and stream_pump.stamp_for(None) is None
+    route = (ROOT / 'core/routes/tts.py').read_text(encoding='utf-8')
+    assert '"chat": None if _stamp is False else _active,' in route, "an ordinary stop does not carry the open (private) chat's name"
+    wake = (ROOT / 'core/wakeword/wake_detector.py').read_text(encoding='utf-8')
+    assert 'chat_private=_stamp, metadata={' in wake and '"chat": None if _stamp is False else chat,' in wake
+
+
+def test_the_lock_tells_the_pages_which_replies_to_drop():
+    pv = (ROOT / 'core/prompt_vault.py').read_text(encoding='utf-8')
+    assert 'publish(Events.TTS_STOPPED, {"surface": "private", "streams": ids},' in pv
+    main = (ROOT / 'interfaces/web/static/main.js').read_text(encoding='utf-8')
+    assert "if (data?.surface === 'private') {" in main and "audio.dropPrivate(data.streams || []);" in main
+    audio = (ROOT / 'interfaces/web/static/audio.js').read_text(encoding='utf-8')
+    drop = audio.split('export const dropPrivate')[1].split('\nexport const ', 1)[0]
+    assert 'named.has(String(_currentStreamId))' in drop and '_ttsStreamStop();' in drop and 'stopLocalTts' not in drop
+
+
+def test_the_mic_buttons_hooks_fall_back_to_the_effective_chat_as_the_gate_does(monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from core.routes import tts as routes
+    import core.chat.history as hist
+    system = SimpleNamespace(llm_chat=SimpleNamespace(session_manager=SimpleNamespace(
+        get_settings_for=lambda name: {'private_chat': False}, get_chat_settings=lambda: {'private_chat': True})))
+    monkeypatch.setattr(hist, 'landing_chat', lambda sm: (_ for _ in ()).throw(RuntimeError('no landing')))
+    assert routes._words_private(system, 'desk') is True

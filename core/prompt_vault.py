@@ -698,6 +698,7 @@ def lock(reason="", wait=False) -> bool:
     logger.info(f"[VAULT] locked{f' ({reason})' if reason else ''}")
     _handoff_active(gone)      # outside _lock — calls into the prompt system
     _handoff_active_chat()     # vaulted chats: evict a private active chat
+    _silence_private_speech()  # what a private chat is still SAYING stops too
     # Transient TTL prompt pieces are process-GLOBAL and survive the seal —
     # a mood set during a private session would ride the eviction landing
     # chat's prompt until its TTL expired. Sealing drops them.
@@ -898,6 +899,47 @@ def _flush_active_chat():
             logger.warning("[VAULT] pre-lock flush of the private chat failed")
     except Exception as e:
         logger.warning(f"[VAULT] pre-lock flush skipped: {e}")
+
+
+def _silence_private_speech():
+    """A lock stops the private turns in flight; what a private chat is still
+    SAYING went on: a reply spoken after its turn ended holds no lease (the
+    wake word's answer plays as one piece), and it played out on the house
+    speakers with the vault locked, the faces mouthing it (Blue hunt,
+    2026-12-08). The local player is stopped when what it plays is a private
+    chat's, every live pump of private words is muted, and the `tts_stop`
+    hook names those replies so a face drops them. An ordinary chat's speech
+    is left alone. Never raises: a lock must not fail on a speaker."""
+    try:
+        from core.api_fastapi import get_system
+        system = get_system()
+    except Exception:
+        return
+    try:
+        tts = getattr(system, 'tts', None)
+        stopped = bool(tts is not None and tts.stop_if_private() is True)
+        from core.tts import stream_pump
+        ids = stream_pump.stop_private()
+        if stopped or ids:
+            logger.info(f"[VAULT] a private chat's speech was stopped at the lock ({len(ids)} stream(s))")
+        # ...and the pages: a reply made whole is already in a tab's queue when
+        # its pump is long gone, and nothing told the tab to drop it (the P4
+        # re-check). Stream ids only; a tab drops what it holds of them.
+        try:
+            from core import acting
+            from core.event_bus import publish, Events
+            publish(Events.TTS_STOPPED, {"surface": "private", "streams": ids},
+                    owner=acting.person() or acting.EVERYONE)
+        except Exception as e:
+            logger.debug(f"[VAULT] the pages were not told to drop private speech: {e}")
+        if ids:
+            import config
+            from core.hooks import hook_runner, HookEvent
+            if hook_runner.has_handlers("tts_stop"):
+                hook_runner.fire("tts_stop", HookEvent(config=config, chat_private=True, metadata={
+                    "stream_id": None, "chat_wide": False, "chat": None, "system": system, "streams": ids}))
+    except Exception as e:
+        logger.warning(f"[VAULT] a private chat's speech could not be stopped at the lock: {e}")
 
 
 def _handoff_active_chat():

@@ -38,8 +38,9 @@ def _refusal(system):
     try:
         from core.routes.tts import _stt_gate_for
         return _stt_gate_for(system)
-    except Exception:
-        return ''
+    except Exception as e:
+        logger.warning(f"[LISTEN] the privacy check failed, refusing: {type(e).__name__}")
+        return "The privacy of the chat on screen could not be checked, so the microphone was not opened."
 
 
 def _give_back(system, detector):
@@ -70,6 +71,11 @@ def _words(system, path):
         from core.hooks import hook_runner, HookEvent
         if hook_runner.has_handlers("post_stt"):         # every STT lane shows plugins its words
             event = HookEvent(input=text, config=config, metadata={"system": system})
+            try:
+                from core.routes.tts import _words_private
+                event.chat_private = _words_private(system)     # the chat voice lands in, as the gate before the recording judged
+            except Exception:
+                event.chat_private = True
             hook_runner.fire("post_stt", event)
             text = str(event.input or '').strip()
     except Exception as e:
@@ -139,6 +145,18 @@ def once(system, seconds=20, cue=None):
         logger.warning(f"[LISTEN] no recording ({why or 'unknown'})")
         return ("The microphone could not be opened." if why == 'mic_busy' else "The recording could not be saved.") + deaf, False
     try:
+        # Asked AGAIN before the recording is read: up to a minute and a half
+        # passed since the first ask (her own voice ending, then the person's
+        # answer), and a private chat opened meanwhile would have had this
+        # room's audio sent to a cloud transcriber (Blue hunt).
+        try:
+            from core.routes.tts import _stt_gate_for
+            late = _stt_gate_for(system)
+        except Exception:
+            late = "The privacy of the chat on screen could not be checked."
+        if late:
+            logger.warning("[LISTEN] the chat on screen changed while listening: the recording was not transcribed")
+            return f"Nothing was transcribed: {late}{deaf}", False
         text = _words(system, path)
     except STTFailed as e:
         return f"Heard a voice, and the speech-to-text engine failed: {e}{deaf}", False

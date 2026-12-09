@@ -558,6 +558,13 @@ function initEventBus() {
     // talking on the speakers (hunt 21).
     eventBus.on(eventBus.Events.TTS_STOPPED, (data) => {
         if (data?.surface === 'phone') return;
+        if (data?.surface === 'private') {
+            // The vault locked: what this tab still holds of a private chat's
+            // speech is dropped. A reply made whole is already in the queue
+            // when its pump is long gone, and it played out after the lock.
+            audio.dropPrivate(data.streams || []);
+            return;
+        }
         audio.setLocalTtsPlaying(false);
         updateMicButtonState();
     });
