@@ -55,7 +55,7 @@ class FakeSM:
             raise RuntimeError('sealed')
         self.slot = json.loads(json.dumps(value))
 
-    def plugin_data_get(self, plugin, chat, key, default=None):
+    def plugin_data_get(self, plugin, chat, key, default=None, strict=False):
         return self.slot or default
 
     def plugin_data_delete(self, plugin, chat, key=None):

@@ -9,6 +9,9 @@
 #             COMPACT_DAILY_DAYS calendar days (days start at DAY_START_HOUR);
 #             earlier runs' pairs pass through, older days roll off, and today
 #             stays raw until it ends (one pair per day, never a split day).
+#             Where memory keeps the chat's days, nothing older leaves before
+#             memory has it (_older): a finished day still raw turns is
+#             summarized straight into memory first.
 #   extract — /extract-daily: the same day summaries for a chat of any age,
 #             handed to memory instead; the chat is not written (below).
 # target_tokens is the approximate total size of the compressed output
@@ -615,13 +618,16 @@ def daily_plan(head: List[Dict[str, Any]], days: Optional[int], start_hour: int,
     its day by its first timestamp, else the turn before's day. Today's raw
     turns are never summarized: a day still running would get a second pair
     from the next run (Sapphire, 2026-11-06). Anything older than the window
-    rolls off, raw or summarized. days=None: no window, so nothing rolls off
+    rolls off, raw or summarized: what of it may really leave is the caller's
+    to say (_older). days=None: no window, so nothing rolls off
     (/extract-daily and the dry run read a chat of any age).
     kept: [(day, index, rows)]  raw: {day: (index, rows)}  today: [(day, index, rows)]
-    dropped: turns."""
+    dropped: turns older than the window, of which
+    old_pairs: [(day, index, rows)] the day summaries, old: {day: (index, rows)} the raw turns."""
     today = day_of((now or datetime.now()).isoformat(), start_hour)
     first = date.min if days is None else today - timedelta(days=max(1, days) - 1)
     kept, raw, today_rows, dropped, last = [], {}, [], 0, None
+    old_pairs, old = [], {}
     for start, end in turn_spans(head):
         rows = head[start:end]
         day = _stamped_day(rows)
@@ -630,6 +636,7 @@ def daily_plan(head: List[Dict[str, Any]], days: Optional[int], start_hour: int,
                 kept.append((day, start, rows[:2]))
             else:
                 dropped += 1
+                old_pairs.append((day, start, rows[:2]))
             last, rows, start = day, rows[2:], start + 2   # rows glued after a pair are raw
             if not rows:
                 continue
@@ -638,12 +645,14 @@ def daily_plan(head: List[Dict[str, Any]], days: Optional[int], start_hour: int,
         last = day
         if day < first:
             dropped += 1
+            old.setdefault(day, (start, []))[1].extend(rows)
             continue
         if day >= today:
             today_rows.append((day, start, rows))
             continue
         raw.setdefault(day, (start, []))[1].extend(rows)
-    return {"kept": kept, "raw": raw, "today": today_rows, "dropped": dropped}
+    return {"kept": kept, "raw": raw, "today": today_rows, "dropped": dropped,
+            "old_pairs": old_pairs, "old": old}
 
 
 def daily_pairs(plan: Dict[str, Any], provider, target_tokens: int, on_progress=None,
@@ -671,13 +680,46 @@ class NothingToCompress(ValueError):
     quiet chat ended as a red "Chat compression failed" row every morning."""
 
 
+BACKUP_KEEP_DAYS = 30
+_BACKUP_NAME = re.compile(r".+_(\d{8}_\d{6})\.json")
+
+
 def _write_backup(session_manager, chat_name: str, exported: Dict[str, Any]) -> str:
     exports_dir = Path(session_manager.history_dir) / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     path = exports_dir / f"{chat_name}_{stamp}.json"
     path.write_text(json.dumps(exported, indent=2), encoding="utf-8")
+    prune_backups(exports_dir)
     return str(path)
+
+
+def prune_backups(exports_dir, now: Optional[datetime] = None) -> int:
+    """Delete the compact's own backup files older than BACKUP_KEEP_DAYS, of
+    every chat (a deleted or renamed chat's would never be reached by name).
+    Nothing ever removed one: a nightly compact left a whole copy of the chat
+    every night, for good (Krem, 2026-12-10: thirty days). Age is the stamp
+    in the name, the moment it was written: a restore or a copy resets a
+    file's own time. A file not named as _write_backup names one is not ours
+    and stays. Never raises. Returns how many went."""
+    gone = 0
+    try:
+        cut = (now or datetime.now()) - timedelta(days=BACKUP_KEEP_DAYS)
+        for f in Path(exports_dir).iterdir():
+            m = _BACKUP_NAME.fullmatch(f.name)
+            if not m or not f.is_file():
+                continue
+            try:
+                if datetime.strptime(m[1], "%Y%m%d_%H%M%S") < cut:
+                    f.unlink()
+                    gone += 1
+            except (ValueError, OSError):
+                continue
+    except Exception as e:
+        logger.warning(f"[COMPRESS] old backups not removed: {type(e).__name__}")
+    if gone:
+        logger.info(f"[COMPRESS] removed {gone} compact backup(s) older than {BACKUP_KEEP_DAYS} days")
+    return gone
 
 
 def plain_runs(head: List[Dict[str, Any]]) -> List[tuple]:
@@ -759,26 +801,46 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
         import config
         plan = daily_plan(head, _int_setting(config, "COMPACT_DAILY_DAYS", 5, 1, 365),
                           _int_setting(config, "DAY_START_HOUR", 4, 0, 23))
-        if not plan["raw"] and not plan["dropped"]:
-            raise NothingToCompress("Nothing new to compact since the last run "
-                                    "(today stays as it is until it ends)")
-        if not plan["raw"] and not plan["kept"] and not plan["today"]:
-            # Everything is older than the window and would roll off: the chat
-            # would be left EMPTY. The tail this mode used to keep (its last
-            # turn) stays, as it always did: she is never left with no chat.
-            last = turn_spans(head)[-1][0]
-            if last == 0:
-                raise NothingToCompress("Nothing to compact: the chat is one turn, older than the days kept")
-            plan["today"] = [(date.max, last, head[last:])]
+        older = _older(session_manager, chat_name, plan)
+        if not plan["raw"] and not older["leaves"]:
+            raise NothingToCompress(
+                "Nothing new to compact since the last run (today stays as it is until it ends)"
+                + (f". {_n_days(len(older['stay']))} older than the days kept stay in the chat until "
+                   f"memory has them: {older['why']}" if older["stay"] else ""))
+        plan["today"] = list(plan["today"]) + older["stay"]     # they stay where they are, as today's turns do
+        if not plan["raw"] and not plan["kept"] and not plan["today"] and turn_spans(head)[-1][0] == 0:
+            raise NothingToCompress("Nothing to compact: the chat is one turn, older than the days kept")
     if backup and _private:
         logger.info(f"[COMPRESS] Skipping plaintext backup for private chat '{chat_name}'")
     backup_path = _write_backup(session_manager, chat_name, exported) if (backup and not _private) else None
     provider = make_provider(provider_key, model, conversation=chat_name,
                              private=_private)  # fail BEFORE any LLM spend
+    given, unsaved = 0, []
     if plan is not None:
+        # Oldest first, and before the days inside the window: each is in
+        # memory the moment it is written, so a failure further on costs none.
+        given, unsaved = _give_days(older["keeper"], session_manager, chat_name, older["give"], provider,
+                                    int(target_tokens), on_progress=on_progress, instructions=instructions,
+                                    wording=day_wording, persona="" if room else persona, note=note)
+        plan["today"] = list(plan["today"]) + [(day, *plan["old"][day]) for day, _ in unsaved]
+        if not plan["raw"] and not plan["kept"] and not plan["today"]:
+            # Everything is older than the window and leaves: the chat would
+            # be left EMPTY. The tail this mode used to keep (its last turn)
+            # stays, as it always did: she is never left with no chat.
+            last = turn_spans(head)[-1][0]
+            plan["today"] = [(date.max, last, head[last:])]
         pairs = daily_pairs(plan, provider, int(target_tokens), on_progress=on_progress,
                             instructions=instructions, persona="" if room else persona, room=room,
                             daily_instructions=day_wording, note=note)
+        if not plan["raw"] and len(pairs) == len(head):
+            # Nothing was summarized and nothing leaves: the chat would be
+            # written back as it is.
+            if unsaved:
+                raise RuntimeError(
+                    f"{_n_days(len(unsaved))} older than the days this chat keeps could not be saved to "
+                    f"memory, so nothing left the chat and nothing was changed: "
+                    + "; ".join(f"{d.isoformat()}: {w}" for d, w in unsaved)[:600])
+            raise NothingToCompress("Nothing new to compact since the last run")
     else:
         # Day pairs pass through as they are; only the turns between and after
         # them are summarized (plain_runs). No day pairs = one run = as before.
@@ -840,6 +902,13 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
     return {
         "chat": chat_name, "mode": mode,
         "messages_before": len(msgs), "messages_after": len(new_msgs),
+        # daily: days older than the window that went straight to memory, and
+        # what is older and stays because memory does not have it yet
+        "older_saved": given,
+        "older_waiting": len(older["stay"]) + len(unsaved) if plan is not None else 0,
+        "older_why": "; ".join(dict.fromkeys(
+            ([older["why"]] if older["why"] else []) + [f"{d.isoformat()}: {w}" for d, w in unsaved]))[:600]
+        if plan is not None else "",
         # the summaries only: a daily run hands back today's raw turns too,
         # and four days read as "6 summary pairs". In a plain run the day pairs
         # that passed through are not this run's summaries either.
@@ -938,13 +1007,170 @@ _day_keeper = None
 _extract_stop = threading.Event()
 
 
+KEEPER_PLUGIN = "mindpalace"    # the plugin whose daily layer registers itself as the keeper
+
+
 def set_day_keeper(keeper) -> None:
-    """keeper.extract_scope(sm, chat) -> (scope or None, why);
+    """For /extract-daily (a person's own act):
+    keeper.extract_scope(sm, chat) -> (scope or None, why);
     keeper.extracted_days(sm, chat) -> the ISO days of this chat already kept;
     keeper.keep_extracted(sm, chat, day) -> '' or why it was not kept.
-    None: no memory keeps days (the palace is off or unloading)."""
+    For the daily compact, which runs by itself every night:
+    keeper.keeps(sm, chat) -> (True, scope) | (False, why) | (None, why):
+        kept, settled not kept, or cannot be said just now;
+    keeper.settled(sm, chat, pairs) -> None (cannot be read just now) or
+        {'days': ISO days this chat handed over that are kept OR were deleted
+         by the person, 'pairs': per [user row, assistant row], may it leave}.
+    None: no keeper is registered (the palace is off, or between unload and
+    load: keeps_days tells the two apart)."""
     global _day_keeper
     _day_keeper = keeper
+
+
+def _keeper_switched_on() -> Optional[bool]:
+    """Does the person have the plugin that keeps days switched on? Their
+    switch, not whether it loaded: a palace blocked at boot (an edit not
+    re-signed) is "off" in the loader's memory, and read that way the compact
+    let every old day go while memory was down. None: that cannot be said."""
+    try:
+        from core.plugin_loader import plugin_loader
+        return plugin_loader.wanted_on(KEEPER_PLUGIN)
+    except Exception:
+        return None
+
+
+def keeps_days(session_manager, chat_name: str, keeper=None):
+    """(True, scope) memory keeps this chat's days; (False, why) nothing does,
+    and that is settled; (None, why) it cannot be said just now. With no
+    keeper registered the plugin's switch decides: off is settled, on means
+    it is reloading or failed to load, and its days are still its to keep."""
+    keeper = keeper or _day_keeper
+    if keeper is None:
+        if _keeper_switched_on() is False:
+            return False, "the Mind Palace is off"
+        return None, "the Mind Palace is switched on but not running"
+    try:
+        keeps, detail = keeper.keeps(session_manager, chat_name)
+        return (keeps if keeps is None else bool(keeps)), detail
+    except Exception as e:
+        return None, f"memory could not be asked ({type(e).__name__})"
+
+
+def _n_days(n: int) -> str:
+    return f"{n} day{'s' if n != 1 else ''}"
+
+
+def _days_to_give(raw: Dict[date, tuple], held: set):
+    """(days, skipped, blends) from {day: (index, rows)}. days: [(day, rows)]
+    oldest first, the days with turns of their own that are not in `held`
+    (ISO days this chat has already given: counted in skipped). A plain
+    compress summary covers many days under one timestamp, so it is no day's
+    turn: left out of the rows, counted in blends. ONE rule for /extract-daily
+    and the daily compact: two rules, and one would count days the other
+    skips."""
+    def blend(m):
+        return bool(m.get("compressed")) and not m.get("compressed_day")
+    days, skipped, blends = [], 0, 0
+    for day, (_, rows) in sorted(raw.items()):
+        own = [m for m in rows if not blend(m)]
+        blends += sum(1 for m in rows if blend(m) and m.get("role") == "assistant")
+        if not any(m.get("role") in ("user", "assistant") for m in own):
+            continue
+        if day.isoformat() in held:
+            skipped += 1
+            continue
+        days.append((day, own))
+    return days, skipped, blends
+
+
+def _older(session_manager, chat_name: str, plan: Dict[str, Any]) -> Dict[str, Any]:
+    """What becomes of everything older than the window. The rule: nothing
+    leaves a chat unless memory has it, the person deleted it there, or
+    nothing keeps this chat's days at all (then the window is the whole rule,
+    as it always was).
+    give:   [(day, rows)] oldest first. Finished days still raw turns that
+            memory keeps for this chat and does not have: several nights
+            missed in a row. They used to leave with no summary anywhere. The
+            run writes each straight into memory, then its turns leave.
+    stay:   [(day, index, rows)] what may not leave yet: a day summary memory
+            has not recorded, and everything older while memory cannot be
+            asked. Tried again by the next run.
+    leaves: how many older turns do leave.   why: why the rest stays.
+    keeper: the one that answered, for the hand-over."""
+    pairs, old = plan["old_pairs"], plan["old"]
+    keeper = _day_keeper
+    out = {"give": [], "stay": [], "leaves": plan["dropped"], "why": "", "keeper": keeper}
+    if not pairs and not old:
+        return out
+    keeps, detail = keeps_days(session_manager, chat_name, keeper)
+    if keeps is False:
+        return out
+    held = None
+    if keeps:
+        try:
+            held = keeper.settled(session_manager, chat_name, [rows for _, _, rows in pairs])
+        except Exception as e:
+            detail = f"memory could not be read ({type(e).__name__})"
+        else:
+            if held is not None and len(held.get("pairs") or ()) != len(pairs):
+                held = None                 # an answer that does not cover every summary asked about is no answer
+            if held is None:
+                detail = "memory could not be read just now"
+    if held is None:
+        out["stay"] = list(pairs) + [(day, start, rows) for day, (start, rows) in sorted(old.items())]
+        out["leaves"], out["why"] = 0, str(detail)
+        return out
+    waiting = [p for p, ok in zip(pairs, held["pairs"]) if not ok]
+    given = set(held["days"]) | {d.isoformat() for d, _, _ in plan["kept"]} | {d.isoformat() for d, _, _ in pairs}
+    out["give"] = _days_to_give(old, given)[0]
+    out["stay"], out["leaves"] = waiting, plan["dropped"] - len(waiting)
+    out["why"] = "their summaries are not saved to memory yet" if waiting else ""
+    return out
+
+
+def _hand_over(keeper, session_manager, chat_name: str, day: date, rows, pair, persona: str,
+               extracted: bool) -> str:
+    """One written day to the keeper. '' when kept, else why not."""
+    return keeper.keep_extracted(session_manager, chat_name, {
+        "day": day.isoformat(), "at": pair[0]["compressed_at"],
+        "text": _text_of(pair[1].get("content")).strip(), "persona": persona, "messages": len(rows),
+        "by": pair[0].get("compressed_by"), "extracted": extracted})
+
+
+GIVE_UP_AFTER = 3   # older days that fail in one run before the rest are left for the next
+
+
+def _give_days(keeper, session_manager, chat_name: str, days, provider, target_tokens: int, *,
+               on_progress=None, instructions: str = DEFAULT_INSTRUCTIONS,
+               wording: str = DAILY_INSTRUCTIONS, persona: str = "", note: str = ""):
+    """Write each of `days` ([(day, rows)], older than the window) as a day
+    summary and hand it to memory the moment it is written.
+    Returns (how many memory took, [(day, why)] the ones it did not).
+    A day that fails STAYS in the chat and the run goes on: failing the whole
+    job for it left the days inside the window uncompacted too, every night,
+    for as long as that one day could not be written (a model that refuses
+    it, a full scope). After GIVE_UP_AFTER failures the rest are left for the
+    next run: a model that is down is not asked once per missed night."""
+    saved, unsaved = 0, []
+    for i, (day, rows) in enumerate(days):
+        if len(unsaved) >= GIVE_UP_AFTER:
+            unsaved += [(d, "not tried in this run") for d, _ in days[i:]]
+            break
+        if on_progress:
+            on_progress(f"older day {i + 1}/{len(days)}")
+        try:
+            pair = compress_messages(rows, "whole", provider, target_tokens, instructions=instructions,
+                                     persona=persona, day=day, daily_instructions=wording, note=note)
+            why = _hand_over(keeper, session_manager, chat_name, day, rows, pair, persona, extracted=False)
+        except Exception as e:
+            why = f"its summary failed ({str(e)[:200] or type(e).__name__})"
+        if why:
+            unsaved.append((day, why))
+            logger.warning(f"[COMPRESS] {day.isoformat()} is older than the days kept and was not saved "
+                           f"to memory, so it stays in the chat: {why}")
+        else:
+            saved += 1
+    return saved, unsaved
 
 
 def extract_plan(session_manager, chat_name: str) -> Dict[str, Any]:
@@ -973,18 +1199,7 @@ def extract_plan(session_manager, chat_name: str) -> Dict[str, Any]:
     import config
     plan = daily_plan(exported["messages"], None, _int_setting(config, "DAY_START_HOUR", 4, 0, 23))
     held = set(keeper.extracted_days(session_manager, chat_name)) | {d.isoformat() for d, _, _ in plan["kept"]}
-    def blend(m):
-        return bool(m.get("compressed")) and not m.get("compressed_day")
-    days, skipped, blends = [], 0, 0
-    for day, (_, rows) in sorted(plan["raw"].items()):
-        own = [m for m in rows if not blend(m)]
-        blends += sum(1 for m in rows if blend(m) and m.get("role") == "assistant")
-        if not any(m.get("role") in ("user", "assistant") for m in own):
-            continue
-        if day.isoformat() in held:
-            skipped += 1
-            continue
-        days.append((day, own))
+    days, skipped, blends = _days_to_give(plan["raw"], held)
     return {"settings": chat_settings, "scope": scope, "days": days, "held": skipped,
             "blends": blends, "today": bool(plan["today"])}
 
@@ -1009,10 +1224,7 @@ def _extract_chat(session_manager, chat_name: str, provider_key: str, model: str
                                      persona=persona, day=day, daily_instructions=wording, note=note)
             # Kept the moment it is written: a long chat is hours of model
             # work, and a failure at day 150 must not cost the 149 before it.
-            why = keeper.keep_extracted(session_manager, chat_name, {
-                "day": day.isoformat(), "at": pair[0]["compressed_at"],
-                "text": _text_of(pair[1].get("content")).strip(), "persona": persona, "messages": len(rows),
-                "by": pair[0].get("compressed_by")})
+            why = _hand_over(keeper, session_manager, chat_name, day, rows, pair, persona, extracted=True)
             if why:
                 raise RuntimeError(f"{day.isoformat()} was not kept: {why}")
         except Exception as e:
@@ -1075,10 +1287,30 @@ def start_compress_job(session_manager, chat_name: str, *, mode: str,
                               keep_last_turns, backup, on_progress=on_progress, persona=persona, note=note)
     return _start_job(
         session_manager, chat_name, mode, work, begin=f"Compressing a chat ({mode})",
-        done=lambda r: f"Chat compressed: {r.get('messages_before')} to {r.get('messages_after')} messages",
+        done=_done_title, done_note=_done_note,
         failed='Chat compression failed', go={'view': 'chat-manage'},
         after=lambda r: publish(Events.CHAT_COMPRESSED, {"chat_name": chat_name, "report": r}),
         on_fail=(lambda why: _tell_her_it_failed(chat_name, mode, why)) if tell_her else None)
+
+
+def _done_title(r: Dict[str, Any]) -> str:
+    title = f"Chat compressed: {r.get('messages_before')} to {r.get('messages_after')} messages"
+    if r.get("older_saved"):
+        title += f", {_n_days(r['older_saved'])} older than the days kept saved to memory first"
+    if r.get("older_waiting"):
+        title += f". {_n_days(r['older_waiting'])} older stay in the chat until memory has them"
+    return title
+
+
+def _done_note(r: Dict[str, Any]) -> Dict[str, Any]:
+    """A run that ended well but left older days in the chat says so in
+    yellow, with the reason: a green row every morning hid a palace that had
+    been down for a week."""
+    if not r.get("older_waiting"):
+        return {}
+    return {"level": "warning",
+            "body": f"Older than the days this chat keeps, and still in it: {r.get('older_why') or 'not saved to memory yet'}. "
+                    f"The next run tries again."}
 
 
 def _tell_her_it_failed(chat_name: str, mode: str, why: str) -> None:
@@ -1095,10 +1327,11 @@ def _tell_her_it_failed(chat_name: str, mode: str, why: str) -> None:
 
 
 def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, done, failed: str,
-               go: Dict[str, Any], after=None, on_fail=None):
+               go: Dict[str, Any], after=None, on_fail=None, done_note=None):
     """The one background job at a time (compress, extract). work(on_progress)
     returns the report; done(report) is the finished row's title; after(report)
-    runs once it has ended well. Returns (ok, error)."""
+    runs once it has ended well; done_note(report) -> {level, body} for a row
+    that ended well with something to say. Returns (ok, error)."""
     global _job, _job_owner
     with _job_lock:
         if _job.get("running"):
@@ -1162,7 +1395,8 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
             # The chat is rewritten and the job says ok. What follows only
             # TELLS: if it raised inside this try, the except below wrote
             # "failed" over a rewrite that had worked.
-            for told in ((lambda: _notify.finish(nid, title=done(report))),
+            for told in ((lambda: _notify.finish(nid, title=done(report),
+                                                 **((done_note(report) if done_note else None) or {}))),
                          (lambda: after(report) if after else None)):
                 try:
                     told()

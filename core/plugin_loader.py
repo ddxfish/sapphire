@@ -766,6 +766,22 @@ class PluginLoader:
         info = self.get_plugin_info(name)
         return info is None or bool(info.get("enabled"))
 
+    def wanted_on(self, name: str) -> Optional[bool]:
+        """Does the person want `name` on, running or not? `enabled` in memory
+        goes False when a plugin is BLOCKED at load (an edit not re-signed, a
+        missing dependency) while their switch on disk stays on, so that the
+        next start loads it with no click. A caller deciding "is this plugin's
+        work still its to do" must not read a blocked plugin as switched off.
+        None: nothing has been discovered yet (boot, tests, scripts)."""
+        if not self._plugins:
+            return None
+        info = self._plugins.get(name)
+        if not info:
+            return False
+        if info.get("enabled") or name in self._get_enabled_list():
+            return True
+        return bool((info.get("manifest") or {}).get("default_enabled")) and name not in self._get_disabled_list()
+
     def _read_plugins_json(self, key: str) -> list:
         """Read a list from user/webui/plugins.json; no file = the defaults. A
         corrupt file is quarantined at ERROR — silently reverting to defaults

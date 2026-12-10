@@ -122,6 +122,21 @@ def _no_stale_sealed_rows_probe():
 
 
 @pytest.fixture(autouse=True)
+def _days_keeper_off_unless_said(monkeypatch):
+    """With no day keeper registered, the daily compact asks the plugin loader
+    whether the plugin that keeps days is switched on (core/chat/compress.py,
+    keeps_days). The loader is one object for the whole run: a test that
+    scanned the real plugins turned every later compact test's "the palace is
+    off" into "it is reloading", and their old days stayed in the chat. Off,
+    unless a test says otherwise."""
+    try:
+        from core.chat import compress as _c
+        monkeypatch.setattr(_c, "_keeper_switched_on", lambda: False)
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _no_real_vault_seal(monkeypatch):
     """Vaulted chats (Phase 1, 2026-08-14): the dev box usually has a REAL
     locked prompt vault, which would flip core.chat.history._vault_sealed()

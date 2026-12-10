@@ -73,12 +73,15 @@ class SM:
         self.settings = {'memory_scope': S, 'llm_primary': CLOUD, 'llm_model': 'opus', **settings}
         self.exports = 0
         self.data = {}
+        self.unreadable = False             # the chat's plugin notes cannot be read just now
 
     def read_chat_settings(self, chat):
         return self.settings
 
-    def plugin_data_get(self, plugin, chat, key, default=None):
-        return self.data.get((plugin, chat, key), default)
+    def plugin_data_get(self, plugin, chat, key, default=None, strict=False):
+        if self.unreadable and strict:
+            raise RuntimeError('database is locked')
+        return default if self.unreadable else self.data.get((plugin, chat, key), default)
 
     def plugin_data_put(self, plugin, chat, key, value):
         self.data[(plugin, chat, key)] = json.loads(json.dumps(value))
@@ -1723,3 +1726,265 @@ def test_a_real_compact_stamps_its_days_and_memory_records_that_writer(tmp_path,
         assert {(r[8], r[9], r[10]) for r in _rows()} == {(1, 'glm-local', LOCAL)}
         fm.tool_context.set({'provider': CLOUD, 'model': 'opus', 'chat': 'c'})
         assert 'No days' in daily.search_text('private day', S)
+
+
+# ─── The daily compact's two questions: keeps, settled (2026-12-10) ──────────
+#
+# Nothing older than the compact's window leaves a chat unless this layer has
+# it, the person deleted it here, or nothing keeps that chat's days at all.
+# The compact's side of the rule is in tests/test_missed_nights.py.
+
+class _Unreadable(SM):
+    def read_chat_settings(self, chat):
+        raise RuntimeError('database is locked')
+
+
+@pytest.mark.parametrize('settings, answer', [
+    ({}, (True, S)),
+    ({'private_chat': True}, (False, 'private chat')),
+    ({'mode': 'room'}, (False, 'a room chat')),
+    ({'mode': 'game'}, (False, 'a game chat')),
+    ({'memory_scope': 'none'}, (False, 'memory scope none')),
+])
+def test_keeps_answers_yes_or_a_settled_no(settings, answer):
+    assert daily.keeps(SM([], **settings), 'main') == answer
+
+
+def test_keeps_cannot_say_while_the_chat_or_the_palace_cannot_be_read(monkeypatch):
+    """Read as "not kept", one bad moment (a locked database, the palace
+    between unload and load) let the compact drop a chat's old days for good."""
+    assert daily.keeps(_Unreadable([]), 'main')[0] is None
+    nothing = SM([])
+    nothing.settings = None
+    assert daily.keeps(nothing, 'main') == (None, 'no readable settings')
+    monkeypatch.delitem(fm.SCOPE_REGISTRY, 'memory')
+    assert daily.keeps(SM([]), 'main') == (None, 'no memory scope registered')
+    monkeypatch.setattr(daily, '_stopping', True)
+    assert daily.keeps(SM([]), 'main')[0] is None                       # even for a chat that is plainly kept
+
+
+def test_the_switch_off_is_a_settled_no(monkeypatch):
+    monkeypatch.setattr(daily, 'enabled', lambda: False)
+    keeps, why = daily.keeps(SM([]), 'main')
+    assert keeps is False and 'switched off' in why
+
+
+def _forget_day(day):
+    with pt._get_connection() as conn:
+        assert daily.forget(conn.cursor(), S, [r[2] for r in _rows('label = ?', (day,))])
+        conn.commit()
+
+
+def test_settled_is_what_the_chat_gave_that_memory_holds_or_the_person_deleted():
+    """Two readings of one note. /extract-daily asks extracted_days, so a
+    deleted day can be written again by typing the command. The compact runs
+    by itself every night and asks settled: a deleted day is not its to rewrite."""
+    sm = SM([])
+    daily.keep_extracted(sm, 'main', _day('2026-02-10', 'Handed over and kept.'))
+    daily.keep_extracted(sm, 'main', _day('2026-02-11', 'Handed over, then deleted by the person.'))
+    _forget_day('2026-02-11')
+    sm.data[('mindpalace', 'main', daily.EXTRACT_KEY)]['2026-02-12'] = 'day:2026-02-12:never-recorded'
+    assert daily.settled(sm, 'main')['days'] == {'2026-02-10', '2026-02-11'}
+    assert daily.extracted_days(sm, 'main') == {'2026-02-10'}
+    assert daily.settled(SM([]), 'another chat')['days'] == set()       # the note is the chat's own
+
+
+def test_settled_says_which_day_summaries_may_leave_the_chat():
+    recorded, waiting = _pair('2026-11-01', 'Recorded.'), _pair('2026-11-02', 'Not recorded yet.')
+    deleted, handed = _pair('2026-11-03', 'Recorded, then deleted.'), _pair('2026-02-10', 'The compact wrote it again.')
+    sm = SM(recorded + deleted)
+    daily.record_chat('main', sm)
+    _forget_day('2026-11-03')
+    daily.keep_extracted(sm, 'main', _day('2026-02-10', 'Handed over first.'))
+    elsewhere = _pair('2026-11-04', 'Recorded from here while the chat was on another scope.')
+    daily.record_chat('main', SM(elsewhere, memory_scope='other'))
+    lone = [dict(waiting[0]), {'role': 'user', 'content': 'the summary row is gone'}]
+    empty = [dict(waiting[0]), {**waiting[1], 'content': '  '}]
+    out = daily.settled(sm, 'main', [recorded, waiting, deleted, handed, elsewhere, lone, empty])
+    #                      kept   not yet  deleted  its day was given  kept in another scope  nothing this layer would record
+    assert out['pairs'] == [True, False, True, True, True, True, True]
+
+
+def test_settled_cannot_be_read_without_the_database(monkeypatch):
+    monkeypatch.setattr(pt, '_ensure_db', lambda: False)
+    assert daily.settled(SM([]), 'main', [_pair('2026-11-01', 'x')]) is None
+
+
+def test_a_day_handed_over_then_deleted_is_not_brought_back_by_its_pair():
+    """The other door for a deleted day: /extract-daily took it, the person
+    deleted it in Mind > Daily, and the nightly compact then summarized that
+    day in the chat. The recorder read "not given" and saved it again."""
+    sm = SM(_pair('2026-02-10', 'The compact wrote it again.') + _pair('2026-02-11', 'A new day.'))
+    daily.keep_extracted(sm, 'main', _day('2026-02-10', 'A summary the person did not like.'))
+    _forget_day('2026-02-10')
+    assert daily.record_chat('main', sm)['days'] == ['2026-02-11']
+    assert [r[1] for r in _rows()] == ['A new day.']
+
+
+def test_a_recorder_that_cannot_read_what_was_given_records_nothing_and_says_so(monkeypatch):
+    sm = SM(_pair('2026-02-10', 'A day.'))
+    monkeypatch.setattr(daily, 'settled', lambda *a, **k: None)
+    with pytest.raises(RuntimeError):
+        daily.record_chat('main', sm)
+    monkeypatch.setattr(daily, '_session_manager', lambda: sm)
+    assert daily.sweep(['main'], sm) == {'days': 0, 'failed': 1} and not _rows()
+
+
+def test_a_day_from_the_compact_is_not_marked_extracted():
+    """`extracted` says the turns stayed in the chat. A day the compact hands
+    over itself leaves the chat."""
+    sm = SM([])
+    assert daily.keep_extracted(sm, 'main', {**_day('2026-02-10', 'From the compact.'), 'extracted': False}) == ''
+    assert 'extracted' not in json.loads(_rows()[0][7])
+    assert daily.settled(sm, 'main')['days'] == {'2026-02-10'}
+
+
+def test_a_real_compact_after_missed_nights_keeps_the_old_days_and_never_a_deleted_one(tmp_path, monkeypatch):
+    """The whole chain on a real chat store, the real compact and the real
+    layer. The app was off: two days are older than the 5 kept. One of them
+    the person had extracted and then deleted in Mind > Daily."""
+    from datetime import datetime, timedelta
+    from unittest.mock import patch
+    from core.chat import compress
+
+    class Local:
+        def chat_completion(self, msgs, generation_params=None):
+            return SimpleNamespace(content='A missed night, told by the local model.')
+
+    monkeypatch.setattr(resolve, 'resolve', lambda key, model='', **k: SimpleNamespace(
+        key=key, effective_model=model or f'{key}-default', provider=Local()))
+    monkeypatch.setattr('config.COMPACT_DAILY_DAYS', 5, raising=False)
+    monkeypatch.setattr('config.DAY_START_HOUR', 4, raising=False)
+    monkeypatch.setattr(compress, '_day_keeper', daily)
+
+    def day_of(back):
+        return compress.day_of((datetime.now() - timedelta(days=back)).replace(hour=14).isoformat(), 4).isoformat()
+    rows = []
+    for back in (9, 8, 2):
+        ts = (datetime.now() - timedelta(days=back)).replace(hour=14).isoformat()
+        rows += [{'role': 'user', 'content': f'what we said {back} days ago ' * 40, 'timestamp': ts},
+                 {'role': 'assistant', 'content': 'understood, kept here ' * 40, 'timestamp': ts}]
+    now = datetime.now().isoformat()
+    rows += [{'role': 'user', 'content': 'good morning', 'timestamp': now},
+             {'role': 'assistant', 'content': 'morning', 'timestamp': now}]
+    mgr = _real_chat(tmp_path, rows, persona='sapphire')
+    defaults = {'prompt': 'default'}
+    with patch('core.chat.history.get_system_defaults', side_effect=lambda: dict(defaults)), \
+            patch('core.chat.history.get_user_defaults', side_effect=lambda: dict(defaults)):
+        assert daily.keep_extracted(mgr, 'diary', _day(day_of(9), 'A summary the person did not like.')) == ''
+        _forget_day(day_of(9))
+        assert not _rows()
+
+        report = compress._compress_chat(mgr, 'diary', 'daily', LOCAL, 'glm-local', 2000, 1, backup=False,
+                                         persona='sapphire')
+        assert report['older_saved'] == 1 and report['older_waiting'] == 0
+        (row,) = _rows()                                                    # day 8, and not the deleted day 9
+        meta = json.loads(row[7])
+        assert row[4] == day_of(8) and row[1] == 'A missed night, told by the local model.'
+        assert (row[8], row[9], row[10]) == (1, 'glm-local', LOCAL)         # its writer, and private
+        assert meta['chat'] == 'diary' and meta['messages'] == 2 and 'extracted' not in meta
+        stored = mgr.export_chat('diary')['messages']
+        assert [m.get('compressed_day') for m in stored] == [day_of(2), day_of(2), None, None]
+        assert not any('days ago' in str(m.get('content')) for m in stored)                 # every old turn has left
+
+        monkeypatch.setattr(daily, '_session_manager', lambda: mgr)     # a store whose active chat is empty is falsy
+        assert daily.record_chat('diary', mgr)['days'] == [day_of(2)]                       # the pair, as every night
+        assert sorted(r[4] for r in _rows()) == [day_of(8), day_of(2)]
+        with pytest.raises(compress.NothingToCompress):
+            compress._compress_chat(mgr, 'diary', 'daily', LOCAL, 'glm-local', 2000, 1, backup=False)
+        assert len(_rows()) == 2
+
+
+def test_a_note_that_cannot_be_read_is_never_read_as_nothing_given():
+    """The chat store answers its default when a read fails. Taken for "this
+    chat has given no days": the compact wrote a deleted day again, and
+    keep_extracted wrote the note back with one day in it, forgetting the rest."""
+    sm = SM([])
+    daily.keep_extracted(sm, 'main', _day('2026-02-10', 'Handed over.'))
+    daily.keep_extracted(sm, 'main', _day('2026-02-11', 'Handed over too.'))
+    note = dict(sm.data[('mindpalace', 'main', daily.EXTRACT_KEY)])
+    sm.unreadable = True
+    assert daily.settled(sm, 'main') is None                            # cannot say: the compact lets nothing old leave
+    why = daily.keep_extracted(sm, 'main', _day('2026-02-12', 'On a bad moment.'))
+    assert 'could not be read' in why
+    assert sm.data[('mindpalace', 'main', daily.EXTRACT_KEY)] == note   # the note was not written back
+    assert len(_rows()) == 2
+    sm.unreadable = False
+    assert daily.keep_extracted(sm, 'main', _day('2026-02-12', 'On a bad moment.')) == ''
+    assert daily.settled(sm, 'main')['days'] == {'2026-02-10', '2026-02-11', '2026-02-12'}
+
+
+def test_the_chat_stores_strict_read_raises_where_the_plain_one_answers_its_default(tmp_path):
+    from unittest.mock import patch
+    mgr = _real_chat(tmp_path, [])
+    mgr.plugin_data_put('mindpalace', 'diary', 'k', {'a': 1})
+    assert mgr.plugin_data_get('mindpalace', 'diary', 'k', None, strict=True) == {'a': 1}
+    assert mgr.plugin_data_get('mindpalace', 'diary', 'absent', 'dflt', strict=True) == 'dflt'      # absent is an answer
+    with patch.object(mgr, '_plugin_data_decode', return_value=None):
+        assert mgr.plugin_data_get('mindpalace', 'diary', 'k', 'dflt') == 'dflt'
+        with pytest.raises(ValueError):
+            mgr.plugin_data_get('mindpalace', 'diary', 'k', 'dflt', strict=True)
+    with patch.object(mgr, '_get_connection', side_effect=RuntimeError('database is locked')):
+        assert mgr.plugin_data_get('mindpalace', 'diary', 'k', 'dflt') == 'dflt'
+        with pytest.raises(RuntimeError):
+            mgr.plugin_data_get('mindpalace', 'diary', 'k', 'dflt', strict=True)
+
+
+def test_a_rewrite_that_fails_keeps_the_mark_of_the_deleted_day(monkeypatch):
+    """/extract-daily on a day the person had deleted writes the chat's note
+    first. When the day then is not kept, the note pointed at nothing: the
+    day read as never given, and the nightly compact would write it itself."""
+    sm = SM([])
+    daily.keep_extracted(sm, 'main', _day('2026-02-10', 'A summary the person did not like.'))
+    _forget_day('2026-02-10')
+    marked = dict(sm.data[('mindpalace', 'main', daily.EXTRACT_KEY)])
+    monkeypatch.setattr(daily, 'ROW_CAP', 0)                            # memory refuses: the layer is full
+    assert daily.keep_extracted(sm, 'main', _day('2026-02-10', 'Written again.', at='2026-11-25T10:00:00')) == daily.WHY_FULL
+    assert sm.data[('mindpalace', 'main', daily.EXTRACT_KEY)] == marked
+    assert daily.settled(sm, 'main')['days'] == {'2026-02-10'} and not _rows()
+    monkeypatch.setattr(daily, 'ROW_CAP', 500_000)
+    assert daily.keep_extracted(sm, 'main', _day('2026-02-10', 'Written again.', at='2026-11-25T10:00:00')) == ''
+    assert [r[1] for r in _rows()] == ['Written again.']                # the person's own command still rewrites it
+
+
+def test_a_full_scope_leaves_a_missed_day_in_the_chat_until_there_is_room(tmp_path, monkeypatch):
+    """The real compact against the real layer's refusal: the day memory
+    cannot take stays raw in the chat, the window is still compacted, and the
+    next run with room takes it."""
+    from datetime import datetime, timedelta
+    from unittest.mock import patch
+    from core.chat import compress
+
+    class Model:
+        def chat_completion(self, msgs, generation_params=None):
+            return SimpleNamespace(content='A day, told.')
+
+    monkeypatch.setattr(resolve, 'resolve', lambda key, model='', **k: SimpleNamespace(
+        key=key, effective_model=model or f'{key}-default', provider=Model()))
+    monkeypatch.setattr('config.COMPACT_DAILY_DAYS', 5, raising=False)
+    monkeypatch.setattr('config.DAY_START_HOUR', 4, raising=False)
+    monkeypatch.setattr(compress, '_day_keeper', daily)
+    rows = []
+    for back in (9, 2):
+        ts = (datetime.now() - timedelta(days=back)).replace(hour=14).isoformat()
+        rows += [{'role': 'user', 'content': f'what we said {back} days ago ' * 40, 'timestamp': ts},
+                 {'role': 'assistant', 'content': 'understood, kept here ' * 40, 'timestamp': ts}]
+    now = datetime.now().isoformat()
+    rows += [{'role': 'user', 'content': 'good morning', 'timestamp': now},
+             {'role': 'assistant', 'content': 'morning', 'timestamp': now}]
+    mgr = _real_chat(tmp_path, rows, persona='sapphire')
+    defaults = {'prompt': 'default'}
+    with patch('core.chat.history.get_system_defaults', side_effect=lambda: dict(defaults)), \
+            patch('core.chat.history.get_user_defaults', side_effect=lambda: dict(defaults)):
+        monkeypatch.setattr(daily, 'ROW_CAP', 0)
+        report = compress._compress_chat(mgr, 'diary', 'daily', CLOUD, 'opus', 2000, 1, backup=False)
+        assert report['older_saved'] == 0 and report['older_waiting'] == 1
+        assert daily.WHY_FULL in report['older_why'] and not _rows()
+        stored = mgr.export_chat('diary')['messages']
+        assert 'what we said 9 days ago' in stored[0]['content'] and len(stored) == 6    # raw, where it was
+        assert [bool(m.get('compressed_day')) for m in stored] == [False, False, True, True, False, False]
+
+        monkeypatch.setattr(daily, 'ROW_CAP', 500_000)
+        report = compress._compress_chat(mgr, 'diary', 'daily', CLOUD, 'opus', 2000, 1, backup=False)
+        assert report['older_saved'] == 1 and report['older_waiting'] == 0
+        assert len(mgr.export_chat('diary')['messages']) == 4 and len(_rows()) == 1

@@ -9,6 +9,11 @@
 # compressed_day) and record the ones not held yet. Every start of the palace
 # also walks all chats once: a compact with nothing new publishes nothing, so
 # the event alone would never repair a day that failed to record.
+# The second door is direct: /extract-daily, and a daily compact for a finished
+# day older than its window, hand a day over the moment it is written
+# (keep_extracted). The compact asks first (keeps, settled): nothing older than
+# the window leaves a chat unless this layer has it, the person deleted it
+# here, or nothing keeps that chat's days at all.
 #
 # A day = N rows in `chunks` (layer 'daily'), one per piece of at most 512
 # chars, sharing `source` = day:<date>:<compressed_at>, ordered by
@@ -200,34 +205,41 @@ def _created(day: str) -> str:
 _OFF = (False, 0, '', 'false', '0', 'no', 'off', None)
 
 
-def chat_scope(sm, chat):
-    """(scope, settings, why). scope None = record nothing, and why says it.
+def _scope_of(sm, chat):
+    """(scope, settings, why, settled). scope None = record nothing, and why
+    says it. settled False: that is not an answer about the chat, only that
+    it could not be read just now (its settings, the scope registry).
     Everything unreadable fails closed. Nothing here builds a provider or
     reads a message: it is the check that runs before a chat is opened, and
     again at the moment its days are written."""
     try:
         s = sm.read_chat_settings(chat)
     except Exception as e:
-        return None, None, f"settings unreadable ({e})"
+        return None, None, f"settings unreadable ({e})", False
     if not isinstance(s, dict):
-        return None, None, 'no readable settings'
+        return None, None, 'no readable settings', False
     if s.get('private_chat') not in _OFF:
-        return None, None, 'private chat'
+        return None, None, 'private chat', True
     if s.get('mode') in ('room', 'game'):
-        return None, None, f"a {s.get('mode')} chat"
+        return None, None, f"a {s.get('mode')} chat", True
     try:
         from core.chat.function_manager import SCOPE_REGISTRY
         reg = SCOPE_REGISTRY.get('memory')
     except Exception:
         reg = None
     if not reg or not reg.get('setting'):
-        return None, None, 'no memory scope registered'
+        return None, None, 'no memory scope registered', False
     scope = s.get(reg['setting'], '')
     if scope == '':
         scope = reg.get('default')
     if not isinstance(scope, str) or not scope or scope in ('none', 'global'):
-        return None, None, 'memory scope none'
-    return scope, s, ''
+        return None, None, 'memory scope none', True
+    return scope, s, '', True
+
+
+def chat_scope(sm, chat):
+    """(scope, settings, why): _scope_of without its last answer."""
+    return _scope_of(sm, chat)[:3]
 
 
 def chat_writer(chat, settings):
@@ -287,10 +299,14 @@ def record_chat(chat, sm=None, pt=None) -> dict:
     exported = sm.export_chat(chat)
     pairs = day_pairs((exported or {}).get('messages'))
     if pairs:
-        # One entry per chat per day: a day /extract-daily already took from
-        # this chat is not recorded again when the daily compact reaches it.
-        held = extracted_days(sm, chat)
-        pairs = [p for p in pairs if p['day'] not in held]
+        # One entry per chat per day: a day this chat already handed over
+        # itself is not recorded again when the daily compact reaches it. That
+        # holds for one the person then deleted in Mind > Daily too: read as
+        # "not given", the pair brought the deleted day back under a new source.
+        held = settled(sm, chat, pt=pt)
+        if held is None:
+            raise RuntimeError('what this chat has already given could not be read')
+        pairs = [p for p in pairs if p['day'] not in held['days']]
     if not pairs:
         return {'days': [], 'scope': scope, 'skipped': ''}
     with _lock:
@@ -300,16 +316,74 @@ def record_chat(chat, sm=None, pt=None) -> dict:
     return {'days': days, 'scope': None if why and not days else scope, 'skipped': why}
 
 
-# ─── /extract-daily: the keeper (core/chat/compress.py, set_day_keeper) ──────
+# ─── The keeper (core/chat/compress.py, set_day_keeper) ─────────────────────
 #
-# Core reads a chat of any age and writes its days; these three say whether
-# the chat's days are kept, which it has already given, and keep one. Which
-# days a chat has given lives WITH the chat (plugin_chat_data), so it follows
-# a rename and goes when the chat goes: {ISO day: source}. A day counts as
-# given only while its rows are still in memory, so a day the person deleted
-# in Mind > Daily can be extracted again.
+# Core reads a chat and writes its days; the keeper says whether the chat's
+# days are kept, which it has already given, and keeps one. Which days a chat
+# has handed over itself lives WITH the chat (plugin_chat_data), so it follows
+# a rename and goes when the chat goes: {ISO day: source}.
+# Two readings of that note, on purpose:
+#   extracted_days  still in memory. /extract-daily asks this one, so a day
+#                   the person deleted in Mind > Daily can be extracted again:
+#                   typing the command is their way to have it rewritten.
+#   settled         still in memory OR deleted there. The daily compact and
+#                   the recorder ask this one: nothing automatic writes a
+#                   deleted day again.
 
 EXTRACT_KEY = 'days_extracted'
+
+
+def keeps(sm, chat):
+    """Does memory keep this chat's days? Three answers:
+    (True, scope)   it does.
+    (False, why)    it does not, and that is settled: a private chat, a room,
+                    a game, memory scope none, the switch off.
+    (None, why)     it cannot be said just now (the palace is stopping, the
+                    chat's settings or the scope registry could not be read).
+    The daily compact lets nothing older than its window leave a chat on a
+    None: read as "not kept", one bad moment dropped those days for good."""
+    if _stopping:
+        return None, 'the Mind Palace is restarting'
+    if not enabled():
+        return False, "keeping each day's summary is switched off (Mind > Settings)"
+    scope, _, why, sure = _scope_of(sm, chat)
+    if scope is not None:
+        return True, scope
+    return (False if sure else None), why
+
+
+def settled(sm, chat, pairs=(), pt=None):
+    """What memory needs no more of from this chat. None: it cannot be read
+    just now. Else:
+    'days'   the ISO days this chat handed over itself (/extract-daily, or a
+             daily compact for a day older than its window) that are still
+             kept, or that the person deleted in Mind > Daily.
+    'pairs'  one answer per [user row, assistant row] passed in: True = that
+             day summary may leave the chat. It is kept (in any scope), was
+             deleted here, its day was handed over, or it is no day summary
+             this layer would ever record.
+    The chat's note is read strictly: a note that cannot be read is "cannot
+    say", never "nothing was handed over"."""
+    try:
+        pt = pt or _pt()
+        if not pt._ensure_db():
+            return None
+        with pt._get_connection() as conn:
+            cur = conn.cursor()
+            _tables(cur)
+            known = {r[0] for r in cur.execute(
+                "SELECT DISTINCT source FROM chunks WHERE layer = 'daily' AND source IS NOT NULL")}
+            known |= {r[0] for r in cur.execute('SELECT source FROM daily_gone')}
+        given = sm.plugin_data_get('mindpalace', chat, EXTRACT_KEY, None, strict=True)
+        days = {day for day, src in given.items() if src in known} if isinstance(given, dict) else set()
+        out = []
+        for rows in pairs:
+            found = day_pairs(list(rows)[:2])
+            out.append(not found or source_of(found[0]) in known or found[0]['day'] in days)
+        return {'days': days, 'pairs': out}
+    except Exception as e:
+        logger.warning(f"[DAILY] what memory holds of a chat could not be read: {type(e).__name__}: {e}")
+        return None
 
 
 def extract_scope(sm, chat):
@@ -341,28 +415,49 @@ def extracted_days(sm, chat, pt=None) -> set:
 
 
 def keep_extracted(sm, chat, day, pt=None) -> str:
-    """Keep one extracted day ({day, at, text, persona, messages}). '' when
-    kept, else why not. The chat's note is written first: a note whose day
-    then fails to record points at rows that are not there, which reads as
-    not given. The other order could keep a day the chat has no note of, and
-    the next run would keep it twice."""
+    """Keep one day a chat hands over itself ({day, at, text, persona,
+    messages, by}). '' when kept, else why not. The chat's note is written
+    first: a note whose day then fails to record points at rows that are not
+    there, which reads as not given. The other order could keep a day the
+    chat has no note of, and the next run would keep it twice.
+    extracted: False from a daily compact, whose turns then leave the chat;
+    /extract-daily leaves it out and the day is marked as extracted."""
     if _stopping or not enabled():
         return 'the daily layer is switched off'
     pt = pt or _pt()
     scope, settings, why = chat_scope(sm, chat)
     if scope is None:
         return why
-    pair = {**day, 'extracted': True}       # 'by' rides along: /extract-daily's own writer (core hands it over)
+    pair = {'extracted': True, **day}       # 'by' rides along: the writer core names
     with _lock:
         if _stopping:
             return 'the daily layer is switched off'
         if pair['day'] in extracted_days(sm, chat, pt):
             return ''                           # this chat already gave that day: one entry per chat per day
-        given = sm.plugin_data_get('mindpalace', chat, EXTRACT_KEY, None)
+        # Read strictly: the note is written back whole. Read as empty on a
+        # bad moment, every day this chat had given was forgotten with it.
+        try:
+            given = sm.plugin_data_get('mindpalace', chat, EXTRACT_KEY, None, strict=True)
+        except Exception as e:
+            return f"the chat's note of the days it has given could not be read ({type(e).__name__})"
         given = dict(given) if isinstance(given, dict) else {}
+        before = given.get(pair['day'])
         given[pair['day']] = source_of(pair)
         sm.plugin_data_put('mindpalace', chat, EXTRACT_KEY, given)
-        days, why = _record(pt, sm, scope, chat, settings, [pair])
+        days, why = [], ''
+        try:
+            days, why = _record(pt, sm, scope, chat, settings, [pair])
+        finally:
+            if not days and before is not None:
+                # Not kept: the entry that stood here goes back. It may be the
+                # mark of a day the person deleted (/extract-daily asked to
+                # write it again, and that failed): lost, the nightly compact
+                # would take the day for one never given and write it itself.
+                try:
+                    given[pair['day']] = before
+                    sm.plugin_data_put('mindpalace', chat, EXTRACT_KEY, given)
+                except Exception as e:
+                    logger.warning(f"[DAILY] a chat's note of a day was not put back: {type(e).__name__}")
     return '' if days else (why or 'it is already kept, or was deleted in Mind > Daily')
 
 
@@ -456,8 +551,8 @@ def _record(pt, sm, scope, chat, settings, pairs):
         _tell_clock()
     if unknown:
         # Said every time, not only when nothing was recorded: these days are
-        # tried again at each start and compact, and roll off the chat unkept
-        # if the chat's model is never named.
+        # tried again at each start and compact, and wait in the chat until
+        # the chat's model can be named.
         logger.warning(f"[DAILY] {unknown} day(s) of a chat were not recorded: they carry no writer and "
                        f"the chat's model could not be resolved")
     return new, (WHY_FULL if full and not new else WHY_MODEL if unknown else '')
@@ -520,7 +615,7 @@ def _write_day(cur, pt, scope, chat, pair, src, pieces, writer, now, md, ticked=
         if pair['messages'] is not None:
             meta['messages'] = pair['messages']
         if pair.get('extracted'):
-            meta['extracted'] = True        # by /extract-daily: the turns are still in the chat
+            meta['extracted'] = True        # by /extract-daily: the turns stayed in the chat
         cur.execute(
             'INSERT OR IGNORE INTO chunks (layer, scope, content, label, favorite, meta, created, '
             "updated, chunk_index, source) VALUES ('daily', ?, ?, ?, 0, ?, ?, ?, ?, ?)",
@@ -743,7 +838,7 @@ def sweep(chats=None, sm=None) -> dict:
             out = record_chat(chat, sm)
             days += len(out['days'])
             # A skip that leaves a day unrecorded is a failure to the person:
-            # it repeats silently until the day rolls off the chat.
+            # it repeats silently, and the summary waits in its chat.
             if out['skipped'] in (WHY_MODEL, WHY_CHANGED):
                 failed += 1
                 logger.warning(f"[DAILY] a chat's days were not recorded: {out['skipped']}")
@@ -755,8 +850,8 @@ def sweep(chats=None, sm=None) -> dict:
             from core import notify
             notify.notify('Some day summaries were not saved to memory', level='warning',
                           source='mindpalace', key='daily-record', owner=acting.person(),
-                          body='They stay in their chat and are tried again at the next start and the next '
-                               'daily compact, until they roll off the chat. The reason is in the log '
+                          body='They stay in their chat, past the days it keeps too, and are tried again at '
+                               'the next start and the next daily compact. The reason is in the log '
                                '(search for [DAILY]).')
         except Exception:
             pass

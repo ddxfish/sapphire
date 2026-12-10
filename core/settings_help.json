@@ -454,7 +454,7 @@
   },
   "COMPACT_DAILY_DAYS": {
     "short": "Days of summaries /compact-daily keeps, today included",
-    "long": "/compact-daily turns a chat's history into one labelled summary per day. It keeps this many calendar days, today included; anything older rolls off (the JSON backup in user/history/exports/ still has it, except for private chats). A day with no messages has no summary."
+    "long": "/compact-daily turns a chat's history into one labelled summary per day. It keeps this many calendar days, today included; anything older rolls off. With the Mind Palace keeping the chat's days, no finished day older leaves before memory has it: a day never summarized (missed nights) is summarized into memory first. Otherwise only the JSON backup in user/history/exports/ still has it, for 30 days (private chats have no backup). A day with no messages has no summary."
   },
   "DAY_START_HOUR": {
     "short": "The hour a new day begins (4 = a 2 am chat is still last night)",

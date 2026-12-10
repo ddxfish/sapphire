@@ -3260,9 +3260,13 @@ class ChatSessionManager:
             logger.error(f"plugin data row unparseable in chat '{chat_name}'")
             return None
 
-    def plugin_data_get(self, plugin: str, chat_name: str, key: str, default=None):
+    def plugin_data_get(self, plugin: str, chat_name: str, key: str, default=None, strict: bool = False):
         """seq=0 slot for (plugin, chat, key), JSON-decoded. default when
-        absent, hidden, or unreadable."""
+        absent, hidden, or unreadable.
+        strict: raise when the slot could not be READ (a database error, a row
+        that will not decode) instead of answering default. For a caller that
+        writes the slot back, or decides by what is in it: read as "absent",
+        one failed read replaced a chat's whole note with a single entry."""
         if self._vault_hidden(chat_name):
             return default
         try:
@@ -3274,9 +3278,13 @@ class ChatSessionManager:
             if not row:
                 return default
             out = self._plugin_data_decode(row["value"], chat_name)
+            if out is None and strict:
+                raise ValueError("the stored value could not be decoded")
             return default if out is None else out
         except Exception as e:
             logger.error(f"plugin_data_get({plugin}) failed: {e}")
+            if strict:
+                raise
             return default
 
     def plugin_data_put(self, plugin: str, chat_name: str, key: str, value):
