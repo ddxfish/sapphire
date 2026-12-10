@@ -382,8 +382,14 @@ def _event_rows(cursor, scope):
     (scout find, 2026-07-19; the same gate class as _private_key_clause).
     Private-model rows stay out for a reader not given them."""
     gate = _pt()._chunk_gate('')
+    # `when` only where SHE set it (when_src 'ai', her `when` on a save or an
+    # edit). A date the built-in rules or the retired dates pass GUESSED from
+    # the words stays on the row as search metadata and no longer shows here
+    # (Krem, 2026-12: "we can't parse whether to add a date or not"): what is
+    # coming up is the calendar's. Display only: no row is changed.
     return cursor.execute(
-        "SELECT id, content, json_extract(meta, '$.when'), "
+        "SELECT id, content, CASE WHEN json_extract(meta, '$.when_src') = 'ai' "
+        "THEN json_extract(meta, '$.when') END, "
         "json_extract(meta, '$.recurring_dates'), created FROM chunks "
         "WHERE scope = ? AND layer = 'events' "
         "AND (json_extract(meta, '$.when') IS NOT NULL "
@@ -429,10 +435,9 @@ def _fold_recurring(hits, limit, reverse=False):
 
 
 def _upcoming(cursor, scope, limit=10):
-    """Plans ahead, in scope: meta.when — the one date a memory is a plan
-    for, set by her (`when` on save), confirmed by the librarian (a verdict
-    date after the save day) or, from the regex floor, only the sure-future
-    forms (temporal.plans). The full event_dates list is search metadata
+    """Plans ahead, in scope: meta.when where SHE set it (`when` on a save;
+    _event_rows leaves out the dates the rules or the retired dates pass
+    guessed, 2026-12). The full event_dates list is search metadata
     and never drives this list: it cannot read tense, and under it Upcoming
     had one real row in ten (read_self 2026-10-30). Timed entries whose
     clock has passed move to Just-happened instead of lingering here until

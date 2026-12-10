@@ -213,28 +213,25 @@ def test_redate_regex_reanchors_and_keeps_librarian_verdicts(palace):
     assert 'event_dates' not in json.loads(_row(plain)[2])
 
 
-def test_redate_model_requires_librarian_and_requeues(palace, monkeypatch):
+def test_redate_model_is_retired_and_reopens_nothing(palace, monkeypatch):
+    """The dates pass is retired (2026-12). This action used to clear every
+    date verdict in the scope and then start that pass: it must refuse BEFORE
+    it reopens anything, or the verdicts would be cleared for a pass that
+    never runs."""
     from plugins.mindpalace.tools import librarian
     ruled = _save('meeting on the 12th she said')
     _set(ruled, meta={'refers_to_time': ['the 12th'], 'temporal_at': 'x',
                       'event_dates': ['2026-08-12'], 'event_date_src': 'librarian'})
-
-    monkeypatch.setattr(librarian, '_enabled', lambda: False)
-    out, code = browse.maintenance(body={'action': 'redate_model', 'scope': 'default'})
-    assert code == 400 and 'off' in out['error']
-    assert json.loads(_row(ruled)[2]).get('temporal_at')   # nothing reopened
-
-    monkeypatch.setattr(librarian, '_enabled', lambda: True)
     started = []
+    monkeypatch.setattr(librarian, '_enabled', lambda: True)
     monkeypatch.setattr(librarian, 'start',
                         lambda scope, what='all', kind='sort':
                         (started.append((scope, kind)) or ('pass started', True)))
-    out = browse.maintenance(body={'action': 'redate_model', 'scope': 'default'})
-    assert out['success'] and out['requeued'] == 1
-    assert started == [('default', 'dates')]
+    out, code = browse.maintenance(body={'action': 'redate_model', 'scope': 'default'})
+    assert code == 400 and 'retired' in out['error'] and started == []
     m = json.loads(_row(ruled)[2])
-    assert 'temporal_at' not in m and 'event_date_src' not in m
-    assert m['event_dates'] == ['2026-08-12']      # current-best kept until re-ruled
+    assert m.get('temporal_at') == 'x' and m['event_date_src'] == 'librarian'    # untouched
+    assert m['event_dates'] == ['2026-08-12']
 
 
 # ─── entity rename (modal pencil, 2026-07-16) ────────────────────────────────

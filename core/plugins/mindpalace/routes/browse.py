@@ -1715,6 +1715,10 @@ def maintenance(body=None, **_):
         # apply: batch-size chunks per pass, passes-per-day per kind; re-run
         # or let the nightly drain the rest.
         from plugins.mindpalace.tools import librarian
+        if 'dates' in librarian.RETIRED_KINDS:
+            # before anything is reopened: this action used to clear every
+            # date verdict and then start the pass that no longer runs
+            return {'error': librarian.RETIRED_MSG}, 400
         if not librarian._enabled():
             return {'error': 'The librarian is off — enable it in '
                              'Mind → Settings → Librarian first.'}, 400

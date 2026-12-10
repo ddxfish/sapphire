@@ -285,7 +285,7 @@
         "type": "boolean",
         "label": "Strip her date stamp from memories",
         "default": true,
-        "help": "A memory that opens with a date within two weeks of its save day ('March 3 2026: …', 'Core memory — March 3 2026: …') is her writing the day she last saw — chats span days, and the save time already carries the real day. On: the leading date comes off at save, edit and import, and the receipt says so. Off: text is stored as written. Memories already here: Mind → Settings → Librarian → Dates → Strip date stamps (previewed, ledgered, the ↶ on the run row undoes it).",
+        "help": "A memory that opens with a date within two weeks of its save day ('March 3 2026: …', 'Core memory — March 3 2026: …') is her writing the day she last saw — chats span days, and the save time already carries the real day. On: the leading date comes off at save, edit and import, and the receipt says so. Off: text is stored as written. Memories already here: Mind → Settings, the Dates card under Maintenance → Strip date stamps (previewed, ledgered, the ↶ on the run row undoes it).",
         "tab": "Memories"
       },
       {

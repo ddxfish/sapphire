@@ -170,8 +170,8 @@ def test_nightly_decays_once_then_passes_each_scope(palace, monkeypatch):
 
     out = nightly.run({'plugin_state': state})
     # Pipeline order, scope by scope within each kind (toggles default ON).
-    assert passes == [('dates', 'default'), ('dates', 'work'),
-                      ('link', 'default'), ('link', 'work'),
+    # (the dates pass is retired, 2026-12: a scope's old Dates pill starts nothing)
+    assert passes == [('link', 'default'), ('link', 'work'),
                       ('dedup', 'default'), ('dedup', 'work'),
                       ('sort', 'default'), ('sort', 'work'),
                       ('self', 'default'), ('self', 'work')]
@@ -261,7 +261,7 @@ def test_nightly_halves_gate_independently(palace, monkeypatch):
     monkeypatch.setattr(plugin_loader, 'get_plugin_settings',
                         lambda n: {**base, 'librarian_enabled': True})
     out = nightly.run({'plugin_state': _FakeState()})
-    assert passes == [('dates', 'default'), ('link', 'default'),
+    assert passes == [('link', 'default'),
                       ('dedup', 'default'), ('sort', 'default'),
                       ('self', 'default')]
     assert 'importance disabled' in out
@@ -270,7 +270,7 @@ def test_nightly_halves_gate_independently(palace, monkeypatch):
     # Both off → one honest line, nothing runs.
     monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda n: dict(base))
     out = nightly.run({'plugin_state': _FakeState()})
-    assert len(passes) == 5 and 'both off' in out
+    assert len(passes) == 4 and 'both off' in out      # the four passes of the run above: nothing new ran
 
 
 def test_nightly_pass_toggles_shape_the_recipe(palace, monkeypatch):
@@ -290,5 +290,5 @@ def test_nightly_pass_toggles_shape_the_recipe(palace, monkeypatch):
     pt.set_scope_resident('default',
                           passes={k: True for k in librarian.PASS_KINDS})
     out = nightly.run({'plugin_state': _FakeState()})
-    assert passes == [('dates', 'default'), ('sort', 'default'), ('self', 'default')]
+    assert passes == [('sort', 'default'), ('self', 'default')]
     assert 'link: off' in out and 'dedup: off' in out

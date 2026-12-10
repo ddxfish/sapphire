@@ -46,22 +46,6 @@ const FORM_HEADS = {
 // grade 10-12 reading level on purpose — same facts, easier read (Krem's
 // ruling 2026-07-19; the librarian is novel AND complex).
 const PASSES = [
-    { key: 'dates', icon: '\u{1F5D3}', title: 'Dates',
-      blurb: 'Resolve date mentions into real calendar dates — feeds Upcoming Events.',
-      help: {
-          about: 'Finds memories that mention a date or time, and turns those mentions into real calendar dates. These dates feed the Upcoming and Just-happened lists on her Self page.',
-          input: 'A batch of memories that mention time. Each one is shown with the date it was saved, plus worked examples.',
-          processing: 'She works out what date the text points to, using the saved date as the anchor. "Tomorrow at noon" saved July 15 becomes July 16, 12:00. Code rejects any date that is not real.',
-          output: 'Each memory gets its dates filed. "No real date here" counts as an answer too. Once filed, a memory never comes back into this queue.',
-          tools: ['set_event_dates — one call files every memory in the message'],
-      },
-      actions: [
-          { label: '▶ Run now', run: { what: 'all', pass: 'dates' } },
-          { label: '⚠ Run ALL (drain queue)…', drain: { what: 'all', pass: 'dates' } },
-          { label: 'Redate all (built-in rules)', maint: 'redate_regex' },
-          { label: 'Redate all (librarian model)', maint: 'redate_model' },
-          { label: '✂ Strip date stamps…', maint: 'strip_stamps' },
-      ] },
     { key: 'link', icon: '\u{1F517}', title: 'Link',
       blurb: 'Connect memories to the existing people, places, and things they name.',
       help: {
@@ -128,6 +112,15 @@ const PASSES = [
 // content is never touched; only the Danger box deletes, behind a typed
 // confirm that the server re-checks.
 const OPS = [
+    // The librarian's dates pass is retired (2026-12): it tried to decide from
+    // a memory's words whether it was a plan and for when. What is coming up is
+    // the calendar's. What is left here never used a model.
+    { key: 'dates', icon: '\u{1F5D3}', title: 'Dates',
+      blurb: 'Dates a memory\'s words clearly name are stamped by built-in rules when it is saved, so a search by date finds it. The librarian no longer reads memories for dates: what is coming up is the Calendar\'s. Her Self page still lists a plan she dated herself and recurring days.',
+      actions: [
+          { label: 'Redate all (built-in rules)', maint: 'redate_regex' },
+          { label: '✂ Strip date stamps…', maint: 'strip_stamps' },
+      ] },
     { key: 'migration', icon: '\u{1F4E6}', title: 'Migration',
       blurb: 'Bringing Memory (legacy) across has one door, the Import tab, with its counts. Knowledge becomes Library documents by itself a few seconds after boot. Here: rebuild derived metadata.',
       actions: [
@@ -205,12 +198,6 @@ const MAINT = {
             (r.kept_anniversary ? `\n${r.kept_anniversary} kept: an anniversary depends on the stamp.` : '') +
             (r.private ? `\n${r.private} private memories left alone.` : '') +
             '\n\nRecorded in the ledger — the ↶ on the run row puts the words back.',
-    },
-    redate_model: {
-        confirm: s => `Re-date scope '${s}' with the librarian model?\n\n` +
-            'All date verdicts reopen and a dates pass starts now (batch and ' +
-            'daily caps apply — re-run or let the nightly drain the rest). ' +
-            'Requires the Librarian toggle. Memory content is never touched.',
     },
     wipe_scope: {
         prompt: s => `⚠ PERMANENTLY DELETE all Mind Palace data in scope '${s}' — ` +

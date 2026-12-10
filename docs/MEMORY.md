@@ -29,7 +29,7 @@ During conversation she decides what's worth keeping and saves it with `save_mem
 
 - **Short by design.** A memory caps at 512 characters (she's told 450, on purpose, to stay under). A save that runs over isn't refused: it's trimmed at the last word and saved, and the reply shows her what was cut.
 - **Timestamped automatically.** Every memory is recalled with its age (`3d ago`, then the calendar day). Her own date stamps at the head of a memory (not of a fact on an entity card) come off at save, edit and import (`strip_head_stamp`, on by default), so a written date always means the *event's* date.
-- **Plans have a date.** `when=` on a save or update marks a memory as a plan for that day (an appointment, a deadline). Plans show on the Self page's **Upcoming** strip. `when='none'` clears it.
+- **Plans have a date.** `when=` on a save or update marks a memory as a plan for that day (an appointment, a deadline). Plans show on the Self page's **Upcoming** strip. `when='none'` clears it. For real events with a time, a place or a reminder, use the **Calendar** (see [Calendar](../core/plugins/calendar/README.md)): add `calendar_range` to the wake tools and her sheet carries the days ahead.
 - **Labels** are optional and freeform, one per memory. A label filter matches the whole label exactly: a memory saved with the label `family, routines` is found by neither `family` nor `routines`, so give each memory a single label.
 
 The Memories tab searches as you type and filters with the **🔒 Keyed**, **🏠 Private-model** and **🧹 Retired** pills; **🗑 Trash** is beside them (below). A private-model memory was written by a model you marked private (or marked by you on its card): a cloud model is not shown it, only told how many matched, and cannot change or delete it. *Keep private-model memories from cloud models* in Mind → Settings → ⚙ General turns that off. While it is on, a private-model memory that has no vector yet is also not sent to an embedding provider off this machine or your network by the background backfill: it is found by keywords until you use a local or network embedder. **+ Add** writes one yourself, **Export / Import** moves a scope's memories as a file, and "meta" on any card shows how that memory was made. Merged and retired memories go to a recoverable archive, never deleted outright.
@@ -106,19 +106,19 @@ The **self-sheet** is who she says she is: short sections she writes and tends h
 - **`(important)` marks.** Append `(important)` to a sheet line and waking pulls the top memories behind that item. At a normal wake (`depth=1`) that is two memories per item; `self_important_per_item` (0–10, default 5, 0 turns it off) is the count at `depth=2`.
 - **Wake tools** are tool calls you arm on the Self page: a tool, its arguments and a size cap. At wake (`depth` 1 or more), each one runs and its live result is appended. Use them for things like today's calendar, the weather or a device status.
 - **The ledger** is the librarian's journal: every pass verdict, merge and sheet revision. Read it on the Self page, or she reads it with `read_ledger`.
-- **Upcoming / Just happened** strips show dated plans and recurring dates (birthdays return every year).
+- **Upcoming / Just happened** strips show the plans she dated herself (`when=`) and recurring dates (birthdays return every year). A date that was only guessed from a memory's words is not listed.
 
 ---
 
 ## The librarian (Beta)
 
-The librarian is an LLM that tends the mind in passes: it dates memories, links them, merges duplicates, sorts and promotes them, and revises her sheet. **It's Beta and off by default.** Turn it on in **Mind → Settings → Librarian** (the Librarian (BETA) switch). While it's off, the Run buttons, the `run_librarian` tool, the nightly schedule and the sorting verbs all refuse.
+The librarian is an LLM that tends the mind in passes: it links memories, merges duplicates, sorts and promotes them, and revises her sheet. **It's Beta and off by default.** Turn it on in **Mind → Settings → Librarian** (the Librarian (BETA) switch). While it's off, the Run buttons, the `run_librarian` tool, the nightly schedule and the sorting verbs all refuse.
 
 ### What each pass does
 
 | Pass | What it does |
 |---|---|
-| **Dates** | Stamps when things happened. Feeds the Upcoming strips and recurring dates. **✂ Strip date stamps** on its card heals old memories that still carry her head stamps (previewed, ledgered, undone with ↶). |
+| **Dates** (retired in 2.18) | No longer a pass. It tried to decide from a memory's words whether it was a plan and for when, and that could not be made reliable. Built-in rules still stamp the dates a memory clearly names, so a search by date works. The **Dates** card under Maintenance keeps **Redate all (built-in rules)** and **✂ Strip date stamps** (previewed, ledgered, undone with ↶). Runs of the old pass can still be undone from the ledger. |
 | **Link** | Wires connections: memory↔memory, memory↔entity. Junk is ruled connection-free rather than force-linked. |
 | **Dedup** | Clusters near-duplicates and soft-merges them (originals go to the archive). The 🔍 dry run is free (no LLM) and shows the clusters first. ⭐ favorite anything that must never merge. |
 | **Sort** | The judgment pass, and the expensive one: per-item verdicts to mark, split, promote (minting new entities) or retire. Splits and promotions deliberately refill the Dates and Link queues. |
@@ -140,7 +140,7 @@ Three switches, all off by default:
 
 Every pass is assembled from the **standing note** + the stage's **charter** + the data.
 
-- **Charters** are the instructions for each of seven stages (Dates, Link, Dedup, Sort, and the three Self stages), editable per scope with 📜 Charter on each pass card. The data slots can't be lost, a live preview shows the assembled pass, and a **test run** tries the stage on a few items and reports to the ledger. An empty charter restores the default.
+- **Charters** are the instructions for each of six stages (Link, Dedup, Sort, and the three Self stages), editable per scope with 📜 Charter on each pass card. The data slots can't be lost, a live preview shows the assembled pass, and a **test run** tries the stage on a few items and reports to the ledger. An empty charter restores the default.
 - **The standing note** is one global note added to every pass.
 - **She can edit her own charters** while awake with `librarian_instructions`. It's absent during passes, so instructions change between rituals, never mid-ritual.
 
@@ -226,7 +226,7 @@ TOOLS:
 - list_entities(kind?, limit?) — read-only roster; with kind, the filled-in fields. Merge/delete are UI-only.
 - read_self(section?, depth?, extra_tools?) — depth 0 (default) = sheet + custom boxes + Upcoming/Just happened + a short ledger tail; depth=1 at chat start = sheet + recent ledger + active goals + recent/important memories + who the sheet touches + wake tools' live results; depth 2 = wider. update_self edits the sheet (archived). read_ledger.
 - Goals: create_goal/list_goals/update_goal/delete_goal — see GOALS.md. Library: library, read_document, memory_save_image, memory_view_image, local_view_images — see KNOWLEDGE.md.
-- librarian_instructions(stage, instructions) — your per-scope charter; '' restores default; stages dates, link, dedup, sort, self_first, self_tend, self_verify; not available during passes.
+- librarian_instructions(stage, instructions) — your per-scope charter; '' restores default; stages link, dedup, sort, self_first, self_tend, self_verify (the dates pass is retired: a `dates` charter is kept but never used); not available during passes.
 - run_librarian + pass verbs (atomize_memory, merge_memories, keep_separate, promote_memory, prune_memory, set_links, set_event_dates, mark_processed): ALL refuse while librarian_enabled is off (default off, Beta). import_v2 = classic → palace import.
 
 SELF: each sheet section caps at 2000 chars (custom boxes: 8 per scope, 6000 chars together at wake); '(important)' on a line pulls top memories per item at wake: 2 at depth 1, self_important_per_item (default 5, max 10, 0 = off) at depth 2; wake tools = user-armed tool calls (tool + args + cap) run at depth ≥ 1, results appended; resident strip = per-scope nightly prompt/provider/model + pass toggles.

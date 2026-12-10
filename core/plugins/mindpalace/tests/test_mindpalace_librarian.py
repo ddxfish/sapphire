@@ -969,7 +969,7 @@ def test_upcoming_lists_future_dates_only(palace):
                                   (pruned, ['2030-03-03'], {'pruned_at': 'x'})):
             m = json.loads(cur.execute('SELECT meta FROM chunks WHERE id=?', (cid,)).fetchone()[0])
             m.update({'event_dates': dates, 'event_date_src': 'librarian',
-                      'when': dates[0], 'when_src': 'librarian', **extra})
+                      'when': dates[0], 'when_src': 'ai', **extra})      # a plan she dated herself: the only kind the list shows
             cur.execute('UPDATE chunks SET meta=? WHERE id=?', (json.dumps(m), cid))
         conn.commit()
     from plugins.mindpalace.tools import self_tools as st2
@@ -1003,7 +1003,7 @@ def test_just_happened_and_timed_upcoming_split(palace):
             m = json.loads(cur.execute('SELECT meta FROM chunks WHERE id=?',
                                        (ids[name],)).fetchone()[0])
             m.update({'event_dates': [date], 'event_date_src': 'librarian',
-                      'when': date, 'when_src': 'librarian'})
+                      'when': date, 'when_src': 'ai'})
             cur.execute('UPDATE chunks SET meta=? WHERE id=?',
                         (json.dumps(m), ids[name]))
         conn.commit()

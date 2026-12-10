@@ -95,8 +95,8 @@ def _passes_today(kind, scope='default'):
 def test_latch_releases_when_worker_crashes(palace, monkeypatch):
     def boom(scope):
         raise ImportError("module vanished mid-reload")
-    monkeypatch.setattr(librarian, "_worker_dates", boom)
-    librarian.run_blocking('default', kind='dates', chat='librarian-t')
+    monkeypatch.setattr(librarian, "_worker_link", boom)
+    librarian.run_blocking('default', kind='link', chat='librarian-t')
     with librarian._state_lock:
         assert librarian._state['running'] is False        # slot released
         assert 'crashed' in (librarian._state['last_message'] or '')

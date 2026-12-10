@@ -148,7 +148,6 @@ async function renderSheet() {
 // renders them; the store keeps the pair coherent — no model rides auto).
 
 const RESIDENT_PASSES = [
-    { key: 'dates', label: 'Dates', title: 'Resolve date mentions into calendar dates' },
     { key: 'link', label: 'Link', title: 'Connect memories to people/places/things' },
     { key: 'dedup', label: 'Dedup', title: 'Fold measured near-duplicates' },
     { key: 'sort', label: 'Sort', title: 'Review: keep, split, promote, retire' },
@@ -412,7 +411,7 @@ function upcomingCard(dash) {
                 <span class="palace-self-title">\u{1F5D3} Upcoming Events</span>
                 <span class="palace-self-hint">${items.length ? `next ${items.length}` : ''}</span>
             </div>
-            <div class="palace-self-hint">Plans she set with <code>when</code> on a memory, dates the librarian confirmed, and the sure ones from her own words (tomorrow, in 2 weeks, a full date ahead).</div>
+            <div class="palace-self-hint">Plans she dated herself with <code>when</code> on a memory, and recurring days. Events live in the Calendar: add <code>calendar_range</code> to the wake tools below and her sheet carries the days ahead.</div>
             ${rows || '<div class="mind-empty">Nothing planned — a memory saved with a <code>when</code> lands here.</div>'}
             ${past.length ? `<div class="palace-self-hint" style="margin-top:8px">Just happened</div>${past.map(line).join('')}` : ''}
         </div>`;

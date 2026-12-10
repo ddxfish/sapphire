@@ -140,7 +140,7 @@ def test_upcoming_dedups_one_shot_and_recurring_same_day():
     from plugins.mindpalace.tools.self_tools import _upcoming
     d = _iso_in(10)
     cur = _mind([(1, 'birthday ' + d,
-                  {'when': d, 'recurring_dates': ['--' + d[5:]]})])
+                  {'when': d, 'when_src': 'ai', 'recurring_dates': ['--' + d[5:]]})])
     hits = _upcoming(cur, 's')
     assert len(hits) == 1 and hits[0]['date'] == d
 
@@ -161,10 +161,10 @@ def test_dashboard_excludes_private_keyed_rows():
     wake. Keyed rows must never surface in the dashboard."""
     from plugins.mindpalace.tools.self_tools import _upcoming
     d = _iso_in(5)
-    cur = _mind([(1, 'public dinner', {'when': d})])
+    cur = _mind([(1, 'public dinner', {'when': d, 'when_src': 'ai'})])
     cur.connection.execute(
         "INSERT INTO chunks VALUES (2,'s','events','secret dinner',?,?,?,0,NULL)",
-        (json.dumps({'when': d}), 'gateword', _yesterday()))
+        (json.dumps({'when': d, 'when_src': 'ai'}), 'gateword', _yesterday()))
     hits = _upcoming(cur, 's')
     assert [h['id'] for h in hits] == [1]
 
@@ -193,7 +193,7 @@ def test_upcoming_reads_when_not_event_dates():
                  (3, 'dentist', {'when': _iso_in(5), 'when_src': 'ai'}),
                  (4, 'call today', {'when': today, 'when_src': 'ai'}),
                  (5, 'called earlier',
-                  {'when': (datetime.now() - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')}),
+                  {'when': (datetime.now() - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'), 'when_src': 'ai'}),
                  (6, 'we went to the fair', {'event_dates': [_iso_in(-2)]})],
                 created=saved_today)
     assert [h['id'] for h in _upcoming(cur, 's')] == [4, 3]
@@ -210,8 +210,8 @@ def test_upcoming_one_row_per_recurring_day():
     cur = _mind([(1, 'MY BIRTHDAY', {'recurring_dates': [mmdd]}),
                  (2, 'after our deepest talk, on my birthday',
                   {'recurring_dates': [mmdd]}),
-                 (3, 'dentist that day', {'when': d}),
-                 (4, 'and a haircut', {'when': d})])
+                 (3, 'dentist that day', {'when': d, 'when_src': 'ai'}),
+                 (4, 'and a haircut', {'when': d, 'when_src': 'ai'})])
     assert [h['id'] for h in _upcoming(cur, 's')] == [1, 3, 4]
 
 
@@ -222,11 +222,28 @@ def test_upcoming_is_events_only():
     goals. Only the events layer feeds the dashboard."""
     from plugins.mindpalace.tools.self_tools import _upcoming
     d = _iso_in(3)
-    cur = _mind([(1, 'origin: born January 21st', {'when': d})],
+    cur = _mind([(1, 'origin: born January 21st', {'when': d, 'when_src': 'ai'})],
                 layer='self')
     for cid, layer in ((2, 'entities'), (3, 'goals'), (4, 'knowledge'),
                        (5, 'events')):
         cur.connection.execute(
             "INSERT INTO chunks VALUES (?,'s',?,'dated',?,NULL,?,0,NULL)",
-            (cid, layer, json.dumps({'when': d}), _yesterday()))
+            (cid, layer, json.dumps({'when': d, 'when_src': 'ai'}), _yesterday()))
     assert [h['id'] for h in _upcoming(cur, 's')] == [5]
+
+
+def test_upcoming_shows_only_the_dates_she_set_herself():
+    """Krem, 2026-12: "we can't parse whether to add a date or not". A date
+    the built-in rules or the retired dates pass GUESSED from a memory's words
+    no longer puts it on the list; her own `when` does, and recurring days.
+    Display only: the rows keep their metadata."""
+    d = _iso_in(4)
+    cur = _mind([(1, 'her own plan', {'when': d, 'when_src': 'ai'}),
+                 (2, 'a guess by the rules', {'when': d, 'when_src': 'regex'}),
+                 (3, 'a guess by the old pass', {'when': d, 'when_src': 'librarian'}),
+                 (4, 'no source recorded', {'when': d})])
+    from plugins.mindpalace.tools import self_tools as st
+    assert [u['id'] for u in st._upcoming(cur, 's')] == [1]
+    assert st._just_happened(cur, 's') == []
+    kept = dict(cur.execute("SELECT id, json_extract(meta, '$.when') FROM chunks").fetchall())
+    assert kept == {1: d, 2: d, 3: d, 4: d}                 # nothing was rewritten

@@ -476,3 +476,15 @@ def test_days_is_a_real_argument_of_calendar_range(rem):
     assert ok and 'Today' in text and 'In three days' not in text
     text, ok = rem.tools.execute('calendar_range', {}, None)
     assert ok and 'In three days' in text
+
+
+def test_her_calendar_rides_the_main_backup():
+    """Krem, 2026-12: what is coming up is the calendar's now, so "we check
+    that backs up with her main backup". One file holds her events, the links
+    and what was already reminded; the backup takes it by a snapshot."""
+    from core import backup
+    from plugins.calendar import store
+    assert store.DB_PATH.name == 'calendar_events.db' and store.DB_PATH.parent.name == 'plugin_state'
+    assert backup._excluded_why('plugin_state/calendar_events.db') is None
+    assert not backup._is_excluded('plugin_state/calendar_events.db')
+    assert 'reminded' in store._SCHEMA and 'events' in store._SCHEMA      # the same file, nothing beside it

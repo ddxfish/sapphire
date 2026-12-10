@@ -71,6 +71,22 @@ _PASS_LABELS = {'dates': 'Dates pass', 'link': 'Link pass',
                 'dedup': 'Dedup pass', 'sort': 'Sort pass',
                 'self': 'Self pass'}
 
+# RETIRED 2026-12, the dates pass (Krem: "the dates librarian can go adios at
+# this point, it will literally never work like I want, date parsing isn't
+# even the issue, we can't parse whether to add a date or not"). It cannot be
+# started any more: not by the nightly round, a button, a route or a
+# maintenance action. What is coming up is the calendar's (the Calendar
+# plugin, and its reminders). What STAYS: the date metadata the built-in
+# rules stamp at save (search by date), a plan she dates herself (`when`),
+# and everything an EARLIER dates pass wrote, with its undo (the ledger's
+# revert reads 'dated' entries), which is why the kind and its code are
+# still here. Delete the worker, its charter and its toolset once no install
+# holds a dates run it may want to undo.
+RETIRED_KINDS = ('dates',)
+RETIRED_MSG = ("The dates pass is retired. What is coming up is the calendar's now (the Calendar plugin and its "
+               "reminders). Dates in a memory's words are still found by the built-in rules, and a plan dated "
+               "with `when` on a save still shows on the Self sheet.")
+
 _state_lock = threading.Lock()
 _state = {'running': False, 'scope': None, 'what': None, 'kind': None,
           'started': None, 'messages_done': 0, 'messages_total': 0,
@@ -291,6 +307,8 @@ def pass_enabled(kind):
     """Per-pass nightly recipe toggle (`librarian_pass_<kind>`, Admin card,
     default ON). Nightly-only — a manual Run is explicit human intent and
     ignores this (Krem ruling, 2026-07-16)."""
+    if _normalize_kind(kind) in RETIRED_KINDS:
+        return False                    # whatever the saved toggle says
     try:
         from core.plugin_loader import plugin_loader
         return bool(plugin_loader.get_plugin_settings('mindpalace')
@@ -1145,6 +1163,8 @@ def scope_pass_enabled(kind, scope):
     """Per-scope opt-in (Self page Resident pills) — DEFAULT OFF: a scope
     is never tended until someone flips its pills. Gated on top by the
     global master and the Admin card's global pass gate."""
+    if _normalize_kind(kind) in RETIRED_KINDS:
+        return False                    # a scope's old "Dates" pill is ignored
     try:
         return bool(_pt().scope_resident(scope).get('passes', {}).get(kind))
     except Exception:
@@ -1163,6 +1183,8 @@ def start(scope, what='all', kind='sort', chat=None, batch=None):
     if not scope:
         return "Librarian needs a scope.", False
     kind = _normalize_kind(kind)
+    if kind in RETIRED_KINDS:
+        return RETIRED_MSG, False
     if kind not in PASS_KINDS:
         return f"Unknown pass kind '{kind}'.", False
     what = 'self' if what == 'self' else 'all'
@@ -1200,6 +1222,8 @@ def run_blocking(scope, what='all', kind='sort', chat=None):
     if not scope:
         return "Librarian needs a scope.", False
     kind = _normalize_kind(kind)
+    if kind in RETIRED_KINDS:
+        return RETIRED_MSG, False
     if kind not in PASS_KINDS:
         return f"Unknown pass kind '{kind}'.", False
     what = 'self' if what == 'self' else 'all'
@@ -1279,6 +1303,8 @@ def drain(scope, kind='sort', what='all'):
     kind = _normalize_kind(kind)
     if kind == 'self':
         return "Run ALL isn't available for the self pass (it's one sheet).", False
+    if kind in RETIRED_KINDS:
+        return RETIRED_MSG, False
     if kind not in PASS_KINDS:
         return f"Unknown pass kind '{kind}'.", False
     what = 'self' if what == 'self' else 'all'
@@ -2089,7 +2115,7 @@ def get_status(scope=None):
                 out['queues'] = cached
             else:
                 q = {k: _queue_depth(scope, k)
-                     for k in ('dates', 'link', 'dedup', 'sort')}
+                     for k in ('link', 'dedup', 'sort')}      # the dates pass is retired: no queue to show
                 _queue_cache[scope] = (_time.time(), q)
                 out['queues'] = q
         except Exception as e:

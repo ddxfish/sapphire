@@ -234,7 +234,7 @@ def test_drain_refuses_when_running(palace):
     with librarian._state_lock:
         librarian._state['running'] = True
     try:
-        msg, ok = librarian.drain('default', kind='dates')
+        msg, ok = librarian.drain('default', kind='link')
         assert not ok and 'already running' in msg
     finally:
         with librarian._state_lock:
