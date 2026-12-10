@@ -64,3 +64,14 @@ def test_generic_event_keeps_data_but_redacts_llm_routing():
 
 def test_non_json_event_passes_through():
     assert fmt("plain text event") == "plain text event"
+
+
+def test_a_bulk_mail_says_so_and_an_ordinary_one_does_not():
+    """2.16.7 list L20: the daemon knows a mail is a newsletter or a machine's
+    (`bulk`) and she was shown nothing of it."""
+    mail = {"subject": "Weekly digest", "snippet": "Top stories", "from_name": "News", "from_address": "n@x.io", "uid": "inbox:7"}
+    plain = fmt(json.dumps(mail))
+    assert "automated or bulk" not in plain and plain.endswith("Top stories")
+    bulk = fmt(json.dumps(dict(mail, bulk=True)))
+    lines = bulk.split("\n")
+    assert lines[3].startswith("Kind: automated or bulk mail") and lines[4] == "" and lines[5] == "Top stories"

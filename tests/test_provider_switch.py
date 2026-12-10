@@ -13,8 +13,11 @@ from core import provider_switch as ps
 
 class _Rows:
     def __init__(self):
-        self.born, self.ended, self.ticks = [], [], []
+        self.born, self.ended, self.ticks, self.retired = [], [], [], []
         self._n = 0
+
+    def retire(self, prefix, keep=None):
+        self.retired.append((prefix, keep))
 
     def begin(self, title, source='core', go=None, key=None, body='', phase=None):
         self._n += 1
@@ -40,6 +43,7 @@ def harness(monkeypatch):
     monkeypatch.setattr(ps.notify, 'begin', rows.begin)
     monkeypatch.setattr(ps.notify, 'finish', rows.finish)
     monkeypatch.setattr(ps.notify, 'tick', rows.tick)
+    monkeypatch.setattr(ps.notify, 'retire', rows.retire)
     events = []
     monkeypatch.setattr(ps, '_publish', lambda key, value, tier, ok, error='': events.append((key, value, ok, error)))
     monkeypatch.setattr(ps, '_warm_vad', lambda: None)
@@ -351,6 +355,25 @@ def test_try_again_starts_the_same_switch_and_refuses_nonsense(harness, monkeypa
         with pytest.raises(ValueError):
             ps._retry(bad)
     assert ps.notify._repairs['switch'].__name__ == '_retry'      # registered at import, as the button's name
+    assert isinstance(ps._retry('STT_PROVIDER=faster_whisper'), ps.notify.Began)   # started, not repaired: no green row
+
+
+def test_a_new_pick_retires_the_try_again_of_an_older_pick(harness):
+    """2.16.7 list 459: a failed download's row kept its Try again after the
+    person picked another provider, and the button switched them back."""
+    h = harness
+    ps.start([('STT_PROVIDER', 'faster_whisper'), ('WAKE_WORD_ENABLED', True)])
+    ps.wait(timeout=5)
+    assert sorted(h.rows.retired) == [('switch:STT_PROVIDER=', 'switch:STT_PROVIDER=faster_whisper'),
+                                      ('switch:WAKE_WORD_ENABLED=', 'switch:WAKE_WORD_ENABLED=True')]
+
+
+def test_a_refused_switch_retires_nothing(harness, monkeypatch):
+    h = harness
+    monkeypatch.setattr(ps, '_clash', lambda items: (_ for _ in ()).throw(ps.SwitchInProgress('STT_PROVIDER', 'sherpa')))
+    with pytest.raises(ps.SwitchInProgress):
+        ps.start([('STT_PROVIDER', 'faster_whisper')])
+    assert h.rows.retired == []
 
 
 def test_a_try_again_that_fails_leaves_the_saved_pick_alone(harness):

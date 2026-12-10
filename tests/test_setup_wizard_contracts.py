@@ -15,9 +15,9 @@ def test_main_registers_the_view_and_gates_the_router_on_init_data():
     m = _src('main.js')
     assert "    setup:    `./views/setup.js${_v}`," in m
     assert "const needSetup = initData?.setup?.complete === false;" in m
-    assert "initRouter(needSetup ? 'setup' : 'chat');" in m
+    assert "initRouter(needSetup ? 'setup' : 'chat', noSuchPage);" in m
     assert "if (needSetup) switchView('setup');" in m
-    assert "import { registerView, initRouter, getCurrentView, switchView } from './core/router.js';" in m
+    assert "import { registerView, initRouter, getCurrentView, switchView, landingContainer } from './core/router.js';" in m
     # the old wizard's auto-show is gone with its int step
     assert 'wizard_step' not in m and 'core-ui/setup-wizard' not in m
 

@@ -308,15 +308,23 @@ def _say_skipped(scope, count):
         logger.debug(f"[EMAIL] flood notice not shown: {e}")
 
 
-def _say_not_a_contact(scope):
-    """Once, so a person whose task used to answer everyone learns why it stopped."""
+def _say_not_a_contact(scope, people=True):
+    """Once, so a person whose task used to answer everyone learns why it stopped.
+    `people`: False when the task runs with no People book at all: "tick it on
+    their card" was no help to someone with no cards to tick."""
     try:
         from core import notify
+        if people:
+            body, key = ("Automatic replies only go to people in People with 'Allow email' ticked, and the "
+                         "sender is not one. Tick it on their card, or to answer anyone turn on "
+                         "'Auto-reply to anyone' in Settings > Plugins > Email."), "email-autoreply-contacts"
+        else:
+            body, key = ("Automatic replies only go to people in People with 'Allow email' ticked, and this "
+                         "task runs with no People book, so it may answer nobody. Give the task (or its persona) "
+                         "a People scope and tick 'Allow email' on a card there, or to answer anyone turn on "
+                         "'Auto-reply to anyone' in Settings > Plugins > Email."), "email-autoreply-no-people"
         notify.notify("An email was not auto-answered", level='info', source='email',
-                      body=("Automatic replies only go to people in People with 'Allow email' ticked, and the "
-                            "sender is not one. Tick it on their card, or to answer anyone turn on "
-                            "'Auto-reply to anyone' in Settings > Plugins > Email."),
-                      key="email-autoreply-contacts", go={'view': 'settings', 'tab': 'email'})
+                      body=body, key=key, go={'view': 'settings', 'tab': 'email'})
     except Exception as e:
         logger.debug(f"[EMAIL] notice not shown: {e}")
 
@@ -364,12 +372,13 @@ def _reply_handler(task, event_data: dict, response_text: str):
         to = to[:1]
         # The rules for mail nobody is watching (unattended.py); her own
         # send_email in a task run goes through the same ones.
-        no = unattended.refusal(account, original, flags, to[0][1], unattended.people_scope_of(task),
+        people = unattended.people_scope_of(task)
+        no = unattended.refusal(account, original, flags, to[0][1], people,
                                 bool(_settings.get('auto_reply_anyone')))
         if no:
             logger.info(f"[EMAIL] No auto-reply to {handle}: {no[1]}")
             if no[0] == 'stranger':
-                _say_not_a_contact(account)
+                _say_not_a_contact(account, people is not None)
             return
         if not unattended.claim(creds['address'], handle):
             logger.info(f"[EMAIL] No auto-reply to {handle}: another run is answering it, or has")

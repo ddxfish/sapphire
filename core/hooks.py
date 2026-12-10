@@ -446,3 +446,15 @@ class HookRunner:
 
 # Singleton
 hook_runner = HookRunner()
+
+
+def fire_chat_hook(hook_name: str, meta: dict):
+    """Tell plugins a chat's identity changed (`chat_renamed`, `chat_deleted`).
+    Plugins key per-chat data (story journals, game saves, room state) by chat
+    NAME: without this a rename strands it, and the next chat of the same name
+    inherits it. Best-effort: a plugin's fault never fails the rename."""
+    try:
+        if hook_runner.has_handlers(hook_name):
+            hook_runner.fire(hook_name, HookEvent(metadata=dict(meta)))
+    except Exception as e:
+        logger.warning(f"{hook_name} hook dispatch failed: {e}")

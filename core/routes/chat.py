@@ -1484,16 +1484,9 @@ def _live_call_chats(system) -> set:
 
 
 def _fire_chat_hook(hook_name: str, meta: dict):
-    """Notify plugins that a chat's identity changed. Plugins key per-chat
-    data (story journals, game saves, room state) by chat NAME; without this
-    a rename strands it and a delete leaves a ghost that the next chat of the
-    same name inherits. Best-effort — a plugin fault never fails the op."""
-    try:
-        from core.hooks import hook_runner, HookEvent
-        if hook_runner.has_handlers(hook_name):
-            hook_runner.fire(hook_name, HookEvent(metadata=dict(meta)))
-    except Exception as e:
-        logger.warning(f"{hook_name} hook dispatch failed: {e}")
+    """Notify plugins that a chat's identity changed (core/hooks.py)."""
+    from core.hooks import fire_chat_hook
+    fire_chat_hook(hook_name, meta)
 
 
 def _summarising(chat_name) -> bool:

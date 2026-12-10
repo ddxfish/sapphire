@@ -274,6 +274,19 @@ def get(url: str, **kw) -> requests.Response:
     return request('GET', url, **kw)
 
 
+def app_agent() -> dict:
+    """Who is asking, for Sapphire's own website: Sapphire and her version
+    (Sapphire/2.16.7), so the store can tell its own apps from strangers and
+    see which versions are out there. Nothing about the install."""
+    try:
+        from pathlib import Path
+        raw = (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf-8")
+        version = re.sub(r"[^0-9A-Za-z.+-]", "", raw)[:20]
+    except OSError:
+        version = ""
+    return {"User-Agent": f"Sapphire/{version}" if version else "Sapphire"}
+
+
 def post(url: str, **kw) -> requests.Response:
     return request('POST', url, **kw)
 

@@ -423,6 +423,11 @@ def reset(system, args, where=''):
     if not ok:
         return f"The chat '{name}' could not be set aside: {kept}", False
     sm.set_named_chat_settings(kept, {'archived': True}, touch_updated=False)
+    # What plugins keep for a chat by its NAME (a story, a game) goes with the
+    # words it belongs to. Without this the fresh chat of the old name began
+    # inside the old chat's story (2.16.7 list, 526).
+    from core.hooks import fire_chat_hook
+    fire_chat_hook("chat_renamed", {"old": name, "new": kept})
     if closed:
         logger.info(f"[ROOM GUEST] the room '{room}' on {host} closed: its chat is kept as '{kept}'")
         return f"The chat for that room is kept whole as '{kept}' (archived). The room is closed, so no fresh chat.", True

@@ -98,9 +98,22 @@ export function getCurrentView() {
     return currentView;
 }
 
+/** The container the address names (an old name read as its new one), or
+ *  null: the Chat, no address, or a page that has no container yet. For the
+ *  FIRST paint, before any view is registered: index.html bakes a "Loading..."
+ *  into each core page's container. */
+export function landingContainer(hash = location.hash) {
+    const base = String(hash || '').replace(/^#/, '').split('/')[0];
+    const id = VIEW_ALIASES[base] || base;
+    return id && id !== 'chat' ? document.getElementById(`view-${id}`) : null;
+}
+
 export { VIEW_GROUPS, VIEW_TO_GROUP };
 
-export function initRouter(defaultView = 'chat') {
+/** `onUnknown(name)`: told when the address names a page that is not here
+ *  (a typo, an old bookmark, a plugin that is off). The router lands on the
+ *  default, or stays where it is, and used to do so without a word. */
+export function initRouter(defaultView = 'chat', onUnknown = null) {
     // Derive view→group from the nav markup so the flyout lists are the single
     // source of truth. The hand-kept VIEW_GROUPS drifted (store/admin missing →
     // those views highlighted nothing in the rail); this kills the desync class.
@@ -124,10 +137,16 @@ export function initRouter(defaultView = 'chat') {
         // Support nested routes like #apps/mission-control → switch to 'apps' view
         const baseView = VIEW_ALIASES[hash.split('/')[0]] || hash.split('/')[0];
         if (baseView && views[baseView]) switchView(baseView);
+        else if (baseView) {
+            // the address bar must not keep naming a page that is not on screen
+            if (currentView) history.replaceState(null, '', `#${currentView}`);
+            onUnknown?.(baseView);
+        }
     });
 
     // Initial route
     const hash = location.hash.slice(1);
     const baseView = VIEW_ALIASES[hash.split('/')[0]] || hash.split('/')[0];
     switchView((baseView && views[baseView]) ? baseView : defaultView);
+    if (baseView && !views[baseView]) onUnknown?.(baseView);
 }

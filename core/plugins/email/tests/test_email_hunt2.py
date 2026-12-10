@@ -59,7 +59,7 @@ def test_a_contact_without_the_allow_email_tick_gets_no_automatic_answer(run, pe
     m = run
     bob = m.imap.add('INBOX', m.raw(frm='Bob <bob@q.io>', subject='Hi from Bob'))
     monkeypatch.setattr(d, '_settings', {})
-    monkeypatch.setattr(d, '_say_not_a_contact', lambda scope: None)
+    monkeypatch.setattr(d, '_say_not_a_contact', lambda scope, people=True: None)
 
     text, ok = _run(m, 'send_email', body='Hello Bob', reply_to=f'inbox:{bob}')    # her own tool in the run
     assert not ok and 'Allow email' in text and not m.smtp.send_message.called

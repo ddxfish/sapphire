@@ -142,7 +142,8 @@ class LocalEmbedder:
                 with progress(f"Downloading the embedding model ({EMBEDDING_MODEL})", source='core',
                               go={'view': 'settings', 'tab': 'embedding'}, key='embedding-model',
                               done_title='Embedding model ready',
-                              failed_title='Embedding model download failed') as p:
+                              failed_title='Embedding model download failed',
+                              retry='switch:EMBEDDING_PROVIDER=local') as p:
                     self.tokenizer = AutoTokenizer.from_pretrained(
                         EMBEDDING_MODEL, trust_remote_code=True, revision=rev,
                     )

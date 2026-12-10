@@ -138,6 +138,7 @@ function syncDynamicTabs() {
             try {
                 const settings = await reg.load();
                 reg.render(box, settings);
+                box.dataset.painted = '1';      // Save reads the form: only a form that is really there
             } catch (e) {
                 box.innerHTML = `<p style="color:var(--error)">Couldn't load this tab. ${escapeHtml(e.message)}</p>`;
             }
@@ -419,6 +420,13 @@ async function onSaveClick() {
             return;
         }
         const box = container?.querySelector(`#ptab-${reg.id}`);
+        // The form is read off the page. Before it is painted (still loading,
+        // or the load failed) every field reads as its default, and a save
+        // then wrote those over the person's real settings.
+        if (box && !box.dataset.painted) {
+            ui.showToast(`${reg.name} settings are not on the page yet. Nothing was saved.`, 'info');
+            return;
+        }
         if (box && reg.getSettings && reg.save) {
             const saveBtn = container?.querySelector('#settings-save');
             if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving...'; }

@@ -612,7 +612,11 @@ class FunctionManager:
                     executor = namespace.get('execute')
 
                     if not tools or not executor:
-                        logger.warning(f"Plugin tool '{tool_path}' missing TOOLS or execute()")
+                        if executor and get_tools_fn is not None:
+                            # a module whose tools come and go (MCP: none until a server is added)
+                            logger.info(f"Plugin tool '{tool_path}' has no tools right now")
+                        else:
+                            logger.warning(f"Plugin tool '{tool_path}' missing TOOLS or execute()")
                         continue
 
                     available_functions = namespace.get('AVAILABLE_FUNCTIONS')

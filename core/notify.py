@@ -734,11 +734,39 @@ _repairs: dict = {}               # name -> fn() -> str
 _repairing: set = set()           # names running now: a double click runs once
 
 
+class Began(str):
+    """What a fix returns when it only STARTED work whose own row will tell
+    how it ends (Try again on a failed download starts the switch again):
+    the row that was clicked ends as a plain note, never a green 'Repaired'
+    for work that has not run yet."""
+
+
 def register_repair(name, fn):
-    """fn() -> words for what it did; raise to fail with the reason. A row may
-    name a fix with an argument after a colon ('switch:STT_PROVIDER=kokoro'):
-    the fix registered as 'switch' is then called with that argument."""
+    """fn() -> words for what it did (Began(words) when it only started work);
+    raise to fail with the reason. A row may name a fix with an argument after
+    a colon ('switch:STT_PROVIDER=kokoro'): the fix registered as 'switch' is
+    then called with that argument."""
     _repairs[str(name)] = fn
+
+
+def retire(prefix, keep=None):
+    """Take the button off every ended row whose fix starts with `prefix`,
+    except the fix named `keep`: what it would do is no longer what the person
+    wants (they picked another provider since, and an old row's Try again
+    switched them back). The row stays, as the record of what failed."""
+    _load()
+    out = []
+    with _lock:
+        for r in _rows.values():
+            name = (r.get('action') or {}).get('repair') or ''
+            if r['state'] != 'active' and name.startswith(prefix) and name != keep:
+                r.update(action=None, updated=time.time())
+                out.append((_out(r), _whose(r)))
+        if out:
+            _save_locked()
+    for row, whose in out:
+        _publish('notification', row, whose)
+    return len(out)
 
 
 def repair(rid, origin=None):
@@ -759,9 +787,10 @@ def repair(rid, origin=None):
         if name in _repairing:
             raise RuntimeError('already repairing')
         _repairing.add(name)
+    began = False
     try:
-        words = str((fn() if arg is None else fn(arg)) or 'Repaired.')
-        ok = True
+        said = (fn() if arg is None else fn(arg)) or 'Repaired.'
+        words, ok, began = str(said), True, isinstance(said, Began)
     except Exception as e:
         logger.warning(f"[NOTIFY] repair '{name}' failed: {e}")
         words, ok = (str(e) or type(e).__name__), False
@@ -773,7 +802,10 @@ def repair(rid, origin=None):
         if r is not None and r['state'] == 'active':
             out = None                  # the fix put this row back to work (a retry): it is that work's row now
         elif r is not None:
-            if ok:
+            if ok and began:            # the work it started has a row of its own, and its own ending
+                r.update(level='info', state='done', body=_text(words, BODY_MAX), action=None,
+                         title='Trying again')
+            elif ok:
                 r.update(level='success', state='done', body=_text(words, BODY_MAX), action=None,
                          title='Repaired')
             else:

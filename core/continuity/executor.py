@@ -151,6 +151,8 @@ class ContinuityExecutor:
             parts.append(f"Subject: {obj['subject']}")
             if obj.get("uid"):
                 parts.append(f"UID: {obj['uid']}")
+            if obj.get("bulk"):         # the daemon's own reading of the headers, not the sender's word
+                parts.append("Kind: automated or bulk mail (a newsletter, a list, a machine). It is never answered automatically.")
             parts.append("")
             parts.append(obj["snippet"])
             return "\n".join(parts)

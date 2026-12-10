@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 WAIT = 4                # seconds for any one connection
 PUBLIC_DNS = '1.1.1.1'
 # Most telling first: when several hosts are asked about, the row says this one.
-ORDER = ('clock', 'stale-dns', 'no-dns', 'offline', 'cut-off', 'host-down', 'unknown', 'ok')
+ORDER = ('clock', 'inspected', 'stale-dns', 'no-dns', 'offline', 'cut-off', 'host-down', 'unknown', 'ok')
 
 
 def _context():
@@ -38,7 +38,9 @@ def _context():
 def _try(host, ip, wait=WAIT):
     """One address, asked to be `host`: 'ok', 'timeout', 'refused', 'wrong-server'
     (it answers as somebody else), 'clock' (its certificate reads as expired or
-    not yet valid), or 'tls' / 'net' for anything else."""
+    not yet valid), 'inspected' (a certificate for the right name from an issuer
+    nobody knows: something in between opened the connection), or 'tls' / 'net'
+    for anything else."""
     try:
         with socket.create_connection((ip, 443), timeout=wait) as raw:
             with _context().wrap_socket(raw, server_hostname=host):
@@ -46,6 +48,8 @@ def _try(host, ip, wait=WAIT):
     except ssl.SSLCertVerificationError as e:
         if e.verify_code in (9, 10):
             return 'clock'
+        if e.verify_code in (18, 19, 20, 21):       # self-signed, or an issuer not among the trusted ones
+            return 'inspected'
         return 'wrong-server' if e.verify_code == 62 or 'match' in str(e).lower() else 'tls'
     except (socket.timeout, TimeoutError):
         return 'timeout'
@@ -122,10 +126,18 @@ def diagnose(host):
     if 'clock' in kinds:
         return out('clock')
     theirs = _public(host)
+    # Every address answers, each with a certificate no authority signed, and
+    # the public DNS server (asked over HTTPS too) is no better: the secure
+    # connections are being opened on the way. It read as "the internet looks
+    # down". One such address among dead ones is an out-of-date DNS answer.
+    opened = kinds == ['inspected']
     if theirs is None:
-        return out('cut-off' if mine else 'offline', ', '.join(kinds))
+        return out('inspected' if opened else 'cut-off' if mine else 'offline', ', '.join(kinds))
     fresh = [ip for ip in theirs if ip not in got][:4]
-    works = sum(v == 'ok' for v in _many(host, fresh).values())
+    there = _many(host, fresh)
+    works = sum(v == 'ok' for v in there.values())
+    if opened and not works and set(there.values()) <= {'inspected'}:
+        return out('inspected', ', '.join(kinds))
     if not mine:
         return out('no-dns' if theirs else 'host-down', 'no address from either' if not theirs else '')
     if works:
@@ -145,6 +157,10 @@ _WORDS = {
     'host-down': "{host} is not answering from any address, so the trouble is likely on their side. Try again later.",
     'clock': ("This computer's date or time looks wrong: the security certificate of {host} reads as expired or "
               "not yet valid. Set the clock, then try again."),
+    'inspected': ("Something between this computer and {host} is opening its secure connections: the security "
+                  "certificate that arrives was not issued by an authority this computer trusts. An antivirus that "
+                  "scans HTTPS does this, and so do some company and school networks. Turn that scanning off for "
+                  "Sapphire, or add its certificate to this computer's trusted ones, then try again."),
     'ok': "The servers answer, so the connection is likely slow or being filtered.",
     'unknown': '',
 }

@@ -24,7 +24,7 @@ import * as eventBus from './core/event-bus.js';
 import { getInitData } from './shared/init-data.js';
 
 // New architecture
-import { registerView, initRouter, getCurrentView, switchView } from './core/router.js';
+import { registerView, initRouter, getCurrentView, switchView, landingContainer } from './core/router.js';
 import { initNavRail, setChatHeaderName } from './core/nav-rail.js';
 import { discoverPluginApps } from './core/plugin-apps.js';
 import { renderSurface } from './surface/surface.js';
@@ -64,6 +64,12 @@ const VIEW_MODULES = {
     'video-guide': `./views/video-guide.js${_v}`,
     setup:    `./views/setup.js${_v}`,
 };
+
+// An address that names no page (a typo, an old bookmark, a plugin that is
+// off). Said as text, cut short: the name comes from the address bar.
+function noSuchPage(name) {
+    ui.showToast(`There is no page "${String(name).slice(0, 40)}" here.`, 'info');
+}
 
 async function loadViews() {
     await Promise.allSettled(
@@ -184,6 +190,16 @@ async function init() {
         import('./core/motions.js').then(m => m.initMotions()).catch(() => {});
         initElements();
 
+        // A reload on another page (#settings) showed the Chat for the whole
+        // boot, then flipped. The page the address names is on screen from the
+        // first frame, as the "Loading..." baked into its container; the router
+        // takes over once the data is in (and lands on Chat if that page is gone).
+        const landing = landingContainer();
+        if (landing) {
+            document.getElementById('view-chat').style.display = 'none';
+            landing.style.display = '';
+        }
+
         const { form, sendBtn, micBtn, input } = getElements();
 
         // Prevent form submission immediately
@@ -258,7 +274,10 @@ async function init() {
         // Use allSettled so one failure doesn't kill the other
         const [sceneResult, refreshResult] = await Promise.allSettled([
             bootBounded(updateScene(), 20000, '/api/status'),
-            bootBounded(refresh(false), 20000, 'history fetch')
+            // The chat's history is fetched whenever the Chat opens (views/chat.js
+            // show()). A load that lands on another page no longer fetches all of
+            // it first, and no longer waits on it.
+            landing ? Promise.resolve(0) : bootBounded(refresh(false), 20000, 'history fetch')
         ]);
 
         const status = sceneResult.status === 'fulfilled' ? sceneResult.value : null;
@@ -286,7 +305,7 @@ async function init() {
         // setup opens the #setup view, and wins over a stale #chat hash. No init
         // data (the fetch failed) = no gate.
         const needSetup = initData?.setup?.complete === false;
-        initRouter(needSetup ? 'setup' : 'chat');
+        initRouter(needSetup ? 'setup' : 'chat', noSuchPage);
         if (needSetup) switchView('setup');
         initVersionBadge();
 
@@ -344,6 +363,14 @@ async function init() {
             input.classList.remove('loading');
         }
         ui.hideStatus();
+
+        // The router never ran: the Chat is the page that still works, and the
+        // first paint may have put another page's "Loading..." in its place.
+        if (!getCurrentView()) {
+            document.querySelectorAll('.view').forEach(v => { v.style.display = 'none'; });
+            const chatEl = document.getElementById('view-chat');
+            if (chatEl) chatEl.style.display = '';
+        }
 
         // Still wire up core UI even on error
         try {

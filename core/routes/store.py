@@ -54,13 +54,9 @@ def _cache_ttl() -> float:
 
 
 def _user_agent() -> dict:
-    """Who is asking: Sapphire and her version (Sapphire/2.16.7), so the store can tell its own
-    apps from strangers and see which versions are out there. Nothing about the install."""
-    try:
-        version = re.sub(r"[^0-9A-Za-z.+-]", "", (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8"))[:20]
-    except OSError:
-        version = ""
-    return {"User-Agent": f"Sapphire/{version}" if version else "Sapphire"}
+    """Who is asking: Sapphire and her version (core/net.py app_agent; her own store tool says the same)."""
+    from core.net import app_agent
+    return app_agent()
 
 
 def _tag_to_send(etag):

@@ -3,22 +3,40 @@
 // Session ID for SSE origin tracking - generated once per browser tab.
 // Storage blocked (site data off: the read throws) gets one per page load,
 // rather than a throw here taking down every module that imports this one.
+const freshSessionId = () => 'ses_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
 const getSessionId = () => {
-  const fresh = () => 'ses_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   try {
     let sid = sessionStorage.getItem('sapphire_session_id');
     if (!sid) {
-      sid = fresh();
+      sid = freshSessionId();
       sessionStorage.setItem('sapphire_session_id', sid);
     }
     return sid;
   } catch {
-    return fresh();
+    return freshSessionId();
   }
 };
 
-// Export for SSE filtering
-export const sessionId = getSessionId();
+// Export for SSE filtering. `let`: a duplicated tab takes a new one (below),
+// and every reader reads it at the moment it sends or filters.
+export let sessionId = getSessionId();
+
+// "Duplicate tab" copies sessionStorage, so the twin started life with this
+// tab's id: each then dropped the other's events as its own echoes, and
+// nothing synced between the two. A tab holds a lock named for its id for as
+// long as it lives; a tab that finds the lock taken is the copy, and takes a
+// fresh id. (No Web Locks: plain http on a LAN address. As before there.)
+function claimSessionId() {
+  try {
+    globalThis.navigator?.locks?.request(`sapphire-session-${sessionId}`, { ifAvailable: true }, lock => {
+      if (lock) return new Promise(() => {});      // held until this tab is gone
+      sessionId = freshSessionId();
+      try { sessionStorage.setItem('sapphire_session_id', sessionId); } catch {}
+      claimSessionId();
+    })?.catch?.(() => {});
+  } catch {}
+}
+claimSessionId();
 
 // A thrown error as words: the browser's own ("Failed to fetch", Safari's
 // "Load failed", "Unexpected token <" from a non-JSON reply) never reach a person.

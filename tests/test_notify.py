@@ -449,6 +449,32 @@ class TestRetry:
         assert n.repair(rid) == (True, "Trying again.") and got == ['TTS_PROVIDER=kokoro']
         assert n.get(rid)['title'] == 'Repaired'
 
+    def test_a_fix_that_only_began_is_not_called_repaired(self, n):
+        """2.16.7 list 410: Try again on a failed download starts the switch,
+        whose row is another row. The clicked row turned green 'Repaired'
+        before anything had run."""
+        n.register_repair('switch', lambda arg: n.Began("Trying again."))
+        rid = n.notify("Download failed", 'error', action='switch:TTS_PROVIDER=kokoro')
+        assert n.repair(rid) == (True, "Trying again.")
+        row = n.get(rid)
+        assert (row['title'], row['level'], row['state'], row['action']) == ('Trying again', 'info', 'done', None)
+        assert row['body'] == "Trying again."
+
+    def test_retire_takes_the_button_off_older_picks_only(self, n, seen):
+        old = n.notify("Whisper failed", 'error', action='switch:STT_PROVIDER=faster_whisper')
+        same = n.notify("Sherpa failed", 'error', action='switch:STT_PROVIDER=sherpa')
+        voice = n.notify("Kokoro failed", 'error', action='switch:TTS_PROVIDER=kokoro')
+        plain = n.notify("Something else", 'error')
+        del seen[:]
+        assert n.retire('switch:STT_PROVIDER=', keep='switch:STT_PROVIDER=sherpa') == 1
+        assert n.get(old)['action'] is None and n.get(old)['title'] == "Whisper failed"      # the record stays
+        assert n.get(same)['action']['repair'] == 'switch:STT_PROVIDER=sherpa'
+        assert n.get(voice)['action']['repair'] == 'switch:TTS_PROVIDER=kokoro' and n.get(plain)['action'] is None
+        assert [e.get('data', e).get('id') for e in seen] == [old]                           # the page is told, once
+        with pytest.raises(LookupError):
+            n.repair(old)                                                                     # nothing left to click
+        assert n.retire('switch:STT_PROVIDER=', keep='switch:STT_PROVIDER=sherpa') == 0
+
     def test_a_fix_that_put_the_row_back_to_work_keeps_the_row_working(self, n):
         """Try again re-fires the row as an active download before it returns:
         the repair must not stamp 'Repaired, done' over work in flight."""

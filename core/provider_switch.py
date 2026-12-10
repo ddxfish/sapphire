@@ -223,6 +223,10 @@ def start(items, persist=True, wake=False, _resumed=False, keep=False):
         if wake and persist and not _resumed:
             _remember(fresh)                    # before the thread: a restart from here on finds them
         t.start()
+    # A newer pick retires an older pick's Try again: that button switched the
+    # person back to a provider they had since left.
+    for key, value in items:
+        notify.retire(f'switch:{key}=', keep=f'switch:{key}={value}')
     return jobs
 
 
@@ -560,7 +564,7 @@ def _retry(arg):
     if key not in KEYS or not raw:
         raise ValueError(f"not a switch: {arg}")
     start([(key, {'True': True, 'False': False}.get(raw, raw))], wake=True, keep=True)
-    return "Trying again."
+    return notify.Began("Trying again.")        # started, not done: the switch's own row tells the rest
 
 
 notify.register_repair('switch', _retry)

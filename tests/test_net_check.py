@@ -98,3 +98,51 @@ def test_all_fine_says_slow_or_filtered(net, monkeypatch):
 
 def test_no_hosts_no_words():
     assert nc.check([]) == ('unknown', '') and nc.why(None) == ''
+
+
+# ── a scanner in the middle (2.16.7 list, 431) ──
+
+def test_every_address_with_an_unknown_issuer_and_nobody_to_ask_is_a_scanner_not_an_outage(net):
+    """An antivirus that scans HTTPS answers for every host with its own
+    certificate, the public DNS server included. It read as "the internet
+    connection looks down or filtered"."""
+    net(['1.0.0.1', '1.0.0.2'], None, {'1.0.0.1': 'inspected', '1.0.0.2': 'inspected'})
+    verdict, words = nc.check([HOST])
+    assert verdict == 'inspected' and 'antivirus' in words and HOST in words and 'looks down' not in words
+
+
+def test_a_scanner_that_lets_the_public_dns_through_is_still_a_scanner(net):
+    net(['1.0.0.1'], ['2.0.0.1'], {'1.0.0.1': 'inspected', '2.0.0.1': 'inspected'})
+    assert nc.diagnose(HOST)['verdict'] == 'inspected'
+
+
+def test_one_odd_certificate_among_dead_addresses_is_still_stale_dns(net):
+    """An out-of-date address can land on some other machine with a certificate
+    of its own making: the public addresses work, so it is the DNS."""
+    net(['1.0.0.1', '1.0.0.2'], ['2.0.0.1'], {'1.0.0.1': 'inspected', '1.0.0.2': 'timeout', '2.0.0.1': 'ok'})
+    assert nc.diagnose(HOST)['verdict'] == 'stale-dns'
+    net(['1.0.0.1'], ['2.0.0.1'], {'1.0.0.1': 'inspected', '2.0.0.1': 'ok'})
+    assert nc.diagnose(HOST)['verdict'] == 'stale-dns'
+    net(['1.0.0.1', '1.0.0.2'], None, {'1.0.0.1': 'inspected', '1.0.0.2': 'timeout'})
+    assert nc.diagnose(HOST)['verdict'] == 'cut-off'
+
+
+def test_an_unknown_issuer_is_told_apart_from_a_wrong_name_and_a_wrong_date(monkeypatch):
+    import ssl
+
+    class Sock:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fail_with(code, message='certificate verify failed'):
+        class Ctx:
+            def wrap_socket(self, raw, server_hostname=None):
+                e = ssl.SSLCertVerificationError(1, message)
+                e.verify_code = code
+                raise e
+        monkeypatch.setattr(nc.socket, 'create_connection', lambda *a, **k: Sock())
+        monkeypatch.setattr(nc, '_context', lambda: Ctx())
+        return nc._try(HOST, '1.0.0.1')
+    assert [fail_with(c) for c in (18, 19, 20, 21)] == ['inspected'] * 4
+    assert fail_with(10) == 'clock' and fail_with(62) == 'wrong-server' and fail_with(7) == 'tls'
+    assert set(nc.ORDER) == set(nc._WORDS)

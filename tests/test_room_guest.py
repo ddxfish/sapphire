@@ -310,11 +310,16 @@ def test_the_hosts_clear_sets_her_room_chat_aside_whole_and_starts_fresh(world, 
         mcp.room_invite(world.system, INVITE, where='192.168.1.5')
     whole = world.sm.chats['room-dev-salon']                 # the fake store moves the very object on rename
     old = dict(whole)
+    from core.hooks import hook_runner
+    moved = []                                               # what plugins keep by chat NAME goes with the old words (526)
+    hook_runner.register('chat_renamed', lambda ev: moved.append((ev.metadata['old'], ev.metadata['new'])), plugin_name='t-526')
     text, ok = mcp.handle(world.system, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                                          'params': {'name': 'room_reset', 'arguments': {'room': 'salon', 'host': 'dev'}}},
                           where='192.168.1.5')['result']['content'][0]['text'], True
+    hook_runner.unregister('chat_renamed', 't-526')
     kept = next(n for n in world.sm.chats if n.startswith('room-dev-salon-'))
     assert 'kept whole' in text and kept in text and "'room-dev-salon' starts fresh" in text
+    assert moved == [('room-dev-salon', kept)]
     assert world.sm.chats[kept] is whole and whole['archived'] is True                                # the old, whole, archived
     fresh = world.sm.chats['room-dev-salon']
     assert fresh is not whole and 'archived' not in fresh                                             # the new, clean

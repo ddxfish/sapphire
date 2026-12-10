@@ -428,13 +428,13 @@ def test_she_can_pass_and_strangers_get_no_automatic_answer_unless_allowed(daemo
     known = m.imap.add('INBOX', m.raw(frm='Ann Lee <ann@x.com>', subject='From a contact'))
     stranger = m.imap.add('INBOX', m.raw(frm='Someone <who@else.io>', subject='From nobody we know'))
     notes = []
-    monkeypatch.setattr(m.d, '_say_not_a_contact', lambda scope: notes.append(scope))
+    monkeypatch.setattr(m.d, '_say_not_a_contact', lambda scope, people=True: notes.append((scope, people)))
     monkeypatch.setattr(m.d, '_settings', {})                           # the default: contacts only
 
     m.d._reply_handler(_task(), {'uid': f'inbox:{known}', 'account': 'work'}, 'Nothing to add here. <<PASS>>')
     assert not m.smtp.send_message.called and ANSWERED not in m.imap.boxes['INBOX'][known]['flags']
     m.d._reply_handler(_task(), {'uid': f'inbox:{stranger}', 'account': 'work'}, 'Hello stranger')
-    assert not m.smtp.send_message.called and notes == ['work']         # not sent, and the person is told why
+    assert not m.smtp.send_message.called and notes == [('work', True)]  # not sent, and the person is told why
     m.d._reply_handler(_task(), {'uid': f'inbox:{known}', 'account': 'work'}, 'Hello Ann')
     assert m.sent()[1] == ['ann@x.com']
 
@@ -447,6 +447,19 @@ def test_she_can_pass_and_strangers_get_no_automatic_answer_unless_allowed(daemo
     m.smtp.send_message.reset_mock()
     m.d._reply_handler(task, {'uid': f'inbox:{again}', 'account': 'work'}, 'Hi')
     assert not m.smtp.send_message.called
+    assert notes[-1] == ('work', False)         # ... and the notice says the task has no People book (list L155)
+
+
+def test_the_notice_for_a_task_with_no_people_book_does_not_send_them_to_a_card(monkeypatch):
+    from plugins.email import daemon as d
+    from core import notify
+    said = []
+    monkeypatch.setattr(notify, 'notify', lambda title, **kw: said.append(kw))
+    d._say_not_a_contact('work')
+    d._say_not_a_contact('work', False)
+    assert said[0]['key'] == 'email-autoreply-contacts' and "Tick it on their card" in said[0]['body']
+    assert said[1]['key'] == 'email-autoreply-no-people' and "no People book" in said[1]['body']
+    assert "Tick it on their card" not in said[1]['body'] and "Auto-reply to anyone" in said[1]['body']
 
 
 # -- the page: one mail per Send, and the answer does not wait for the Sent copy -----------------
