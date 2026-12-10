@@ -572,3 +572,50 @@ def test_nothing_to_compact_answers_without_a_model_or_a_write(world, monkeypatc
         def export_chat(self, chat):
             return None
     assert compress.nothing_to_compact(Gone([]), 'c') == ''                                 # cannot tell: the job will say
+
+
+# ── the chat's privacy is asked again before every model call of a run ──
+
+def test_a_chat_made_private_or_locked_mid_run_stops_the_job_before_the_next_summary(world, monkeypatch):
+    """The provider is chosen once, at the start, and a run can take an hour:
+    made private meanwhile, the rest of its days still went to the cloud
+    model it started on. Locked in the vault, the job went on reading the
+    copy of the chat it held."""
+    for becomes in ({'private_chat': True}, None):               # made private / sealed or removed
+        kp = keeper(monkeypatch)
+        world.prompts.clear()
+        sm = SM(turn(at(9), 1) + turn(at(8), 3) + turn(at(2), 4) + turn(at(0), 5))
+        real = world.chat_completion
+
+        def summarize(msgs, generation_params=None, sm=sm, becomes=becomes):
+            out = real(msgs, generation_params)
+            sm.settings = becomes                                # the person flips it while the first day is being written
+            return out
+        monkeypatch.setattr(world, 'chat_completion', summarize)
+        with pytest.raises(RuntimeError, match='made private, locked or removed'):
+            run(sm)
+        assert len(world.prompts) == 1 and sm.written is None    # one summary, then nothing more is sent anywhere
+        monkeypatch.setattr(world, 'chat_completion', real)
+
+
+def test_a_private_chats_compact_names_no_chat_in_the_log_and_its_row_is_kept_from_keys(world, monkeypatch, caplog):
+    import logging
+    import time
+    from core import notify
+    rows = []
+    monkeypatch.setattr(notify, 'begin', lambda title, **k: rows.append(k) or 'n1')
+    monkeypatch.setattr(notify, 'finish', lambda *a, **k: None)
+    monkeypatch.setattr(notify, 'tick', lambda *a, **k: None)
+    monkeypatch.setattr(compress, 'publish', lambda *a, **k: None)
+    sm = SM(turn(at(1), 1) + turn(at(0), 5), settings={'private_chat': True})
+    with caplog.at_level(logging.INFO):
+        ok, err = compress.start_compress_job(sm, 'diary-of-secrets', mode='daily', provider_key='auto', model='',
+                                              target_tokens=2000, keep_last_turns=1, backup=True)
+        assert ok, err
+        for _ in range(200):
+            if not compress.get_job_status().get('running'):
+                break
+            time.sleep(0.01)
+    assert rows[0]['kept'] is True                               # an API key's list and event stream never carry it
+    assert 'diary-of-secrets' not in caplog.text and '(a private chat)' in caplog.text
+    assert sm.written is not None                                # the compact itself ran

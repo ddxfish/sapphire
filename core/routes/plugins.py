@@ -2123,6 +2123,7 @@ async def clear_email_credentials(request: Request, _=Depends(require_login)):
     """Clear email credentials."""
     from core.credentials_manager import credentials
     if credentials.clear_email_credentials():
+        _release_users_of('email', 'default')
         return {"success": True}
     raise HTTPException(status_code=500, detail="Failed to clear email credentials")
 
@@ -2658,6 +2659,7 @@ async def delete_github_account(scope: str, request: Request, _=Depends(require_
     """Delete a GitHub account."""
     from core.credentials_manager import credentials
     if credentials.delete_github_account(scope):
+        _release_users_of('github', scope)
         from core.event_bus import publish, Events
         publish(Events.SCOPE_CHANGED, {"kind": "github", "action": "deleted", "name": scope})
         return {"success": True}

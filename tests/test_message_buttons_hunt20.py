@@ -57,3 +57,38 @@ def test_a_reply_cut_by_a_failure_is_kept_with_the_failure_as_its_note():
     assert not sc._keep_partial(e, 'lmstudio', '   ')          # nothing streamed: the error row, as before
     sc.llm_done = True
     assert not sc._keep_partial(e, 'lmstudio', 'already saved')   # her row is written: never twice
+
+
+def test_a_history_that_ends_on_a_tool_row_is_closed_before_this_turns_own_row():
+    """The close above acts where a person's row FOLLOWS in history. This
+    turn's row is not there yet, so a history ending on a tool row (a crash
+    mid-step, the error row deleted, a stream outrun after its last tool)
+    still went out tool -> user (the hunt before Blue, 2026-12-10)."""
+    from core.chat.history import ready_for_a_person_row
+    rows = [{'role': 'user', 'content': 'look it up', 'timestamp': 't1'},
+            {'role': 'assistant', 'content': '', 'timestamp': 't2',
+             'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {'name': 'web_search', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'c1', 'name': 'web_search', 'content': 'results', 'timestamp': 't3'}]
+    wire = _h(rows).get_messages_for_llm(context_limit=0)
+    assert wire[-1]['role'] == 'tool'                           # Continue resumes from here: untouched
+    ready = ready_for_a_person_row(wire)
+    assert [m['role'] for m in ready][-2:] == ['tool', 'assistant'] and ready[-1]['content'] == '(no response)'
+    assert wire[-1]['role'] == 'tool'                           # a new list, the history view is not changed
+    done = _h(rows + [{'role': 'assistant', 'content': 'found it', 'timestamp': 't4'}]).get_messages_for_llm(context_limit=0)
+    assert ready_for_a_person_row(done) is done and ready_for_a_person_row([]) == []
+
+
+def test_a_replayed_tool_result_is_the_text_its_own_turn_sent():
+    """The live wire copy of a result is stripped; replay stripped only a
+    result that held a UI marker. "results\\n" went out as "results" in its
+    own turn and with the newline after: the prompt cache broke at that row
+    on every later turn."""
+    from core.chat.chat_tool_calling import strip_ui_markers
+    rows = [{'role': 'user', 'content': 'look it up', 'timestamp': 't1'},
+            {'role': 'assistant', 'content': '', 'timestamp': 't2',
+             'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {'name': 'web_search', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'c1', 'name': 'web_search', 'content': '\n results\n\n', 'timestamp': 't3'},
+            {'role': 'assistant', 'content': 'found it', 'timestamp': 't4'}]
+    wire = _h(rows).get_messages_for_llm(context_limit=0)
+    tool = next(m for m in wire if m['role'] == 'tool')
+    assert tool['content'] == strip_ui_markers('\n results\n\n') == 'results'

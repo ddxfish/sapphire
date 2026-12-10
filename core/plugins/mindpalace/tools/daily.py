@@ -520,7 +520,7 @@ def _record(pt, sm, scope, chat, settings, pairs):
                 unknown += 1                # could be a private model's day: not handed to every reader
                 continue
             writer, was_ticked = who
-            day_private = was_ticked or pt._provider_private(writer[0])
+            day_private = was_ticked or pt._provider_private(writer[0], unsure=True)
             amap, aliases = names_for(day_private)
             pieces = split(p['text'], pt.MAX_CHUNK_LENGTH)
             if held + len(pieces) > ROW_CAP:

@@ -98,12 +98,14 @@ def restore(tid=None, **_):
         row = _row(cur, tid, pt.token_at_the_page())
         if not row:
             return {'error': 'Not in the trash'}, 404
+        kept = pt._chunk_is_private(cur, tid)       # in the trash: its own mark, or its card's when it went
         ids, err = _trash().restore(cur, tid)
         if err:
             return {'error': err}, 409
         layer, scope = row[0], row[1]
         more = f" (+{len(ids) - 1} with it)" if len(ids) > 1 else ''
-        pt._ledger(scope, 'user', 'restored', layer=layer, target=tid, cursor=cur, private=row[4],
+        pt._ledger(scope, 'user', 'restored', layer=layer, target=tid, cursor=cur,
+                   private=kept or pt._chunk_is_private(cur, tid),      # ...or the card it is back on
                    summary=f"restored [{tid}] from the trash{more}: {pt._ledger_preview(row[2], row[3])}")
         conn.commit()
     # the recall matrix is stamped by row count and highest id: one row out and an older one

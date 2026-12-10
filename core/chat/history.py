@@ -351,6 +351,21 @@ def turn_spans(messages: List[Dict[str, Any]]) -> List[tuple]:
             for k, s in enumerate(starts)]
 
 
+def ready_for_a_person_row(msgs: list) -> list:
+    """`msgs` (history, as the model is sent it) ready to take THIS turn's
+    person row at its end. get_messages_for_llm closes a tool step that has
+    no reply only where a person's row follows it in history; the turn's own
+    row is not in history yet, so a history that ENDS on a tool row (a crash
+    mid-step, the error row deleted, a stream outrun after its last tool)
+    went out tool -> user, and a strict chat template (Gemma or Mistral on LM
+    Studio, llama.cpp, Ollama) refused the turn. It healed only after that one
+    failed turn had stored its row. Not for Continue: there the tail is what
+    the model resumes."""
+    if msgs and msgs[-1].get("role") == "tool":
+        return list(msgs) + [{"role": "assistant", "content": "(no response)"}]
+    return msgs
+
+
 _IMG_MARKER_RE = re.compile(r'<<IMG::tool:([^>]+)>>')
 _REPLAY_NOTE = ("[The image(s) that tool call returned, as shown to you and the user "
                 "at the time. Not a new message from the user.]")
@@ -739,6 +754,12 @@ class ConversationHistory:
                 }
                 if isinstance(llm_msg["content"], str):
                     refs_here = [('id', i) for i in _IMG_MARKER_RE.findall(llm_msg["content"])]
+                    # The live wire copy of a result is always stripped
+                    # (strip_ui_markers). Replay stripped only a result that
+                    # held a UI marker, so "result\n" was sent as "result" in
+                    # its own turn and "result\n" in every later one: the
+                    # prompt cache broke at that row on each turn after it.
+                    llm_msg["content"] = llm_msg["content"].strip()
                 
             elif role == "user":
                 content = msg.get("content", "")
@@ -5993,7 +6014,7 @@ class ChatSessionManager:
         if affected_names:
             logger.info(
                 f"Swept {setting_key}={deleted_scope!r} from {len(affected_names)} "
-                f"chat(s) → {reset_to!r}: {affected_names}"
+                f"chat(s) → {reset_to!r}"
             )
         return affected_names
 

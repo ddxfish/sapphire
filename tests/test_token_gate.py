@@ -31,9 +31,13 @@ class _SM:
     def __init__(self, active='desk'):
         self.chats = {'desk': {'private_chat': False}, 'bedroom': {'private_chat': True}}
         self.active = active
+        self.sealed = set()             # private chats whose vault is locked: hidden, and no settings to read
 
     def get_settings_for(self, name):
-        return self.chats.get(name)
+        return None if name in self.sealed else self.chats.get(name)
+
+    def is_chat_hidden(self, name):
+        return name in self.sealed
 
     def get_chat_settings(self):
         return self.chats.get(self.active)

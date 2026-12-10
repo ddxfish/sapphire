@@ -796,10 +796,27 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
     if mode == "daily":
         plan, older = _plan_daily(session_manager, chat_name, head)
     if backup and _private:
-        logger.info(f"[COMPRESS] Skipping plaintext backup for private chat '{chat_name}'")
+        logger.info("[COMPRESS] Skipping the plaintext backup of a private chat")
     backup_path = _write_backup(session_manager, chat_name, exported) if (backup and not _private) else None
     provider = make_provider(provider_key, model, conversation=chat_name,
                              private=_private)  # fail BEFORE any LLM spend
+    said = on_progress
+
+    def on_progress(msg):
+        """Before every model call of the run (each is announced here): is
+        the chat still what it was when the provider was chosen? A run can
+        take an hour. Made private meanwhile, the rest of its days still
+        went to the cloud model it started on; locked in the vault, the job
+        went on reading the copy it held."""
+        try:
+            now = session_manager.read_chat_settings(chat_name)
+        except Exception:
+            now = None
+        if now is None or bool(now.get("private_chat")) != _private:
+            raise RuntimeError("This chat was made private, locked or removed while it was being compacted, "
+                               "so the job stopped. Nothing was written to the chat.")
+        if said:
+            said(msg)
     given, unsaved = 0, []
     if plan is not None:
         # Oldest first, and before the days inside the window: each is in
@@ -1420,8 +1437,15 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
             _job.update({"running": False, "done": True, "ok": False, "error": why,
                          "finished": datetime.now().isoformat()})
 
+    # A private chat's name is in no log line (the vault's rule), and its row
+    # is one an API token is never shown: "a compact ran, then" was told.
+    _who = "(a private chat)" if _priv else f"'{chat_name}'"
+
+    def _plain(report):
+        return {k: v for k, v in report.items() if k != "chat"} if _priv and isinstance(report, dict) else report
+
     try:
-        nid = _notify.begin(begin, key='compress', go=go, owner=acting.person())      # the person's row, not the house's
+        nid = _notify.begin(begin, key='compress', go=go, owner=acting.person(), kept=_priv)      # the person's row, not the house's
     except Exception as e:
         logger.error(f"Compress could not start (its notice): {type(e).__name__}")
         _give_back("could not start")
@@ -1450,7 +1474,7 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                 _job.update({"running": False, "done": True, "ok": True,
                              "result": report,
                              "finished": datetime.now().isoformat()})
-            logger.info(f"Compress '{chat_name}' done: {report}")
+            logger.info(f"Compress {_who} done: {_plain(report)}")
             # The chat is rewritten and the job says ok. What follows only
             # TELLS: if it raised inside this try, the except below wrote
             # "failed" over a rewrite that had worked.
@@ -1464,7 +1488,7 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
         except NothingToCompress as e:
             # Done, with nothing written and nothing published. The words name
             # no chat, so a private chat's row may carry them.
-            logger.info(f"Compress '{chat_name}': {e}")
+            logger.info(f"Compress {_who}: {e}")
             _notify.finish(nid, title=str(e))
             with _job_lock:
                 _job.update({"running": False, "done": True, "ok": True,
@@ -1472,7 +1496,7 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                              "finished": datetime.now().isoformat()})
         except Exception as e:
             from core import log_safe
-            logger.error(f"Compress '{chat_name}' failed: {log_safe.err(e)}", exc_info=log_safe.exc(e))
+            logger.error(f"Compress {_who} failed: {log_safe.err(e)}", exc_info=log_safe.exc(e))
             _notify.finish(nid, failed=True, title=failed,
                            body='See the log.' if _priv else str(e))
             with _job_lock:

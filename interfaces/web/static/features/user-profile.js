@@ -44,12 +44,15 @@ export function initUserProfile() {
     tzSelect = modal.querySelector('#up-timezone');
     if (tzSelect) {
         try {
-            const zones = Intl.supportedValuesOf('timeZone');
-            tzSelect.innerHTML = zones.map(tz =>
-                `<option value="${tz}">${tz.replace(/_/g, ' ')}</option>`
-            ).join('');
+            // "UTC" is the untouched default and means "none chosen": the
+            // computer's own clock (core/clock.py). Real UTC is Etc/UTC, which
+            // the browser's own list does not carry.
+            const zones = Intl.supportedValuesOf('timeZone').filter(tz => tz !== 'UTC' && tz !== 'Etc/UTC');
+            tzSelect.innerHTML = '<option value="UTC">Not set (this computer\'s clock)</option>'
+                + '<option value="Etc/UTC">UTC</option>'
+                + zones.map(tz => `<option value="${tz}">${tz.replace(/_/g, ' ')}</option>`).join('');
         } catch {
-            tzSelect.innerHTML = '<option value="UTC">UTC</option>';
+            tzSelect.innerHTML = '<option value="UTC">Not set (this computer\'s clock)</option><option value="Etc/UTC">UTC</option>';
         }
         tzSelect.addEventListener('change', saveTimezone);
     }

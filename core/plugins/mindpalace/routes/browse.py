@@ -319,6 +319,9 @@ def create_entity(body=None, **_):
         return {'error': 'scope required'}, 400
     with pt._get_connection() as conn:
         cur = conn.cursor()
+        if pt.token_at_the_page() and pt._card_kept(cur, name, scope):
+            # an API key: it was handed the private card's id, and its `kind` was written onto it
+            return {'error': 'That name cannot be used here'}, 409
         eid = pt.upsert_entity(cur, name, scope, kind=kind)
         conn.commit()
     _publish('entities', scope, 'save')
@@ -346,10 +349,11 @@ def delete_chunk(cid=None, query=None, **_):
         # To the trash (tools/trash.py), not gone: the person restores it or deletes it
         # for good on Mind > Memories > Trash, and after its 30 days it goes by itself.
         from plugins.mindpalace.tools import trash
+        kept = pt._chunk_is_private(cur, cid)       # its own mark OR its card's: the line below quotes it
         trash.put(cur, [cid], by='user')
         pt._tombstone_row(cur, row[3], row[1])
         pt._ledger(row[1], 'user', 'deleted', layer=row[0], target=cid, cursor=cur,
-                   private=row[5],
+                   private=kept,
                    summary=f"deleted [{cid}] from {row[0]} (in the trash): {pt._ledger_preview(row[2], row[4])}")
         conn.commit()
     _publish(row[0], row[1], 'delete')

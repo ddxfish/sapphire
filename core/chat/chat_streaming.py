@@ -1054,6 +1054,10 @@ class StreamingChat:
             set_tool_context(_scopes, chat=chat_name,
                              persona=chat_settings.get('prompt'),
                              model=effective_model,
+                             # what this turn says is heard by a cloud model (a room with
+                             # a cloud seat, core/rooms.heard_by_cloud): private-model
+                             # memory stays out of it, whatever model the turn is on
+                             reader='cloud' if chat_settings.get('reads_as_cloud') else None,
                              provider=provider_key)   # the key resolve() picked: is_local needs it (Mind Palace private-model rows)
 
             gen_params = get_generation_params(
@@ -1577,8 +1581,12 @@ class StreamingChat:
                         # This iteration's prose is already persisted on the
                         # tool_calls row -- clear it or the cancel partial-
                         # save stores it a second time as a standalone
-                        # assistant message (S1 #2b).
+                        # assistant message (S1 #2b). Its thinking is on that
+                        # row too: left here, the cancel path wrote a second
+                        # copy in a "Stopped while thinking" row, after a tool
+                        # step that had finished.
                         current_content = ""
+                        current_thinking = ""
                         break
 
                     # Two tool-call rounds in a row cut at max_tokens: the model keeps

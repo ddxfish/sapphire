@@ -58,7 +58,7 @@ async function load(el, ctx, p) {
     // connection and saved from there (shared/download.js).
     el.querySelectorAll('a[download]').forEach(a => a.addEventListener('click', (e) => {
         e.preventDefault();
-        saveUrl(a.getAttribute('href'), decodeURIComponent(a.getAttribute('href').split('/').pop()));
+        saveUrl(a.getAttribute('href'));        // no name: the one the server sends (<phrase>.onnx, not model.onnx)
     }));
     el.querySelector('#wwm-inst-desktop')?.addEventListener('click', () => showConfirm(`Swap this computer's wake word to "${d.phrase}" now? It keeps listening; the old model stays on disk.`, async () => {
         try { const r = await api(`/projects/${p.slug}/install/desktop`, { method: 'POST', body: {} }); ctx.toast(r.swapped ? `Listening for "${d.phrase}" at ${r.threshold}` : 'Installed; it applies when the wake word is switched on', 'success'); }

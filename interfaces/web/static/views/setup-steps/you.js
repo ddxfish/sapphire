@@ -16,14 +16,17 @@ export function renderYou(w, el) {
     const picked = w.host.pendingChanges.USER_TIMEZONE;       // staged on an earlier paint of this visit
     let browser = 'UTC';
     try { browser = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch {}
-    // The browser's zone stands in for a zone never set, on a first setup only:
-    // a finished install's UTC is as much a choice as any other (hunt 2026-11-15).
+    // The browser's zone stands in for a zone never set, on a first setup only.
+    // "UTC" is the untouched default and means "none chosen": this computer's
+    // own clock (core/clock.py). Real UTC is "Etc/UTC", offered below.
     const unset = isDefaultZone(stored) && !w.state?.complete;
     const fromBrowser = unset && (!picked || picked === browser);
     const tz = picked || (fromBrowser ? browser : stored || 'UTC');
     let zones = [];
     try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = [tz]; }
+    zones = ['UTC', 'Etc/UTC', ...zones.filter(z => z !== 'UTC' && z !== 'Etc/UTC')];
     if (!zones.includes(tz)) zones = [tz, ...zones];
+    const zoneWords = z => z === 'UTC' ? "Not set (this computer's clock)" : z === 'Etc/UTC' ? 'UTC' : z.replace(/_/g, ' ');
     el.innerHTML = `
         <div class="settings-grid">
             <div class="setting-row">
@@ -36,7 +39,7 @@ export function renderYou(w, el) {
                 <div class="setting-label"><label for="setup-tz">Time zone</label>
                     <div class="setting-help">${fromBrowser ? 'From your browser.' : picked ? 'Your pick.' : 'As saved.'}</div></div>
                 <div class="setting-input"><select id="setup-tz">${zones.map(z =>
-                    `<option value="${esc(z)}"${z === tz ? ' selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('')}</select></div>
+                    `<option value="${esc(z)}"${z === tz ? ' selected' : ''}>${esc(zoneWords(z))}</option>`).join('')}</select></div>
             </div>
         </div>`;
     if (fromBrowser && !picked && browser !== 'UTC' && stored !== browser) ctx.markChanged('USER_TIMEZONE', browser);

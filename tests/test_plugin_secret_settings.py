@@ -1056,3 +1056,36 @@ def test_a_running_plugin_lets_go_of_its_files_before_they_are_deleted_and_comes
     monkeypatch.setitem(plugin_loader._plugins['secretplug'], 'loaded', False)
     plugin_loader.purge_plugin_data('secretplug')
     assert order == []
+
+
+def test_a_purge_says_what_it_could_not_do(plug, store, tmp_path, monkeypatch):
+    """It answered "done" in green while the plugin stayed off (reload_plugin
+    reports its own failure in the log only) and while the accounts it could
+    not remove were still in the store."""
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
+    monkeypatch.setitem(plugin_loader._plugins['secretplug'], 'loaded', True)
+
+    def stop(name, **k):
+        plugin_loader._plugins[name]['loaded'] = False
+    monkeypatch.setattr(plugin_loader, 'unload_plugin', stop)
+    monkeypatch.setattr(plugin_loader, 'reload_plugin', lambda name: None)          # it does not come back
+    assert plugin_loader.purge_plugin_data('secretplug')['back'] is False
+
+    def start(name):
+        plugin_loader._plugins[name]['loaded'] = True
+    monkeypatch.setitem(plugin_loader._plugins['secretplug'], 'loaded', True)
+    monkeypatch.setattr(plugin_loader, 'reload_plugin', start)
+    out = plugin_loader.purge_plugin_data('secretplug')
+    assert out['back'] is True and 'accounts_left' not in out
+
+    monkeypatch.setitem(plugin_loader._plugins['secretplug'], 'loaded', False)    # one that was off says nothing of it
+    assert 'back' not in plugin_loader.purge_plugin_data('secretplug')
+
+    assert store.set_plugin_account('secretplug', 'work', fields={}, secrets={'password': 'pw-not-real'})
+    with patch.object(store, '_save', lambda: False):
+        out = plugin_loader.purge_plugin_data('secretplug')
+    assert out.get('accounts_left') is True and out['accounts'] == 0
+    assert store.has_plugin_account('secretplug', 'work')

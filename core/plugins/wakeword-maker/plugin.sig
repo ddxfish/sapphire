@@ -14,7 +14,7 @@
     "app/recorder.js": "sha256:bd9bfdc87199ae0caba59fd48badc2a945acc6c67cba5995d9ff932f8b98ad22",
     "app/tabs/background.js": "sha256:bc4077ee5af6864993e21ec1017e46759fd16ae1e374bfb421d565018aa6372d",
     "app/tabs/check.js": "sha256:f44b4867bf809596f6677eefc23dcf66ef6e1cd979652bcb857d992db416b1e8",
-    "app/tabs/install.js": "sha256:fb2e92a5b6af59207ea41287936695bb53a68354602ea40152ecd632ed8563a4",
+    "app/tabs/install.js": "sha256:a69002806df8d48a6fb7a98627f573a918c46b87192b36eda0809f05d94024fa",
     "app/tabs/record.js": "sha256:5714873241e1d6af383a47d1404c5f0bdfc91b8b7dd80aa4fa8082e9bc192344",
     "app/tabs/settings.js": "sha256:54493988e1f838992f0c08a7b6d79fde16262c156adf4814279155c61542e51e",
     "app/tabs/test.js": "sha256:0e778e4bf9dde5c2b5d830829ce987e52c3b96fdf67102316e7469305ad69688",
@@ -53,5 +53,5 @@
     "wakeword_maker/voices.py": "sha256:8f204033e069a6c93c89741f44d70fa7cfa16c95a5a8cf3e88bc6ddcd8750ac9",
     "wakeword_maker/watch.py": "sha256:4c3dc1dbf321db6c29db3f2f8148b1fe4097face3785679dd3fc5892b186e65d"
   },
-  "signature": "WWK1Pnd3lFFa918HB01LY/P2kHINIDQuK5LFvyi6mkj2FmxC0F3oLJxPqvtZvMa0+C1fJTTfxH0QKEBazNY9Dw=="
+  "signature": "o3CbfHU/tFLQPlFX2srwDwnwyhVIp4VhPc/rtd62uCm123Y0pAp6D+jIibSL2TFYmbjZ8CE8/VoG+PAWE5y/Cw=="
 }

@@ -265,7 +265,7 @@ export function showPrompt(title, label, defaultValue = '') {
       { id: 'value', label, type: 'text', value: defaultValue }
     ], data => { answer = data.value; }, { onClose: () => resolve(answer) });
     modal.element.querySelector('#value')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); modal.element.querySelector('.modal-save')?.click(); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); modal.element.querySelector('.modal-save')?.click(); }
     });
   });
 }

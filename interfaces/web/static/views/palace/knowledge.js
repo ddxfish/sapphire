@@ -308,7 +308,7 @@ function bindShelf(el) {
         row.querySelector('.plib-doc-title')?.addEventListener('click', () => { _reader = did; renderReader(); });
         row.querySelector('.plib-doc-edit')?.addEventListener('click', () => docModal(d));
         row.querySelector('.plib-doc-dl')?.addEventListener('click', () => {
-            window.open(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=original`, '_blank');
+            saveUrl(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=original`);
         });
         row.querySelector('.plib-doc-del')?.addEventListener('click', () => {
             showConfirm(`Move "${d?.title}" to the trash? It can be restored from Mind › Memories › Trash for 30 days; after that the document, its sections, and its files all go.`, async () => {
@@ -440,9 +440,9 @@ async function renderReader() {
         <div class="plib-reader">${escHtml(data.text || '(no text)')}</div>`;
     el.querySelector('#plib-back')?.addEventListener('click', () => { _reader = null; renderShelf(); });
     el.querySelector('#plib-r-dl')?.addEventListener('click', () =>
-        window.open(`${API}/library/documents/${_reader}/download?scope=${encodeURIComponent(scope)}&which=original`, '_blank'));
+        saveUrl(`${API}/library/documents/${_reader}/download?scope=${encodeURIComponent(scope)}&which=original`));
     el.querySelector('#plib-r-dlw')?.addEventListener('click', () =>
-        window.open(`${API}/library/documents/${_reader}/download?scope=${encodeURIComponent(scope)}&which=working`, '_blank'));
+        saveUrl(`${API}/library/documents/${_reader}/download?scope=${encodeURIComponent(scope)}&which=working`));
 }
 
 // ─── Modals ──────────────────────────────────────────────────────────────────
@@ -583,9 +583,9 @@ function openLightbox(did) {
         } catch (e) { ui.showToast(e.message, 'error'); }
     });
     box.querySelector('#plib-lb-dl')?.addEventListener('click', () =>
-        window.open(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=original`, '_blank'));
+        saveUrl(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=original`));
     box.querySelector('#plib-lb-dla')?.addEventListener('click', () =>
-        window.open(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=annotated`, '_blank'));
+        saveUrl(`${API}/library/documents/${did}/download?scope=${encodeURIComponent(scope)}&which=annotated`));
     box.querySelector('#plib-lb-edit')?.addEventListener('click', () => { closeLightbox(); docModal(d); });
     box.querySelector('#plib-lb-del')?.addEventListener('click', () => {
         closeLightbox();

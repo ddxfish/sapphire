@@ -1173,3 +1173,121 @@ def test_the_private_block_is_memories_not_goal_rows(palace):
     turn(LOCAL, 'glm')
     block = _sheet().split('◆ Recent private memories')[1].split('\n◆')[0]
     assert 'a private matter' in block and 'referral' not in block and '[goals]' not in block
+
+
+# ─── Who reads the answer (the hunt before Blue, 2026-12-10) ─────────────────
+
+def test_a_turn_an_api_key_started_reads_as_cloud_on_a_private_model(palace):
+    """A key is a stranger on every Mind page, and asked her instead: a REST
+    chat call or an MCP ask into the chat on the private model read every
+    private row, and the answer went to whoever held the key."""
+    from core import token_perms
+    turn(LOCAL, 'glm')
+    _save('the stork keeps a hidden ledger')
+    assert 'hidden ledger' in pt._search_memory('stork', 's')[0]
+    with token_perms.as_caller('k1'):
+        assert not pt.reader_private() and pt.cloud_turn()
+        text = pt._search_memory('stork', 's')[0]
+        assert 'hidden ledger' not in text and 'only available on private models' in text
+        assert 'hidden ledger' not in _sheet()
+        b = _save('said in a turn a key started')
+    assert _row(b)[2] == 1                       # the words are still a private model's
+    assert pt.reader_private()                   # her own turn, after: everything
+    turn(None)
+    with token_perms.as_caller('k1'):
+        assert not pt.cloud_turn()               # no turn: a job a key started is still the app's
+
+
+def test_a_run_whose_words_land_in_a_cloud_chat_reads_as_cloud(palace):
+    """A task or an agent on a private model, written into a chat set to a
+    cloud provider: core says reader='cloud' and private rows stay out of the
+    results that chat's next turn sends on."""
+    turn(LOCAL, 'glm')
+    _save('the stork keeps a hidden ledger')
+    fm.tool_context.set({'provider': LOCAL, 'model': 'glm', 'chat': 'c', 'reader': 'cloud'})
+    assert not pt.reader_private() and pt.cloud_turn()
+    assert 'hidden ledger' not in pt._search_memory('stork', 's')[0]
+    assert 'hidden ledger' not in pt._get_recent_memories('s', count=10)[0]
+    assert 'hidden ledger' not in _sheet()
+    b = _save('written by the task')
+    assert _row(b)[2] == 1
+
+
+def test_a_deleted_fact_of_a_private_card_is_not_quoted_to_a_cloud_model(palace):
+    """The fact has no mark of its own (the card is what is private), and the
+    ledger's "deleted" line quotes it: both delete paths passed the row's own
+    mark, so the line was public."""
+    from plugins.mindpalace.routes import trash_routes
+    turn(CLOUD, 'opus')
+    a = _save('Dr Lee is my cardiologist', layer='entities', entity='Dr Lee')
+    b = _save('Dr Lee plays the cello', layer='entities', entity='Dr Lee')
+    turn(None)
+    assert browse.set_entity_private(eid=_ent('Dr Lee')[0], body={'private': True})['success']
+    assert _row(a)[2] == 0 and _row(b)[2] == 0
+    with pt.as_user():
+        msg, ok = pt._delete_memory(a, 's')                 # her tool, or the person through it
+    assert ok, msg
+    assert browse.delete_chunk(cid=b)['success']            # the Mind page
+    text = _cloud_ledger()
+    assert 'cardiologist' not in text and 'cello' not in text
+    turn(None)
+    assert trash_routes.restore(tid=b)['success']
+    text = _cloud_ledger()
+    assert 'cello' not in text
+    with pt._get_connection() as conn:
+        marks = conn.execute("SELECT action, wr_private FROM ledger WHERE action IN ('deleted', 'restored')").fetchall()
+    assert len(marks) == 3 and all(m[1] == 1 for m in marks), marks
+    turn(LOCAL)
+    with pt._get_connection() as conn:
+        assert 'cello' in ledger.read_block(conn.cursor(), 's')[0]
+
+
+def test_the_dashboards_counts_are_of_what_the_reader_is_shown(palace):
+    turn(CLOUD, 'opus')
+    _save('the weather was grey')
+    turn(LOCAL, 'glm')
+    _save('the doctor moved the appointment')
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+
+    def dash():
+        with pt._get_connection() as conn:
+            d = self_tools.dashboard_data(conn.cursor(), 's')
+        return d['events'], d['events_7d'], d['entities']
+    assert dash() == (2, 2, 1)
+    turn(CLOUD)
+    assert dash() == (1, 1, 0)                   # 2 minus what it can list was the private count
+    turn(None)
+    with pt.as_user():
+        assert dash() == (2, 2, 1)               # the Self page is the person
+
+
+def test_a_stamp_that_cannot_ask_keeps_the_row_and_a_reader_that_cannot_ask_is_shown_less(palace, monkeypatch):
+    def boom(key, conf=None):
+        raise RuntimeError('metadata')
+    monkeypatch.setattr(resolve, 'is_local', boom)
+    turn(LOCAL, 'glm')
+    a = _save('nobody could say who wrote this')
+    assert _row(a)[2] == 1
+    assert not pt.reader_private()
+
+
+def test_the_contact_book_answers_for_the_model_that_will_read_the_name(palace):
+    """The phone daemon has no turn, and with none the book answered as the
+    app: a caller matched to a private person was named to the call's cloud
+    model. It asks as the call chat's model now."""
+    turn(LOCAL, 'glm')
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+    turn(CLOUD)
+    _save('Pat runs the bakery', layer='entities', entity='Pat')
+    with pt._get_connection() as conn:
+        conn.execute("UPDATE entities SET kind = 'person'")
+        conn.commit()
+    names = lambda: sorted(p['name'] for p in pt._get_people_provider('s'))
+    turn(None)
+    assert names() == ['Dr Lee', 'Pat']          # the app
+    fm.tool_context.set({'chat': 'call', 'channel': 'phone', 'provider': CLOUD})
+    assert names() == ['Pat']
+    fm.tool_context.set({'chat': 'call', 'channel': 'phone', 'provider': 'auto'})
+    assert names() == ['Pat']                    # Auto may land anywhere
+    fm.tool_context.set({'chat': 'call', 'channel': 'phone', 'provider': LOCAL})
+    assert names() == ['Dr Lee', 'Pat']

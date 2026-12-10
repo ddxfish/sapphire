@@ -95,6 +95,7 @@
   "core/chat/turn_spice.py::_held": "PERSON keyed (person, chat name) from birth: the spice of each chat, the open one included.",
   "core/commands.py::_commands": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/commands.py::_pending": "PERSON keyed (person, chat name) via acting.key (v3 rung 4, the tail)",
+  "core/clock.py::_unknown": "HOUSE time zone names already warned about once (a setting the tz database does not know)",
   "core/commands.py::_slot_waiters": "PERSON keyed (person, chat name) via acting.key: chats whose compact waits for the one slot (2026-12-10)",
   "core/contacts.py::_providers": "HOUSE which engine provides people",
   "core/continuity/execution_context.py::_loop_guard_skew_warned": "HOUSE warn-once log latch about clock skew (scout-read 2026-12-05)",

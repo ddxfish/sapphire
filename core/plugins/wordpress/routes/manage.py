@@ -144,6 +144,14 @@ def delete_account(scope, **_):
         if not plugin_settings.drop_account(PLUGIN_NAME, scope):
             import logging
             logging.getLogger(__name__).warning(f"[WP] the stored password of '{scope}' could not be removed from the encrypted store")
+        try:
+            # every chat, persona and task that named this site lets go: left
+            # pointing at the name, they were bound to the next site given it
+            from core.chat.function_manager import SCOPE_REGISTRY
+            from core.chat.scope_cleanup import sweep_orphaned_scope_ref
+            sweep_orphaned_scope_ref((SCOPE_REGISTRY.get('wordpress') or {}).get('setting') or 'wordpress_scope', scope)
+        except Exception:
+            pass
     return {'success': True}
 
 

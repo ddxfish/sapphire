@@ -231,6 +231,51 @@ def test_projection_keys_on_seat_id_and_labels_the_rest(world):
 
 # ── the brain ────────────────────────────────────────────────────────────────
 
+def test_a_room_with_any_cloud_seat_reads_memory_as_cloud(world, monkeypatch):
+    """Every line said in a room is the next seat's cue. A seat on a private
+    model read private-model memory and said it to the cloud seats (Krem
+    2026-12-10: "chat room all reads as cloud if any is cloud")."""
+    import inspect
+    from core.chat import chat_streaming
+    from core.chat.llm_providers import resolve
+    cfg = {'glm': {'enabled': True, 'is_local': True}, 'claude': {'enabled': True}, 'old-box': {'enabled': False}}
+    monkeypatch.setattr(resolve, 'providers_config', lambda: cfg)
+    chat, a, b = _salon()
+
+    def reads_as_cloud():
+        s_room, room = rooms._room(chat)
+        seat = next(s for s in room['seats'] if s['id'] == a['id'])
+        said = rooms.seat_brain(chat, s_room, room, seat)[0]['settings']['reads_as_cloud']
+        assert said is rooms.heard_by_cloud(room)
+        return said
+    rooms.update_seat(chat, a['id'], {'settings': {'llm_primary': 'glm', 'llm_model': 'glm-5'}})
+    rooms.update_seat(chat, b['id'], {'settings': {'llm_primary': 'claude', 'llm_model': 'opus'}})
+    assert reads_as_cloud() is True                          # one cloud seat: the private seat reads as cloud too
+    rooms.update_seat(chat, b['id'], {'settings': {'llm_primary': 'glm', 'llm_model': 'glm-5'}})
+    assert reads_as_cloud() is False                         # every seat on a private model
+    rooms.update_seat(chat, b['id'], {'settings': {'llm_primary': 'auto'}})
+    assert reads_as_cloud() is True                          # Auto may land on the cloud provider that is on
+    cfg['claude']['enabled'] = False
+    assert reads_as_cloud() is False                         # Auto with only private providers on
+    _, room = rooms._room(chat)
+    for elsewhere in (rooms.GUEST, rooms.DOOR):              # another Sapphire, or whoever holds the door seat's key
+        assert rooms.heard_by_cloud({'seats': room['seats'] + [{'id': 'x1', 'kind': elsewhere}]}) is True
+    monkeypatch.setattr(resolve, 'providers_config', lambda: 1 / 0)
+    assert rooms.heard_by_cloud(room) is True                # cannot tell
+    # the engine carries it to her tools, where the memory engine's reader rule looks
+    assert "reader='cloud' if chat_settings.get('reads_as_cloud') else None" in inspect.getsource(chat_streaming)
+
+
+def test_lands_on_private():
+    from core.chat.llm_providers import resolve
+    cfg = {'glm': {'enabled': True, 'is_local': True}, 'claude': {'enabled': True}}
+    assert resolve.lands_on_private({'llm_primary': 'glm'}, cfg) is True
+    assert resolve.lands_on_private({'llm_primary': 'claude'}, cfg) is False
+    assert resolve.lands_on_private({'llm_primary': 'auto'}, cfg) is False and resolve.lands_on_private({}, cfg) is False
+    assert resolve.lands_on_private({}, {'glm': cfg['glm'], 'claude': {'enabled': False}}) is True
+    assert resolve.lands_on_private({}, {}) is False and resolve.lands_on_private({'llm_primary': 'none'}, cfg) is False
+
+
 def test_seat_brain_scopes_tools_context_privacy(world):
     from core.chat.function_manager import scope_setting_keys
     chat, a, b = _salon()

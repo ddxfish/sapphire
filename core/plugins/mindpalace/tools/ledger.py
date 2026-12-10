@@ -67,7 +67,7 @@ def _row_private(cur, pt, layer, target, private):
     try:
         if layer == 'self':
             return 0
-        if pt._provider_private(pt._turn_writer()[0]):
+        if pt._provider_private(pt._turn_writer()[0], unsure=True):
             return 1
         if target is not None and str(target).isdigit() and layer != 'scopes':
             return int(pt._chunk_is_private(cur, int(target)))

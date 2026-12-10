@@ -406,6 +406,9 @@ class ExecutionContext:
                          provider=getattr(self, 'provider_key', None),
                          toolset=self.task_settings.get('toolset'),
                          task=self.task_settings.get('task_run'),
+                         # what this run writes is read by a cloud model later
+                         # (resolve.read_by_cloud): private-model memory stays out of it
+                         reader='cloud' if self.task_settings.get('reads_as_cloud') else None,
                          channel='continuity')
 
         return snapshot_all_scopes()
@@ -605,7 +608,8 @@ class ExecutionContext:
         ghost = self._ghost_row(user_input)           # per-turn context: the tail of each call, never a row here
         if history_messages is not None:
             # Foreground mode — use existing chat history
-            messages = [{"role": "system", "content": self.system_prompt}] + history_messages
+            from core.chat.history import ready_for_a_person_row
+            messages = [{"role": "system", "content": self.system_prompt}] + ready_for_a_person_row(history_messages)
         else:
             # Ephemeral — no history
             messages = [{"role": "system", "content": self.system_prompt}]

@@ -1474,17 +1474,40 @@ def _turn_writer():
         return None, None
 
 
-def _provider_private(key) -> bool:
+def _provider_private(key, unsure=False) -> bool:
     """Is this provider ticked private (core's ONE rule, resolve.is_local)?
-    No key, an unknown key, or a check that raises = no."""
+    No key or an unknown key = no. A check that raises = `unsure`: no for a
+    reader (it is shown less), yes for a stamp (the row is kept), so a
+    failure never puts a private model's words in front of a cloud one."""
     if not key:
         return False
     try:
         from core.chat.llm_providers.resolve import is_local
         return bool(is_local(key))
     except Exception as e:
-        logger.warning(f"[MINDPALACE] private check failed for '{key}', treating as cloud: {e}")
-        return False
+        logger.warning(f"[MINDPALACE] private check failed for '{key}', "
+                       f"treating as {'private' if unsure else 'cloud'}: {e}")
+        return bool(unsure)
+
+
+def _read_by_others() -> bool:
+    """Does what this turn reads leave the private model that reads it?
+    - An API key started the turn (a REST chat call, an MCP ask, another
+      Sapphire's line in a room): the answer goes to whoever holds the key.
+      A key is a stranger on every Mind page; asking her in a chat on a
+      private model was the one way round that.
+    - Core said so (tool_context reader='cloud'): a task or an agent on a
+      private model whose results are written into a chat set to a cloud
+      provider, which is sent them on its next turn.
+    Cannot tell = yes."""
+    try:
+        from core.chat.function_manager import tool_context
+        if (tool_context.get() or {}).get('reader') == 'cloud':
+            return True
+        from core import token_perms
+        return token_perms.caller_id() is not None
+    except Exception:
+        return True
 
 
 def _private_filter_on() -> bool:
@@ -1505,7 +1528,8 @@ def reader_private() -> bool:
     said = _reader.get()
     if said is not None:
         return said
-    return _provider_private(_turn_writer()[0])
+    key = _turn_writer()[0]
+    return _provider_private(key) and not _read_by_others()
 
 
 def cloud_turn() -> bool:
@@ -1561,9 +1585,17 @@ def _global_row(cursor, chunk_id) -> bool:
 
 
 def _chunk_is_private(cursor, chunk_id) -> bool:
-    """One row, by id: the same test (for refusals and ledger marks)."""
+    """One row, by id: the same test (for refusals and ledger marks). A row
+    in the trash answers with what it went with: its own mark, or its card's
+    on that day (a ledger line about it quotes its words)."""
     r = cursor.execute(f"SELECT {_private_chunk('')} FROM chunks WHERE id = ?",
                        (chunk_id,)).fetchone()
+    if r is None:
+        try:
+            r = cursor.execute("SELECT COALESCE(wr_private, 0) OR COALESCE(entity_private, 0) "
+                               "FROM chunks_trash WHERE id = ?", (chunk_id,)).fetchone()
+        except sqlite3.OperationalError:
+            r = None                        # no trash yet
     return bool(r and r[0])
 
 
@@ -1636,7 +1668,7 @@ def _stamp_writer(cursor, row_id, table='chunks', private=None, imported=False, 
     key, model = (None, None) if imported else (writer or _turn_writer())
     if imported and private is None:
         private = False     # no writer was recorded: public, unless the importer says the row was a private turn's
-    private = int(bool(_provider_private(key) if private is None else private))
+    private = int(bool(_provider_private(key, unsure=True) if private is None else private))
     st = _store()
     if _instance_name() != st.name_seen:
         _follow_instance_name(cursor)
@@ -3450,6 +3482,9 @@ def _delete_memory(memory_id: int, scope: str, private_key: str = None, permanen
             row_pk = row[2]
             if row_pk is not None and row_pk != private_key:
                 return f"Memory [{memory_id}] is private — pass the matching private_key to delete.", False
+            # Its own mark OR its card's: the ledger line below quotes it, and a
+            # fact filed on a private card has no mark of its own.
+            kept = _chunk_is_private(cursor, memory_id)
             if permanent:
                 pk_sql, pk_params = _private_key_clause(private_key)
                 cursor.execute(
@@ -3467,7 +3502,7 @@ def _delete_memory(memory_id: int, scope: str, private_key: str = None, permanen
                 trash.put(cursor, [memory_id], by=_added_by())
             _tombstone_row(cursor, row[4], scope)
             _ledger(scope, _added_by(), 'deleted', layer=row[3],
-                    target=memory_id, cursor=cursor, private=row[5],
+                    target=memory_id, cursor=cursor, private=kept,
                     summary=f"deleted [{memory_id}] from {row[3]}{'' if permanent else ' (in the trash)'}: "
                             f"{_ledger_preview(row[1], row[2])}")
             conn.commit()
@@ -3975,10 +4010,26 @@ def _query_card(query, scope):
 TICKED = (('email', 'allow_email'), ('phone', 'allow_call'))
 
 
+def ticked(value) -> bool:
+    """Is this stored tick ON? A real true, or what a file may carry in its
+    place ("true", 1, "yes", "on"). Anything else is off, the text "false"
+    included: the contact book read ticks with bool(), so "false" granted,
+    and "true" walked past a rule that looked for a real true."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    return isinstance(value, str) and value.strip().lower() in ('true', '1', 'yes', 'on')
+
+
 def _same_contact(field, a, b) -> bool:
     a, b = str(a or '').strip(), str(b or '').strip()
     if field == 'phone':
+        # the same number with or without its country code: "+1 555 010 0100"
+        # and "555 010 0100" (seven digits or more of a shared tail)
         a, b = re.sub(r'\D', '', a), re.sub(r'\D', '', b)
+        short, long_ = sorted((a, b), key=len)
+        return len(short) >= 7 and long_.endswith(short)
     return bool(a) and a.lower() == b.lower()
 
 
@@ -3991,13 +4042,18 @@ def honest_ticks(before: dict, after: dict, source: dict = None) -> list:
     Returns the ticks cleared."""
     before, source, cleared = before or {}, source or {}, []
     for field, tick in TICKED:
-        if after.get(tick) is not True:
+        if tick not in after:
+            continue
+        if not ticked(after[tick]):
+            after[tick] = False             # whatever stood there, it is stored as a plain "off"
             continue
         addr = after.get(field)
-        if before.get(tick) is True and _same_contact(field, before.get(field), addr):
+        if ticked(before.get(tick)) and _same_contact(field, before.get(field), addr):
+            after[tick] = True
             continue
-        if (source.get(tick) is True and _same_contact(field, source.get(field), addr)
+        if (ticked(source.get(tick)) and _same_contact(field, source.get(field), addr)
                 and not str(before.get(field) or '').strip()):
+            after[tick] = True
             continue
         after[tick] = False
         cleared.append(tick)
@@ -4035,8 +4091,8 @@ def _get_people_provider(scope='default'):
             'relationship': f.get('relationship'), 'phone': f.get('phone'),
             'email': f.get('email'), 'address': f.get('address'),
             'notes': f.get('notes'), 'created_at': created, 'updated_at': updated,
-            'email_whitelisted': bool(f.get('allow_email')),
-            'call_whitelisted': bool(f.get('allow_call')),
+            'email_whitelisted': ticked(f.get('allow_email')),
+            'call_whitelisted': ticked(f.get('allow_call')),
         })
     return out
 

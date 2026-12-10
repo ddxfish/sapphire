@@ -1519,7 +1519,7 @@ def _insert_document(cur, scope, title, kind, importance_key, collection_id,
         key, model = pt._turn_writer()
         cur.execute('UPDATE documents SET wr_model = ?, wr_provider = ?, wr_private = ?, '
                     'origin_name = ?, origin = ? WHERE id = ?',
-                    (model, key, int(pt._provider_private(key)), pt._instance_name(),
+                    (model, key, int(pt._provider_private(key, unsure=True)), pt._instance_name(),
                      pt._instance_id(), doc_id))
     except Exception as e:
         logger.warning(f"[LIBRARY] writer stamp skipped for doc {doc_id}: {e}")

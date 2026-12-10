@@ -99,6 +99,28 @@ def test_the_notice_is_posted_once_with_each_tasks_old_and_new_time(unset, monke
     title, k = said[0]
     assert title == "Scheduled tasks now run on this computer's clock"
     assert k['once'] is True and k['key'] == 'clock-utc-moved' and k['level'] == 'warning'
-    assert 'Nightly compact: was Thu 23:05, now Fri 04:05' in k['body'] and 'Etc/UTC' in k['body']
+    assert 'Nightly compact: was Thu 23:05, now Fri 04:05' in k['body'] and 'the entry named UTC' in k['body']
     monkeypatch.setattr(scheduler, 'clock_moved', lambda tasks, now=None: [])
     assert scheduler.tell_clock_moved([]) is False and len(said) == 1
+
+
+def test_a_private_tasks_name_is_on_no_row_and_the_row_is_not_for_api_keys(unset, monkeypatch):
+    """The notice listed every task's name, private ones included, on a row
+    API keys could read (the tasks list hides those tasks from a key)."""
+    from core import notify
+    from core.continuity import scheduler
+    here = datetime(2026, 12, 10, 12, 0, tzinfo=EAST)
+    real = scheduler._in_a_private_chat
+    monkeypatch.setattr(scheduler, '_in_a_private_chat', lambda t: t.get('chat_target') == 'diary')
+    tasks = [_task('Morning brief', '5 4 * * *', '2026-11-01T09:00:00+00:00'),
+             _task('Marked private', '5 4 * * *', '2026-11-01T09:00:00+00:00', privacy_required=True),
+             _task('Answers in a private chat', '5 4 * * *', '2026-11-01T09:00:00+00:00', chat_target='diary')]
+    assert [n for n, _, _ in scheduler.clock_moved(tasks, now=here)] == ['Morning brief']
+    said = []
+    monkeypatch.setattr(notify, 'notify', lambda title, **k: said.append(k))
+    monkeypatch.setattr(scheduler, 'clock_moved', lambda tasks, now=None: [('Morning brief', 'Thu 23:05', 'Fri 04:05')])
+    scheduler.tell_clock_moved(tasks)
+    assert said[0]['kept'] is True
+    monkeypatch.setattr('core.api_fastapi.get_system', lambda: 1 / 0)
+    assert real({'chat_target': 'anything'}) is True             # the chat store cannot be asked: private
+    assert real({}) is False

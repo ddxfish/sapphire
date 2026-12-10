@@ -63,6 +63,20 @@ def test_a_list_that_names_chats_keeps_private_ones_from_a_token(sm):  # noqa: F
     assert auth.kept_from_token(token, '') is False and auth.kept_from_token(token, 'no-such-chat') is False
 
 
+def test_a_private_chat_sealed_in_the_locked_vault_is_still_kept_from_a_token(sm):  # noqa: F811
+    """A sealed chat has no settings to read, and "no settings" was read as
+    "not private": from the moment the vault locked, a key was given the
+    private chat's name and the result of its compact (the compress status),
+    could stop its stuck reply, and saw it as the landing chat."""
+    token = _request('/api/chats/compress/status', headers=BEARER)
+    _gate(token)
+    sm.sealed.add('bedroom')
+    assert auth.kept_from_token(token, 'bedroom') is True
+    assert auth.kept_from_token(token, 'desk') is False and auth.kept_from_token(token, 'no-such-chat') is False
+    sm.is_chat_hidden = lambda name: 1 / 0      # the store cannot be asked: kept
+    assert auth.kept_from_token(token, 'desk') is True
+
+
 def test_the_lists_that_named_private_chats_ask(monkeypatch):
     """Agents (with their missions and questions), rooms, and the compress job
     listed a private chat's name to a token whenever the vault was open: the

@@ -89,3 +89,39 @@ def test_a_task_in_an_ordinary_chat_keeps_its_own_model():
     assert settings['provider'] == 'auto' and read.kwargs['provider'] == 'auto'
     settings, _ = _run_in_chat({}, {**TASK, 'provider': 'claude', 'model': 'sonnet'})
     assert (settings['provider'], settings['model']) == ('claude', 'sonnet')
+
+
+# The mirror (the hunt before Blue, 2026-12-10): a task on a private model run
+# in a chat set to a cloud provider. Its tool results and answer are that
+# chat's history, sent to the cloud provider on the chat's next turn.
+
+def test_a_task_written_into_a_cloud_chat_reads_memory_as_that_cloud():
+    settings, _ = _run_in_chat({'llm_primary': 'claude', 'llm_model': 'opus'}, {**TASK, 'provider': 'glm-local'})
+    assert settings['provider'] == 'glm-local' and settings['reads_as_cloud'] is True
+    settings, _ = _run_in_chat({'llm_primary': 'glm-local', 'llm_model': 'glm-5'}, {**TASK, 'provider': 'auto'})
+    assert settings['reads_as_cloud'] is False
+    settings, _ = _run_in_chat({}, {**TASK, 'provider': 'glm-local'})
+    assert settings['reads_as_cloud'] is False              # a chat on Auto: its own turns read the same way
+
+
+def test_read_by_cloud_fails_closed(monkeypatch):
+    assert resolve.read_by_cloud({'llm_primary': 'claude'}) is True
+    assert resolve.read_by_cloud({'llm_primary': 'glm-local'}) is False
+    assert resolve.read_by_cloud({'llm_primary': 'auto'}) is False and resolve.read_by_cloud(None) is False
+    monkeypatch.setattr(resolve, 'is_local', lambda key, conf=None: 1 / 0)
+    assert resolve.read_by_cloud({'llm_primary': 'glm-local'}) is True
+
+
+def test_the_run_tells_her_tools_who_reads_it():
+    """ExecutionContext carries it into tool_context, where the memory
+    engine's reader rule looks (palace_tools._read_by_others)."""
+    import inspect
+    from core.continuity import execution_context
+    src = inspect.getsource(execution_context)
+    assert "reader='cloud' if self.task_settings.get('reads_as_cloud') else None" in src
+    from core.chat.function_manager import set_tool_context, tool_context
+    try:
+        assert set_tool_context(None, provider='glm-local', reader='cloud')['reader'] == 'cloud'
+        assert 'reader' not in set_tool_context(None, provider='glm-local', reader=None)
+    finally:
+        tool_context.set(None)

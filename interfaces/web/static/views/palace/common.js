@@ -184,6 +184,7 @@ export function bindTransfer(el, layer, getScope, ui, onDone) {
                 if (r.edges_seeded) bits.push(`${r.edges_seeded} connections`);
                 if (r.arrived_as_history) bits.push(`${r.arrived_as_history} as history`);
                 ui.showToast(`Import: ${bits.join(', ')}`, 'success');
+                if (r.ticks_cleared) ui.showToast(`${r.ticks_cleared} contact(s) had their email or phone changed by this file: "Allow email" / "Allow call" was switched off on them. Tick it again on the card if the new address is right.`, 'warning', 12000);
                 onDone && onDone();
                 return false;   // counts toast above is the feedback — skip the dialog's generic one
             },

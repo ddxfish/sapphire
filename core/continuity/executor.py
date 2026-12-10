@@ -350,7 +350,9 @@ class ContinuityExecutor:
             task["_event_text"] = self._format_event_data(event_data)
             # What becomes of her answer (an email plugin mails it): the plugin
             # that takes it says so, and it rides inside the task's own label.
-            task["_reply_note"] = self._reply_note(task, event_data)
+            # Not on a run whose answer stays here (_answer_is_kept): she was
+            # told "your final answer is emailed to the sender" and nothing went.
+            task["_reply_note"] = None if self._answer_is_kept(task) else self._reply_note(task, event_data)
 
             # Plugin-supplied images (payload["images"]). Validated here at the
             # trust boundary; saved to the chat DB + sent to vision models at the
@@ -463,6 +465,21 @@ class ContinuityExecutor:
             if _ev_token is not None:
                 current_event_data.reset(_ev_token)
     
+    def _answer_is_kept(self, task: Dict[str, Any]) -> bool:
+        """Will this run's answer be kept from its reply callback (_deliver:
+        a privacy-required task, or a task run in a private chat)? Asked
+        before the run, for what she is told becomes of her answer. Cannot
+        tell = kept: no promise is made."""
+        if task.get("privacy_required"):
+            return True
+        chat = task.get("chat_target")
+        if not chat:
+            return False
+        try:
+            return bool((self.system.llm_chat.session_manager.read_chat_settings(chat) or {}).get("private_chat"))
+        except Exception:
+            return True
+
     @staticmethod
     def _keep_to_the_chats_private_pin(task_settings: Dict[str, Any], chat_settings: Dict[str, Any]) -> None:
         """A chat set to ONE provider that is ticked "Local / private server"
@@ -994,6 +1011,12 @@ class ContinuityExecutor:
             # alone is private (ExecutionContext._build_prompt).
             task_settings["chat_private"] = bool(chat_settings.get("private_chat"))
             self._keep_to_the_chats_private_pin(task_settings, chat_settings)
+            # The mirror: a task on a private model run in a chat set to a
+            # cloud provider. Its tool results and answer are that chat's
+            # history, sent to the cloud provider on the chat's next turn, so
+            # it reads memory as that provider would (ExecutionContext).
+            from core.chat.llm_providers.resolve import read_by_cloud
+            task_settings["reads_as_cloud"] = read_by_cloud(chat_settings)
             ctx = ExecutionContext(
                 self.system.llm_chat.function_manager,
                 self.system.llm_chat.tool_engine,

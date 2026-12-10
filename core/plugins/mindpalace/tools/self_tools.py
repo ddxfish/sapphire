@@ -320,27 +320,32 @@ def dashboard_data(cursor, scope, depth=2):
     def one(sql, params):
         return cursor.execute(sql, params).fetchone()[0]
 
-    events = one(f"SELECT COUNT(*) FROM chunks WHERE layer='events' AND scope=? AND {_LIVE}",
+    # The counts are of what THIS reader is shown: a cloud model's totals
+    # leave out private-model rows and cards, as every list it reads does
+    # (the whole count minus what it can list was the private count).
+    seen = ''.join(f" AND {g}" for g in (_pt()._chunk_gate(''),) if g)
+    seen_cards = ''.join(f" AND {g}" for g in (_pt()._private_sql('wr_private'),) if g)
+    events = one(f"SELECT COUNT(*) FROM chunks WHERE layer='events' AND scope=? AND {_LIVE}{seen}",
                  (scope,))
     week = one(f"SELECT COUNT(*) FROM chunks WHERE layer='events' AND scope=? AND {_LIVE} "
-               f"AND created >= ?", (scope, _cutoff(7)))
+               f"AND created >= ?{seen}", (scope, _cutoff(7)))
     month = one(f"SELECT COUNT(*) FROM chunks WHERE layer='events' AND scope=? AND {_LIVE} "
-                f"AND created >= ?", (scope, _cutoff(30)))
-    entities = one("SELECT COUNT(*) FROM entities WHERE scope=?", (scope,))
-    knowledge = one(f"SELECT COUNT(*) FROM chunks WHERE layer='knowledge' AND scope=? AND {_LIVE}",
+                f"AND created >= ?{seen}", (scope, _cutoff(30)))
+    entities = one(f"SELECT COUNT(*) FROM entities WHERE scope=?{seen_cards}", (scope,))
+    knowledge = one(f"SELECT COUNT(*) FROM chunks WHERE layer='knowledge' AND scope=? AND {_LIVE}{seen}",
                     (scope,))
-    favorites = one(f"SELECT COUNT(*) FROM chunks WHERE scope=? AND favorite=1 AND {_LIVE}",
+    favorites = one(f"SELECT COUNT(*) FROM chunks WHERE scope=? AND favorite=1 AND {_LIVE}{seen}",
                     (scope,))
     keyed = one(f"SELECT COUNT(*) FROM chunks WHERE layer='events' AND scope=? AND {_LIVE} "
-                f"AND private_key IS NOT NULL", (scope,))
+                f"AND private_key IS NOT NULL{seen}", (scope,))
     retired = one("SELECT COUNT(*) FROM chunks WHERE layer='events' AND scope=? "
-                  "AND json_extract(meta, '$.pruned_at') IS NOT NULL", (scope,))
+                  f"AND json_extract(meta, '$.pruned_at') IS NOT NULL{seen}", (scope,))
     # A day's 'retells' edges and rows are not memories of anyone (tools/
     # daily.py): counted here, "Most woven" drifted toward whoever is named in
     # days, the user every day, and "Mind since" could be a day's date.
     edges = one("SELECT COUNT(*) FROM edges d JOIN chunks c ON d.src_type='chunk' "
                 "AND c.id=d.src_id WHERE c.scope=? AND d.kind != 'retells'", (scope,))   # the Self page's card only
-    since = cursor.execute("SELECT MIN(created) FROM chunks WHERE scope=? AND layer != 'daily'",
+    since = cursor.execute(f"SELECT MIN(created) FROM chunks WHERE scope=? AND layer != 'daily'{seen}",
                            (scope,)).fetchone()[0]
     woven = cursor.execute(
         f"SELECT e.name, COUNT(*) n FROM edges d JOIN entities e ON d.dst_type='entity' "

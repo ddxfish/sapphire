@@ -1136,6 +1136,8 @@ export default {
                 const r = await pluginsAPI.purgePluginData(name);
                 const skipped = r.skipped_sealed ? ` · ${r.skipped_sealed} sealed chat(s) skipped` : '';
                 ui.showToast(`Purged ${plugin?.title || name}: ${r.rows} row(s), ${r.files} file(s)${r.accounts ? `, ${r.accounts} account(s)` : ''}${skipped}`, 'success', 5000);
+                if (r.accounts_left) ui.showToast(`${plugin?.title || name}: its stored accounts could NOT be removed from the credential store. See the log.`, 'error', 9000);
+                if (r.back === false) ui.showToast(`${plugin?.title || name} did not start again after the purge. Reload it from its card, or restart Sapphire.`, 'error', 9000);
             } catch (err) {
                 ui.showToast(`Purge failed: ${err.message}`, 'error', 5000);
             } finally {

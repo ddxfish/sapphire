@@ -210,6 +210,23 @@ def _local(seat):
     return seat.get('kind') not in (GUEST, DOOR)
 
 
+def heard_by_cloud(room) -> bool:
+    """Is any seat in this room read by a model that is not private? Every
+    line said here is the next seat's cue. A guest is another Sapphire and a
+    seat at the door is whoever holds its key: elsewhere, so yes. A seat here
+    counts as private only when every model its turn can land on is
+    (resolve.lands_on_private). Then a seat on a private model reads memory
+    as a cloud model does (Krem 2026-12-10: "chat room all reads as cloud if
+    any is cloud"): what it read aloud was sent on to the cloud seats.
+    Cannot tell = yes."""
+    try:
+        from core.chat.llm_providers.resolve import lands_on_private
+        return any(not _local(seat) or not lands_on_private(seat.get('settings') or {})
+                   for seat in (room or {}).get('seats') or [])
+    except Exception:
+        return True
+
+
 def _find(room, seat_id):
     for s in room['seats']:
         if s.get('id') == seat_id:
@@ -930,6 +947,7 @@ def seat_brain(chat, s_room, room, seat):
         if not st.get(k):
             st[k] = 'none'
     st['private_chat'] = bool(s_room.get('private_chat') or st.get('private_chat'))
+    st['reads_as_cloud'] = heard_by_cloud(room)     # carried to her tools by the engine (tool_context reader='cloud')
     st['spice_enabled'] = False
     st['rag_context'] = 'off'
     st['ghost_context'] = ''

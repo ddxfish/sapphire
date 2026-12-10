@@ -68,3 +68,17 @@ def test_a_story_pack_is_listed_by_that_rule(monkeypatch, tmp_path, case, may):
     monkeypatch.setattr('core.paths.SYSTEM_PLUGINS_DIR', tmp_path / 'no-system-plugins')
     monkeypatch.setattr('core.paths.USER_PLUGINS_DIR', band)
     assert (pack in rooms._story_roots()) is may
+
+
+def test_a_story_pack_in_a_folder_the_loader_does_not_know_is_not_played(monkeypatch, tmp_path):
+    """A folder with no manifest (or one that would not read) is no plugin to
+    the loader. Its pack used to skip the question and play."""
+    from gameroom_story import rooms
+    band = tmp_path / 'user-plugins'
+    pack = band / 'zz-stray' / 'stories'
+    pack.mkdir(parents=True)
+    plugin_loader._plugins.pop('zz-stray', None)
+    monkeypatch.setattr('config.ALLOW_UNSIGNED_PLUGINS', True, raising=False)
+    monkeypatch.setattr('core.paths.SYSTEM_PLUGINS_DIR', tmp_path / 'no-system-plugins')
+    monkeypatch.setattr('core.paths.USER_PLUGINS_DIR', band)
+    assert pack not in rooms._story_roots()

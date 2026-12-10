@@ -608,8 +608,22 @@ def _caller_contact(system, chat, caller):
         if not scope or not isinstance(scope, str):
             return ""
         from core.contacts import get_people
+        from core.chat.function_manager import tool_context
+        from core.chat.llm_providers.resolve import normalize_pair
         import re
-        for p in get_people(scope) or []:
+        # The name goes into the call's ghost and onto every spoken line, so
+        # it is read by the CALL CHAT's model: the contact book is asked as
+        # that model (a person card kept for private models is not named to
+        # a cloud one). This thread has no turn of its own, and with none the
+        # book answers as the app and names everyone.
+        _chat = system.llm_chat.session_manager.read_chat_settings(chat) or {}
+        _tok = tool_context.set({"chat": chat, "channel": "phone",
+                                 "provider": normalize_pair(_chat.get("llm_primary"), _chat.get("llm_model"))[0]})
+        try:
+            people = get_people(scope) or []
+        finally:
+            tool_context.reset(_tok)
+        for p in people:
             if any(_same_number(caller, part) for part in re.split(r"[,;/|]", str(p.get("phone") or ""))):
                 return " ".join(str(p.get("name") or "").replace("[", "(").replace("]", ")").split())[:60]
     except Exception as e:

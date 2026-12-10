@@ -53,4 +53,18 @@ def delete_account(scope=None, credentials=None, **_):
     """DELETE /api/plugin/twilio-voice/accounts/{scope}."""
     if not scope:
         return {"ok": False, "error": "no scope"}
-    return {"ok": bool(credentials.delete_twilio_account(scope))}
+    gone = bool(credentials.delete_twilio_account(scope))
+    if gone:
+        _release_users(scope)
+    return {"ok": gone}
+
+
+def _release_users(scope):
+    """Every chat, persona and task that named this account lets go: left
+    pointing at the name, they were bound to the NEXT account given it."""
+    try:
+        from core.chat.function_manager import SCOPE_REGISTRY
+        from core.chat.scope_cleanup import sweep_orphaned_scope_ref
+        sweep_orphaned_scope_ref((SCOPE_REGISTRY.get('twilio') or {}).get('setting') or 'twilio_scope', scope)
+    except Exception:
+        pass

@@ -837,9 +837,10 @@ class LLMChat:
         # more: see turn_ghost below. It rides at the end of each model call
         # (budget.with_tail), so this list is the same from call to call and
         # from turn to turn.
+        from core.chat.history import ready_for_a_person_row
         messages = [
             {"role": "system", "content": system_prompt},
-            *history_messages,
+            *ready_for_a_person_row(history_messages),
         ]
         messages.append({"role": "user", "content": user_content})
 

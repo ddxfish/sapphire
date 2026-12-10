@@ -841,6 +841,7 @@ async function dedupModal(kind) {
                 const r = await palaceSend('entities/merge', 'POST',
                     { keeper: keep.id, loser: lose.id });
                 ui.showToast(`Merged "${lose.name}" into "${r.name}" — ${r.moved_edges} link(s) moved, name kept as nickname`, 'success');
+                if (r.unticked && r.unticked.length) ui.showToast(`"${r.name}" took an email or phone from the other card, so its Allow tick was switched off. Tick it again on the card if that address is right.`, 'warning', 12000);
             } else {
                 await palaceSend(`chunks/${lose.id}`, 'DELETE');
                 ui.showToast(`Deleted duplicate [${lose.id}] — kept [${keep.id}]`, 'success');

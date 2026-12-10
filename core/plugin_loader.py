@@ -2326,6 +2326,7 @@ class PluginLoader:
             if gone < 0:
                 logger.error(f"[PLUGINS] purge {name}: its accounts are still in the credential store "
                              f"(it could not be changed)")
+                out["accounts_left"] = True
             else:
                 out["accounts"] = gone
         except Exception as e:
@@ -2356,6 +2357,9 @@ class PluginLoader:
                 self.reload_plugin(name)
             except Exception as e:
                 logger.error(f"[PLUGINS] purge {name}: it did not come back up: {e}")
+            # reload_plugin reports its own failure in the log only: the purge
+            # said "done" in green while the plugin stayed off
+            out["back"] = bool((self._plugins.get(name) or {}).get("loaded"))
         logger.info(f"[PLUGINS] purged data for {name}: {out}")
         return out
 

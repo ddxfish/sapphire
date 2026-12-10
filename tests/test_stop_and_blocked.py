@@ -358,3 +358,69 @@ def test_the_remaining_late_writes_are_behind_the_same_guard():
     assert cad.index("getattr(stream, 'outrun', False)") < cad.index("dropped = _drop_last_turn(chat, 'thinking never finished'")
     assert "not getattr(s, 'outrun', False)" in inspect.getsource(commands._asking_streams)
 
+
+def test_a_stop_after_a_tool_step_with_thinking_writes_no_second_thinking_row(rig, monkeypatch):
+    """The tool-call row already holds that round's thinking. The break after
+    the tools cleared the round's words and not its thinking, so the cancel
+    path stored it again in a "Stopped while thinking" row, after a tool step
+    that had finished. Then the next turn: its row follows a tool row, and
+    goes out closed (tool -> user is refused by strict chat templates)."""
+    import json
+    import turn_rig
+    fm = rig.fm
+    real = fm.execute_function
+
+    def stop_during(name, args, **kw):
+        with rig._acting():
+            next(iter(rig.chat._streams_by_id.values())).cancel_flag = True
+        return real(name, args, **kw)
+    monkeypatch.setattr(fm, 'execute_function', stop_during)
+    usage = {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}
+    turns = []
+
+    def stream(self, messages, tools=None, generation_params=None):
+        self._record('stream', messages, tools, generation_params)
+        turns.append(1)
+        if len(turns) == 1:
+            yield {'type': 'thinking', 'text': 'I will save it first.'}
+            yield {'type': 'tool_call', 'index': 0, 'id': 'call_1', 'name': 'mind_save',
+                   'arguments': json.dumps({'what': 'x'})}
+            yield {'type': 'done', 'response': LLMResponse(content='', finish_reason='tool_calls', usage=usage)}
+            return
+        yield {'type': 'content', 'text': 'fine.'}
+        yield {'type': 'done', 'response': LLMResponse(content='fine.', finish_reason='stop', usage=usage)}
+    monkeypatch.setattr(turn_rig.Recorder, 'chat_completion_stream', stream)
+    rig.open('open')
+    out = rig.web('save it')
+    assert out['final']['cancelled'] is True
+    with rig._acting():
+        rows = rig.sm.get_messages()
+    assert [r['role'] for r in rows][-2:] == ['tool', 'assistant'] and 'mind_save ran' in rows[-2]['content']
+    assert rows[-1]['content'] == '[Cancelled during tool execution]'       # the step is closed by its own filler
+    assert chat_streaming.STOPPED_THINKING not in [r.get('content') for r in rows]
+    assert sum('I will save it first.' in str(r.get('thinking') or '') for r in rows) == 1
+
+
+def test_a_turn_after_a_history_that_ends_on_a_tool_row_goes_out_closed(rig):
+    """A crash mid-step, or the error row after a tool step deleted by the
+    person, leaves history ending on a tool row. This turn's own row then
+    followed it on the wire: tool -> user, refused by strict chat templates
+    (Gemma, Mistral on LM Studio, llama.cpp, Ollama) until one failed turn
+    had stored its row."""
+    import turn_rig
+    rig.open('open')
+    with rig._acting():
+        rig.sm.add_user_message('look it up')
+        rig.sm.add_assistant_with_tool_calls('', [{'id': 'c1', 'type': 'function',
+                                                   'function': {'name': 'mind_save', 'arguments': '{}'}}])
+        rig.sm.add_tool_result('c1', 'mind_save', 'saved')
+    rig.say('fine.')
+    rig.web('and now?')
+    sent = [m for m in turn_rig.Recorder.calls[-1]['messages'] if not m.get('_ghost')]
+    roles = [m['role'] for m in sent]
+    at = roles.index('tool')
+    assert roles[at + 1:at + 3] == ['assistant', 'user'], roles
+    assert sent[at + 1]['content'] == '(no response)'
+    with rig._acting():
+        stored = [r['role'] for r in rig.sm.get_messages()]
+    assert stored == ['user', 'assistant', 'tool', 'user', 'assistant']       # the stand-in is on the wire only

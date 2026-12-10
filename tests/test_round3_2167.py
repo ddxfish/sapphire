@@ -127,4 +127,25 @@ def test_the_runner_asks_the_source_named_by_the_task(monkeypatch):
     monkeypatch.setattr(plugin_loader, "reply_note", lambda *a: 1 / 0)
     assert ContinuityExecutor._reply_note(task, "{}") is None
     src = inspect.getsource(ContinuityExecutor)
-    assert 'task["_reply_note"] = self._reply_note(task, event_data)' in src
+    assert 'task["_reply_note"] = None if self._answer_is_kept(task) else self._reply_note(task, event_data)' in src
+
+
+def test_no_promise_about_an_answer_that_will_not_be_sent():
+    """_deliver keeps a private run's answer from the reply callback. She was
+    still told "your final answer is emailed to the sender" (the hunt before
+    Blue, 2026-12-10)."""
+    from types import SimpleNamespace
+    from core.continuity.executor import ContinuityExecutor
+    chats = {'open': {}, 'hidden': {'private_chat': True}}
+
+    def read(name):
+        if name == 'broken':
+            raise RuntimeError('unreadable')
+        return chats.get(name)
+    ex = ContinuityExecutor.__new__(ContinuityExecutor)
+    ex.system = SimpleNamespace(llm_chat=SimpleNamespace(session_manager=SimpleNamespace(read_chat_settings=read)))
+    assert ex._answer_is_kept({'chat_target': 'open'}) is False
+    assert ex._answer_is_kept({}) is False                          # a background run: its callback is its only way out
+    assert ex._answer_is_kept({'chat_target': 'hidden'}) is True
+    assert ex._answer_is_kept({'chat_target': 'open', 'privacy_required': True}) is True
+    assert ex._answer_is_kept({'chat_target': 'broken'}) is True    # cannot tell: no promise

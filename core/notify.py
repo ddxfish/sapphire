@@ -290,9 +290,10 @@ def flash(message, level='info', seconds=None, origin=None):
 
 # ── progress rows ──────────────────────────────────────────────────────────
 
-def begin(title, source='core', go=None, key=None, body='', phase=None, owner=None):
-    """Start an active row. Returns its id; move it with tick(), end it with finish()."""
-    return notify(title, 'info', body, source, go, key, state='active', phase=phase, owner=owner,
+def begin(title, source='core', go=None, key=None, body='', phase=None, owner=None, kept=False):
+    """Start an active row. Returns its id; move it with tick(), end it with finish().
+    kept: about something an API token is never shown (see notify())."""
+    return notify(title, 'info', body, source, go, key, state='active', phase=phase, owner=owner, kept=kept,
                   progress={'done': 0, 'total': 0, 'percent': None, 'indeterminate': True})
 
 

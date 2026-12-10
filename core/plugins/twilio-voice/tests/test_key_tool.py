@@ -295,6 +295,27 @@ def test_the_caller_is_matched_in_the_call_chats_own_people_scope(monkeypatch):
     assert seen == ["default", "default", "line"]                                   # 'none' never asks
 
 
+def test_the_book_is_asked_as_the_call_chats_model(monkeypatch):
+    """The name rides the ghost and every spoken line to the call's model, so
+    the memory engine must know who that is: asked with no turn it answers
+    as the app and names a person kept for private models."""
+    from core.chat.function_manager import SCOPE_REGISTRY, tool_context
+    monkeypatch.setitem(SCOPE_REGISTRY, "people",
+                        {"var": None, "default": "default", "setting": "people_scope", "plugin": "t"})
+    asked = []
+
+    def get_people(scope):
+        asked.append(dict(tool_context.get() or {}))
+        return [{"name": "Sam", "phone": "555-123-4567"}]
+    monkeypatch.setattr("core.contacts.get_people", get_people)
+    system = _system(pinned={"llm_primary": "claude", "llm_model": "opus"}, unset={})
+    assert daemon._caller_contact(system, "pinned", "+15551234567") == "Sam"
+    assert daemon._caller_contact(system, "unset", "+15551234567") == "Sam"
+    assert [(a["provider"], a["chat"], a["channel"]) for a in asked] == [("claude", "pinned", "phone"),
+                                                                         ("auto", "unset", "phone")]
+    assert tool_context.get() is None           # put back: this thread lives on
+
+
 def test_a_lookup_that_fails_is_no_match_never_a_guess(monkeypatch):
     _people(monkeypatch, {})
     monkeypatch.setattr("core.contacts.get_people", lambda scope: 1 / 0)

@@ -15,7 +15,7 @@
     "gameroom_story/art.py": "sha256:146aca2bbf0baac9819fb64617c90908c334b6200d23a7012bf41f8899b7285d",
     "gameroom_story/referee.py": "sha256:f28074452bcdcf5dbe2ef03cc7663ce06c8989831c1c3e07621c84ef19a965d4",
     "gameroom_story/render.py": "sha256:a8a141142561dde035d3d219fa302def007dc04bb999c29dbdaf3ee3bf752388",
-    "gameroom_story/rooms.py": "sha256:2b3ef830b41f30ffa43f92add0f56648bef01bc4c6744fdeaa726820e44d24bf",
+    "gameroom_story/rooms.py": "sha256:2d1027eb3cca3e6d6ccb7f8ac516f6a0f50264e3b98280b4294b0b1d2f696d69",
     "gameroom_story/session.py": "sha256:46b2c07d63c7a1a2d7d4dba09a8a599f72ed2b8011120befe54018fd586de226",
     "gameroom_story/state.py": "sha256:d247d68a0a5b4d0d5ef9bac43cfd9d273f01aa78804058d6effe0648689547b1",
     "hooks/boot.py": "sha256:5017aa79612604416874e5527ea0d5f3f2b3be4297fce224e9658a4f8c0292bd",
@@ -62,11 +62,11 @@
     "tests/test_story_overrides.py": "sha256:8856a8770c90e1e102a91f8515d81e754b928db55837996470837988c7c36caf",
     "tests/test_story_vault_gate.py": "sha256:d52ffb3dc15fdd4581242847f0a354566ac071e2cf5a0896ac26c36cd6e1719f",
     "tests/test_tool_fence.py": "sha256:546729f75067b1cc302e4cfdac702d9a602d17bc8dda7b25ac40f26b1568f1cc",
-    "tests/test_unsigned_games.py": "sha256:8e035a9b6ac97aaf29d90f3963a42e0973f85901757325c19e0b29650612a72f",
+    "tests/test_unsigned_games.py": "sha256:91faa78c4309a46980907c9760d3c73d22f02da0fdf4e6590d6f808b42130030",
     "tests/test_vault_gates_p3.py": "sha256:d15fd0d300cf23800e2cf24785be267d2636b3a01d7297d686004860412deabd",
     "tests/test_vault_reader_rule.py": "sha256:ea7e660d2e59e44237678a0f0885781ce304cbf6156d920a9d8175942b48f49e",
     "tools/story_info.py": "sha256:5fb5f37f6342509549e0c3aabee8446a6216a5d0a59fb413fc24664d25b60ad4",
     "tools/story_tools.py": "sha256:a77e584e936ec54837dc0ce1030baef7a3bbf9fc6d7a346815aae0c2c3399a9a"
   },
-  "signature": "J2i0hhkGY5xoT4N3jxYBA2lY0ARsWiDUMxDB3Q1wzUaPwUcCtb0jqTeRA6chnEY1J+b0fV4RODWx8mqg5iZiCQ=="
+  "signature": "Oty3V3JSma4qNZa9jcNw6GEj37ibFCiuQNO28dWoUMUmf0K1F9r9MzB0gQxdsmBo8uRELd0uP5zaY7mxukXgDA=="
 }

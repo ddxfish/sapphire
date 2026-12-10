@@ -87,6 +87,8 @@ def clock_moved(tasks, now=None) -> list:
                 continue
             if not str(t.get("created") or "").endswith("+00:00"):
                 continue
+            if t.get("privacy_required") or _in_a_private_chat(t):
+                continue                    # its name goes on no row (the tasks list hides it from a key too)
             cron = _get_croniter()
             was = cron(t["schedule"], here.astimezone(timezone.utc)).get_next(datetime).astimezone(here.tzinfo)
             new = cron(t["schedule"], here).get_next(datetime)
@@ -95,6 +97,19 @@ def clock_moved(tasks, now=None) -> list:
         except Exception:
             continue
     return out
+
+
+def _in_a_private_chat(task) -> bool:
+    """Does this task answer in a private chat (or one that cannot be read)?"""
+    target = task.get("chat_target")
+    if not target:
+        return False
+    try:
+        from core.api_fastapi import get_system
+        sm = get_system().llm_chat.session_manager
+        return bool(sm.is_chat_hidden(target) or (sm.get_settings_for(target) or {"private_chat": True}).get("private_chat"))
+    except Exception:
+        return True
 
 
 def tell_clock_moved(tasks) -> bool:
@@ -109,11 +124,12 @@ def tell_clock_moved(tasks) -> bool:
         more = f"; and {len(moved) - 12} more" if len(moved) > 12 else ""
         notify.notify(
             "Scheduled tasks now run on this computer's clock", level='warning', source='continuity',
-            key='clock-utc-moved', once=True, go={'view': 'scheduled'},
-            body=(f"No time zone was ever set (it still says UTC), so until this update scheduled tasks ran on "
-                  f"UTC while day summaries and the calendar used this computer's clock ({clock.label()}). "
-                  f"Tasks follow this computer's clock now too. Next run of each, in local time: {lines}{more}. "
-                  f"Set your time zone in your profile to choose the clock; to keep UTC, choose Etc/UTC."))
+            key='clock-utc-moved', once=True, kept=True, go={'view': 'scheduled'},
+            body=(f"No time zone is chosen (the setting says UTC), so until this update schedules and Active "
+                  f"Hours followed UTC while day summaries and the calendar used this computer's clock "
+                  f"({clock.label()}). They all follow this computer's clock now. Choose your time zone in "
+                  f"your profile; for real UTC choose the entry named UTC there. Tasks with a fixed time, next "
+                  f"run in local time: {lines}{more}."))
         return True
     except Exception as e:
         logger.warning(f"[Continuity] The clock notice could not be posted: {type(e).__name__}")

@@ -16,6 +16,9 @@ from datetime import datetime
 from typing import Optional
 
 
+_unknown = set()        # zone names warned about
+
+
 def zone_name() -> str:
     """The zone the person chose, or '' when none was ever chosen."""
     try:
@@ -36,6 +39,12 @@ def zone():
         from zoneinfo import ZoneInfo
         return ZoneInfo(name)
     except Exception:
+        if name not in _unknown:            # said once: every reader falls to the computer's clock with no other sign
+            _unknown.add(name)
+            import logging
+            logging.getLogger(__name__).warning(
+                f"[CLOCK] The time zone setting '{name}' is not a zone this computer knows: "
+                f"its own clock is used. Choose a zone in your profile.")
         return None
 
 

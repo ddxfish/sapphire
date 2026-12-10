@@ -138,7 +138,7 @@ def _session_snapshot(chat, scope):
     the LIVE sheet in its message body. Zero-fingerprint read (no recall
     boosts, no ledger stamp, no wake tools)."""
     reader = _resident_private(scope)
-    key = (chat, scope, reader)     # a resident switched to cloud gets its own
+    key = (chat, scope, reader, _pt()._private_filter_on())     # a resident switched to cloud gets its own; so does a filter switched back on
     snap = _snapshots.get(key)
     if snap is not None:
         return snap

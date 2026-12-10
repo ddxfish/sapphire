@@ -373,7 +373,15 @@ def kept_from_token(request, chat_name) -> bool:
         return False
     try:
         from core.api_fastapi import get_system
-        s = get_system().llm_chat.session_manager.get_settings_for(chat_name)
+        sm = get_system().llm_chat.session_manager
+        # A private chat sealed in the locked vault has no readable settings
+        # (get_settings_for answers None, as for a chat that is gone). Read
+        # as "not private", a key was given a private chat's name, and the
+        # result of its compact, from the moment the vault locked: the store
+        # is asked whether the chat is hidden first (task_kept's own rule).
+        if sm.is_chat_hidden(chat_name):
+            return True
+        s = sm.get_settings_for(chat_name)
         return bool(s is not None and s.get('private_chat'))
     except Exception:
         return True

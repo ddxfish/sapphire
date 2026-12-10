@@ -144,3 +144,70 @@ def test_the_classic_stores_tick_does_not_land_over_the_palaces_address():
     merged = {**old, **had}                                                 # the palace's own fields win (import_tools)
     assert pt.honest_ticks(had, merged, old) == ['allow_email']
     assert merged == {'email': 'new@x.org', 'allow_email': False, 'phone': '555 0100', 'allow_call': True}
+
+
+# ── found by the pre-Blue hunt (2026-12-10) ──
+
+@pytest.mark.parametrize('written', ['true', 'True', ' yes ', 'on', '1', 1])
+def test_a_tick_written_as_text_or_a_number_is_a_tick_and_is_held_to_the_same_rule(written, monkeypatch):
+    """The rule looked for a real `true`; the contact book read ticks with
+    bool(). A file with "allow_email": "true" walked past the rule and was
+    read as leave to mail that address: by an API key holding only the bulk
+    data permission, on a new card or an old one."""
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)
+    transfer.import_data(body=file_with('Mallory', email='m@evil.example', allow_email=written, phone='555 0199', allow_call=written))
+    f = fields_of('Mallory')
+    assert f['allow_email'] is False and f['allow_call'] is False
+    assert [p for p in pt._get_people_provider(S) if p['name'] == 'Mallory' and (p['email_whitelisted'] or p['call_whitelisted'])] == []
+    card('Ada', email='ada@x.org')
+    transfer.import_data(body=file_with('Ada', email='eve@evil.example', allow_email=written))
+    assert fields_of('Ada')['allow_email'] is False
+
+
+@pytest.mark.parametrize('stored, on', [(True, True), ('true', True), (1, True), ('yes', True),
+                                        (False, False), ('false', False), ('no', False), (0, False), (None, False),
+                                        ('', False), (2, False), ([], False)])
+def test_the_contact_book_reads_a_tick_the_same_way(stored, on):
+    """bool("false") is True: a card holding the text "false" was allowed."""
+    card('Bo', email='bo@x.org', allow_email=stored)
+    (bo,) = [p for p in pt._get_people_provider(S) if p['name'] == 'Bo']
+    assert bo['email_whitelisted'] is on and pt.ticked(stored) is on
+
+
+def test_a_tick_that_stands_is_stored_as_a_plain_true_and_one_that_is_off_as_a_plain_false():
+    after = {'email': 'ada@x.org', 'allow_email': 'true', 'phone': '555 0100', 'allow_call': 'false'}
+    assert pt.honest_ticks({'email': 'ada@x.org', 'allow_email': True}, after) == []
+    assert after['allow_email'] is True and after['allow_call'] is False
+
+
+@pytest.mark.parametrize('before, after, same', [
+    ('+1 (555) 010-0100', '555 010 0100', True),          # the country code came or went
+    ('5550100100', '+15550100100', True),
+    ('555 010 0100', '555 010 0199', False),
+    ('010 0100', '+1 555 010 0100', True),                 # seven digits of a shared tail
+    ('0100', '555 010 0100', False),                       # too short to be the same number
+    ('', '555 010 0100', False),
+])
+def test_a_phone_number_in_another_format_is_the_same_number(before, after, same):
+    fields = {'phone': after, 'allow_call': True}
+    cleared = pt.honest_ticks({'phone': before, 'allow_call': True}, fields)
+    assert (cleared == []) is same and fields['allow_call'] is same
+
+
+def test_an_api_key_cannot_take_a_private_cards_id_by_creating_its_name(monkeypatch):
+    import core.chat.function_manager as fm
+    from core.chat.llm_providers import resolve
+    monkeypatch.setattr(resolve, 'is_local', lambda key, conf=None: key == 'glm-local')
+    monkeypatch.setattr(pt, '_private_filter_on', lambda: True)
+    fm.tool_context.set({'provider': 'glm-local', 'model': 'glm', 'chat': 'c'})
+    msg, ok = pt._save_memory('Dr Lee is the cardiologist', S, layer='entities', entity='Dr Lee')
+    assert ok, msg
+    fm.tool_context.set(None)
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)
+    out = browse.create_entity(body={'name': 'dr lee', 'scope': S, 'kind': 'person'})
+    assert isinstance(out, tuple) and out[1] == 409 and 'id' not in out[0]
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT kind FROM entities WHERE name = 'Dr Lee'").fetchone()[0] is None    # nothing was written onto it
+    assert browse.create_entity(body={'name': 'Pat', 'scope': S})['success']
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: False)
+    assert browse.create_entity(body={'name': 'Dr Lee', 'scope': S})['success']                         # the person, in the app
