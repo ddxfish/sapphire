@@ -19,12 +19,33 @@ def test_a_paragraph_pause_of_zero_is_zero():            # fixed 2026-12 (stream
     assert 'or 80' not in line
 
 
-@pytest.mark.xfail(strict=True, reason='the "stop" voice command stops her voice without firing tts_stop: '
-                                       "a face (avatar, FlashHead) plays the reply out")
-def test_the_stop_voice_command_tells_the_faces():
+def test_the_stop_voice_command_tells_the_faces():        # fixed 2026-12 (stream_pump.hush): the mark is off
     # the browser's stop (core/routes/tts.py) and the wake word's barge-in both fire it
     src = (REPO / 'core' / 'plugins' / 'voice-commands' / 'hooks' / 'stop.py').read_text(encoding='utf-8')
-    assert 'tts_stop' in src
+    assert 'tts_stop' in src and 'stream_pump.hush(system, chat)' in src
+    wake = (REPO / 'core' / 'wakeword' / 'wake_detector.py').read_text(encoding='utf-8')
+    assert 'stream_pump.hush(system)' in wake                # the same function, not a second copy
+
+
+def test_hush_mutes_the_pumps_and_tells_the_faces_but_never_a_live_call(monkeypatch):
+    import types
+    from core.tts import stream_pump
+    from core import hooks
+    muted, told = [], []
+    calls = {'phone-chat'}
+    system = types.SimpleNamespace(
+        llm_chat=types.SimpleNamespace(
+            session_manager=types.SimpleNamespace(get_active_chat_name=lambda: 'den'),
+            stop_tts_streams=lambda chat_name=None, exclude_chats=None: muted.append((chat_name, exclude_chats))),
+        _conversation_manager=types.SimpleNamespace(external_chats=lambda: calls))
+    monkeypatch.setattr(hooks.hook_runner, 'has_handlers', lambda name: name == 'tts_stop')
+    monkeypatch.setattr(hooks.hook_runner, 'fire', lambda name, ev: told.append((name, ev.metadata)))
+    assert stream_pump.hush(system) is True
+    assert muted == [('den', None)]
+    assert told and told[0][0] == 'tts_stop' and told[0][1]['chat_wide'] is True and told[0][1]['stream_id'] is None
+    assert stream_pump.hush(system, 'phone-chat') is False and len(muted) == 1 and len(told) == 1   # the caller's voice
+    broken = types.SimpleNamespace(llm_chat=None)
+    assert stream_pump.hush(broken) is False                 # never raises into a stop
 
 
 def test_heard_audio_is_brought_to_16k_without_scipy(monkeypatch):     # fixed 2026-12 (utterance._resample): the mark is off

@@ -142,7 +142,7 @@
   },
   "WAKEWORD_MODEL": {
     "short": "Wake word to listen for",
-    "long": "The wake word model to use for detection. Built-in models include: 'alexa', 'hey_mycroft', 'hey_jarvis', 'hey_rhasspy', 'timer', and 'weather'. Custom models are auto-detected from user/wakeword/models/ - just drop .onnx or .tflite files there and they'll appear in the dropdown. Community models available at github.com/fwartner/home-assistant-wakewords-collection"
+    "long": "The wake word model to use for detection. 'hey_sapphire' ships with Sapphire and is the default. Built-in models also include: 'alexa', 'hey_mycroft', 'hey_jarvis', 'hey_rhasspy', 'timer', and 'weather'. Custom models are auto-detected from user/wakeword/models/ - just drop .onnx or .tflite files there and they'll appear in the dropdown. Community models available at github.com/fwartner/home-assistant-wakewords-collection"
   },
   "WAKEWORD_THRESHOLD": {
     "short": "Detection confidence threshold (0.0-1.0)",
@@ -186,7 +186,7 @@
   },
   "WAKE_TONE_FREQUENCY": {
     "short": "Frequency of wake acknowledgment tone (Hz)",
-    "long": "Pitch of the beep tone when wake word is detected. 880 Hz is a pleasant, attention-getting tone (A5 musical note). Higher frequencies are more piercing, lower are more subtle."
+    "long": "Pitch of the beep tone when wake word is detected. The default, 440 Hz (the musical note A4), is a soft, clear tone. Higher frequencies are more piercing, lower are more subtle."
   },
   "STT_PROVIDER": {
     "short": "Speech-to-text provider",
@@ -226,7 +226,7 @@
   },
   "FASTER_WHISPER_NUM_WORKERS": {
     "short": "CPU threads for Whisper processing",
-    "long": "Number of CPU threads to use for transcription. Higher values speed up processing but use more CPU. Set to number of CPU cores for best performance. 8 is good for modern systems. Auto-detected if not specified."
+    "long": "Number of CPU threads to use for transcription. Higher values speed up processing but use more CPU. The default is 4; set it to your number of CPU cores for the fastest transcription."
   },
   "FASTER_WHISPER_VAD_FILTER": {
     "short": "Enable Voice Activity Detection filter",
@@ -278,7 +278,7 @@
   },
   "TTS_PROVIDER": {
     "short": "Text-to-speech provider",
-    "long": "Which TTS engine to use for voice output. 'kokoro' runs locally (free, requires models). 'elevenlabs' uses the ElevenLabs cloud API (requires API key, per-character billing). 'none' disables TTS."
+    "long": "Which TTS engine to use for voice output. 'kokoro' runs locally (free, downloads its voice model once). Plugins add more engines when they are enabled (ElevenLabs, Piper and others): each appears here with its own settings. 'none' disables TTS."
   },
   "TTS_ENABLED": {
     "short": "Enable text-to-speech output",

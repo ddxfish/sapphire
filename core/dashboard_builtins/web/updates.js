@@ -104,7 +104,8 @@ export async function render(container, ctx) {
             if (updateCount > 0) {
                 line2.innerHTML = `<span class="dash-pill warn" data-attention="warn">${updateCount}</span> plugin update${updateCount === 1 ? '' : 's'}`;
             } else {
-                line2.innerHTML = '<span class="dash-pill success">✓</span> plugins current';
+                // only the featured few were asked about: never "plugins current" for all of them
+                line2.innerHTML = '<span class="dash-pill success">✓</span> featured plugins current';
             }
         } catch {
             const line2 = container.querySelector('.upd-line2');

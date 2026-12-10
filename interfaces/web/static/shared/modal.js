@@ -11,6 +11,29 @@
  * @param {Function} closeFn - Called to close the modal
  * @returns {Function} cleanup - Call to remove the ESC listener (auto-removed on first ESC)
  */
+// The dialogs that are open, oldest first. Each used to bind its own Escape
+// listener on the document, so ONE Escape closed every stacked dialog at once
+// (a confirm over an editor took the editor's unsaved work with it). One
+// listener now, and Escape closes the dialog on top only.
+const _openDialogs = [];
+let _escBound = false;
+
+function _showing(overlay) {
+    if (!overlay) return false;
+    if (overlay.isConnected === false) return false;
+    return !(overlay.style && overlay.style.display === 'none');
+}
+
+function _onEscape(e) {
+    if (e.key !== 'Escape') return;
+    while (_openDialogs.length) {
+        const top = _openDialogs.pop();
+        if (!_showing(top.overlay)) continue;       // closed some other way without telling us: not the one on top
+        top.closeFn();
+        return;
+    }
+}
+
 export function setupModalClose(overlay, closeFn) {
     let mouseDownTarget = null;
     overlay.addEventListener('mousedown', e => { mouseDownTarget = e.target; });
@@ -18,14 +41,16 @@ export function setupModalClose(overlay, closeFn) {
         if (e.target === overlay && mouseDownTarget === overlay) closeFn();
         mouseDownTarget = null;
     });
-    const escHandler = e => {
-        if (e.key === 'Escape') {
-            closeFn();
-            document.removeEventListener('keydown', escHandler);
-        }
+    const entry = { overlay, closeFn };
+    _openDialogs.push(entry);
+    if (!_escBound) {
+        _escBound = true;
+        document.addEventListener('keydown', _onEscape);
+    }
+    return () => {
+        const i = _openDialogs.indexOf(entry);
+        if (i >= 0) _openDialogs.splice(i, 1);
     };
-    document.addEventListener('keydown', escHandler);
-    return () => document.removeEventListener('keydown', escHandler);
 }
 
 export function escapeHtml(text) {

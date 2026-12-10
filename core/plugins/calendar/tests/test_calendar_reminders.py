@@ -463,3 +463,16 @@ def test_the_manifest_declares_the_source_the_daemon_fires(rem):
 def test_her_tool_text_is_static(rem):
     """A tool's text is the front of the prompt cache: nothing live in it."""
     assert not hasattr(rem.tools, 'get_tools')
+
+
+def test_days_is_a_real_argument_of_calendar_range(rem):
+    """It worked but was not in the schema, so she never knew it, and a wake
+    tool's form (read_self) had no box for it."""
+    spec = next(t['function'] for t in rem.tools.TOOLS if t['function']['name'] == 'calendar_range')
+    assert spec['parameters']['properties']['days']['type'] == 'integer'
+    _add(rem, 'Today', '2026-11-18T12:00', '2026-11-18T13:00')
+    _add(rem, 'In three days', '2026-11-21T12:00', '2026-11-21T13:00')
+    text, ok = rem.tools.execute('calendar_range', {'days': 1}, None)
+    assert ok and 'Today' in text and 'In three days' not in text
+    text, ok = rem.tools.execute('calendar_range', {}, None)
+    assert ok and 'In three days' in text

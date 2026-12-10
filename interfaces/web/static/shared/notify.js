@@ -216,7 +216,8 @@ function _emit() {
     for (const fn of _listeners) { try { fn(); } catch (e) { console.error('[Notify] listener:', e); } }
 }
 function _strip(d) { const { origin, ...row } = d || {}; return row; }
-function _upsert(row) { if (row?.id) { _rows.set(row.id, row); _emit(); } }
+let _arrivals = 0;          // counts rows that came in over the bus (refresh keeps the ones newer than its answer)
+function _upsert(row) { if (row?.id) { row._n = ++_arrivals; _rows.set(row.id, row); _emit(); } }
 
 /** Called on every change to the mirror. Returns the unsubscribe. */
 export function onChange(fn) { _listeners.add(fn); return () => _listeners.delete(fn); }
@@ -276,10 +277,19 @@ export function barHtml(r, attrs = '') {
 
 export async function refresh() {
     try {
+        const mark = _arrivals;
         const res = await fetchWithTimeout('/api/notifications?limit=500', {}, 15000);
         if (!res?.rows) return;
+        // A row that came over the bus WHILE this list was on its way is
+        // newer than the list: the list used to be written over it (a row
+        // that had just failed went back to "in progress" until a reload).
+        const newer = [..._rows.values()].filter(r => (r._n || 0) > mark);
         _rows.clear();
         for (const r of res.rows) _rows.set(r.id, r);
+        for (const r of newer) {
+            const listed = _rows.get(r.id);
+            if (!listed || (r.updated ?? 0) >= (listed.updated ?? 0)) _rows.set(r.id, r);
+        }
         _emit();
     } catch (e) {
         console.warn('[Notify] list failed:', e?.message || e);
@@ -417,6 +427,7 @@ export function init(initData) {
     eventBus.on('notification_progress', d => {
         const r = _rows.get(d?.id);
         if (!r) return;
+        if (r.state !== 'active') return;       // it ended: a late tick must not write over a failed row's reason
         r.progress = d.progress;
         if (d.body !== undefined) r.body = d.body;
         if (d.phase !== undefined) r.phase = d.phase;

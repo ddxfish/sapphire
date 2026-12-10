@@ -140,4 +140,21 @@ ok(globalThis.location.hash === '#store/plugins/x', 'a hash target sets the hash
 await m.goTo(null);
 ok(true, 'no target is a no-op');
 
+// ── a late tick and a list on its way (2026-12) ──
+eb.dispatch('notification', { id: 'job', state: 'active', level: 'info', title: 'Working', updated: 70, ts: 70, read: false, progress: { percent: 10 }, go: null, source: 'core' });
+eb.dispatch('notification', { id: 'job', state: 'failed', level: 'error', title: 'It failed', body: 'the real reason', updated: 71, ts: 70, read: false, progress: null, go: null, source: 'core' });
+eb.dispatch('notification_progress', { id: 'job', progress: { percent: 40 }, body: 'not moving', phase: 'stalled', updated: 72 });
+const failed = m.rows().find(r => r.id === 'job');
+ok(failed.body === 'the real reason' && failed.updated === 71 && failed.progress === null,
+    'a late tick does not write over a row that has ended');
+
+const listing = m.refresh();                      // the list is asked for...
+eb.dispatch('notification', { id: 'newcomer', state: 'open', level: 'warning', title: 'Arrived meanwhile', updated: 900, ts: 900, read: false, go: null, source: 'core' });
+eb.dispatch('notification', { id: 'r1', state: 'open', level: 'error', title: 'Changed meanwhile', updated: 901, ts: 1, read: false, go: null, source: 'core' });
+await listing;                                    // ...and lands after both
+ok(m.rows().some(r => r.id === 'newcomer'), 'a row that came while the list was on its way is kept');
+ok(m.rows().find(r => r.id === 'r1').title === 'Changed meanwhile', 'and a newer copy of a listed row is not written over by the older list');
+await m.refresh();
+ok(!m.rows().some(r => r.id === 'newcomer'), 'the next list is the truth again (the fake server never had that row)');
+
 console.log(`${n} passed`);

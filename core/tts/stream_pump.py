@@ -165,6 +165,36 @@ def stamp_for(streams):
     return any(private is not False for private in seen)
 
 
+def hush(system, chat=None) -> bool:
+    """Stop her voice for a whole chat, everywhere it is being played: the
+    pumps still making speech for it are muted, and every plugin that plays
+    her voice itself (an avatar, a talking face) is told through `tts_stop`.
+    `chat`: default the open chat. A live phone call's voice is the caller's,
+    never stopped from here. ONE function for a spoken stop: the wake word's
+    barge-in had this inline, and the "stop" voice command had neither half,
+    so a face played the reply out after "stop" (2026-12). Never raises.
+    True when the chat's voice was stopped."""
+    try:
+        if chat is None:
+            chat = system.llm_chat.session_manager.get_active_chat_name()
+        mgr = getattr(system, '_conversation_manager', None)
+        calls = mgr.external_chats() if mgr else set()
+        if chat in calls:
+            return False
+        system.llm_chat.stop_tts_streams(chat_name=chat, exclude_chats=(None if chat else calls))
+        from core.hooks import hook_runner, HookEvent
+        if hook_runner.has_handlers("tts_stop"):
+            streams = stopped()
+            stamp = stamp_for(streams)
+            hook_runner.fire("tts_stop", HookEvent(config=config, chat_private=stamp, metadata={
+                "stream_id": None, "chat_wide": True, "chat": None if stamp is False else chat,
+                "system": system, "streams": streams}))
+        return True
+    except Exception as e:
+        logger.warning(f"[TTS] her voice could not be stopped for the chat: {e!r}")
+        return False
+
+
 def stop_private() -> list:
     """For the vault's lock: mute every live pump whose words are a private
     chat's, or of unknown privacy, and that the acting person may stop

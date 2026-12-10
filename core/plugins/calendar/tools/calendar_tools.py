@@ -58,6 +58,7 @@ TOOLS = [
          "parameters": {"type": "object", "properties": {
              "start_date": {"type": "string", "description": "First day, YYYY-MM-DD. Default today."},
              "end_date": {"type": "string", "description": "Last day, YYYY-MM-DD. Default start + 7 days."},
+             "days": {"type": "integer", "description": "Or how many days ahead of the first day (0 = that day only). Default 7."},
              "query": {"type": "string", "description": "Only events with this text in the title, place or notes."},
          }, "required": []}}},
     {"type": "function", "class": "outbound", "is_local": True, "network": True, "writes": True,

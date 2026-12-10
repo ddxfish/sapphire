@@ -798,8 +798,14 @@ def test_a_stop_is_judged_on_the_replies_it_names_not_on_the_open_chat(monkeypat
     assert stream_pump.stamp_for(['never-heard-of']) is None and stream_pump.stamp_for(None) is None
     route = (ROOT / 'core/routes/tts.py').read_text(encoding='utf-8')
     assert '"chat": None if _stamp is False else _active,' in route, "an ordinary stop does not carry the open (private) chat's name"
+    # the wake word's stop and the "stop" voice command share ONE function since 2026-12
+    # (stream_pump.hush): the same rule, read where it lives now
+    import inspect
+    hush = inspect.getsource(stream_pump.hush)
+    assert 'stamp = stamp_for(streams)' in hush
+    assert 'chat_private=stamp, metadata={' in hush and '"chat": None if stamp is False else chat,' in hush
     wake = (ROOT / 'core/wakeword/wake_detector.py').read_text(encoding='utf-8')
-    assert 'chat_private=_stamp, metadata={' in wake and '"chat": None if _stamp is False else chat,' in wake
+    assert 'stream_pump.hush(system)' in wake and 'hook_runner.fire("tts_stop"' not in wake
 
 
 def test_the_lock_tells_the_pages_which_replies_to_drop():

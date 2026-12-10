@@ -48,6 +48,16 @@ def pre_chat(event):
             # Broadcast to web UI clients to stop browser TTS
             publish(Events.TTS_STOPPED)
 
+            # The pumps still making speech for the chat, and every plugin
+            # that plays her voice itself (an avatar, a talking face), through
+            # the `tts_stop` hook: without this a face played the reply out
+            # after "stop" (the wake word's barge-in already did this).
+            try:
+                from core.tts import stream_pump
+                stream_pump.hush(system, chat)
+            except Exception as e:
+                logger.warning(f"[STOP] faces not told: {e}")
+
             if hasattr(system, "cancel_generation"):
                 if system.cancel_generation(exclude_chats=ext):
                     logger.info("[STOP] Generation cancelled")

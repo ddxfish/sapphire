@@ -89,8 +89,40 @@ def test_worker_shares_the_constants():
 def test_parent_fetches_off_the_boot_thread_with_a_generation_guard():
     import sapphire
     src = inspect.getsource(sapphire.VoiceChatSystem._start_kokoro_server)
-    assert 'kokoro_files.missing(' in src and 'kokoro_files.fetch(' in src
+    assert 'kokoro_files.missing(' in src and 'kokoro_files.fetch_until(' in src      # fetch, tried again on a backoff
     assert 'acting.house(' in src and '_kokoro_gen' in src
     # a failed fetch leaves the worker off and says why to the switch that waits
     assert 'if not ok:' in src and 'kokoro_why' in src and src.index('if not ok:') < src.rindex('_spawn()')
     assert '_kokoro_gen' in inspect.getsource(sapphire.VoiceChatSystem._stop_kokoro_server)
+
+
+# ── a failed download is tried again (2026-12) ───────────────────────────────
+
+def test_a_failed_download_is_tried_again_until_it_works(monkeypatch):
+    """Kokoro stayed off after one failed download at boot until someone
+    pressed Try again: a voice-only install sat silent."""
+    results = iter([False, False, True])
+    told, slept = [], []
+    monkeypatch.setattr(kf, 'missing', lambda voices=(kf.DEFAULT_VOICE,): [kf.MODEL_FILE])
+    monkeypatch.setattr(kf, 'fetch', lambda files: next(results))
+    monkeypatch.setattr(kf, 'last_error', 'no route to the hub')
+    assert kf.fetch_until(lambda: True, told.append, sleep=slept.append) is True
+    assert told == ['no route to the hub'] * 2                    # said each time it failed
+    assert sum(slept) == kf.RETRY_WAITS[0] + kf.RETRY_WAITS[1]    # 1 min, then 5: a backoff, not a spin
+    assert max(slept) <= 2                                        # in short steps, so a stop is seen at once
+
+
+def test_the_retry_ends_when_it_is_called_off(monkeypatch):
+    """A provider switch, a stop or Try again starts a newer attempt: this one lets go."""
+    calls, wanted = [], [True, True, True, False]
+    monkeypatch.setattr(kf, 'missing', lambda voices=(kf.DEFAULT_VOICE,): [kf.MODEL_FILE])
+    monkeypatch.setattr(kf, 'fetch', lambda files: calls.append(1) or False)
+    assert kf.fetch_until(lambda: wanted.pop(0) if wanted else False, sleep=lambda s: None) is False
+    assert len(calls) == 1                                        # never a second fetch once it was called off
+
+
+def test_nothing_missing_is_done_at_once(monkeypatch):
+    monkeypatch.setattr(kf, 'missing', lambda voices=(kf.DEFAULT_VOICE,): [])
+    monkeypatch.setattr(kf, 'fetch', lambda files: (_ for _ in ()).throw(AssertionError('fetched with nothing missing')))
+    assert kf.fetch_until(lambda: True, sleep=lambda s: None) is True
+    assert kf.RETRY_WAITS == tuple(sorted(kf.RETRY_WAITS)) and kf.RETRY_WAITS[0] >= 60

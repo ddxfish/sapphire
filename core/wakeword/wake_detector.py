@@ -281,22 +281,10 @@ class WakeWordDetector:
             tts.stop()
         except Exception as e:
             logger.warning(f"Wakeword stop: tts.stop failed: {e}")
-        try:
-            chat = system.llm_chat.session_manager.get_active_chat_name()
-            mgr = getattr(system, '_conversation_manager', None)
-            calls = mgr.external_chats() if mgr else set()      # a phone call's voice is not ours to stop
-            if chat not in calls:
-                system.llm_chat.stop_tts_streams(chat_name=chat, exclude_chats=(None if chat else calls))
-                from core.hooks import hook_runner, HookEvent
-                if hook_runner.has_handlers("tts_stop"):
-                    from core.tts import stream_pump
-                    _streams = stream_pump.stopped()
-                    _stamp = stream_pump.stamp_for(_streams)
-                    hook_runner.fire("tts_stop", HookEvent(config=config, chat_private=_stamp, metadata={
-                        "stream_id": None, "chat_wide": True, "chat": None if _stamp is False else chat,
-                        "system": system, "streams": _streams}))
-        except Exception as e:
-            logger.warning(f"Wakeword stop: could not mute the speech stream: {e}")
+        # the pumps muted and the faces told: one function, shared with the
+        # "stop" voice command (a phone call's voice is not ours to stop)
+        from core.tts import stream_pump
+        stream_pump.hush(system)
         return True
 
     def wake_word_detected(self):

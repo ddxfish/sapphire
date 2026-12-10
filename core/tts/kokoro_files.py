@@ -68,3 +68,39 @@ def fetch(files):
         last_error = why(e)
         logger.warning(f"[TTS] Kokoro files not fetched ({type(e).__name__}: {last_error}); the worker stays off")
         return False
+
+
+# How long to wait before trying the download again, in seconds; the last one
+# repeats. A failed download at boot used to leave Kokoro off until someone
+# pressed Try again or restarted: a voice-only install (a wake word and a
+# speaker, no browser) sat silent with no sign (2026-12).
+RETRY_WAITS = (60, 300, 900, 1800)
+
+
+def fetch_until(still_wanted, on_fail=None, sleep=None):
+    """Fetch what is missing; when that fails, try again on a backoff until it
+    works. still_wanted(): False ends it (the provider changed, Kokoro was
+    stopped, Try again started a newer attempt). on_fail(words): told each
+    time a try failed. True when everything is here, False when it was
+    called off. `sleep` is for tests."""
+    import time
+    sleep = sleep or time.sleep
+    tries = 0
+    while True:
+        need = missing()
+        if not need or fetch(need):
+            return True
+        if on_fail:
+            on_fail(last_error)
+        wait = RETRY_WAITS[min(tries, len(RETRY_WAITS) - 1)]
+        tries += 1
+        logger.warning(f"Kokoro's files did not download; trying again in {wait // 60} min")
+        waited = 0
+        while waited < wait:
+            if not still_wanted():
+                return False
+            step = min(2, wait - waited)
+            sleep(step)
+            waited += step
+        if not still_wanted():
+            return False

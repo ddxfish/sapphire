@@ -2,7 +2,7 @@
   "plugin": "calendar",
   "version": "2.3.0",
   "files": {
-    "README.md": "sha256:1f2a8a4dc32466adf60bec1d06d84cba62e32956974414854bf00043a4d27010",
+    "README.md": "sha256:8d982158853bd12cfc356d20232ff2d11323e33e79d5badea058cbba0da91bd9",
     "__init__.py": "sha256:88b42ebf74d8c1dc266ac38f91fc1b2bc3affe97ce2842b80f0176de9a883da2",
     "accounts.py": "sha256:43a66b044c29fc8318078351801ff1e2a4ad5790a0fade509d93655bd2348798",
     "api.py": "sha256:dc3f40ea6d5df104e8a2979ff8ce5269c1e9ea443cefb4a98103031d0ef15f74",
@@ -31,9 +31,9 @@
     "tests/test_calendar_caldav.py": "sha256:3bb40528dd804cb82b1e2d589ba46c302ac0fa04418af4cee0d0ccc051351a9c",
     "tests/test_calendar_links.py": "sha256:7b76e85bfc53c18272cd8df97814e939c2d54a713dadee0fb9c45095e8ffd3d8",
     "tests/test_calendar_plugin.py": "sha256:67ec941fa5779316bd4140d03204bfd65e58bcbed17367c5343cfd1773fa8197",
-    "tests/test_calendar_reminders.py": "sha256:70fe2563ec2a4a788806eb35110fa9622300fde326bd96d02b4aa833a1af2f33",
-    "tools/calendar_tools.py": "sha256:60a11762fe82d160e3698a399f0ae98c5a1fa5e5d4b2efb4f3ccc13710945aaa",
+    "tests/test_calendar_reminders.py": "sha256:0a6448c1d4bc149aa55e86b338fcaebfe635c1bff15a7fd2ed5509bd145134dd",
+    "tools/calendar_tools.py": "sha256:3fab94c73436e6c3403a0429a956cac734701f6e6e5a6aa6e34355c7da6f779c",
     "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
   },
-  "signature": "F7EzAmMtvXhITvMl36o3HV50BnGvQz+6sFEDDNx0BRdtG+o9qMfhYgiCvsdc8104B5KM1E01DkRJoMPoxXHiAA=="
+  "signature": "sC4vn/ZMnMM2f4og5eFC/6ET85kc5fe/3PF3Vb4gmftOr+j1R7exD6nwx/LLlsK24/p/oxhRRwbReFB4isc1Cg=="
 }

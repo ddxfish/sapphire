@@ -1199,20 +1199,32 @@ class VoiceChatSystem:
         with self._kokoro_lock:
             self._kokoro_gen += 1
             gen = self._kokoro_gen
+            self.kokoro_why = None      # under the lock: an older attempt's failure cannot land after this
 
         def _fetch_then_spawn():
-            ok = kokoro_files.fetch(need)
+            def _wanted():
+                return gen == self._kokoro_gen
+
+            def _failed(words):
+                # No worker yet: it would fetch the same files itself, with no
+                # row, restarted forever by its monitor. The reason is on the
+                # download's row, and here for whoever waits on the switch.
+                with self._kokoro_lock:
+                    if gen == self._kokoro_gen:
+                        self.kokoro_why = words or "its voice model could not be downloaded"
+
+            # Tried again on a backoff (kokoro_files.fetch_until): a failed
+            # download at boot used to leave her voice off until Try again or
+            # a restart. A stop, a provider switch or Try again moves the
+            # generation on and ends this attempt.
+            ok = kokoro_files.fetch_until(_wanted, _failed)
             with self._kokoro_lock:
                 if gen != self._kokoro_gen:
                     logger.info("Kokoro start abandoned: the provider changed during the model download")
                     return
                 if not ok:
-                    # No worker: it would fetch the same files itself, with no row,
-                    # restarted forever by its monitor. The reason is said once, on
-                    # the download's row, and to whoever waits on the switch.
-                    self.kokoro_why = kokoro_files.last_error or "its voice model could not be downloaded"
-                    logger.warning("Kokoro not started: its files did not download")
                     return
+                self.kokoro_why = None
                 _spawn()
 
         logger.info(f"Kokoro files to fetch before the worker starts: {', '.join(need)}")

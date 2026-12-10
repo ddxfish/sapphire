@@ -106,7 +106,7 @@ A reminder is a task, not a setting on an event: **Triggers > Daemons > + Daemon
 - While a reminder task exists, its calendar's linked accounts are fetched every 30 minutes in the background, so an event added in Google or on a CalDAV server is known within that time. With no reminder task, nothing is fetched unless someone looks, as before.
 - If a task could not take a reminder, a row in the notification bell says so, naming the task. It is tried again each minute until the event starts. A reminder the task took and then failed to run (its model was down, its chat was locked away) shows in the task's activity and is not sent again.
 
-**Her whole week when she wakes:** add `calendar_range` to the wake tools on the Self page (Mind > Self). `read_self` then carries today and the next seven days of that chat's calendar, real events with their ids. The chat needs a calendar and the calendar tools.
+**Her whole week when she wakes:** add `calendar_range` to the wake tools on the Self page (Mind > Self). `read_self` then carries today and the next seven days of that chat's calendar, real events with their ids (set its `days` to 2 or 3 for a shorter list). The chat needs a calendar and the calendar tools.
 
 ## Privacy
 
@@ -138,7 +138,7 @@ A reminder set on one event alone (reminders are per calendar, see above; an ala
 - `save_to`: `local` or a linked calendar's name. Left out, the event goes where the person chose.
 - If a listing ends with a line saying a linked calendar could not be refreshed, its events are a copy from the time given.
 - Scope: the chat's calendar (`gcal_scope`). `none` turns the tools off.
-- `calendar_range()` with no arguments: today and the next 7 days. It is a good wake tool (`read_self`).
+- `calendar_range()` with no arguments: today and the next 7 days; `days=2` for a shorter look ahead. It is a good wake tool (`read_self`).
 - A message starting `Calendar reminder:` came from a reminder task, not from the person: an event on the named calendar starts soon. It carries the event id; `calendar_range` shows the rest of the day. You were given it to tell the person, unless the task's instructions say otherwise.
 - Reminders are tasks a person makes (Triggers > Daemons, source Calendar: Reminder): per calendar, N minutes ahead. You cannot set one on a single event.
 - Guests can only be invited on a Google calendar. On a CalDAV event `attendees`, `add_guests`, `remove_guests` and `rsvp` are refused in words.
