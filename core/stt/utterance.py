@@ -41,11 +41,25 @@ def _decode(audio, rate):
 def to_16k(audio, rate=None):
     a, sr = _decode(audio, rate)
     if sr != RATE:
+        a = _resample(a, sr)
+    return np.ascontiguousarray(a, dtype=np.float32)
+
+
+def _resample(a, sr):
+    """`a` at `sr` as 16 kHz. scipy's polyphase filter when it is installed
+    (it comes with openwakeword only: no requirements file names it), else a
+    straight-line resample. A minimal or Docker install had neither, and a
+    plugin on the stt_audio seam got nothing for any audio not at 16 kHz."""
+    try:
         from math import gcd
         from scipy.signal import resample_poly
         g = gcd(sr, RATE)
-        a = resample_poly(a, RATE // g, sr // g).astype(np.float32)
-    return np.ascontiguousarray(a, dtype=np.float32)
+        return resample_poly(a, RATE // g, sr // g).astype(np.float32)
+    except ImportError:
+        n = int(round(len(a) * RATE / float(sr)))
+        if n <= 0 or len(a) == 0:
+            return np.zeros(0, dtype=np.float32)
+        return np.interp(np.linspace(0.0, len(a) - 1, n), np.arange(len(a)), a).astype(np.float32)
 
 
 def heard(audio, *, rate=None, chat=None, lane='', private=None):

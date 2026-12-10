@@ -401,6 +401,16 @@ class LLMChat:
                 # moved) is the operator's voice: the next turn cuts it.
                 tails.extend(s for s in mine if s.llm_done and not s.cancel_flag
                              and (not s.target_chat or getattr(s, 'operator_lane', False)))
+                # A STOPPED stream that outlived its grace is still running
+                # somewhere: a tool that will not return (a video, twenty
+                # minutes), a provider gone silent. From here the chat is the
+                # new turn's. Whatever the old one writes now would land
+                # AFTER the new turn's rows, so it is told it was outrun and
+                # writes nothing more (StreamingChat.outrun). Inside the lock:
+                # the mark and the new turn's admission are one step.
+                for s in mine:
+                    if s.cancel_flag and not s.llm_done and not getattr(s, 'writes_done', True):
+                        s.outrun = True
             self._streams_by_id[sid] = stream
             self._streams_by_chat.setdefault(key, set()).add(sid)
 

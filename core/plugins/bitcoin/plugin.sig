@@ -14,7 +14,7 @@
     "tests/test_bitcoin_wallets.py": "sha256:c875b673087dd12224b1c0d1fece94c18c0d79fbd34c3944973015dda757d014",
     "tools/bitcoin_tool.py": "sha256:66c23b2d785389259a0e3538c34f5dfe3bb77d4d2ce68e65286d74aff6b45bc4",
     "wallets.py": "sha256:ecd4f6be6472370a49018208b7573634307d6d6e888483e7e6e52fae780ed265",
-    "web/index.js": "sha256:6194aa2c89dc570191d2f754cf9356a1d8441317aea9a0c71a94e9f0054b60a5"
+    "web/index.js": "sha256:e60ab4fd8848a47d9544b0ad933f20aec636f9e7e2510246088f791bba251e30"
   },
-  "signature": "aljs3U8F7OM9yU42PnZilIZLLOhp1dIHXy+5m9v2RMHpyZLq7lv29muUn4snw1VZVakmoOlCdP1BJ7hL/0H6Ag=="
+  "signature": "sZsadIcPY9Q6NSQRpw14mR7TOmEL3qxV8mYaQbg3jOEZBjgc/ZtB2OZOrQTGXl9UhiAW+Ns5VLgkJvMgLpXRBw=="
 }

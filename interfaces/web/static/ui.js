@@ -484,6 +484,8 @@ const createMessage = (msg, idx = null, total = null, isHistoryRender = false) =
             const gen = !!meta.provider;
             if (gen) line.appendChild(createElem('span', { class: 'mm-chev' }, '▸'));
             if (cut) line.appendChild(createElem('span', { class: 'mm-cutoff', title: 'Cut off at the reply length limit (Max Tokens)' }, '\u26A0 token limit · '));
+            // Stop pressed part way (chat_streaming's cancel path): the words are hers, the counts an estimate
+            if (meta.stopped) line.appendChild(createElem('span', { class: 'mm-cutoff mm-stopped', title: 'You stopped this reply part way' }, '\u23F9 stopped \u00B7 '));
             if (blockedBy) line.appendChild(createElem('span', { class: 'mm-cutoff mm-blocked', title: 'The provider stopped this reply' },
                 `\u26D4 blocked${blockedBy.category ? ': ' + blockedBy.category : ''} · `));
             line.appendChild(document.createTextNode(parts.join(' · ')));

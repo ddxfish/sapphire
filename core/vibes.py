@@ -228,7 +228,8 @@ def warmup_async():
 def _dominant_colors(image_bytes: bytes, n_colors: int = 5) -> List[Tuple[str, int, Tuple[int,int,int]]]:
     """Quantize to N colors and return [(name, percent, rgb), ...] sorted by frequency."""
     from PIL import Image
-    img = Image.open(BytesIO(image_bytes)).convert("RGB")
+    from core.images import safe_formats
+    img = Image.open(BytesIO(image_bytes), formats=safe_formats()).convert("RGB")
     img.thumbnail((150, 150))
     quant = img.quantize(colors=n_colors, method=Image.Quantize.FASTOCTREE)
     palette = quant.getpalette()
@@ -280,8 +281,9 @@ def describe(image_bytes: bytes) -> str:
     try:
         import torch
         from PIL import Image
+        from core.images import safe_formats
 
-        img = Image.open(BytesIO(image_bytes)).convert("RGB")
+        img = Image.open(BytesIO(image_bytes), formats=safe_formats()).convert("RGB")
         with torch.no_grad():
             inputs = _processor(images=img, return_tensors="pt")
             img_feat = _model.get_image_features(**inputs)

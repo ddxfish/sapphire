@@ -45,7 +45,10 @@ export function usage(meta) {
     const turnPct = pct(tRead, tIn), firstPct = pct(first ? num(first.cache_read) : 0, firstIn);
 
     const line = [];
-    if (lastIn || out) line.push(`${fmt(lastIn)} in / ${fmt(out)} out`);
+    // No input count at all (a stopped reply, a provider that sent no usage):
+    // "0 in" would be a claim. Only what is known is said.
+    if (lastIn) line.push(`${fmt(lastIn)} in / ${fmt(out)} out`);
+    else if (out) line.push(`${fmt(out)} out`);
     if (tRead > 0) {
         const apart = firstIn > 0 && Math.abs(turnPct - firstPct) >= FIRST_CALL_GAP;
         line.push(`cache ${turnPct}%` + (apart ? ` (1st call ${firstPct}%)` : ''));

@@ -64,10 +64,25 @@ class LocalEmbedder:
     # memory save after another. A new embedder (a provider re-pick) starts at 0.
     RETRY_S = 300
     _retry_at = 0.0
+    # One load at a time. Two first callers (a save and a search at boot)
+    # both walked in: two downloads sharing one progress row, and the first
+    # one's failure shown while the second was still loading. The second
+    # caller does not WAIT (a download is minutes): it finds no session yet,
+    # as during the retry window, and its caller goes on without a vector.
+    _load_lock = threading.Lock()
 
     def _load(self):
         if self.session is not None or time.monotonic() < self._retry_at:
             return
+        if not self._load_lock.acquire(blocking=False):
+            return
+        try:
+            if self.session is None:
+                self._load_once()
+        finally:
+            self._load_lock.release()
+
+    def _load_once(self):
         # Import deps first so a missing native lib (e.g. onnxruntime DLL on
         # Windows without VC++ redist) surfaces distinctly from a model fetch
         # failure. Previous behavior swallowed both as the same generic

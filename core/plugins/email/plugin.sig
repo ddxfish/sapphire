@@ -29,7 +29,7 @@
     "tests/test_email_tools.py": "sha256:c174a6bc360e6317e1fd3f42d5103feb7cd0398f06fef76e0e0b504425462cbe",
     "tools/email_tool.py": "sha256:844efd486d243b42acb1a83b85e55086925507acbaf8e4a472ae75d09d540da6",
     "unattended.py": "sha256:98a38acf7c55fba2c38749b451369c022765b2d1e2b165e21c54d0b9089a147f",
-    "web/index.js": "sha256:a1746977db3e6d1fc8017c5168b36c95d7f9a47fcbfbad0e49d46f901d8a27e3"
+    "web/index.js": "sha256:0181ca94f51eb32455012c059802c6a06a290e4c8bec45db7da23f6aa7336f0d"
   },
-  "signature": "yuQiaPPBAV4qemI++bhYbZJIk/+LIm7GQqVODGmx2oji/DZ91HaSMZh5YrJ09qgZK/CrblZiU/F3MkfYqGJxBg=="
+  "signature": "hWkx2hS+ddm9FbylAyeFK+lpDa9IdsMugvc2ikZ0HDXbYX+k0hkk8fMhSaIzHCXgIOHixyHC3EqWVxIapjTWBg=="
 }

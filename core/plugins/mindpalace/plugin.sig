@@ -58,6 +58,7 @@
     "tests/test_recurring_dates.py": "sha256:46f502aecefec10fdf33d7a3931986620d935d4ab2aa23e2767347fb3199870f",
     "tests/test_relative_gate.py": "sha256:d88a55dc278605b3d131d1c47b0cee5dd1693be1a06d9db225ee2d2c8d11f895",
     "tests/test_resident.py": "sha256:1c6972a5e2ba66f19819b04fbf773e879f2c396e3eba5f23e5ddb4b39fe010ee",
+    "tests/test_save_links_and_labels.py": "sha256:a9b600783bb35590d674359e8e72fe98d84653b2888004909c581248d4e7ba78",
     "tests/test_scout_fixes.py": "sha256:72178381e942bf127ea42424f7fc4cdc85034ffcd037c11e771e4cdc657b8b8c",
     "tests/test_temporal.py": "sha256:c83430fb587bd363ab581a8942803d565d249a9a48d63e5fb8edd7d13fadef38",
     "tests/test_trash.py": "sha256:209556c69e3cad23d1e295fdb37db51f8b10997a84e3574c2d41279cb454f530",
@@ -79,7 +80,7 @@
     "tools/library.py": "sha256:92bc771ef19c44fbac1972dd4032b61940f33895fab7638df1cc30e870dc5cb7",
     "tools/library_tools.py": "sha256:8eeb153bfaefde028889ff522a74e574e93e6b1b58a346cf9b49318df161509b",
     "tools/metadata.py": "sha256:aca3d89acc0625e43a4a0621982cd6c977c1b73ef7751891a988105e5f69aa8a",
-    "tools/palace_tools.py": "sha256:7d5a42722f721f2843b4e3aa9120f649251a07cf9d5f8250e9a9eaf768179056",
+    "tools/palace_tools.py": "sha256:5e5fce76d483ccc8ed22563d8b47c24f335a1a3ddd5d2439ac2f13ccd2e4a889",
     "tools/prompt_audit.py": "sha256:1f7a1bf73ef8e128e48141e35c5aea9e6bd83125036d009d2c96eb9c1d514f62",
     "tools/self_tools.py": "sha256:c8a6d01b4dc5254ec380afb4063b525d10f0b83d617c5e7d1873e07631a6da2f",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
@@ -88,5 +89,5 @@
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "zN8gDczz3AlVZgBFBo99lAcjQqhfKf2P8rHKgdE668pQno7bomWpmtswRf7Z9xpDi1f4PsidzNFpjs/Y4hDxCQ=="
+  "signature": "xqdPZ7Ne6KPHG0jf0xBMPzmWOYJ37ULCh7dmNN3RikgwMoXyE6ELSoTu4xNTTSL0TPVpXK54kiieFa/4WCNQAg=="
 }

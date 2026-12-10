@@ -82,7 +82,10 @@ def _asking_streams(chat):
     """The streams still writing this chat: one of them is the turn asking. A second
     one (a turn stopped but not yet closed) only ever makes this drop, never cut."""
     from core.api_fastapi import get_system
-    return [s for s in get_system().llm_chat.streams_for_chat(chat) if not s.llm_done]
+    # an outrun stream (stopped, and a newer turn has the chat) is nobody's turn
+    # any more: counted, it made every later turn's command drop while its tool ran on
+    return [s for s in get_system().llm_chat.streams_for_chat(chat)
+            if not s.llm_done and not getattr(s, 'outrun', False)]
 
 
 def _k(chat):

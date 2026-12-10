@@ -576,7 +576,7 @@ class ToolCallingEngine:
 
         return tools_executed, tool_images
 
-    def execute_text_based_tool_call(self, function_call_data, filtered_content, messages, history, provider: BaseProvider = None, scopes=None, allowed_tools=None, executor_snapshot=None, loop_counts=None, image_sink=None):
+    def execute_text_based_tool_call(self, function_call_data, filtered_content, messages, history, provider: BaseProvider = None, scopes=None, allowed_tools=None, executor_snapshot=None, loop_counts=None, image_sink=None, late=None):
         """
         Execute text-based function call (LM Studio compatibility).
         
@@ -641,6 +641,12 @@ class ToolCallingEngine:
         except Exception as tool_error:
             logger.error(f"Text-based tool failed for {function_name}: {log_safe.err(tool_error)}")
             function_result, tool_ok = f"Tool '{function_name}' failed: {str(tool_error)}", False
+
+        # `late`: the caller's "a newer turn has this chat" (a stopped stream
+        # that was outrun, chat_streaming._outrun). Its result and images are
+        # not that chat's next rows any more: nothing is stored.
+        if late is not None and late():
+            history = image_sink = None
 
         result_str, tool_images = _extract_tool_images(function_result, history or image_sink, provider, function_name)
         if tool_images:

@@ -225,7 +225,16 @@ export function createAccountManager(config) {
             background:${success ? 'var(--success-light, #d4edda)' : 'var(--error-light, #f8d7da)'};
             border:1px solid ${success ? 'var(--success, #28a745)' : 'var(--error, #dc3545)'};
             color:${success ? 'var(--success, #28a745)' : 'var(--error, #dc3545)'}`;
-        div.innerHTML = message + (detail ? `<div style="margin-top:4px;font-size:0.6875rem;opacity:0.85">${detail}</div>` : '');
+        // As TEXT. A caller hands this a server's own words (an error from a
+        // mail host, a social site's refusal): written as HTML, a tag in them
+        // was markup on the page. Callers pass plain text and do not escape it.
+        div.textContent = message == null ? '' : String(message);
+        if (detail) {
+            const more = document.createElement('div');
+            more.style.cssText = 'margin-top:4px;font-size:0.6875rem;opacity:0.85';
+            more.textContent = String(detail);
+            div.appendChild(more);
+        }
         container.querySelector('.am-form')?.appendChild(div);
     }
 

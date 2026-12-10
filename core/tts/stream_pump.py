@@ -218,6 +218,16 @@ def _ogg_seconds(data: bytes) -> Optional[float]:
 
 
 
+def _pause_ms(value, default):
+    """A pause setting as whole milliseconds. 0 is a real answer ("set 0 for
+    gapless flow", the setting's own help): `or 80` turned it back into 80.
+    Only a value that is missing or not a number falls back."""
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
 class StreamingTTSPump:
     """Push-based pump: feed it LLM content text via `push(text)`, get back
     a list of SSE event dicts (zero-or-more `tts_chunk`s plus an initial
@@ -349,7 +359,7 @@ class StreamingTTSPump:
             split_mode = "paragraph"    # nothing plays early: the best prosody is free
         pause_overrides = {
             "sentence":  int(getattr(config, "TTS_STREAMING_PAUSE_SENTENCE_MS", 0) or 0),
-            "paragraph": int(getattr(config, "TTS_STREAMING_PAUSE_PARAGRAPH_MS", 80) or 80),
+            "paragraph": _pause_ms(getattr(config, "TTS_STREAMING_PAUSE_PARAGRAPH_MS", 80), 80),
         }
         # Stage-direction prosody style — controls how *X* and (X) sound.
         # 'comma' adds gentle breath, 'period' adds full sentence-end pause,

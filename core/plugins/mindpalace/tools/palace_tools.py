@@ -2325,6 +2325,19 @@ def _parse_labels(label) -> list:
     return [l.strip().lower() for l in label.split(',') if l.strip()]
 
 
+def _label_clause(labels, col='c.label'):
+    """(sql, params): rows whose label is one of `labels`, or holds one as a
+    PART. A save keeps "work, urgent" as ONE label while a filter splits on
+    commas, so such a memory was found by neither `work` nor `urgent` nor the
+    pair (2026-12). Read side only: no stored label is touched. The stored
+    text is compared with the spaces around its commas taken out, wrapped in
+    commas, so `work` never matches `homework`."""
+    like = lambda l: '%,' + l.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + ',%'
+    packed = f"(',' || replace(replace(lower({col}), ', ', ','), ' ,', ',') || ',')"
+    return ('(' + ' OR '.join([f"{packed} LIKE ? ESCAPE '\\'"] * len(labels)) + ')',
+            [like(l) for l in labels])
+
+
 def _knowledge_search_cap() -> int:
     """Chunks-per-document cap for MIXED searches (plugin setting, clamp 1-10)."""
     try:
@@ -2423,9 +2436,9 @@ def _read_filters(scope, labels, private_key, layer, hidden=False, span=None):
         sql.append('c.created >= ? AND c.created < ?')
         params.extend(span[:2])
     if labels:
-        placeholders = ','.join('?' * len(labels))
-        sql.append(f'c.label IN ({placeholders})')
-        params.extend(labels)
+        clause, more = _label_clause(labels)
+        sql.append(clause)
+        params.extend(more)
     return ' AND '.join(sql), params
 
 
@@ -2575,23 +2588,40 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
             # blocks the save (failure degrades to a thinner meta row).
             meta = {}
             matched, mention_ids = [], []
+            # `entity=` on a memory that is NOT a fact row (any layer but
+            # entities): she is saying who it is about. Until 2026-12 that
+            # name was only kept OUT of the links (the rule below, made for
+            # fact rows), so the memory was tied to nobody while its receipt
+            # and the ledger said "entity: NAME". Now it is linked to that
+            # card when there is one, and the receipt says so when there is
+            # not. No card is made here: layer=entities does that.
+            about = None            # (id, canonical name) of the card it is about
+            looked = False          # the cards were read: "no card by that name" may be said
             try:
                 from plugins.mindpalace.tools import metadata as md
                 arows = md.entity_aliases(cursor, scope)
                 amap = md.alias_map(arows)
+                looked = True
                 hits = md.match_entities(content, [a for _, _, a in arows])
                 exclude = {h.lower() for h in hits}
-                if entity:
+                own = entity if layer == 'entities' else None     # the card this row is a fact OF
+                if entity and layer != 'entities':
+                    about = amap.get(entity.lower())
+                if own or about:
                     exclude.add(entity.lower())
                 # Resolve aliases → (id, canonical), dedup per entity, drop the
                 # own entity (covered by the entity_id column — no self-edge,
                 # no "linked:" echo of the entity just named).
                 seen_ids, mention_ids, matched = set(), [], []
+                if about:                                       # first: the one she named, in the text or not
+                    seen_ids.add(about[0])
+                    mention_ids.append(about[0])
+                    matched.append(about[1])
                 for h in hits:
                     pair = amap.get(h.lower())
                     if not pair or pair[0] in seen_ids:
                         continue
-                    if entity and pair[1].lower() == entity.lower():
+                    if own and pair[1].lower() == own.lower():
                         continue
                     seen_ids.add(pair[0])
                     mention_ids.append(pair[0])
@@ -2634,7 +2664,8 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
                     'saved', layer=layer,
                     target=chunk_id, cursor=cursor,
                     summary=(f"saved to {layer}"
-                             + (f" ({entity})" if entity else '')
+                             # the name only where the row is really tied to it
+                             + (f" ({about[1] if about else entity})" if entity and (layer == 'entities' or about) else '')
                              # keyed rows: no content preview — the ledger
                              # tail rides read_self into system prompts
                              # (negspace K3, 2026-08-31)
@@ -2642,16 +2673,28 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
                                 f": \"{content[:60]}{'…' if len(content) > 60 else ''}\"")))
             conn.commit()
 
-        if embed_failed_mid_session:
-            _store().backfill_done = False
+        if embedding_blob is None and embedding_provider is None:
+            # No vector and not kept near: the sweep must look again. That was
+            # done only when an embed FAILED; with the embedder DOWN at the
+            # save (still loading, or its server away) nothing reopened the
+            # latch, so the memory had no vector until a restart (2026-12).
+            # The edit path has done this since 2026-11-26 (_reembed_row). A
+            # row a private turn wrote keeps its mark: the sweep holds it back
+            # from a far embedder ("kept near", above).
+            reset_backfill_latch()
 
         _publish_mind(layer, scope, 'save')
 
         # The day rides the receipt so she sees the system dated it — the
         # cue that stops her stamping today's date into the text.
         bits = [f"ID: {chunk_id}", _fmt_day(now), f"layer: {layer}"]
-        if entity:
+        if entity and layer == 'entities':
             bits.append(f"entity: {entity}")
+        elif entity and not about:
+            # No advice to file it under layer=entities: a card she cannot see
+            # from this turn (a local model's private one) may bear the name.
+            bits.append(f"not linked to '{entity}': no card by that name (list_entities shows the cards)"
+                        if looked else f"not linked to '{entity}': the cards could not be read just now")
         if matched:
             bits.append(f"linked: {', '.join(matched)}")
         if label:

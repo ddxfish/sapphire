@@ -69,12 +69,29 @@ def _heic():
         pass
 
 
+# What a picture from outside (a paste, a tool's result, a web page) may be
+# opened as. Pillow tries every decoder it has otherwise, and some are not
+# pictures in this sense: EPS hands the bytes to Ghostscript, and WMF, PSD,
+# PDF-like and scientific formats are parsers nobody here needs. A phone's
+# MPO photo opens as JPEG.
+SAFE_FORMATS = ('PNG', 'JPEG', 'WEBP', 'GIF', 'BMP', 'TIFF', 'HEIF', 'AVIF', 'ICO')
+
+
+def safe_formats():
+    """SAFE_FORMATS as this Pillow has them. A name it does not know (HEIF
+    without pillow_heif, AVIF on an older build) must be left out: Image.open
+    raises KeyError on one."""
+    from PIL import Image
+    _heic()
+    Image.init()
+    return [f for f in SAFE_FORMATS if f in Image.OPEN]
+
+
 def _open(raw):
     """PIL image or ImageError. Sniffs bytes — never trusts extensions/headers."""
     from PIL import Image, UnidentifiedImageError
-    _heic()
     try:
-        img = Image.open(io.BytesIO(raw))
+        img = Image.open(io.BytesIO(raw), formats=safe_formats())
         img.load()
         return img
     except (UnidentifiedImageError, OSError, ValueError) as e:

@@ -68,7 +68,7 @@ MAX_THINGS = 400         # things one hub may have behind it
 ROOM_KIND = 'light'      # a room named in place of a thing means the things of this kind in it
 AWAY = 'unavailable'     # what a hub's driver says of a thing it cannot reach right now (states())
 ALL = 'all'              # the composite device: her voice on every device that can speak
-RESERVED = ('found', ALL, 'firmware', 'provision', 'here', 'flash')   # names a device may not have: the routes and `all` use them
+RESERVED = ('found', ALL, 'firmware', 'provision', 'here', 'flash', 'face-feed')   # names a device may not have: the routes and `all` use them
 CLEAR = '__CLEAR__'
 KEPT = 'set'            # what public() shows for a stored secret; sent back, it means "as it is"
 # What public() shows where a `local_chat` setting names a chat the locked

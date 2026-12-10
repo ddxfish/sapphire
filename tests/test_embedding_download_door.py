@@ -6,7 +6,7 @@ from core.embeddings import LocalEmbedder
 
 
 def test_the_model_file_comes_through_the_door_with_the_pinned_revision():
-    src = inspect.getsource(LocalEmbedder._load)
+    src = inspect.getsource(LocalEmbedder._load_once)        # the load itself (_load is its one-at-a-time door)
     fetch = src[src.index('hf_fetch.fetch('):]
     assert 'files=[EMBEDDING_ONNX_FILE]' in fetch and 'revision=rev' in fetch and 'handle=p' in fetch
     # the cache is still asked first, with no network

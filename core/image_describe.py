@@ -60,7 +60,8 @@ def prepare(image_bytes: bytes) -> tuple[bytes, str]:
     """(bytes, media_type) a vision API accepts: JPEG / PNG / WEBP pass through,
     an animated GIF becomes its first frame as PNG, anything else PNG too."""
     from PIL import Image
-    im = Image.open(BytesIO(image_bytes))
+    from core.images import safe_formats
+    im = Image.open(BytesIO(image_bytes), formats=safe_formats())
     fmt = str(im.format or '').upper()
     if fmt in _PASS_THROUGH and not getattr(im, 'is_animated', False):
         return image_bytes, _PASS_THROUGH[fmt]

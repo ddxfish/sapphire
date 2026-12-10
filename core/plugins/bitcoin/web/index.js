@@ -58,7 +58,7 @@ const manager = createAccountManager({
 // A result line, unless the editor it belongs to is gone (a slow answer must
 // not land in the next wallet's editor).
 function say(body, helpers, ok, message) {
-    if (body.isConnected) helpers.showResult(ok, esc(message));
+    if (body.isConnected) helpers.showResult(ok, message);        // showResult writes text
 }
 
 

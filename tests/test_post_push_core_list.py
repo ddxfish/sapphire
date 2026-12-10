@@ -12,8 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.xfail(strict=True, reason="stream_pump reads the paragraph pause with `or 80`: a saved 0 becomes 80 ms")
-def test_a_paragraph_pause_of_zero_is_zero():
+def test_a_paragraph_pause_of_zero_is_zero():            # fixed 2026-12 (stream_pump._pause_ms): the mark is off
     # the help text for this setting says "set 0 for gapless flow"
     src = (REPO / 'core' / 'tts' / 'stream_pump.py').read_text(encoding='utf-8')
     line = next(l for l in src.splitlines() if 'TTS_STREAMING_PAUSE_PARAGRAPH_MS' in l)
@@ -28,9 +27,7 @@ def test_the_stop_voice_command_tells_the_faces():
     assert 'tts_stop' in src
 
 
-@pytest.mark.xfail(strict=True, reason="core/stt/utterance.py needs scipy to change a sample rate; no requirements "
-                                       "file names scipy (it only comes with openwakeword)")
-def test_heard_audio_is_brought_to_16k_without_scipy(monkeypatch):
+def test_heard_audio_is_brought_to_16k_without_scipy(monkeypatch):     # fixed 2026-12 (utterance._resample): the mark is off
     from core.stt import utterance
     monkeypatch.setitem(sys.modules, 'scipy', None)             # a minimal or Docker install
     monkeypatch.setitem(sys.modules, 'scipy.signal', None)

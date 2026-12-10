@@ -307,6 +307,10 @@ def explain_block(finish, details=None, provider_key=None):
             else f"{who} stopped this reply ({finish}).")
     if said:
         text += f" It said: {said}"
+    if str(finish).lower() == 'refusal':
+        # Anthropic: after a refusal the conversation keeps being refused until
+        # the turn that led to it is removed or reworded.
+        text += " Delete or reword the message that led to it before going on, or the next replies may be stopped too."
     return {'text': text, 'category': category}
 
 

@@ -154,6 +154,14 @@ class StreamingChat:
         # finally). A STOPPED stream holds its chat until then, so a Send right
         # after Stop can't land inside its open tool cycle (ChatManager._live).
         self.writes_done = False
+        # A stopped stream whose chat a NEWER turn has taken (set by
+        # ChatManager._register_stream, under its lock, when that turn is
+        # admitted past this one's grace). Its rows from here on would land
+        # after the newer turn's: its tool's late result, its "[Cancelled...]"
+        # fillers, its partial reply. An outrun stream writes nothing more to
+        # history (_outrun). Never unset.
+        self.outrun = False
+        self._outrun_said = False
         self._my_tool_ids = set()   # tool_call ids THIS stream wrote: cleanup closes only these
         self._typing_ended = False
         self.ephemeral = False
@@ -249,6 +257,8 @@ class StreamingChat:
     def _add_user(self, content, **kw):
         """The turn's user row, written: from here an error row follows it."""
         self._user_row_pending = None
+        if self._outrun("user row"):        # stopped in a slow start, and a newer turn has the chat
+            return None
         return self.main_chat.session_manager.add_user_message(content, **kw)
 
     def _keep_partial(self, e, provider_key, partial, thinking=None):
@@ -259,6 +269,8 @@ class StreamingChat:
         True when it was saved."""
         partial = (partial or '').strip()
         if not partial or self.llm_done:        # llm_done: her row is already written
+            return False
+        if self._outrun("partial reply"):
             return False
         from core.chat.llm_errors import history_row
         try:
@@ -286,6 +298,8 @@ class StreamingChat:
         previous reply, the person's words were lost, and Regen on it redid
         the turn before (hunt 20)."""
         from core.chat.llm_errors import history_row
+        if self._outrun("error row"):
+            return history_row(e, provider_key)[0]
         pending = getattr(self, '_user_row_pending', None)
         if pending:
             try:
@@ -372,6 +386,17 @@ class StreamingChat:
         """Streaming-lane wrapper — see private_gate (module level)."""
         return private_gate(self.main_chat.session_manager)
 
+    def _outrun(self, what):
+        """True when this stopped stream may no longer write to its chat (a
+        newer turn has it). Said once in the log, without a word of the chat."""
+        if not self.outrun:
+            return False
+        if not self._outrun_said:
+            self._outrun_said = True
+            logger.info(f"[STREAMING] a stopped turn was outrun by a newer one: its {what} "
+                        f"and anything after it are not written to the chat")
+        return True
+
     def _close_dangling_tool_calls(self):
         """Inject dummy tool_results for tool_calls that never got one, so
         provider history stays valid (tool_use without tool_result -> 400).
@@ -379,7 +404,11 @@ class StreamingChat:
         cancel partial-save and the finally (S1 #2, hunt 2026-08-30).
         Only THIS stream's own cycle: when the open one belongs to a newer
         turn, stamping "[Cancelled]" on its calls mangled that turn (release
-        hunt 2026-11-06). True when the open cycle was ours."""
+        hunt 2026-11-06). True when the open cycle was ours. An outrun stream
+        closes nothing: its fillers would land after the newer turn's rows
+        (the view the model is sent already drops a call with no result)."""
+        if self._outrun("tool cycle fillers"):
+            return False
         try:
             msgs = self.main_chat.session_manager._effective_chat().messages
             for msg in reversed(msgs):
@@ -907,7 +936,13 @@ class StreamingChat:
                     # (both bitten and caught by --long, 2026-08-24).
                     _ev = HookEvent(chat_name=chat_name, tools=list(tools))
                     hook_runner.fire("tools_filter", _ev)
-                    _kept = {t["function"]["name"] for t in (_ev.tools or [])
+                    # A handler that left `tools` as something that is not a
+                    # list (None: it forgot to hand the list back) is a broken
+                    # handler, and this seam fails open: `None or []` took every
+                    # tool away for the turn. An empty LIST still means "none".
+                    if not isinstance(_ev.tools, list):
+                        raise TypeError(f"a handler left tools as {type(_ev.tools).__name__}")
+                    _kept = {t["function"]["name"] for t in _ev.tools
                              if isinstance(t, dict) and "function" in t}
                     tools = [t for t in tools
                              if t.get("function", {}).get("name") in _kept]
@@ -1417,6 +1452,14 @@ class StreamingChat:
                             # the tool's own verdict (a failure returns text, it doesn't raise):
                             # live accordion, stored row and TOOL_COMPLETE all say the same
                             function_result, tool_ok = self.main_chat.function_manager.execute_function(function_name, function_args, scopes=_scopes, allowed_tools=_allowed_tool_names, executor_snapshot=_executor_snapshot, with_success=True)
+                            # The tool came back after a newer turn took the
+                            # chat (Stop, then a tool that ran on past the
+                            # grace): its row and its images are not this
+                            # chat's next rows any more. Before 2026-12 they
+                            # were written under the newer turn's reply.
+                            if self._outrun(f"late result of {function_name}"):
+                                publish(Events.TOOL_COMPLETE, {"name": function_name, "success": False})
+                                break
                             result_str, tool_imgs = _extract_tool_images(function_result, self.main_chat.session_manager, provider, function_name)
                             if tool_imgs:
                                 iteration_tool_images.extend(tool_imgs)
@@ -1439,7 +1482,6 @@ class StreamingChat:
                             stage = stage_cards(result_str) if function_name == 'open_stage' else None
                             if stage:
                                 end["stage"] = stage
-                            yield end
 
                             wrapped_msg = provider.format_tool_result(
                                 tool_call_id,
@@ -1449,6 +1491,16 @@ class StreamingChat:
                             messages.append(wrapped_msg)
                             logger.info(f"[OK] [STREAMING] Tool {function_name} executed successfully")
 
+                            # The row is written BEFORE the event goes out. The
+                            # web lane's wrapper (core/chat/turn.py) closes this
+                            # generator at the first event it is handed after a
+                            # Stop: with the write after the yield, a tool that
+                            # had really run (a memory saved, a mail sent) left
+                            # "[Cancelled by user]" in its place, and the model
+                            # was told it had not run (re-check, 2026-12).
+                            # Asked again here: the images above took a moment.
+                            if self._outrun(f"late result of {function_name}"):
+                                break
                             self.main_chat.session_manager.add_tool_result(
                                 tool_call_id,
                                 function_name,
@@ -1456,6 +1508,7 @@ class StreamingChat:
                                 inputs=function_args,
                                 error=not tool_ok
                             )
+                            yield end
 
                         except Exception as tool_error:
                             logger.error(f"Tool execution error: {log_safe.err(tool_error)}", exc_info=log_safe.exc(tool_error))
@@ -1467,14 +1520,6 @@ class StreamingChat:
 
                             publish(Events.TOOL_COMPLETE, {"name": function_name, "success": False})
 
-                            yield {
-                                "type": "tool_end",
-                                "id": tool_call_id,
-                                "name": function_name,
-                                "result": error_result,
-                                "error": True
-                            }
-
                             wrapped_msg = provider.format_tool_result(
                                 tool_call_id,
                                 function_name,
@@ -1482,6 +1527,9 @@ class StreamingChat:
                             )
                             messages.append(wrapped_msg)
 
+                            # written before the event goes out, as above
+                            if self._outrun(f"late error of {function_name}"):
+                                break
                             self.main_chat.session_manager.add_tool_result(
                                 tool_call_id,
                                 function_name,
@@ -1489,6 +1537,13 @@ class StreamingChat:
                                 inputs=function_args,
                                 error=True
                             )
+                            yield {
+                                "type": "tool_end",
+                                "id": tool_call_id,
+                                "name": function_name,
+                                "result": error_result,
+                                "error": True
+                            }
 
                     # Inject tool-returned images for next LLM turn
                     if iteration_tool_images:
@@ -1563,7 +1618,8 @@ class StreamingChat:
                             scopes=_scopes,
                             allowed_tools=_allowed_tool_names,
                             executor_snapshot=_executor_snapshot,
-                            loop_counts=loop_counts
+                            loop_counts=loop_counts,
+                            late=lambda _n=function_call_data: self._outrun("late result of a tool")
                         )
 
                         # Inject tool-returned images for next LLM turn
@@ -1680,9 +1736,23 @@ class StreamingChat:
                     self._close_dangling_tool_calls()
                 partial = (current_content or "").strip()
                 save_content = ""
+                if self._outrun("partial reply"):
+                    yield {"type": "final", "text": "", "cancelled": True, "error": False, "finish": finish}
+                    return
                 # In-place continue: partial prose goes INTO the prefill row;
                 # nothing generated → the row never left history, nothing lost.
                 in_place = bool(continue_from) and tool_call_count == 0
+                if partial and not metadata:
+                    # A stopped reply had no footer at all: no model, no time.
+                    # The call never ended, so the provider sent no usage:
+                    # these counts are the chars/4 estimate, and say so.
+                    try:
+                        metadata = usage_metadata(provider_key, effective_model, None, current_content,
+                                                  current_thinking, first_chunk_time or time.time(), time.time())
+                        metadata["stopped"] = True
+                    except Exception as e:
+                        logger.debug(f"[STREAMING] no footer for the stopped reply: {e}")
+                        metadata = None
                 if partial:
                     save_content = (prefill + current_content
                                     if has_prefill and (inline_prefill or in_place)
@@ -1783,6 +1853,12 @@ class StreamingChat:
                             final_metadata = event["metadata"]
                         forced_final_response = event.get("response")
                         break
+
+                # Stopped during the forced final answer, and a newer turn has the
+                # chat: this row would land after that turn's (re-check, 2026-12).
+                if self._outrun("forced final answer"):
+                    yield {"type": "final", "text": "", "cancelled": True, "error": False, "finish": None}
+                    return
 
                 if not final_metadata:
                     final_metadata = usage_metadata(provider_key, effective_model, forced_final_response,
@@ -1979,7 +2055,8 @@ class StreamingChat:
             # exits land here.
             if not self._typing_ended:
                 self._typing_ended = True
-                publish(Events.AI_TYPING_END, self._typing_payload())
+                if not self.outrun:         # the newer turn is the one typing now
+                    publish(Events.AI_TYPING_END, self._typing_payload())
             self.writes_done = True
             # The rows are written: a private turn stops holding the vault
             # open HERE, not at the route's end_stream, which waits for her

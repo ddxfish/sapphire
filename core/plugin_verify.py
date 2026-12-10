@@ -241,9 +241,24 @@ def _drop_bytecode(plugin_dir: Path) -> str:
     hash-based one without even looking at the source), and the signature
     covers sources only. So cached bytecode is never trusted: it goes, and
     Python recompiles from the files that were just verified."""
-    import shutil
+    import time
+    from core.fs_utils import rmtree_robust
     for d in [d for d in plugin_dir.rglob("__pycache__") if d.is_dir()]:
-        shutil.rmtree(d, ignore_errors=True)
+        # The robust remover clears a read-only bit (Windows) and goes on past
+        # one bad file; a second try a moment later gets past a file another
+        # process held for an instant (an antivirus scan). One cache that
+        # could not be removed used to refuse the whole signed plugin on the
+        # first attempt. What is STILL there after both is still refused:
+        # bytecode that cannot be removed cannot be trusted.
+        for attempt in (0, 1):
+            try:
+                rmtree_robust(d)
+            except Exception:
+                pass
+            if not d.exists():
+                break
+            if attempt == 0:
+                time.sleep(0.2)
         if d.exists():
             return d.relative_to(plugin_dir).as_posix()
     return ""

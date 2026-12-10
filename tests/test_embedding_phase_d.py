@@ -27,8 +27,8 @@ def test_local_embedder_passes_revision_to_hf():
     is reproducible. Scout finding: without this, silent upstream model
     drift changes the vector space out from under stored embeddings."""
     from core.embeddings import LocalEmbedder
-    src = inspect.getsource(LocalEmbedder._load)
-    assert 'revision=' in src, "LocalEmbedder._load must pass revision= to HF calls"
+    src = inspect.getsource(LocalEmbedder._load_once)        # the load itself (_load is its one-at-a-time door)
+    assert 'revision=' in src, "LocalEmbedder._load_once must pass revision= to HF calls"
     # And the default is sourced from config so users can pin
     mod_src = inspect.getsource(__import__('core.embeddings', fromlist=['']))
     assert 'EMBEDDING_MODEL_REVISION' in mod_src
@@ -107,7 +107,7 @@ def test_local_embedder_splits_importerror_from_generic():
     — the message should tell the user what to install. Scout finding #16:
     previously both paths logged the same generic 'Failed to load'."""
     from core.embeddings import LocalEmbedder
-    src = inspect.getsource(LocalEmbedder._load)
+    src = inspect.getsource(LocalEmbedder._load_once)
     # Three distinct ImportError handlers for onnxruntime / transformers / huggingface_hub
     assert src.count('ImportError') >= 3
     # Mentions VC++ for the Windows user specifically

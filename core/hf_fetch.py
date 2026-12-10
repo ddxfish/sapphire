@@ -85,9 +85,14 @@ def _open_log():
 def _pump(proc, inbox):
     for line in proc.stdout:
         try:
-            inbox.put(json.loads(line))
+            msg = json.loads(line)
         except ValueError:
-            pass
+            continue
+        # Only the worker's own messages. Native code can still write to the
+        # real stdout handle (Windows): a stray `1` is valid JSON, and the
+        # reader's `'host' in msg` on it raised TypeError out of the fetch.
+        if isinstance(msg, dict):
+            inbox.put(msg)
     inbox.put(None)
 
 

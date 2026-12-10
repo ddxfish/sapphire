@@ -139,7 +139,20 @@ def main():
         except Exception:
             words = str(e) or type(e).__name__
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {job.get('repo')}: {' <- '.join(kinds)}: {e}", file=sys.stderr)
-        _send(error=words, fatal=any(k in FATAL for k in kinds) or isinstance(e, (PermissionError, MemoryError)))
+        _send(error=words, fatal=any(k in FATAL for k in kinds) or isinstance(e, MemoryError)
+              or (isinstance(e, PermissionError) and not _held_for_a_moment(e)))
+
+
+def _held_for_a_moment(e) -> bool:
+    """A Windows sharing violation (winerror 32) or lock violation (33): an
+    antivirus or a sync client had the file open for an instant. A second try
+    works, so it is not the fatal kind a real "access denied" is."""
+    seen = 0
+    while e is not None and seen < 8:
+        if getattr(e, 'winerror', None) in (32, 33):
+            return True
+        e, seen = (e.__cause__ or e.__context__), seen + 1
+    return False
 
 
 if __name__ == '__main__':

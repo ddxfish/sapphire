@@ -59,14 +59,18 @@ def test_a_send_no_longer_keeps_its_own_copy_of_the_release():
 def test_a_stop_by_the_provider_is_explained_in_its_own_words():
     out = explain_block('refusal', {'category': 'cyber', 'explanation': 'This request  was flagged\nby a classifier.'})
     assert out == {'text': "The provider's safety check stopped this reply (cyber). "
-                           "It said: This request was flagged by a classifier.", 'category': 'cyber'}
+                           "It said: This request was flagged by a classifier. Delete or reword the message that "
+                           "led to it before going on, or the next replies may be stopped too.", 'category': 'cyber'}
     plain = explain_block('content_filter')
     assert plain == {'text': 'The provider stopped this reply (content_filter).', 'category': ''}
     assert explain_block('CONTENT_FILTER')['category'] == ''           # compared lower-case
     for fine in ('stop', 'end_turn', 'length', 'max_tokens', 'tool_calls', 'tool_use', '', None):
         assert explain_block(fine) is None
     long = explain_block('refusal', {'category': 'c' * 200, 'explanation': 'e' * 2000})
-    assert len(long['category']) == 60 and len(long['text']) < 480    # their words are capped, never trusted for size
+    assert len(long['category']) == 60 and len(long['text']) < 600    # their words are capped, never trusted for size
+    # Claude's category and explanation can both be null (its docs): our own words then
+    assert explain_block('refusal', {'category': None, 'explanation': None})['text'].startswith(
+        'The provider stopped this reply (refusal). Delete or reword')
     assert explain_block('refusal', 'not a dict')['category'] == ''
     assert {'refusal', 'content_filter'} <= set(BLOCK_FINISH) and not set(BLOCK_FINISH) & {'stop', 'length', 'max_tokens'}
 
@@ -143,7 +147,7 @@ def test_a_reply_the_safety_check_stopped_is_a_row_that_says_so(rig, monkeypatch
         row = rig.sm.get_messages()[-1]
     assert row['role'] == 'assistant' and row['content'] == 'Here is how you'    # the words before the stop stay
     blocked = row['metadata']['blocked']
-    assert blocked['category'] == 'cyber' and blocked['text'].endswith('It said: Stopped by a safety classifier.')
+    assert blocked['category'] == 'cyber' and 'It said: Stopped by a safety classifier. Delete or reword' in blocked['text']
     assert row['metadata']['finish'] == 'refusal'
 
 
@@ -205,3 +209,152 @@ def test_the_page_paints_a_stop_as_a_stop_not_a_failure():
     assert "if (failed.stopped) msgEl.classList.add('llm-stopped');" in ui
     css = _src('style.css')
     assert '.message.llm-error.llm-stopped .message-content {' in css
+
+
+# ── a stopped turn that a newer turn outran writes nothing more (the 2.16.7 list, L326) ──
+
+def test_admitting_a_new_turn_past_a_stopped_one_marks_it_outrun(rig):
+    """After Stop, a tool that will not return holds its chat for the grace
+    only; then the next turn is let in. The old stream is told so, in the
+    same locked step, and only when it was stopped and still has rows to write."""
+    with rig._acting():
+        old, old_id, chat = rig.chat.begin_stream(exclusive=True)
+        assert old.outrun is False
+        old.cancel_flag = True
+        old.__dict__['_cancel_seen'] = -1e9                 # its grace ran out long ago
+        new, new_id, _ = rig.chat.begin_stream(exclusive=True)
+        assert old.outrun is True and new.outrun is False
+        rig.chat.end_stream(old_id, chat)
+        # a stream that finished its writes, or was never stopped, is not marked
+        new.cancel_flag, new.writes_done = True, True       # stopped, and every row already written
+        third, third_id, _ = rig.chat.begin_stream(exclusive=True)
+        assert new.outrun is False
+        rig.chat.end_stream(new_id, chat), rig.chat.end_stream(third_id, chat)
+
+
+def _tool_that_returns_late(rig, monkeypatch):
+    """A turn that calls a tool; while the tool runs the person presses Stop,
+    the grace runs out, and a newer turn writes its rows. Then the tool returns."""
+    import turn_rig
+    fm = rig.fm
+    real = fm.execute_function
+    seen = {}
+
+    def slow(name, args, **kw):
+        with rig._acting():
+            mine = next(iter(rig.chat._streams_by_id.values()))
+            mine.cancel_flag = True                                   # Stop
+            mine.__dict__['_cancel_seen'] = -1e9                      # the grace is over
+            newer, newer_id, chat = rig.chat.begin_stream(exclusive=True)
+            rig.sm.add_user_message('the newer turn')
+            rig.sm.add_assistant_final(content='the newer reply')
+            rig.chat.end_stream(newer_id, chat)
+            seen['outrun'] = mine.outrun
+        return real(name, args, **kw)                                 # and only now the tool comes back
+    monkeypatch.setattr(fm, 'execute_function', slow)
+    rig.open('open')
+    rig.say({'tool': 'mind_save', 'args': {'what': 'slow'}}, 'never asked for')
+    out = rig.web('do the slow thing')
+    with rig._acting():
+        return out, rig.sm.get_messages(), seen
+
+
+def test_a_tool_that_returns_after_a_newer_turn_writes_nothing_under_it(rig, monkeypatch):
+    out, rows, seen = _tool_that_returns_late(rig, monkeypatch)
+    assert seen['outrun'] is True and out['final']['cancelled'] is True
+    assert [r['role'] for r in rows][-2:] == ['user', 'assistant']
+    assert rows[-1]['content'] == 'the newer reply'                    # the newer turn's reply is still the last row
+    after = rows[[r.get('content') for r in rows].index('the newer turn'):]
+    assert not any(r['role'] == 'tool' for r in after)                # no late tool result, no "[Cancelled...]" filler
+    assert 'Cancelled' not in str(after)
+    # what the model is sent stays valid: the old call with no result is dropped from the view
+    with rig._acting():
+        sent = rig.sm.get_messages_for_llm()
+    assert not any(m.get('tool_calls') for m in sent) and not any(m['role'] == 'tool' for m in sent)
+
+
+def test_a_stop_with_no_newer_turn_still_closes_its_own_tool_cycle(rig, monkeypatch):
+    """The guard only refuses a stream that was OUTRUN. An ordinary Stop keeps
+    its tool's result and stays a whole turn (release hunt 2026-11-06)."""
+    fm = rig.fm
+    real = fm.execute_function
+
+    def stop_during(name, args, **kw):
+        with rig._acting():
+            next(iter(rig.chat._streams_by_id.values())).cancel_flag = True
+        return real(name, args, **kw)
+    monkeypatch.setattr(fm, 'execute_function', stop_during)
+    rig.open('open')
+    rig.say({'tool': 'mind_save', 'args': {'what': 'x'}}, 'never asked for')
+    rig.web('save it')
+    with rig._acting():
+        rows = rig.sm.get_messages()
+    tools = [r for r in rows if r['role'] == 'tool']
+    assert len(tools) == 1 and 'mind_save ran' in tools[0]['content']  # its real result, written as before
+
+
+def test_a_stopped_reply_has_a_footer_that_says_stopped(rig, monkeypatch):
+    out, rows = _stopped_mid(rig, monkeypatch, [{'type': 'content', 'text': 'Once, on a rock, a keeper lit'}])
+    meta = rows[-1]['metadata']
+    assert meta['stopped'] is True and meta['provider'] and meta['tokens']['estimated'] is True
+    assert 'cumulative_tokens' not in meta
+    ui = _src('ui.js')
+    assert "if (meta.stopped) line.appendChild(" in ui
+
+
+# ── the re-check's finds (Opus, 2026-12) ─────────────────────────────────────
+
+def _web_lane(rig, text):
+    """A typed turn as the REAL web lane runs it (core/chat/turn.py Turn._run):
+    the wrapper stops reading at the first event it is handed after a Stop,
+    and closes the engine there. turn_rig.web drains every event instead."""
+    with rig._acting():
+        stream, sid, chat = rig.chat.begin_stream(exclusive=True)
+        gen = stream.chat_stream(text)
+        try:
+            for _ev in gen:
+                if stream.cancel_flag and not stream.llm_done:
+                    break
+        finally:
+            gen.close()
+            rig.chat.end_stream(sid, chat)
+        return rig.sm.get_messages()
+
+
+def test_a_stop_during_a_tool_keeps_the_tools_real_result_on_the_web_lane(rig, monkeypatch):
+    """The tool's row was written AFTER its event went out; the wrapper closed
+    the engine at that event, so a tool that had really run (a memory saved, a
+    mail sent) left "[Cancelled by user]" and the model was told it had not."""
+    fm = rig.fm
+    real = fm.execute_function
+
+    def stop_during(name, args, **kw):
+        with rig._acting():
+            next(iter(rig.chat._streams_by_id.values())).cancel_flag = True
+        return real(name, args, **kw)
+    monkeypatch.setattr(fm, 'execute_function', stop_during)
+    rig.open('open')
+    rig.say({'tool': 'mind_save', 'args': {'what': 'kept'}}, 'never asked for')
+    rows = _web_lane(rig, 'save it')
+    tools = [r for r in rows if r['role'] == 'tool']
+    assert len(tools) == 1 and 'mind_save ran' in tools[0]['content'], [r.get('content') for r in rows]
+    assert '[Cancelled by user]' not in str(rows)
+
+
+def test_the_remaining_late_writes_are_behind_the_same_guard():
+    import inspect
+    from core import cadence, commands
+    from core.chat import chat_tool_calling
+    src = inspect.getsource(chat_streaming.StreamingChat)
+    add_user = src[src.index('def _add_user'):src.index('def _keep_partial')]
+    assert 'if self._outrun("user row"):' in add_user
+    assert 'if self._outrun("forced final answer"):' in src
+    assert 'late=lambda' in src and 'if not self.outrun:' in src      # the text-tool path; the stray "typing ended"
+    tool = inspect.getsource(chat_tool_calling)
+    assert 'if late is not None and late():' in tool and 'history = image_sink = None' in tool
+    # cadence's row drop counted the NEWER turn's rows as its own, and deleted them
+    cad = inspect.getsource(cadence)
+    assert "if not keep_prompt and getattr(stream, 'outrun', False):" in cad
+    assert cad.index("getattr(stream, 'outrun', False)") < cad.index("dropped = _drop_last_turn(chat, 'thinking never finished'")
+    assert "not getattr(s, 'outrun', False)" in inspect.getsource(commands._asking_streams)
+

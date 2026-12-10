@@ -65,6 +65,8 @@ eq(usage(null).line, [], 'no metadata: no parts');
 eq(usage({}).line, [], 'no tokens: no parts');
 u = usage({ tokens: { prompt: 'x', cache_read_tokens: -5, content: NaN }, turn: { calls: 'many' } });
 eq(u.line, [], 'non-numbers count as nothing, never as NaN on the page');
+u = usage({ tokens: { content: 129, prompt: 0, estimated: true }, stopped: true });
+eq(u.line, ['129 out'], 'a stopped reply has no input count: never "0 in"');
 u = usage({ tokens: { content: 40, estimated: true } });
 ok(u.rows[u.rows.length - 1] === 'counts estimated — provider sent no usage', 'an estimate is said');
 ok(fmt(999) === 999 && fmt(1000) === '1.0k', 'fmt');

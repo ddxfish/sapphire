@@ -228,7 +228,7 @@ function renderEmailEditor(body, scope, item, helpers) {
         } catch (e) {
             btn.textContent = 'Error';
             btn.className = 'am-action-btn error';
-            helpers.showResult(false, esc(e.message));        // showResult writes HTML: never raw text
+            helpers.showResult(false, e.message);             // showResult writes text
         }
         setTimeout(() => { btn.textContent = 'Save'; btn.className = 'am-action-btn'; btn.disabled = false; }, 3000);
     });
@@ -301,13 +301,13 @@ function renderEmailEditor(body, scope, item, helpers) {
                     runTest();
                 } catch (e) {
                     trustBtn.disabled = false;
-                    helpers.showResult(false, esc(e.message));
+                    helpers.showResult(false, e.message);
                 }
             });
         } catch (e) {
             btn.textContent = '\u2717 Failed';
             btn.className = 'am-action-btn error';
-            helpers.showResult(false, esc(e.message));
+            helpers.showResult(false, e.message);
         }
         btn.disabled = false;
         resetTimer = setTimeout(() => { btn.textContent = 'Test'; btn.className = 'am-action-btn'; }, 6000);

@@ -551,7 +551,13 @@ def run_turn(chat, text, images=None, speak=None, source='cadence', on_event=Non
             if overthought or (not final and not errored and not tools_ran):
                 # no answer (a think loop, an empty reply): nothing to show or speak
                 final = ''
-                if not keep_prompt:
+                if not keep_prompt and getattr(stream, 'outrun', False):
+                    # A stopped turn that outlived its grace no longer "holds
+                    # the chat": a newer turn has written since, and the last
+                    # N live rows are ITS rows. Dropping them deleted the
+                    # person's message and her reply (re-check, 2026-12).
+                    logger.info(f"[CADENCE] '{chat}': a newer turn has this chat - this turn's rows are left as they are")
+                elif not keep_prompt:
                     # ...or keep: cadence's own prompt rows go. A door's content
                     # row (keep_prompt) stays - Stop on an agent's report used to
                     # erase the report itself (day-ruiner scout, 2026-10-07).

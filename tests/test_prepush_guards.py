@@ -94,8 +94,9 @@ _IMPORT_NAME = {'pillow': 'PIL', 'beautifulsoup4': 'bs4', 'pyyaml': 'yaml', 'pyt
 # imported, never named in a requirements file, and safe: each arrives with the package beside it
 COMES_WITH = {'starlette': 'fastapi', 'pydantic': 'fastapi', 'huggingface_hub': 'kokoro and faster-whisper',
               'serial': 'esptool (install/requirements-flash.txt), asked for only by the USB flasher'}
-# Known today, on the post-push list: tests/test_post_push_core_list.py holds its proof.
-KNOWN_UNDECLARED_IMPORTS = {'scipy'}
+# None known. (scipy in core/stt/utterance.py was here until 2026-12: its import is guarded now,
+# with a numpy fallback, and tests/test_post_push_core_list.py holds the proof.)
+KNOWN_UNDECLARED_IMPORTS = set()
 
 
 class _Unguarded(ast.NodeVisitor):

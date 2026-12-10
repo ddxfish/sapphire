@@ -116,7 +116,7 @@ def _keyed_calls(msgs: List[Dict[str, Any]]) -> set:
         for tc in m.get("tool_calls") or []:
             if not isinstance(tc, dict) or not tc.get("id"):
                 continue
-            args = (tc.get("function") or {}).get("arguments")
+            args = _fn(tc).get("arguments")
             try:
                 parsed = json.loads(args) if isinstance(args, str) else args
                 keyed = isinstance(parsed, dict) and bool(str(parsed.get("private_key") or "").strip())
@@ -145,7 +145,7 @@ def render_transcript(msgs: List[Dict[str, Any]], persona: str = "", room: bool 
         role = m.get("role", "?")
         text = _text_of(m.get("content"))
         if role == "assistant" and m.get("tool_calls"):
-            names = ", ".join(tc.get("function", {}).get("name", "?")
+            names = ", ".join(str(_fn(tc).get("name") or "?")
                               for tc in m["tool_calls"] if isinstance(tc, dict))
             text = f"{text}\n[called tools: {names}]".strip()
         elif role == "tool":
@@ -206,6 +206,14 @@ def _summary_pair(summary: str, source_msgs: List[Dict[str, Any]],
     if persona:
         reply["persona"] = persona
     return [{"role": "user", "content": marker, **stamp}, reply]
+
+
+def _fn(tool_call) -> dict:
+    """A tool call's `function` as a dict. A hand-edited or imported row can
+    hold a string or nothing there: `.get` on it raised AttributeError, the
+    job failed before any write and the dry run answered 500."""
+    f = tool_call.get("function") if isinstance(tool_call, dict) else None
+    return f if isinstance(f, dict) else {}
 
 
 # ── LLM plumbing ───────────────────────────────────────────────────────────
@@ -733,7 +741,9 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
     return {
         "chat": chat_name, "mode": mode,
         "messages_before": len(msgs), "messages_after": len(new_msgs),
-        "summary_pairs": len(pairs) // 2,
+        # the summaries only: a daily run hands back today's raw turns too,
+        # and four days read as "6 summary pairs"
+        "summary_pairs": sum(1 for p in pairs if p.get("compressed")) // 2,
         "summary_tokens_est": sum(count_tokens(_text_of(p.get("content")))
                                   for p in pairs),
         "backup_path": backup_path,
@@ -989,7 +999,21 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
         _priv = _read is None or bool(_read.get("private_chat"))    # unreadable: a private chat's until shown otherwise
     except Exception:
         _priv = True
-    nid = _notify.begin(begin, key='compress', go=go, owner=acting.person())      # the person's row, not the house's
+
+    def _give_back(why):
+        """The slot was taken above. If the job cannot even start (the
+        notice, the thread), nothing would ever free it: every later compress
+        answered "already running" until a restart."""
+        with _job_lock:
+            _job.update({"running": False, "done": True, "ok": False, "error": why,
+                         "finished": datetime.now().isoformat()})
+
+    try:
+        nid = _notify.begin(begin, key='compress', go=go, owner=acting.person())      # the person's row, not the house's
+    except Exception as e:
+        logger.error(f"Compress could not start (its notice): {type(e).__name__}")
+        _give_back("could not start")
+        return False, "The compress job could not start. Try again."
 
     def _run():
         def on_progress(msg):
@@ -1015,9 +1039,15 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                              "result": report,
                              "finished": datetime.now().isoformat()})
             logger.info(f"Compress '{chat_name}' done: {report}")
-            _notify.finish(nid, title=done(report))
-            if after:
-                after(report)
+            # The chat is rewritten and the job says ok. What follows only
+            # TELLS: if it raised inside this try, the except below wrote
+            # "failed" over a rewrite that had worked.
+            for told in ((lambda: _notify.finish(nid, title=done(report))),
+                         (lambda: after(report) if after else None)):
+                try:
+                    told()
+                except Exception as te:
+                    logger.warning(f"Compress finished; telling about it failed: {type(te).__name__}")
         except NothingToCompress as e:
             # Done, with nothing written and nothing published. The words name
             # no chat, so a private chat's row may carry them.
@@ -1037,6 +1067,15 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                              "error": str(e),
                              "finished": datetime.now().isoformat()})
 
-    acting.spawn(target=_run, daemon=True,
+    try:
+        acting.spawn(target=_run, daemon=True,
                      name=f"compress-{chat_name}").start()
+    except Exception as e:
+        logger.error(f"Compress could not start (its thread): {type(e).__name__}")
+        _give_back("could not start")
+        try:
+            _notify.finish(nid, failed=True, title=failed, body='It could not start. Try again.')
+        except Exception:
+            pass
+        return False, "The compress job could not start. Try again."
     return True, ""
