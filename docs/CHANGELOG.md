@@ -1,3 +1,9 @@
+# 2.17.12 - Local memory
+- Memories can be tagged local or cloud, local sees both, cloud sees cloud
+- Fixed cache buster listing devices online status
+- Calendar has a daemon for reminders
+- Cache % calculation better
+- Added block reasons when Claude blocks a request
 # 2.17.11 - Half way to v3
 - Stabilizing for half way mark to test
 - Backups are media-aware like Comfy, can exclude media folders

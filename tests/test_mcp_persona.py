@@ -457,3 +457,29 @@ def test_the_memory_door_against_the_real_mind_palace(world, palace_store):
     assert ok, text
     text, ok = mcp.call(world.system, 'memory_recent', {'count': 5}, persona='claude')
     assert 'the kettle is blue' not in text
+
+
+def test_a_save_at_the_door_reaches_the_engine_as_a_strangers(world, monkeypatch):
+    """The door has no model turn, so the Mind Palace took a save for the
+    app's own: its receipt matched names against every card, private ones
+    too ("linked: NAME"), and said so to a client outside. The door's reads
+    were a stranger's already; now the save is run as one (as_reader(False))."""
+    import contextlib
+    import sys
+    reader, seen = [], []
+
+    @contextlib.contextmanager
+    def as_reader(private):
+        reader.append(private)
+        try:
+            yield
+        finally:
+            reader.pop()
+
+    def save(content, **k):
+        seen.append(list(reader))
+        return 'Memory saved', True
+    monkeypatch.setitem(sys.modules, 'plugins.mindpalace.tools.palace_tools',
+                        SimpleNamespace(_save_memory=save, as_reader=as_reader))
+    mcp.call(world.system, 'memory_save', {'content': 'lunch with Sam'}, persona='claude')
+    assert seen == [[False]] and reader == []

@@ -95,6 +95,8 @@ def list_days(query=None, **_):
                 for cid, eid, name in cur.execute(
                         "SELECT g.src_id, e.id, e.name FROM edges g JOIN entities e ON e.id = g.dst_id "
                         "WHERE g.src_type = 'chunk' AND g.dst_type = 'entity' "
+                        # an API key is not told the name of a private card linked to a day it may read
+                        + ("AND e.wr_private = 0 " if pt.token_at_the_page() else '') +
                         f"AND g.src_id IN ({','.join('?' * len(part))}) ORDER BY g.id", part):
                     if not any(x['id'] == eid for x in by_id[cid]['entities']):
                         by_id[cid]['entities'].append({'id': eid, 'name': name})
@@ -193,6 +195,7 @@ def set_day_private(body=None, **_):
 _ISO_DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 
 
+@_page_read      # a WRITE, and still a stranger's when an API key calls it: linking by name answered for private cards
 def tag_day(body=None, **_):
     """POST days/tags {scope, source, action, ...}: the person's own corrections
     to what a day is linked to and which dates its card shows. The day's text
@@ -231,6 +234,8 @@ def tag_day(body=None, **_):
                                   (int(b.get('entity')),)).fetchone()
             except (TypeError, ValueError):
                 ent = None
+            if ent and pt.kept_entity(ent[0]):
+                ent = None                          # an API key: a private card is no card (it answered with its name)
             if not ent:
                 return {'error': 'That entity was not found'}, 404
             cur.execute("DELETE FROM edges WHERE src_type = 'chunk' AND dst_type = 'entity' AND dst_id = ? "

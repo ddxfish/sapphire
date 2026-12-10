@@ -804,6 +804,11 @@ def _read_self(scope, section=None, depth=0, extra_tools=True, stamp=True):
                 if block:
                     seen.update(int(m) for m in
                                 re.findall(r'^\[(\d+)\]', block, re.MULTILINE))
+                block = _wake_private(pt, scope, seen)
+                parts['private'] = block
+                if block:
+                    seen.update(int(m) for m in
+                                re.findall(r'^\[(\d+)\]', block, re.MULTILINE))
                 parts['important'] = _wake_important(pt, cursor, scope, depth, seen,
                                                      seen_ents)
             # The nag only while the sheet is mostly unwritten — a sheet
@@ -858,8 +863,9 @@ def _self_spider(pt, scope, seed_ids, depth, exclude_ids=(),
 
 
 _SHED_ORDER = (('spider', 'Connected memories'), ('important', 'Important memories'),
-               ('recent', 'Recent memories'), ('boxes', 'custom boxes'))
-_PART_ORDER = ('sheet', 'boxes', 'dashboard', 'ledger', 'goals', 'recent', 'important',
+               ('recent', 'Recent memories'), ('private', 'Recent private memories'),
+               ('boxes', 'custom boxes'))
+_PART_ORDER = ('sheet', 'boxes', 'dashboard', 'ledger', 'goals', 'recent', 'private', 'important',
                'empty', 'spider', 'tools')
 
 
@@ -951,6 +957,33 @@ def _wake_recent(pt, scope, depth, seen=()):
         return "\n◆ Recent memories\n" + parts[1]
     except Exception as e:
         logger.warning(f"[MINDPALACE] Wake recent skipped (sheet unaffected): {e}")
+        return ''
+
+
+PRIVATE_RECENT = 10
+
+
+def _wake_private(pt, scope, seen=()):
+    """For a reader on a private model only: the newest memories a cloud
+    model is not shown, whatever their layer. In the shared recent feed they
+    are crowded out by the busier cloud chats, and they are the ones only
+    this reader can bring up (Krem, 2026-12-10). `seen`: ids an earlier block
+    of this sheet already printed, so none is said twice. Nothing for a cloud
+    reader, and nothing while the filter is off (every reader is "private"
+    then, and the block would repeat the feed). Degrades to ''."""
+    try:
+        if not (pt._private_filter_on() and pt.reader_private()):
+            return ''
+        text, ok = pt._get_recent_memories(scope, count=PRIVATE_RECENT, trim=260,
+                                           exclude_ids=seen, private_only=True)
+        if not ok or text.startswith('No memories'):
+            return ''
+        parts = text.split('\n', 1)   # drop the tool's own header
+        if len(parts) < 2 or not parts[1].strip():
+            return ''
+        return "\n◆ Recent private memories (cloud models are not shown these)\n" + parts[1]
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] Wake private block skipped (sheet unaffected): {e}")
         return ''
 
 

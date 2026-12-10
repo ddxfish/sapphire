@@ -347,17 +347,71 @@ def test_the_keeper_asked_at_the_start_is_the_one_handed_each_day(world, monkeyp
     assert list(kp.kept) == [iso(9), iso(8)]
 
 
-def test_only_a_days_own_turns_are_given_and_a_day_with_a_summary_is_not_given_twice(world, monkeypatch):
-    """One rule with /extract-daily (_days_to_give): a plain compress summary
-    is no day's turn, and a day this chat already has a summary of is given
-    once. Two rules, and one command counted days the other skipped."""
-    kp = keeper(monkeypatch, recorded={iso(8)})
+def test_a_plain_compress_summary_is_no_days_turn(world, monkeypatch):
+    """One rule with /extract-daily (_days_to_give): a plain /compact summary
+    covers weeks under one stamp, so it is nobody's day. Older than the
+    window it leaves, as it always did."""
+    kp = keeper(monkeypatch)
     blend = [{'role': 'user', 'content': '[Compressed history: 40 messages]', 'timestamp': at(9), 'compressed': True},
              {'role': 'assistant', 'content': 'weeks, told at once', 'timestamp': at(9), 'compressed': True}]
-    sm = SM(blend + pair(8) + turn(at(8, 23), 2) + turn(at(7), 3) + turn(at(0), 5))
+    sm = SM(blend + turn(at(7), 3) + turn(at(0), 5))
     run(sm)
     assert list(kp.kept) == [iso(7)]
     assert says(sm.written) == ['question 5', 'answer 5 ans']
+
+
+@pytest.mark.parametrize('recorded', [True, False])
+def test_turns_on_a_day_whose_summary_is_still_in_the_chat_stay_until_they_can_be_saved(world, monkeypatch, recorded):
+    """The day's cut moved (a time zone was set, the day-start hour changed)
+    and two turns now fall on a day that was summarized without them. Counted
+    as "this chat already gave that day", they left with no copy anywhere:
+    not in the summary, not in memory."""
+    kp = keeper(monkeypatch, recorded={iso(8)} if recorded else ())
+    sm = SM(pair(8) + turn(at(8, 23), 2) + turn(at(0), 5))
+    if not recorded:                                                        # the summary waits, and the turns with it
+        with pytest.raises(compress.NothingToCompress) as e:
+            run(sm)
+        assert 'turns of a day whose summary is still in the chat' in str(e.value)
+        assert sm.written is None and kp.kept == {}                         # nothing left the chat
+    else:
+        report = run(sm)
+        assert kp.kept == {}                                                # not written while the summary is here
+        assert [m.get('compressed_day') for m in sm.written] == [None] * 4  # the recorded summary left
+        assert 'question 2' in str(sm.written)                              # the turns are still in the chat
+        assert 'turns of a day whose summary is still in the chat' in report['older_why']
+        again = SM(sm.written)                                              # the summary has left: now they are that day's turns
+        run(again)
+        assert list(kp.kept) == [iso(8)] and kp.kept[iso(8)]['messages'] == 2
+        assert says(again.written) == ['question 5', 'answer 5 ans']
+
+
+def test_a_long_backlog_is_written_a_fortnight_a_run(world, monkeypatch):
+    """A first /compact-daily on an old chat was every old day in one job
+    that cannot be stopped, holding the one slot the other chats wait for."""
+    kp = keeper(monkeypatch)
+    rows = []
+    for back in range(30, 10, -1):                                          # twenty missed nights
+        rows += turn(at(back), back)
+    sm = SM(rows + turn(at(0), 99))
+    report = run(sm)
+    assert len(kp.kept) == compress.OLDER_PER_RUN == 14 and list(kp.kept)[0] == iso(30)     # oldest first
+    assert report['older_saved'] == 14 and report['older_waiting'] == 6
+    assert '6 days more wait for the next run (14 older days a run)' in report['older_why']
+    assert len(sm.written) == 6 * 2 + 2                                     # the rest are still there, raw
+    again = SM(sm.written)
+    run(again)
+    assert len(kp.kept) == 20 and says(again.written) == ['question 99', 'answer 99 an']
+
+
+def test_a_memory_that_refuses_every_day_is_not_asked_once_per_missed_night_either(world, monkeypatch):
+    kp = keeper(monkeypatch)
+    monkeypatch.setattr(kp, 'keep_extracted', lambda sm, chat, d: 'the daily layer of this scope is full')
+    days = [(day(b), turn(at(b), b)) for b in range(15, 7, -1)]
+    saved, unsaved = compress._give_days(kp, SM([]), 'c', days, world, 2000)
+    assert saved == 0 and len(world.prompts) == 3                           # three summaries written for nothing, not eight
+    assert [w for _, w in unsaved] == ['the daily layer of this scope is full'] * 3 + ['not tried in this run'] * 5
+    monkeypatch.setattr(kp, 'keep_extracted', lambda sm, chat, d: 1 / 0)    # memory itself raising is told as that
+    assert compress._give_days(kp, SM([]), 'c', days[:1], world, 2000)[1][0][1] == 'memory could not take it (ZeroDivisionError)'
 
 
 def test_everything_old_and_saved_still_leaves_the_last_turn(world, monkeypatch):
@@ -390,7 +444,7 @@ def test_keeps_days_three_answers(monkeypatch):
     assert compress.keeps_days(sm, 'c') == (False, 'a room chat')
 
 
-def test_the_switch_is_the_persons_not_whether_the_plugin_loaded(monkeypatch):
+def test_the_switch_is_the_persons_not_whether_the_plugin_loaded(monkeypatch, tmp_path):
     """A palace blocked at boot (an edit not re-signed, a missing dependency)
     is `enabled: False` in the loader's memory while the person's switch on
     disk stays on. Read from memory, it was "off": every old day rolled off
@@ -412,7 +466,18 @@ def test_the_switch_is_the_persons_not_whether_the_plugin_loaded(monkeypatch):
     lists['disabled'] = ['mindpalace']
     assert compress._keeper_switched_on() is False
     monkeypatch.setattr(plugin_loader, '_plugins', {'email': {'enabled': True, 'manifest': {}}})
+    lists['disabled'] = []
+    monkeypatch.setattr('core.plugin_loader.SYSTEM_PLUGINS_DIR', tmp_path / 'system')
+    monkeypatch.setattr('core.plugin_loader.USER_PLUGINS_DIR', tmp_path / 'user')
     assert compress._keeper_switched_on() is False                          # not installed
+    (tmp_path / 'system' / 'mindpalace' / '__pycache__').mkdir(parents=True)
+    assert compress._keeper_switched_on() is False                          # a removed plugin's leftovers are not a plugin
+    (tmp_path / 'system' / 'mindpalace' / 'plugin.json').write_text('{ not json', encoding='utf-8')
+    assert compress._keeper_switched_on() is None                           # its manifest is there and would not read: cannot say
+    lists['enabled'] = ['mindpalace']
+    assert compress._keeper_switched_on() is True
+    lists['enabled'], lists['disabled'] = [], ['mindpalace']
+    assert compress._keeper_switched_on() is False                          # the classic engine's pin, or the person's switch
     monkeypatch.setattr(plugin_loader, 'wanted_on', lambda name: 1 / 0)
     assert compress._keeper_switched_on() is None
 

@@ -267,6 +267,7 @@ def _search_rows(pt, cur, search, where, params, limit, offset):
         [f'%{search}%'] + params + [limit, offset]).fetchall()
 
 
+@_page_read      # a WRITE, and still a stranger's when an API key calls it: its receipt named private cards
 def create_chunk(body=None, **_):
     """Add from the UI. body: content, scope, layer, entity, label, favorite,
     private_key. Funnels through _save_memory so caps, entity upsert, metadata
@@ -715,6 +716,10 @@ def delete_entity(eid=None, **_):
         own = cur.execute('SELECT id, meta FROM chunks WHERE entity_id = ?',
                           (eid,)).fetchall()
         chunk_ids = [r[0] for r in own]
+        if pt.token_at_the_page() and any(pt.kept_row(c) for c in chunk_ids):
+            # a visible card can hold facts a private model wrote: deleting it
+            # deleted those too, for good, by a key that was never shown them
+            return {'error': 'This card holds memories this API key is not shown, so the key cannot delete it.'}, 403
         for _cid, meta_raw in own:
             pt._tombstone_row(cur, meta_raw, row[1])
         if chunk_ids:

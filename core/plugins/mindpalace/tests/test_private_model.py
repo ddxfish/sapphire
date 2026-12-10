@@ -927,3 +927,249 @@ def test_a_key_cannot_write_by_number_what_it_is_not_shown(palace):
     assert src.count('pt.kept_row(cid)') == 3 and src.count('pt.kept_entity(') == 4
     assert (PLUGIN / 'routes' / 'daily_routes.py').read_text(encoding='utf-8').count('pt.kept_day(scope, source)') == 2
     assert 'row[2] and pt.token_at_the_page()' in (PLUGIN / 'routes' / 'self_routes.py').read_text(encoding='utf-8')
+
+
+# ─── A private card and a cloud model's fact (2026-12-10) ────────────────────
+#
+# A card a private model made is private, and with it every fact filed there.
+# A cloud model that was told of the same person filed its fact on that card:
+# private with the card, and gone from the sight of the model that saved it.
+
+def _cloud_reads(word):
+    turn(CLOUD)
+    return pt._search_memory(word, 's')[0]
+
+
+def test_a_cloud_models_fact_about_a_private_card_is_kept_where_it_can_read_it(palace):
+    turn(LOCAL, 'glm')
+    mine = _save('Tom told me about the surgery', layer='entities', entity='Tom')
+    turn(CLOUD, 'opus')
+    msg, ok = pt._save_memory('Tom is my brother and lives in Oslo', 's', layer='entities', entity='tom')
+    assert ok and "not filed on 'tom'" in msg and 'kept for private models' in msg and 'layer: events' in msg
+    assert 'entity:' not in msg
+    cid = int(msg.split('ID: ')[1].split(',')[0])
+    with pt._get_connection() as conn:
+        assert conn.execute('SELECT layer, entity_id, wr_private FROM chunks WHERE id = ?', (cid,)).fetchone() == ('events', None, 0)
+        assert conn.execute("SELECT COUNT(*) FROM edges WHERE src_type = 'chunk' AND src_id = ?", (cid,)).fetchone()[0] == 0
+    text = _cloud_reads('Oslo')
+    assert 'lives in Oslo' in text and 'surgery' not in text     # nothing it saved is lost to it
+    assert _ent('Tom')[3] == 1 and _row(mine)[2] == 1            # and nothing private became public by itself
+    assert 'Tom' not in pt._list_entities('s')[0].split('\n')[0]
+    assert 'Tom' not in _cloud_ledger().replace('Tom is my brother', '')     # the line of its own save aside
+
+
+def test_only_the_persons_switch_releases_a_card_and_then_each_fact_is_on_its_own_mark(palace):
+    turn(LOCAL, 'glm')
+    _save('Tom told me about the surgery', layer='entities', entity='Tom')
+    turn(None)
+    assert browse.set_entity_private(eid=_ent('Tom')[0], body={'private': False})['success']
+    turn(CLOUD, 'opus')
+    msg, ok = pt._save_memory('Tom is my brother and lives in Oslo', 's', layer='entities', entity='Tom')
+    assert ok and 'entity: Tom' in msg and 'not filed' not in msg
+    text = _cloud_reads('Tom')
+    assert 'lives in Oslo' in text and 'surgery' not in text and 'only available on private models' in text
+    assert '1 fact, 1 more only on private models' in pt._list_entities('s')[0]
+    turn(LOCAL)
+    both = pt._search_memory('Tom', 's')[0]
+    assert 'lives in Oslo' in both and 'surgery' in both
+
+
+def test_the_roster_counts_only_live_unkeyed_private_facts(palace):
+    turn(CLOUD, 'opus')
+    _save('Ana keeps the spare key', layer='entities', entity='Ana')
+    turn(LOCAL, 'glm')
+    _save('Ana is in hospital', layer='entities', entity='Ana')
+    _save('Ana has a locker code', layer='entities', entity='Ana', private_key='k1')
+    gone = _save('Ana used to live in Bergen', layer='entities', entity='Ana')
+    with pt._get_connection() as conn:
+        conn.execute("UPDATE chunks SET meta = json_set(COALESCE(meta, '{}'), '$.superseded_at', 'x') WHERE id = ?", (gone,))
+        conn.commit()
+    turn(CLOUD, 'opus')
+    assert '1 fact, 1 more only on private models' in pt._list_entities('s')[0]
+
+
+def test_the_person_and_a_private_model_still_file_on_a_private_card(palace):
+    turn(LOCAL, 'glm')
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+    msg, ok = pt._save_memory('Dr Lee works Tuesdays', 's', layer='entities', entity='Dr Lee')
+    assert ok and 'entity: Dr Lee' in msg and 'not filed' not in msg
+    turn(None)                                                   # the app has no turn, and sees every card
+    msg, ok = pt._save_memory('Dr Lee has a new office', 's', layer='entities', entity='Dr Lee')
+    assert ok and 'entity: Dr Lee' in msg and _ent('Dr Lee')[3] == 1
+
+
+def test_a_cloud_librarian_does_not_promote_onto_a_private_card(palace, monkeypatch):
+    turn(LOCAL, 'glm')
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+    turn(CLOUD, 'opus')
+    cid = _save('the cardiologist appointment is on Friday')
+    monkeypatch.setattr(librarian_tools, '_open_pass', {'kind': 'sort', 'ids': {cid}, 'scope': 's'})
+    msg, ok = librarian_tools._promote(cid, 'entities', entity='Dr Lee')
+    assert not ok and 'kept for private models' in msg and 'another layer' not in msg and _ent('Dr Lee')[3] == 1
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM chunks WHERE layer = 'entities'").fetchone()[0] == 1
+
+
+# ─── An API key with no turn is a stranger to the app's write routes too ─────
+
+def test_an_api_keys_save_is_not_swallowed_by_a_private_card_or_told_its_name(palace, monkeypatch):
+    """The read routes run a key as a stranger. The add-a-memory route shared
+    her tools' code as "the app": a fact a key filed on a private card was
+    lost to it, and the receipt's name matching knew every private card
+    ("linked: Samantha", "'sam' is a nickname of Samantha")."""
+    turn(LOCAL, 'glm')
+    _save('Samantha told me about the surgery', layer='entities', entity='Samantha')
+    with pt._get_connection() as conn:
+        conn.execute("UPDATE entities SET meta = ? WHERE name = 'Samantha'", (json.dumps({'fields': {'nicknames': 'Sam'}}),))
+        conn.commit()
+    turn(None)
+    said = []
+    real = pt._save_memory
+    monkeypatch.setattr(pt, '_save_memory', lambda *a, **k: (said.append(real(*a, **k)), said[-1])[1])
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)
+    browse.create_chunk(body={'content': 'note for Samantha', 'scope': 's', 'layer': 'entities', 'entity': 'Samantha'})
+    assert 'kept for private models' in said[-1][0] and 'layer: events' in said[-1][0]
+    browse.create_chunk(body={'content': 'lunch with Sam on Friday', 'scope': 's'})
+    assert 'Samantha' not in said[-1][0] and 'linked' not in said[-1][0]     # the nickname in the text names nobody to it
+    browse.create_chunk(body={'content': 'about the trip', 'scope': 's', 'entity': 'Sam'})
+    assert 'Samantha' not in said[-1][0] and 'no card by that name' in said[-1][0]
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: False)             # the person, in the app: every card
+    browse.create_chunk(body={'content': 'lunch with Sam on Monday', 'scope': 's'})
+    assert 'linked: Samantha' in said[-1][0]
+
+
+def test_a_job_an_api_key_started_still_links_to_every_card(palace, monkeypatch):
+    """A key's strangeness is said at the route, never inside cloud_turn():
+    decided there, the metadata backfill, an import or a library scan that a
+    key's request started stopped linking to private cards, and marked those
+    rows done for good."""
+    turn(LOCAL, 'glm')
+    _save('Samantha told me about the surgery', layer='entities', entity='Samantha')
+    turn(None)
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)              # the thread carries the key's door
+    assert not pt.cloud_turn()
+    with pt._get_connection() as conn:
+        assert [n for _i, n, _a in md.entity_aliases(conn.cursor(), 's')] == ['Samantha']
+
+
+def test_an_api_key_cannot_learn_a_private_cards_name_from_a_days_tags(palace, monkeypatch):
+    from plugins.mindpalace.routes import daily_routes
+    from plugins.mindpalace.tools import daily
+    turn(LOCAL, 'glm')
+    _save('Samantha told me about the surgery', layer='entities', entity='Samantha')
+    eid = _ent('Samantha')[0]
+    turn(None)
+    src, now = 'day:2026-11-02:2026-11-02T23:00:00', pt._now()
+    with pt._get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("INSERT INTO chunks (layer, scope, content, label, meta, created, updated, chunk_index, source) "
+                    "VALUES ('daily', 's', 'A public day.', '2026-11-02', '{}', ?, ?, 0, ?)", (now, now, src))
+        cid = cur.lastrowid
+        pt._stamp_writer(cur, cid, writer=(CLOUD, 'opus'))
+        cur.execute("INSERT INTO edges (src_type, src_id, dst_type, dst_id, kind, weight, created) "
+                    "VALUES ('chunk', ?, 'entity', ?, ?, 1.0, ?)", (cid, eid, daily.EDGE_KIND, now))   # linked by the person
+        conn.commit()
+    body = {'scope': 's', 'source': src}
+    assert 'Samantha' in str(daily_routes.list_days(query={'scope': 's'}))               # the person sees the link
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)
+    assert 'Samantha' not in str(daily_routes.list_days(query={'scope': 's'}))
+    out = daily_routes.tag_day(body={**body, 'action': 'unlink', 'entity': eid})         # by id: its name was the answer
+    assert out[1] == 404 and 'Samantha' not in str(out)
+    out = daily_routes.tag_day(body={**body, 'action': 'link', 'name': 'samantha'})      # by name: yes or no was the answer
+    assert out[1] == 404 and 'No entity is called' in out[0]['error']
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM edges WHERE dst_type = 'entity' AND dst_id = ?", (eid,)).fetchone()[0] == 1
+
+
+def test_an_api_key_cannot_delete_a_card_that_holds_facts_it_is_not_shown(palace, monkeypatch):
+    """A visible card can hold a private model's facts. Deleting the card
+    deleted them too, for good: there is no trash on that road."""
+    turn(CLOUD, 'opus')
+    _save('Ana keeps the spare key', layer='entities', entity='Ana')
+    _save('Bo waters the plants', layer='entities', entity='Bo')
+    turn(LOCAL, 'glm')
+    _save('Ana is in hospital', layer='entities', entity='Ana')
+    turn(None)
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: True)
+    out = browse.delete_entity(eid=_ent('Ana')[0])
+    assert out[1] == 403 and _ent('Ana') is not None
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM chunks WHERE content LIKE 'Ana%'").fetchone()[0] == 2
+    assert not isinstance(browse.delete_entity(eid=_ent('Bo')[0]), tuple) and _ent('Bo') is None    # one it sees whole
+    monkeypatch.setattr(pt, 'token_at_the_page', lambda: False)
+    assert not isinstance(browse.delete_entity(eid=_ent('Ana')[0]), tuple) and _ent('Ana') is None  # the person may
+
+
+# ─── The self sheet's block for a private model: its newest private memories ─
+
+def _sheet(depth=1):
+    text, ok = self_tools._read_self('s', depth=depth, extra_tools=False, stamp=False)
+    assert ok, text
+    return text
+
+
+def test_a_private_model_reads_its_newest_private_memories_on_the_sheet_and_none_twice(palace):
+    """In the shared recent feed they are crowded out by the busier cloud
+    chats; they are the ones only this reader can bring up."""
+    turn(LOCAL, 'glm')
+    private = [_save(f'a private matter number {i}') for i in range(14)]
+    turn(CLOUD, 'opus')
+    for i in range(12):                                          # the cloud chat is the busier one
+        _save(f'cloud chatter number {i}')
+    turn(LOCAL, 'glm')
+    sheet = _sheet()
+    assert '◆ Recent private memories (cloud models are not shown these)' in sheet
+    block = sheet.split('◆ Recent private memories')[1].split('\n◆')[0]
+    shown = [int(x) for x in __import__('re').findall(r'^\[(\d+)\]', block, __import__('re').MULTILINE)]
+    assert shown == sorted(private, reverse=True)[:10]           # the newest ten, newest first
+    every = [int(x) for x in __import__('re').findall(r'^\[(\d+)\]', sheet, __import__('re').MULTILINE)]
+    assert len(every) == len(set(every))                         # no memory is printed twice on one sheet
+
+
+def test_private_memories_the_recent_feed_already_shows_are_not_repeated(palace):
+    turn(LOCAL, 'glm')
+    for i in range(3):
+        _save(f'a private matter number {i}')
+    sheet = _sheet()
+    assert 'a private matter number 2' in sheet and '◆ Recent private memories' not in sheet
+
+
+def test_a_cloud_model_gets_no_private_block_and_neither_does_anyone_with_the_filter_off(palace, monkeypatch):
+    turn(LOCAL, 'glm')
+    for i in range(14):
+        _save(f'a private matter number {i}')
+    turn(CLOUD, 'opus')
+    for i in range(12):
+        _save(f'cloud chatter number {i}')
+    sheet = _sheet()
+    assert 'Recent private memories' not in sheet and 'a private matter' not in sheet
+    monkeypatch.setattr(pt, '_private_filter_on', lambda: False)
+    turn(LOCAL, 'glm')
+    assert 'Recent private memories' not in _sheet()             # every reader is "private" then: it would repeat the feed
+
+
+def test_the_private_block_holds_a_private_persons_facts_too(palace):
+    """A fact is a private-model row by its own mark or by its card's."""
+    turn(LOCAL, 'glm')
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+    turn(CLOUD, 'opus')
+    for i in range(20):
+        _save(f'cloud chatter number {i}')
+    turn(LOCAL, 'glm')
+    block = _sheet().split('◆ Recent private memories')[1]
+    assert 'Dr Lee is the cardiologist' in block
+
+
+def test_the_private_block_is_memories_not_goal_rows(palace):
+    """Goal rows are memory rows too (layer goals). The goals block shows the
+    goals; a private goal's subtasks and notes came up here as "[goals] ..."."""
+    turn(LOCAL, 'glm')
+    msg, ok = goal_tools._create('s', 'find a new cardiologist', subtasks=['ask Dr Lee for a referral'])
+    assert ok, msg                               # the goals block claims the goal; its subtask is a row of its own
+    _save('a private matter')
+    turn(CLOUD, 'opus')
+    for i in range(20):
+        _save(f'cloud chatter number {i}')
+    turn(LOCAL, 'glm')
+    block = _sheet().split('◆ Recent private memories')[1].split('\n◆')[0]
+    assert 'a private matter' in block and 'referral' not in block and '[goals]' not in block

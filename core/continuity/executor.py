@@ -469,6 +469,36 @@ class ContinuityExecutor:
                 current_event_data.reset(_ev_token)
     
     @staticmethod
+    def _keep_to_the_chats_private_pin(task_settings: Dict[str, Any], chat_settings: Dict[str, Any]) -> None:
+        """A chat set to ONE provider that is ticked "Local / private server"
+        keeps its words on private models: its own turns never fall back
+        (resolve._pinned: "set to X only, so nothing else was tried"). A task
+        run in that chat brought its own brain (the task's, its persona's, or
+        Auto) and was handed the chat's whole history: a nightly task in a
+        local-only chat sent its transcript to whatever cloud model Auto
+        picked, every night. The task now runs on the chat's provider and
+        model, unless its own provider is a private one too. A chat on Auto,
+        or pinned to a cloud provider, is untouched."""
+        from core.chat.llm_providers.resolve import is_local, normalize_pair
+        chat_key, chat_model = normalize_pair(chat_settings.get("llm_primary"), chat_settings.get("llm_model"))
+        if chat_key in ("auto", "none"):
+            return
+        try:
+            if not is_local(chat_key):
+                return
+            task_key = normalize_pair(task_settings.get("provider"), "")[0]
+            if task_key not in ("auto", "none") and is_local(task_key):
+                return
+        except Exception as e:
+            # cannot tell which providers are private: the chat's own is the
+            # one its words already go to
+            logger.warning(f"[Continuity] Private check failed, the task runs on its chat's provider: {type(e).__name__}")
+        if task_settings.get("provider") != chat_key:
+            logger.info(f"[Continuity] The task's chat is set to the private provider '{chat_key}' only: "
+                        f"the task runs on it, not on '{task_settings.get('provider') or 'auto'}'")
+        task_settings["provider"], task_settings["model"] = chat_key, chat_model
+
+    @staticmethod
     def _extract_task_settings(task: Dict[str, Any]) -> Dict[str, Any]:
         """Extract execution settings from a task dict for ExecutionContext.
         Scope keys are pulled dynamically from SCOPE_REGISTRY so new plugin scopes
@@ -968,6 +998,7 @@ class ContinuityExecutor:
             # is read for a private chat's task, never because the prompt
             # alone is private (ExecutionContext._build_prompt).
             task_settings["chat_private"] = bool(chat_settings.get("private_chat"))
+            self._keep_to_the_chats_private_pin(task_settings, chat_settings)
             ctx = ExecutionContext(
                 self.system.llm_chat.function_manager,
                 self.system.llm_chat.tool_engine,

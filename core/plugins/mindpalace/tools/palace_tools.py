@@ -1511,7 +1511,11 @@ def reader_private() -> bool:
 def cloud_turn() -> bool:
     """A model turn whose provider is not private. For code the app's own
     routes share with her tools (the contact book, name matching): the app
-    has no turn and must keep seeing every row."""
+    has no turn and must keep seeing every row.
+    An API key is not the app, but it is not decided here: a route a key may
+    call runs it as the stranger it is (page_read, as_reader). Decided here,
+    every background job a key's request started (the metadata backfill, an
+    import, a library scan) lost its links to private cards for good."""
     try:
         if _reader.get() is not None:
             return not reader_private()
@@ -2180,7 +2184,12 @@ def _list_entities(scope: str, kind: str = None, limit: int = 50) -> tuple:
             gate = _private_sql('e.wr_private')
             q = ("SELECT e.id, e.name, e.kind, e.meta, e.mentions, "
                  "(SELECT COUNT(*) FROM chunks c WHERE c.entity_id = e.id"
-                 + (" AND c.wr_private = 0" if gate else '') + ") "
+                 + (" AND c.wr_private = 0" if gate else '') + "), "
+                 # a visible card whose facts a private model wrote: she is told they are there
+                 + ("(SELECT COUNT(*) FROM chunks c WHERE c.entity_id = e.id AND c.wr_private = 1 "
+                    "AND c.private_key IS NULL AND json_extract(c.meta, '$.pruned_at') IS NULL "
+                    "AND json_extract(c.meta, '$.superseded_at') IS NULL) "
+                    if gate else "0 ") +
                  "FROM entities e WHERE e.scope IN (?, 'global')"
                  + (f" AND {gate}" if gate else ''))
             params = [scope]
@@ -2208,7 +2217,7 @@ def _list_entities(scope: str, kind: str = None, limit: int = 50) -> tuple:
                       if f.get('type') != 'bool' and f.get('key') != 'nicknames']
         lines = [f"{len(rows)}{'+' if more else ''} {kind + ' ' if kind else ''}"
                  f"entit{'y' if len(rows) == 1 and not more else 'ies'} in this scope:"]
-        for eid, name, ekind, meta_raw, mentions, nfacts in rows:
+        for eid, name, ekind, meta_raw, mentions, nfacts, nkept in rows:
             try:
                 f = (json.loads(meta_raw or '{}') or {}).get('fields') or {}
             except Exception:
@@ -2216,6 +2225,8 @@ def _list_entities(scope: str, kind: str = None, limit: int = 50) -> tuple:
             nicks = ' '.join(str(f.get('nicknames') or '').split())
             head = name + (f" ({ekind})" if ekind and not kind else '')
             bits = ([f"aka {nicks}"] if nicks else []) + [f"{nfacts} fact{'s' if nfacts != 1 else ''}"]
+            if nkept:
+                bits.append(f"{nkept} more only on private models")
             lines.append(f"• {head} — {', '.join(bits)}")
             for key, label in fields:
                 val = ' '.join(str(f.get(key) or '').split())
@@ -2251,6 +2262,28 @@ def upsert_entity(cursor, name: str, scope: str, kind: str = None, imported: boo
     eid = cursor.lastrowid
     _stamp_writer(cursor, eid, table='entities', imported=imported)
     return eid
+
+
+# ─── A private card and a cloud model's fact (2026-12-10) ────────────────────
+# A card a private model makes is private, and with it (the person rule)
+# every fact filed there. So a cloud model that was later told of the same
+# person filed its fact on a card it is not shown: private with the card,
+# and never seen again by the model that saved it. Now that fact is kept as
+# an ordinary memory and the receipt says why.
+# The card itself is released by ONE door only, the person's switch in the
+# app (routes/browse.py, set_entity_private): each fact is then back on its
+# own writer's mark. A version of this that shared the card by itself, once
+# a cloud model named it, was built and taken out the same day: it made a
+# private thing public with nobody asking (a fact restored from the trash
+# came back public, an import lost the person's pin, and a cloud model could
+# share a card by guessing a name).
+
+def _card_kept(cursor, name, scope) -> bool:
+    """Is the card a fact under this name would be filed on (upsert_entity's
+    own lookup: this name, this scope) one kept for private models?"""
+    r = cursor.execute('SELECT wr_private FROM entities WHERE name = ? COLLATE NOCASE AND scope = ?',
+                       (name, scope)).fetchone()
+    return bool(r and r[0])
 
 
 # ─── Formatting ──────────────────────────────────────────────────────────────
@@ -2503,6 +2536,15 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
         entity_note = ''
         if layer == 'entities':
             entity, entity_note = _resolve_entity_name(entity, scope)
+        # A private card does not exist for this turn's model (or for an API
+        # key or MCP client, which the door runs as a stranger), and its fact
+        # was filed there all the same (_card_kept, above). It is kept as an
+        # ordinary memory and the receipt says why.
+        kept_card = None
+        if layer == 'entities' and cloud_turn():
+            with _get_connection() as conn:
+                if _card_kept(conn.cursor(), entity, scope):
+                    layer, kept_card = 'events', entity
         if layer == 'knowledge':
             # v3: knowledge lives in the Library. Her save contract keeps
             # working — label (or the first words) titles the note. No 512
@@ -2690,6 +2732,9 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
         bits = [f"ID: {chunk_id}", _fmt_day(now), f"layer: {layer}"]
         if entity and layer == 'entities':
             bits.append(f"entity: {entity}")
+        elif kept_card:
+            bits.append(f"not filed on '{kept_card}': that card is kept for private models, so this is an "
+                        f"ordinary memory")
         elif entity and not about:
             # No advice to file it under layer=entities: a card she cannot see
             # from this turn (a local model's private one) may bear the name.
@@ -3170,10 +3215,13 @@ def _search_memory(query: str, scope: str, limit: int = 10, label: str = None,
 
 def _get_recent_memories(scope: str, count: int = 10, label: str = None,
                          layer: str = None, private_key: str = None,
-                         trim: int = None, exclude_ids=None, day: str = None) -> tuple:
+                         trim: int = None, exclude_ids=None, day: str = None,
+                         private_only: bool = False) -> tuple:
     # trim / exclude_ids: internal callers only (the wake leg) — per-record
     # char cut at a word boundary ([id] + search_memory reaches the full
     # text) and ids an earlier wake block already showed (Upcoming).
+    # private_only: internal too (the sheet's block for a private model):
+    # only rows a cloud model is not shown.
     try:
         # Clamp: SQLite LIMIT -1 = unlimited — count=-1 poured the whole
         # scope into her context (Lane-5 scout, 2026-07-27).
@@ -3202,6 +3250,8 @@ def _get_recent_memories(scope: str, count: int = 10, label: str = None,
         #   (Krem's live catch, 2026-07-16). Archived versions are already
         #   gone via _read_filters.
         where += " AND json_extract(c.meta, '$.section') IS NULL"
+        if private_only:
+            where += f" AND {_private_chunk('c')} AND c.layer != 'goals'"
         if not layer:
             # - plugin-mirrored rows: sync-time timestamps, one vault sync
             #   would flood the feed (Sapphire's live catch, 2026-07-12).

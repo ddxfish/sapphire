@@ -777,7 +777,19 @@ class PluginLoader:
             return None
         info = self._plugins.get(name)
         if not info:
-            return False
+            # Not discovered. Its manifest may be there and not read (a
+            # half-applied update): that is a plugin that failed to load, not
+            # one the person switched off. The manifest, not the folder: an
+            # update leaves a removed plugin's __pycache__ behind.
+            if name in self._get_enabled_list():
+                return True
+            if name in self._get_disabled_list():
+                return False
+            try:
+                there = any((d / name / "plugin.json").exists() for d in (SYSTEM_PLUGINS_DIR, USER_PLUGINS_DIR))
+            except Exception:
+                there = True
+            return None if there else False
         if info.get("enabled") or name in self._get_enabled_list():
             return True
         return bool((info.get("manifest") or {}).get("default_enabled")) and name not in self._get_disabled_list()

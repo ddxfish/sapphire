@@ -314,19 +314,113 @@ def test_her_compact_daily_waits_for_her_turn(sm, jobs):
     assert jobs[0]['target_tokens'] == 4000
 
 
-def test_her_refused_compact_says_why_without_naming_the_other_chat(sm, monkeypatch):
-    """The start is refused when another compact holds the slot. The person got
-    "AI could not start the daily compact" and no reason. The refusal's own
-    words name the other chat, which may be a private one: never those."""
-    told = []
+def _waiter(monkeypatch, told, notes):
+    """The slot waiter, run in place of its thread with no real sleeping."""
+    monkeypatch.setattr(commands, '_tell', lambda chat, title, level='info': told.append((title, level)))
+    monkeypatch.setattr('core.ghost_messages.leave_note', lambda chat, line: notes.append(line))
+    monkeypatch.setattr('time.sleep', lambda s: None)
+    monkeypatch.setattr('core.acting.spawn', lambda target, **k: SimpleNamespace(start=target))
+    commands._slot_waiters.clear()
+
+
+def test_her_compact_waits_for_the_slot_another_chats_compact_holds(sm, monkeypatch):
+    """Two chats with a nightly task in the same minute: the second start was
+    refused ("Nothing was queued; run it again later") after she had been
+    told it would run, and nothing tried again. One of the two chats was
+    never compacted."""
+    told, notes, calls = [], [], []
+    busy = [True, True, True, False]            # the other compact ends after a while
+
+    def start(sm_, chat, **k):
+        calls.append(chat)
+        return (False, "A compress job is already running.") if len(calls) == 1 else (True, '')
+    monkeypatch.setattr('core.chat.compress.start_compress_job', start)
+    monkeypatch.setattr('core.chat.compress.get_job_status',
+                        lambda: {'running': busy.pop(0) if len(busy) > 1 else busy[0]})
+    _waiter(monkeypatch, told, notes)
+    commands.run('/compact-daily', 'c', by='ai')
+    commands.finish_turn(sm, 'c')
+    assert calls == ['c', 'c']                  # refused once, started once the slot was free
+    assert told == [('The daily compact waits for another compact to finish, then runs', 'info')]
+    assert notes == [] and not commands._slot_waiters
+
+
+def test_a_compact_that_never_gets_the_slot_tells_the_person_and_her(sm, monkeypatch):
+    """Never the other chat's name: it may be a private one."""
+    told, notes = [], []
     monkeypatch.setattr('core.chat.compress.start_compress_job',
                         lambda sm_, chat, **k: (False, "A compress job is already running (chat 'lawyer-notes')"))
     monkeypatch.setattr('core.chat.compress.get_job_status', lambda: {'running': True, 'chat': 'lawyer-notes'})
-    monkeypatch.setattr(commands, '_tell', lambda chat, title, level='info': told.append((title, level)))
+    clock = iter(range(0, 10 ** 9, 3600))       # an hour a look
+    monkeypatch.setattr('time.monotonic', lambda: next(clock))
+    _waiter(monkeypatch, told, notes)
     commands.run('/compact-daily', 'c', by='ai')
     commands.finish_turn(sm, 'c')
-    assert told == [('AI could not start the daily compact: another compact was still running. '
-                     'Nothing was queued; run it again later.', 'error')]
+    assert told[-1] == ('AI could not start the daily compact: it could not start within three hours '
+                        '(another compact was running, or this chat was busy). Run it again later.', 'error')
+    assert len(notes) == 1 and 'did not run' in notes[0] and 'left exactly as it was' in notes[0]
+    assert 'lawyer' not in str(told) + str(notes) and not commands._slot_waiters
+
+
+def test_a_compact_starts_on_the_chats_model_as_it_is_then_not_as_it_was_when_asked(sm, monkeypatch):
+    """Hers starts when her turn ends, or hours later when the slot frees. The
+    chat was moved onto a private provider meanwhile: its whole history was
+    still summarized by the cloud model it had left."""
+    started, told, notes = [], [], []
+    monkeypatch.setattr('core.chat.compress.start_compress_job',
+                        lambda sm_, chat, **k: (started.append(k), (len(started) > 1, 'A compress job is already running.'))[1])
+    monkeypatch.setattr('core.chat.compress.get_job_status', lambda: {'running': False})
+    now = {'llm_primary': 'claude', 'llm_model': 'opus'}
+    monkeypatch.setattr(sm, 'read_chat_settings', lambda chat: dict(now))
+    real_sleep = []
+
+    def moved(_s):                              # while it waits, the person pins the chat to the local model
+        now.update(llm_primary='glm-local', llm_model='glm-5')
+        real_sleep.append(1)
+    _waiter(monkeypatch, told, notes)
+    monkeypatch.setattr('time.sleep', moved)
+    commands.run('/compact-daily', 'c', by='ai')
+    commands.finish_turn(sm, 'c')
+    assert [(k['provider_key'], k['model']) for k in started] == [('claude', 'opus'), ('glm-local', 'glm-5')]
+
+
+def test_a_refusal_that_is_not_the_slot_is_said_at_once_not_waited_on(sm, monkeypatch):
+    told, notes = [], []
+    monkeypatch.setattr('core.chat.compress.start_compress_job', lambda sm_, chat, **k: (False, 'The compress job could not start. Try again.'))
+    monkeypatch.setattr('core.chat.compress.get_job_status', lambda: {'running': False})
+    _waiter(monkeypatch, told, notes)
+    commands.run('/compact-daily', 'c', by='ai')
+    commands.finish_turn(sm, 'c')
+    assert told == [('AI could not start the daily compact: see the log.', 'error')] and not commands._slot_waiters
+
+
+def test_a_waiting_compact_holds_off_while_she_is_replying_and_drops_with_its_chat(sm, monkeypatch):
+    told, notes, calls = [], [], []
+    monkeypatch.setattr('core.chat.compress.start_compress_job',
+                        lambda sm_, chat, **k: (calls.append(chat), (len(calls) > 1, 'A compress job is already running.'))[1])
+    running = [True, False, False, False]
+    monkeypatch.setattr('core.chat.compress.get_job_status', lambda: {'running': running.pop(0) if running else False})
+    looks = []
+
+    def streaming(chat):
+        looks.append(1)
+        return len(looks) <= 2                  # finish_turn's own look, then one reply still running
+    monkeypatch.setattr(sm, 'is_streaming', streaming)
+    _waiter(monkeypatch, told, notes)
+    commands.run('/compact-daily', 'c', by='ai')
+    sm.streaming = False
+    with commands._lock:
+        waiting = commands._pending.pop(commands._k('c'))
+    waiting[0][0]()                             # her turn ended
+    assert calls == ['c', 'c'] and len(looks) >= 2
+
+    started = []                                # the chat is gone or sealed by the time the slot frees
+    monkeypatch.setattr('core.chat.compress.get_job_status', lambda: {'running': False})
+    monkeypatch.setattr(sm, 'read_chat_settings', lambda chat: None)
+    commands._slot_waiters.clear()
+    told.clear()
+    commands._wait_for_the_slot('c', lambda: started.append(1) or (True, ''))
+    assert not started and not commands._slot_waiters and not [t for t in told if t[1] == 'error']
 
 
 def test_her_stopped_turn_drops_the_compact(sm, jobs, monkeypatch):

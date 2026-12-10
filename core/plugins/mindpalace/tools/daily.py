@@ -488,7 +488,13 @@ def _record(pt, sm, scope, chat, settings, pairs):
         guess = chat_writer(chat, settings) if any(said_writer(p) is None for p in todo) else None
 
         def writer_of(p):
-            return said_writer(p) or ((guess, False) if guess else None)
+            who = said_writer(p)
+            if who is None and p.get('by') is not None:
+                # A stamp that is there and cannot be read (a hand-edited or
+                # imported row). Taken for "no stamp", the chat's model of
+                # today was guessed: a private model's day, public.
+                return (guess or ('unknown', None)), True
+            return who or ((guess, False) if guess else None)
 
         def names_for(private):
             # A cloud model's day does not link to a private-model person.

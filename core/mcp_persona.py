@@ -290,7 +290,13 @@ def _memory(persona, name, args):
     label = args.get('label') or None
     # The scope goes in by name on every call. It is never ambient and never the client's to give.
     if name == 'memory_save':
-        return mt._save_memory(str(args.get('content') or ''), label=label, scope=scope)
+        # No turn here, so the engine took this save for the app's own: the
+        # receipt's name matching knew every private card ("linked: NAME"),
+        # and said so to a client outside. Its reads are a stranger's already.
+        import contextlib
+        stranger = getattr(mt, 'as_reader', None)
+        with (stranger(False) if stranger else contextlib.nullcontext()):
+            return mt._save_memory(str(args.get('content') or ''), label=label, scope=scope)
     if name == 'memory_search':
         return mt._search_memory(str(args.get('query') or ''), limit=_whole(args.get('limit'), 10, 50),
                                  label=label, scope=scope)

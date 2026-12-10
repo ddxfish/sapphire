@@ -1121,10 +1121,23 @@ def _older(session_manager, chat_name: str, plan: Dict[str, Any]) -> Dict[str, A
         out["leaves"], out["why"] = 0, str(detail)
         return out
     waiting = [p for p, ok in zip(pairs, held["pairs"]) if not ok]
-    given = set(held["days"]) | {d.isoformat() for d, _, _ in plan["kept"]} | {d.isoformat() for d, _, _ in pairs}
-    out["give"] = _days_to_give(old, given)[0]
-    out["stay"], out["leaves"] = waiting, plan["dropped"] - len(waiting)
-    out["why"] = "their summaries are not saved to memory yet" if waiting else ""
+    # Turns that fell on a day this chat still holds a summary of (the day's
+    # cut moved: a time zone set, another day-start hour) are in no summary.
+    # They stay with it. Once it has left, they are that day's own turns and
+    # are handed over like any missed night. Counted as "this day was given"
+    # (as /extract-daily counts them), they left with no copy anywhere.
+    paired = {d for d, _, _ in pairs}
+    loose = sorted((day, start, rows) for day, (start, rows) in old.items() if day in paired)
+    rest = {day: v for day, v in old.items() if day not in paired}
+    give = _days_to_give(rest, set(held["days"]))[0]
+    later = [(day, *old[day]) for day, _ in give[OLDER_PER_RUN:]]
+    out["give"] = give[:OLDER_PER_RUN]
+    out["stay"] = waiting + loose + later
+    out["leaves"] = (len(pairs) - len(waiting)) + (len(rest) - len(later))
+    out["why"] = "; ".join(filter(None, (
+        "their summaries are not saved to memory yet" if waiting else "",
+        "turns of a day whose summary is still in the chat" if loose else "",
+        f"{_n_days(len(later))} more wait for the next run ({OLDER_PER_RUN} older days a run)" if later else "")))
     return out
 
 
@@ -1138,6 +1151,11 @@ def _hand_over(keeper, session_manager, chat_name: str, day: date, rows, pair, p
 
 
 GIVE_UP_AFTER = 3   # older days that fail in one run before the rest are left for the next
+# Older days one run writes. A first /compact-daily on a chat of a year would
+# be a year of model calls inside one job that cannot be stopped, holding the
+# one slot every other chat's compact waits for. The rest stay as they are
+# and the next run takes the next lot; /extract-daily does them all at once.
+OLDER_PER_RUN = 14
 
 
 def _give_days(keeper, session_manager, chat_name: str, days, provider, target_tokens: int, *,
@@ -1149,8 +1167,9 @@ def _give_days(keeper, session_manager, chat_name: str, days, provider, target_t
     A day that fails STAYS in the chat and the run goes on: failing the whole
     job for it left the days inside the window uncompacted too, every night,
     for as long as that one day could not be written (a model that refuses
-    it, a full scope). After GIVE_UP_AFTER failures the rest are left for the
-    next run: a model that is down is not asked once per missed night."""
+    it, a full scope). After GIVE_UP_AFTER days have failed the rest are left
+    for the next run: a model that is down, or a memory that is full, is not
+    asked once per missed night."""
     saved, unsaved = 0, []
     for i, (day, rows) in enumerate(days):
         if len(unsaved) >= GIVE_UP_AFTER:
@@ -1161,9 +1180,14 @@ def _give_days(keeper, session_manager, chat_name: str, days, provider, target_t
         try:
             pair = compress_messages(rows, "whole", provider, target_tokens, instructions=instructions,
                                      persona=persona, day=day, daily_instructions=wording, note=note)
-            why = _hand_over(keeper, session_manager, chat_name, day, rows, pair, persona, extracted=False)
         except Exception as e:
+            pair = None
             why = f"its summary failed ({str(e)[:200] or type(e).__name__})"
+        if pair is not None:
+            try:
+                why = _hand_over(keeper, session_manager, chat_name, day, rows, pair, persona, extracted=False)
+            except Exception as e:
+                why = f"memory could not take it ({type(e).__name__})"
         if why:
             unsaved.append((day, why))
             logger.warning(f"[COMPRESS] {day.isoformat()} is older than the days kept and was not saved "

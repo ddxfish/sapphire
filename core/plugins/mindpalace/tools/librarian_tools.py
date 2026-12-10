@@ -1240,6 +1240,10 @@ def _promote(memory_id, layer, entity=None, content=None, kind=None):
         if len(text) > PART_MAX_CHARS:
             return f"Promoted content must stay under {PART_MAX_CHARS} chars — distill it.", False
         entity_id, tier = None, None
+        if layer == 'entities' and pt.cloud_turn() and pt._card_kept(cursor, entity, row[2]):
+            # filed there it would be private with the card, out of this model's own sight
+            return (f"Not promoted: the card '{entity}' is kept for private models. Leave this memory "
+                    f"where it is."), False
         if layer == 'entities':
             entity_id = pt.upsert_entity(cursor, entity, row[2], kind=kind)
             tier = 2  # facts; headlines stay librarian/import territory

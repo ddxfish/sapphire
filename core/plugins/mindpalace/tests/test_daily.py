@@ -1988,3 +1988,22 @@ def test_a_full_scope_leaves_a_missed_day_in_the_chat_until_there_is_room(tmp_pa
         report = compress._compress_chat(mgr, 'diary', 'daily', CLOUD, 'opus', 2000, 1, backup=False)
         assert report['older_saved'] == 1 and report['older_waiting'] == 0
         assert len(mgr.export_chat('diary')['messages']) == 4 and len(_rows()) == 1
+
+
+@pytest.mark.parametrize('stamp', ['glm-local', {'provider': '', 'private': True}, {'provider': 7}, ['x'], {}])
+def test_a_writer_stamp_that_is_there_but_cannot_be_read_is_a_private_day(stamp):
+    """A hand-edited or imported row. Taken for "no stamp", the chat's model
+    of today was guessed: a private model's day in a chat now on a cloud
+    model was recorded for every reader."""
+    rows = _pair('2026-11-01', 'A day whose writer cannot be told.')
+    for r in rows:
+        r['compressed_by'] = stamp
+    assert daily.record_chat('main', SM(rows))['days'] == ['2026-11-01']        # the chat is on a cloud model
+    assert {r[8] for r in _rows()} == {1}
+    fm.tool_context.set({'provider': CLOUD, 'model': 'opus', 'chat': 'c'})
+    assert 'No days' in daily.search_text('writer cannot', S)
+
+
+def test_a_pair_with_no_stamp_at_all_still_takes_the_chats_model():
+    assert daily.record_chat('main', SM(_pair('2026-11-01', 'Written before 2.18.')))['days'] == ['2026-11-01']
+    assert {(r[8], r[10]) for r in _rows()} == {(0, CLOUD)}

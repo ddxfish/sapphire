@@ -59,7 +59,7 @@ Time-based tasks are half the picture: Sapphire can also react to outside events
 | **Persona** | Auto-fills prompt, voice, toolset, model, scopes, and more from a persona profile. You can still override individual settings. |
 | **Prompt** | Which prompt preset to use. |
 | **Toolset** | Which tools the AI can access. "none" disables tools entirely. |
-| **LLM Provider** | Which AI backend. "Auto" uses your default. |
+| **LLM Provider** | Which AI backend. "Auto" uses your default. A task that runs in a chat set to one provider you marked "Local / private server" runs on that chat's provider and model instead, unless the task's own provider is a private one too: the task is handed the chat's whole history, and a local-only chat's words stay on private models. |
 | **Model** | Specific model override (optional). |
 | **Private** | Force this task onto local providers only. Auto-checked when the pinned prompt requires privacy. |
 | **Chat Name** | Blank = invisible background run, no chat saved. Filled = run in that chat and keep history. |
@@ -170,6 +170,7 @@ KEY FIELDS:
 - inject_datetime: true = the date and time ride the per-turn ghost note in front of the task's message (never the system prompt, so a cached prompt stays cached); the old value 'date' means the same as true
 - tts_enabled: server speakers; browser_tts: an open browser tab instead; voice / pitch / speed: overrides (0.5-2.0, null = current default)
 - privacy_required: local providers only; auto-set when the pinned prompt requires privacy
+- chat_target on a chat PINNED to a provider ticked private (is_local): the task runs on the chat's provider+model, whatever the task or its persona names, unless the task's own provider is private too (the task reads the chat's whole history). A chat on Auto or pinned to a cloud provider: the task's own brain, as before
 - context_limit: whole-request token budget (system + tools + history + reply), 0 = CONTEXT_LIMIT; max_parallel_tools / max_tool_rounds: per-task execution limits, 0 = app default
 - max_runs: auto-disable after N runs (0 = unlimited); delete_after_run: delete the task once its runs finish
 - *_scope keys (memory_scope, people_scope, plugin scopes): per-task mind scopes, default 'none'

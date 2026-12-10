@@ -270,10 +270,19 @@ def _compact_daily(chat, args, by):
     told = ' Each day is written with your instructions.' if note else ''
 
     def _start():
+        # The chat's model as it is NOW: hers starts when her turn ends, or
+        # hours later when the slot frees. A chat moved onto a private
+        # provider meanwhile was still summarized by the one it had left.
+        now = sm.read_chat_settings(chat)
+        if now is None:
+            return False, "The chat's settings could not be read just now."
+        who = now.get('persona') or ''
+        if who and not persona_manager.exists(who):
+            who = ''
         return compress.start_compress_job(
-            sm, chat, mode='daily', provider_key=settings.get('llm_primary') or 'auto',
-            model=settings.get('llm_model') or '', target_tokens=tokens, keep_last_turns=1,
-            backup=not settings.get('private_chat'), persona=persona, note=note,
+            sm, chat, mode='daily', provider_key=now.get('llm_primary') or 'auto',
+            model=now.get('llm_model') or '', target_tokens=tokens, keep_last_turns=1,
+            backup=not now.get('private_chat'), persona=who, note=note,
             tell_her=by != 'user')
 
     if by == 'user':
@@ -288,17 +297,84 @@ def _compact_daily(chat, args, by):
     def _apply():
         ok, err = _start()
         logger.info(f"[COMMANDS] AI /compact-daily: {'started' if ok else err}")
-        if not ok:
-            # The one refusal there is: another compact holds the slot. Its own
-            # words name that chat, which may be a private one, so not those.
-            busy = compress.get_job_status().get('running')
-            _tell(chat, 'AI could not start the daily compact: ' + (
-                'another compact was still running. Nothing was queued; run it again later.' if busy
-                else 'see the log.'), 'error')
+        if ok:
+            return
+        if _slot_taken(err) or compress.get_job_status().get('running'):
+            # Another compact holds the one slot: two chats with a nightly task
+            # in the same minute. She had been told "when this turn ends", the
+            # start was refused, and nothing tried again: one of the two chats
+            # was never compacted. It waits for the slot instead.
+            _wait_for_the_slot(chat, _start)
+        else:
+            _tell(chat, 'AI could not start the daily compact: see the log.', 'error')
 
     defer(chat, _apply)
     return {'ok': True, 'say': f'When this turn ends, the chat will be compacted into one summary '
                                f'per finished day (at most about {tokens} tokens each); today stays as it is.' + told}
+
+
+def _slot_taken(err) -> bool:
+    """Is this refusal "another compress job holds the slot" (compress._start_job's two wordings)?"""
+    return 'compress job is' in (err or '')
+
+
+SLOT_WAIT_SECONDS = 3 * 3600        # a night's backlog on a local model can hold the slot for a long while
+SLOT_WAIT_STEP = 20
+_slot_waiters = set()               # (person, chat) with a compact waiting for the slot
+
+
+def _wait_for_the_slot(chat, start):
+    """Her /compact-daily, refused because another compact was running: try
+    again when that one has ended. One waiter per chat. It gives up after
+    SLOT_WAIT_SECONDS, and then both the person and she are told."""
+    from core import acting
+    key = _k(chat)
+    with _lock:
+        if key in _slot_waiters:
+            return
+        _slot_waiters.add(key)
+
+    def gave_up(why):
+        _tell(chat, f'AI could not start the daily compact: {why}', 'error')
+        try:
+            from core import ghost_messages
+            ghost_messages.leave_note(chat, f"The /compact-daily you started here did not run: {why}. "
+                                            f"This chat was left exactly as it was.")
+        except Exception as e:
+            logger.warning(f"[COMMANDS] She could not be told her compact did not run: {type(e).__name__}")
+
+    def wait():
+        import time
+        from core.chat import compress
+        try:
+            deadline = time.monotonic() + SLOT_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(SLOT_WAIT_STEP)
+                if compress.get_job_status().get('running'):
+                    continue
+                sm = _sm()
+                if sm.read_chat_settings(chat) is None:
+                    logger.info("[COMMANDS] The chat a compact was waiting for is gone or sealed: dropped")
+                    return
+                if sm.is_streaming(chat) or _cut_refused(sm, chat, 'compact-daily'):
+                    continue                # a reply is running there, or a call: after it
+                ok, err = start()
+                if ok:
+                    logger.info("[COMMANDS] AI /compact-daily: started after waiting for the slot")
+                    return
+                if not _slot_taken(err):
+                    logger.info(f"[COMMANDS] AI /compact-daily after waiting: {err}")
+                    return gave_up('see the log.')      # refused for another reason than the slot
+            gave_up('it could not start within three hours (another compact was running, or this chat '
+                    'was busy). Run it again later.')
+        except Exception as e:
+            logger.error(f"[COMMANDS] Waiting for the compact slot failed: {e}", exc_info=True)
+        finally:
+            with _lock:
+                _slot_waiters.discard(key)
+
+    _tell(chat, 'The daily compact waits for another compact to finish, then runs')
+    acting.spawn(target=wait, daemon=True, name='compact-wait').start()
 
 
 def _extract_daily(chat, args, by):
