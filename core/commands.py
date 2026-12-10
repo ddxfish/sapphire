@@ -293,6 +293,9 @@ def _compact_daily(chat, args, by):
 
     if has_deferred(chat):
         return {'ok': False, 'say': 'A command is already waiting for this turn to end.'}
+    nothing = compress.nothing_to_compact(sm, chat)
+    if nothing:
+        return {'ok': True, 'say': f'{nothing}. Nothing was started.'}
 
     def _apply():
         ok, err = _start()

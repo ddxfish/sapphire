@@ -201,13 +201,8 @@ class ContinuityExecutor:
         # Current date/time for context
         from datetime import datetime as _dt
         try:
-            import config as _cfg
-            tz_name = getattr(_cfg, 'USER_TIMEZONE', '')
-            if tz_name:
-                from zoneinfo import ZoneInfo
-                now = _dt.now(ZoneInfo(tz_name))
-            else:
-                now = _dt.now().astimezone()
+            from core import clock
+            now = clock.now()           # the person's clock: "UTC" left at its default is this computer's own
         except Exception:
             now = _dt.now()
         parts.append(f"Current time: {now.strftime('%Y-%m-%d %H:%M %Z').strip()}")

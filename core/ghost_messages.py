@@ -104,10 +104,11 @@ def row(text):
 def _datetime_contribution() -> Optional[str]:
     """Build the current-datetime line. None if unavailable."""
     try:
-        from zoneinfo import ZoneInfo
-        tz_name = getattr(config, 'USER_TIMEZONE', 'UTC') or 'UTC'
-        now = datetime.now(ZoneInfo(tz_name))
-        return f"Time: {now.strftime('%A, %B %d, %Y at %I:%M %p')} ({tz_name})"
+        # the person's clock (core/clock.py): with no zone ever chosen she was
+        # told UTC's time, hours from the wall clock of the person she talks to
+        from core import clock
+        now = clock.now()
+        return f"Time: {now.strftime('%A, %B %d, %Y at %I:%M %p')} ({clock.label(now)})"
     except Exception:
         try:
             now = datetime.now()

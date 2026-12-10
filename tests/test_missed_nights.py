@@ -556,3 +556,19 @@ def test_such_rows_older_than_the_window_are_not_handed_to_memory(world, monkeyp
     run(sm)
     assert kp.kept == {} and world.prompts == []
     assert says(sm.written) == ['question 5', 'answer 5 ans']               # they leave, as rows with no words always did
+
+
+# ── asked before a run: is there anything to do? ──
+
+def test_nothing_to_compact_answers_without_a_model_or_a_write(world, monkeypatch):
+    keeper(monkeypatch)
+    quiet = SM(pair(2) + turn(at(0), 5))
+    assert 'Nothing new to compact' in compress.nothing_to_compact(quiet, 'c')
+    assert compress.nothing_to_compact(SM(turn(at(1), 1) + turn(at(0), 5)), 'c') == ''      # yesterday is still raw
+    assert compress.nothing_to_compact(SM(turn(at(9), 1) + turn(at(0), 5)), 'c') == ''      # a missed night is work too
+    assert world.prompts == [] and quiet.written is None
+
+    class Gone(SM):
+        def export_chat(self, chat):
+            return None
+    assert compress.nothing_to_compact(Gone([]), 'c') == ''                                 # cannot tell: the job will say

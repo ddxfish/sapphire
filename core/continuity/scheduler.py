@@ -54,13 +54,70 @@ def task_in_active_hours(task, hour=None) -> bool:
 
 
 def _user_now():
-    """Get current time in user's configured timezone."""
+    """Now on the person's clock (core/clock.py): the zone they chose, or
+    this computer's own when none was ever chosen. The untouched default
+    "UTC" used to be taken literally here, so a task set for 04:05 on a
+    computer that is not on UTC fired at 04:05 UTC, hours from the day the
+    compact and the calendar were cutting on local time."""
     try:
-        import config
-        tz_name = getattr(config, 'USER_TIMEZONE', 'UTC') or 'UTC'
-        return datetime.now(ZoneInfo(tz_name))
+        from core import clock
+        return clock.now()
     except Exception:
-        return datetime.now(ZoneInfo('UTC'))
+        return datetime.now().astimezone()
+
+
+def clock_moved(tasks, now=None) -> list:
+    """The tasks whose time of day moved when "UTC" stopped being taken
+    literally: [(name, was, now)] as "Mon 23:05" on this computer's clock.
+    Only on an install with no zone chosen whose computer is not on UTC, and
+    only tasks made under the old clock (their `created` stamp says +00:00:
+    it was written by _user_now, which was UTC then)."""
+    from datetime import timezone
+    try:
+        from core import clock
+        here = now or clock.now()
+        if not clock.unset() or not here.utcoffset():
+            return []
+    except Exception:
+        return []
+    out = []
+    for t in tasks:
+        try:
+            if not t.get("enabled", True) or task_type(t) in EVENT_TYPES or not t.get("schedule"):
+                continue
+            if not str(t.get("created") or "").endswith("+00:00"):
+                continue
+            cron = _get_croniter()
+            was = cron(t["schedule"], here.astimezone(timezone.utc)).get_next(datetime).astimezone(here.tzinfo)
+            new = cron(t["schedule"], here).get_next(datetime)
+            if was.strftime("%H:%M") != new.strftime("%H:%M") or was.date() != new.date():
+                out.append((str(t.get("name") or "Unnamed"), was.strftime("%a %H:%M"), new.strftime("%a %H:%M")))
+        except Exception:
+            continue
+    return out
+
+
+def tell_clock_moved(tasks) -> bool:
+    """Said once, ever: which tasks fire at another hour now, and the one
+    setting that chooses the clock."""
+    moved = clock_moved(tasks)
+    if not moved:
+        return False
+    try:
+        from core import clock, notify
+        lines = "; ".join(f"{n}: was {was}, now {new}" for n, was, new in moved[:12])
+        more = f"; and {len(moved) - 12} more" if len(moved) > 12 else ""
+        notify.notify(
+            "Scheduled tasks now run on this computer's clock", level='warning', source='continuity',
+            key='clock-utc-moved', once=True, go={'view': 'scheduled'},
+            body=(f"No time zone was ever set (it still says UTC), so until this update scheduled tasks ran on "
+                  f"UTC while day summaries and the calendar used this computer's clock ({clock.label()}). "
+                  f"Tasks follow this computer's clock now too. Next run of each, in local time: {lines}{more}. "
+                  f"Set your time zone in your profile to choose the clock; to keep UTC, choose Etc/UTC."))
+        return True
+    except Exception as e:
+        logger.warning(f"[Continuity] The clock notice could not be posted: {type(e).__name__}")
+        return False
 
 
 def _phone_key(s):
@@ -1619,6 +1676,12 @@ class ContinuityScheduler:
         
         logger.info("[Continuity] Scheduler loop running")
         check_count = 0
+        try:
+            with self._lock:
+                held = list(self._tasks.values())
+            tell_clock_moved(held)
+        except Exception as e:
+            logger.debug(f"[Continuity] clock notice skipped: {e}")
         
         while self._running:
             try:

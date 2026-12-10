@@ -766,6 +766,32 @@ class PluginLoader:
         info = self.get_plugin_info(name)
         return info is None or bool(info.get("enabled"))
 
+    def may_run_code(self, name: str) -> bool:
+        """May code from this plugin be run NOW? The loader's own rule
+        (_load_plugin_inner), asked again by a host that executes another
+        plugin's files long after the load: a game's engine at first Play, a
+        story pack when the library is read. Signed and verified: yes. A
+        signature that does not match (edited, tampered): never. No
+        signature at all: only while the person allows unsigned plugins
+        (ALLOW_UNSIGNED_PLUGINS), or in managed mode when its files passed
+        validation at load. The Game Room asked for `verified` alone, so an
+        unsigned game never ran even with unsigned plugins allowed (Krem,
+        2026-12-10: "it's time to open up game room")."""
+        info = self._plugins.get(name)
+        if not info or not info.get("enabled"):
+            return False
+        if info.get("verified"):
+            return True
+        if info.get("verify_msg") != "unsigned":
+            return False
+        if info.get("verify_tier") == "validated":
+            return True
+        try:
+            import config
+            return bool(config.ALLOW_UNSIGNED_PLUGINS)
+        except Exception:
+            return False
+
     def wanted_on(self, name: str) -> Optional[bool]:
         """Does the person want `name` on, running or not? `enabled` in memory
         goes False when a plugin is BLOCKED at load (an edit not re-signed, a

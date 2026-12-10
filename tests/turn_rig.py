@@ -220,6 +220,8 @@ class Rig:
         epoch = T0.timestamp()
         still = types.SimpleNamespace(time=lambda: epoch, monotonic=lambda: epoch)
         mp.setattr(ghost_messages, 'datetime', _frozen_datetime(), raising=False)
+        from core import clock          # her time line reads the person's clock (core/clock.py): held still too
+        mp.setattr(clock, 'now', lambda: T0)
         mp.setattr(ghost_messages, '_time', still, raising=False)
         for module in (prompt_state, budget, idle):
             mp.setattr(module, 'time', still, raising=False)

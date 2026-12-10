@@ -396,3 +396,16 @@ def test_a_try_again_that_fails_leaves_the_saved_pick_alone(harness):
     assert h.settings.get('STT_PROVIDER') == 'none'
     assert h.rows.ended[1][3].endswith('Kept off.')
 
+
+
+def test_try_again_is_refused_while_the_failed_job_is_still_letting_go(harness, monkeypatch):
+    """The row turns red a moment before the job gives its slot back. A click
+    in that moment joined the dying job: nothing retried, and the row read
+    "Trying again" with no button left."""
+    started = []
+    monkeypatch.setattr(ps, 'start', lambda items, **kw: started.append(items))
+    monkeypatch.setattr(ps, 'busy', lambda key: {'value': 'faster_whisper'} if key == 'STT_PROVIDER' else None)
+    with pytest.raises(RuntimeError, match='still finishing'):
+        ps._retry('STT_PROVIDER=faster_whisper')
+    assert started == []
+    assert ps._retry('TTS_PROVIDER=kokoro') == "Trying again." and started == [[('TTS_PROVIDER', 'kokoro')]]

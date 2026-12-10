@@ -47,9 +47,8 @@ _DAY_WORDS = {'mo': 0, 'tu': 1, 'we': 2, 'th': 3, 'fr': 4, 'sa': 5, 'su': 6}
 def tz_name():
     """Sapphire's configured zone, '' when it is unset (the machine's clock is used)."""
     try:
-        import config as cfg
-        name = (getattr(cfg, 'USER_TIMEZONE', '') or '').strip()
-        return '' if name.upper() == 'UTC' else name
+        from core import clock
+        return clock.zone_name()        # the one rule, shared with the scheduler and the compact
     except Exception:
         return ''
 

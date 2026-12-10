@@ -44,14 +44,10 @@ def now_user() -> datetime:
     """Now on Sapphire's configured clock (config.USER_TIMEZONE), else OS-local.
     Naive either way, so `replace(hour=…)` arithmetic stays simple."""
     try:
-        import config
-        from zoneinfo import ZoneInfo
-        tz_name = getattr(config, 'USER_TIMEZONE', '') or ''
-        if tz_name:
-            return datetime.now(ZoneInfo(tz_name)).replace(tzinfo=None)
+        from core import clock
+        return clock.now().replace(tzinfo=None)     # "UTC" left at its default is this computer's own clock
     except Exception:
-        pass
-    return datetime.now()
+        return datetime.now()
 
 
 def parse_hhmm(text) -> tuple[int, int] | None:

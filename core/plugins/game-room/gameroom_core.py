@@ -162,14 +162,15 @@ def _game_dir(game_id):
         if spec and spec.get('plugin_name'):
             info = plugin_loader.get_plugin_info(spec['plugin_name'])
             # We exec() this engine's code, and that happens lazily at first
-            # Play — long after the loader's gate ran. Re-check the owning
-            # plugin is still enabled AND verified right here, or a plugin
-            # that failed verification since boot still gets executed
-            # (finding 4.14).
-            if info and not (info.get('enabled') and info.get('verified')):
+            # Play — long after the loader's gate ran. Ask the loader's own
+            # rule again right here, or a plugin that failed verification
+            # since boot still gets executed (finding 4.14). An unsigned
+            # plugin runs only while the person allows unsigned plugins; one
+            # whose signature does not match never does.
+            if info and not plugin_loader.may_run_code(spec['plugin_name']):
                 logger.warning(f"game-room: refusing engine for {game_id!r} — owning "
-                               f"plugin {spec['plugin_name']!r} is not enabled+verified "
-                               f"({info.get('verify_msg', 'disabled')})")
+                               f"plugin {spec['plugin_name']!r} may not run "
+                               f"({info.get('verify_msg', 'disabled') if info.get('enabled') else 'disabled'})")
                 return None
             if info and info.get('path'):
                 d = Path(info['path']) / 'games' / game_id

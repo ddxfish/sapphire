@@ -326,7 +326,7 @@ Full voice triage lives in VOICE.md's Quick Troubleshooting. The two hottest one
 - Picking a second, different provider while one is still switching is refused: wait for the first to finish.
 
 **A model download says "not moving", or fails and names your DNS**
-- A download with no bytes for 20-30 seconds turns yellow and says so. For Whisper, Kokoro and the embedding model Sapphire then tries Hugging Face's other download path by itself; if both fail the row says why. The Whisper and Kokoro rows offer **Try again**; the embedding model has no button and is tried again the next time it is needed.
+- A download with no bytes for about 20 seconds turns yellow and says so. For Whisper, Kokoro and the embedding model Sapphire then tries Hugging Face's other download path by itself; if both fail the row says why and offers **Try again**. Kokoro also tries again by itself after a while.
 - "This network's DNS is giving out-of-date addresses": your router (or whatever answers DNS on your network) is handing out old addresses for the download server. Restart the router, or set this computer's DNS to a public one such as `1.1.1.1` or `9.9.9.9`, then press Try again.
 - "not answering from any address": the trouble is on their side; try again later.
 - "This network's DNS has no answer for …, though a public DNS server does": same cure as the out-of-date addresses above.

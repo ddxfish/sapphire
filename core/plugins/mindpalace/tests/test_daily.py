@@ -1062,32 +1062,27 @@ def test_a_missing_day_in_a_recent_range_may_simply_not_be_summarized_yet():
     assert '"I" is you and "you" is the person you were talking with' in text
 
 
-def test_an_unset_time_zone_on_a_box_off_utc_is_said_and_her_date_words_follow_the_compacts_day(monkeypatch):
-    """With a time zone set, days and her tasks both follow it. Left at the
-    "UTC" default on a computer whose clock is elsewhere, tasks run on UTC and
-    days are cut on the computer's clock: nobody could tell from the app
-    (Krem, 2026-11-21). The Daily tab's route and one notice say it."""
+def test_no_clocks_are_apart_any_more_and_her_date_words_follow_the_compacts_day(monkeypatch):
+    """Left at the "UTC" default on a computer whose clock is elsewhere, tasks
+    ran on UTC while days were cut on the computer's clock, and the Daily tab
+    and one notice said so (Krem, 2026-11-21). Since 2.18 her tasks run on
+    the computer's clock too when no zone was chosen (core/clock.py): nothing
+    is apart, on any setting, and nothing is said here."""
     from datetime import datetime, timedelta, timezone
     from core import notify
     from core.chat import compress
     from plugins.mindpalace.routes import daily_routes
     monkeypatch.setattr(daily, 'clock_gap', REAL_CLOCK_GAP)
-    monkeypatch.setattr(daily, '_system_clock', lambda: (timedelta(hours=-5), 'EST'))
-    monkeypatch.setattr(compress, '_user_zone', lambda: timezone(timedelta(hours=9)))     # a zone is set: no gap
-    assert daily.clock_gap() is None and daily_routes.list_days(query={'scope': S})['clock'] is None
-    monkeypatch.setattr(compress, '_user_zone', lambda: None)                             # not set
-    monkeypatch.setattr(daily, '_system_clock', lambda: (timedelta(0), 'UTC'))
-    assert daily.clock_gap() is None                                                      # the box is on UTC too
-    monkeypatch.setattr(daily, '_system_clock', lambda: (timedelta(hours=-5), 'EST'))
-    gap = daily.clock_gap()
-    assert gap == {'system': 'EST', 'system_clock': 'UTC-05:00', 'hours': 5}
-    shown = daily_routes.list_days(query={'scope': S})['clock']
-    assert 'not set' in shown['words'] and 'EST (UTC-05:00)' in shown['words'] and 'profile' in shown['words']
     told = []
     monkeypatch.setattr(notify, 'notify', lambda title, **k: told.append((title, k)))
+    for zone, box in ((timezone(timedelta(hours=9)), (timedelta(hours=-5), 'EST')),       # a zone is chosen
+                      (None, (timedelta(0), 'UTC')),                                      # none, on a computer on UTC
+                      (None, (timedelta(hours=-5), 'EST'))):                              # none, on a computer off UTC
+        monkeypatch.setattr(compress, '_user_zone', lambda: zone)
+        monkeypatch.setattr(daily, '_system_clock', lambda: box)
+        assert daily.clock_gap() is None and daily_routes.list_days(query={'scope': S})['clock'] is None
     daily.record_chat('main', SM(_pair('2026-11-02', 'An ordinary day.')))
-    clock = [k for title, k in told if 'time zone' in title]
-    assert len(clock) == 1 and clock[0]['once'] and clock[0]['key'] == 'daily-clock:unset:UTC-05:00'
+    assert not [k for title, k in told if 'time zone' in title]
 
     monkeypatch.setattr('config.DAY_START_HOUR', 4, raising=False)
     assert daily.compact_today(datetime(2026, 11, 21, 1, 30)) == date(2026, 11, 20)       # 1 am is still yesterday's day

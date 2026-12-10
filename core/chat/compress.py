@@ -570,12 +570,8 @@ def _user_zone():
     tz_name): an install that never chose a zone keeps cutting days on its own
     clock, exactly as before. So does one with no time zone database."""
     try:
-        import config
-        name = (getattr(config, "USER_TIMEZONE", "") or "").strip()
-        if not name or name.upper() == "UTC":
-            return None
-        from zoneinfo import ZoneInfo
-        return ZoneInfo(name)
+        from core import clock
+        return clock.zone()             # the one rule, shared with the scheduler and the calendar
     except Exception:
         return None
 
@@ -798,26 +794,7 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
     day_wording = load_instructions(daily=True) if mode == "daily" else DAILY_INSTRUCTIONS
     plan = None
     if mode == "daily":
-        import config
-        plan = daily_plan(head, _int_setting(config, "COMPACT_DAILY_DAYS", 5, 1, 365),
-                          _int_setting(config, "DAY_START_HOUR", 4, 0, 23))
-        # A day on which nothing was said (only a failed turn's error row, or
-        # tool rows left after a summary) was still handed to the model: a
-        # summary written from an empty transcript, sometimes a second one
-        # for a date that had its own, and both went to Daily memory. Such
-        # rows stay as they are until they are older than the window.
-        for silent in [d for d, (_, rows) in plan["raw"].items() if _says_nothing(rows)]:
-            start, rows = plan["raw"].pop(silent)
-            plan["today"].append((silent, start, rows))
-        older = _older(session_manager, chat_name, plan)
-        if not plan["raw"] and not older["leaves"]:
-            raise NothingToCompress(
-                "Nothing new to compact since the last run (today stays as it is until it ends)"
-                + (f". {_n_days(len(older['stay']))} older than the days kept stay in the chat until "
-                   f"memory has them: {older['why']}" if older["stay"] else ""))
-        plan["today"] = list(plan["today"]) + older["stay"]     # they stay where they are, as today's turns do
-        if not plan["raw"] and not plan["kept"] and not plan["today"] and turn_spans(head)[-1][0] == 0:
-            raise NothingToCompress("Nothing to compact: the chat is one turn, older than the days kept")
+        plan, older = _plan_daily(session_manager, chat_name, head)
     if backup and _private:
         logger.info(f"[COMPRESS] Skipping plaintext backup for private chat '{chat_name}'")
     backup_path = _write_backup(session_manager, chat_name, exported) if (backup and not _private) else None
@@ -926,6 +903,50 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
                                   for p in pairs),
         "backup_path": backup_path,
     }
+
+
+def _plan_daily(session_manager, chat_name: str, head: List[Dict[str, Any]]):
+    """(plan, older) for a daily compact of these rows, or NothingToCompress.
+    No model call, nothing written."""
+    import config
+    plan = daily_plan(head, _int_setting(config, "COMPACT_DAILY_DAYS", 5, 1, 365),
+                      _int_setting(config, "DAY_START_HOUR", 4, 0, 23))
+    # A day on which nothing was said (only a failed turn's error row, or
+    # tool rows left after a summary) was still handed to the model: a
+    # summary written from an empty transcript, sometimes a second one for a
+    # date that had its own, and both went to Daily memory. Such rows stay
+    # as they are until they are older than the window.
+    for silent in [d for d, (_, rows) in plan["raw"].items() if _says_nothing(rows)]:
+        start, rows = plan["raw"].pop(silent)
+        plan["today"].append((silent, start, rows))
+    older = _older(session_manager, chat_name, plan)
+    if not plan["raw"] and not older["leaves"]:
+        raise NothingToCompress(
+            "Nothing new to compact since the last run (today stays as it is until it ends)"
+            + (f". {_n_days(len(older['stay']))} older than the days kept stay in the chat until "
+               f"memory has them: {older['why']}" if older["stay"] else ""))
+    plan["today"] = list(plan["today"]) + older["stay"]     # they stay where they are, as today's turns do
+    if not plan["raw"] and not plan["kept"] and not plan["today"] and turn_spans(head)[-1][0] == 0:
+        raise NothingToCompress("Nothing to compact: the chat is one turn, older than the days kept")
+    return plan, older
+
+
+def nothing_to_compact(session_manager, chat_name: str) -> str:
+    """The words a daily compact of this chat would end with when it has
+    nothing to do, else ''. No model call, nothing written. For telling her
+    at once: her nightly command answered "the chat will be compacted" also
+    on the nights with nothing new, and the "nothing new" was only ever a
+    row for the person."""
+    try:
+        exported = session_manager.export_chat(chat_name)
+        if exported is None:
+            return ''
+        _plan_daily(session_manager, chat_name, exported["messages"])
+    except NothingToCompress as e:
+        return str(e)
+    except Exception:
+        return ''                           # cannot tell: the job itself will say
+    return ''
 
 
 def _preview_days(session_manager, chat_name: str):

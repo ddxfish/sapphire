@@ -71,6 +71,9 @@ def sm(monkeypatch):
     monkeypatch.setattr(commands, '_tell', lambda *a, **k: None)
     monkeypatch.setattr(commands, '_call_chats', lambda: set())
     monkeypatch.setattr(commands, '_asking_streams', lambda chat: [])
+    # these chats carry no dates, so a real daily plan finds nothing to do: the
+    # tests here are about what happens once there IS work (one below asks the plan)
+    monkeypatch.setattr('core.chat.compress.nothing_to_compact', lambda sm_, chat: '')
     commands._pending.clear()
     yield fake
     commands._pending.clear()
@@ -312,6 +315,25 @@ def test_her_compact_daily_waits_for_her_turn(sm, jobs):
     assert not commands.run('/remove 1', 'c', by='ai')['ok']     # one waiting command at a time
     commands.finish_turn(sm, 'c')
     assert jobs[0]['target_tokens'] == 4000
+
+
+def test_she_is_told_at_once_when_there_is_nothing_to_compact(sm, jobs, monkeypatch):
+    """Her nightly command answered "the chat will be compacted" also on the
+    nights with nothing new; the "nothing new" was only a row for the person."""
+    monkeypatch.undo()
+    monkeypatch.setattr(commands, '_sm', lambda: sm)
+    monkeypatch.setattr('core.rooms.is_room', lambda chat: False)
+    monkeypatch.setattr(commands, '_call_chats', lambda: set())
+    monkeypatch.setattr(commands, '_asking_streams', lambda chat: [])
+    monkeypatch.setattr('core.chat.compress._day_keeper', None)
+    commands._pending.clear()
+    out = commands.run('/compact-daily', 'c', by='ai')            # the chat holds today's turns only
+    assert out['ok'] and 'Nothing new to compact' in out['say'] and 'Nothing was started' in out['say']
+    assert not commands.has_deferred('c')
+    monkeypatch.setattr('core.chat.compress.nothing_to_compact', lambda sm_, chat: '')
+    out = commands.run('/compact-daily', 'c', by='ai')            # there is work: as before
+    assert 'When this turn ends' in out['say'] and commands.has_deferred('c')
+    commands._pending.clear()
 
 
 def _waiter(monkeypatch, told, notes):

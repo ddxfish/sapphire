@@ -62,9 +62,9 @@ def _story_roots():
                 continue
             if plugin_loader is not None and (p / "plugin.json").exists():
                 info = plugin_loader.get_plugin_info(p.name)
-                if info and not (info.get("enabled") and info.get("verified")):
-                    logger.info(f"[STORY] skipping pack in {p.name} — plugin not "
-                                f"enabled+verified ({info.get('verify_msg', 'disabled')})")
+                if info and not plugin_loader.may_run_code(p.name):
+                    logger.info(f"[STORY] skipping pack in {p.name}: the plugin may not run "
+                                f"({info.get('verify_msg', 'disabled') if info.get('enabled') else 'disabled'})")
                     continue
             roots.append(cand)
     return roots

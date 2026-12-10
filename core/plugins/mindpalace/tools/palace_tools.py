@@ -2297,14 +2297,19 @@ def _card_kept(cursor, name, scope) -> bool:
 
 def _to_user_tz(timestamp_str: str):
     """(timestamp in the user's zone, now in the user's zone)."""
-    from zoneinfo import ZoneInfo
-    import config
-    tz_name = getattr(config, 'USER_TIMEZONE', 'UTC') or 'UTC'
-    try: user_tz = ZoneInfo(tz_name)
-    except Exception: user_tz = ZoneInfo('UTC')
+    # The person's clock (core/clock.py): a zone they chose, or this
+    # computer's own when none was ever chosen (the default "UTC" was taken
+    # literally: an evening memory showed the next day's date).
+    try:
+        from core import clock
+        user_tz = clock.zone()
+    except Exception:
+        user_tz = None
     ts = datetime.fromisoformat(timestamp_str)
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=ZoneInfo('UTC'))
+        ts = ts.replace(tzinfo=timezone.utc)
+    if user_tz is None:
+        return ts.astimezone(), datetime.now().astimezone()
     return ts.astimezone(user_tz), datetime.now(user_tz)
 
 

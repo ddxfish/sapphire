@@ -136,11 +136,14 @@ def test_recent_history_labels_her_own_lines_you():
 
 
 def test_now_user_follows_config_timezone(monkeypatch):
-    """hunt 2.13.0 row 74: one clock — Sapphire's configured timezone, else OS-local."""
+    """hunt 2.13.0 row 74: one clock — Sapphire's configured timezone, else OS-local.
+    Since 2.18 the untouched default "UTC" is "no zone chosen" here too
+    (core/clock.py): the computer's own clock, as for the scheduler."""
     import config
-    from datetime import datetime
+    from datetime import datetime, timezone
     from plugins.discord.greetings import now_user
-    monkeypatch.setattr(config, 'USER_TIMEZONE', 'UTC', raising=False)
-    assert abs((now_user() - datetime.utcnow()).total_seconds()) < 5
-    monkeypatch.setattr(config, 'USER_TIMEZONE', '', raising=False)
-    assert abs((now_user() - datetime.now()).total_seconds()) < 5
+    monkeypatch.setattr(config, 'USER_TIMEZONE', 'Etc/UTC', raising=False)      # UTC, chosen
+    assert abs((now_user() - datetime.now(timezone.utc).replace(tzinfo=None)).total_seconds()) < 5
+    for unset in ('UTC', ''):
+        monkeypatch.setattr(config, 'USER_TIMEZONE', unset, raising=False)
+        assert abs((now_user() - datetime.now()).total_seconds()) < 5

@@ -5,7 +5,7 @@
     "README.md": "sha256:8d982158853bd12cfc356d20232ff2d11323e33e79d5badea058cbba0da91bd9",
     "__init__.py": "sha256:88b42ebf74d8c1dc266ac38f91fc1b2bc3affe97ce2842b80f0176de9a883da2",
     "accounts.py": "sha256:43a66b044c29fc8318078351801ff1e2a4ad5790a0fade509d93655bd2348798",
-    "api.py": "sha256:fb19c1b38f84bfb823a8687f34b18652ad44fcfecee780eff7946957d312030e",
+    "api.py": "sha256:35eb23dcb44ecc34c30ca7c055ee7c0d97a9c56a5645246c60cf462f322547d2",
     "app/calendar.css": "sha256:89c6ca1c265b0e134130e22008f06877f110af9b837049487146a42c2b0fa13d",
     "app/index.js": "sha256:626c2a1e73ec273db4476ff39478a99f49c5feb042e74c9799e47bf1927fccf0",
     "caldav.py": "sha256:2528d6f4033c0ed77b000b198c36c0b1e48ca819870ff3ff71ba1690a5200083",
@@ -35,5 +35,5 @@
     "tools/calendar_tools.py": "sha256:3fab94c73436e6c3403a0429a956cac734701f6e6e5a6aa6e34355c7da6f779c",
     "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
   },
-  "signature": "LSKvEMc5qnTQERyhs1kcX8Ot/HzzVjdcXgXPyq67azuWIkVRKcpgpyzqHc3oPYqTt0MCWjLPd/11DjO9W8g5Cg=="
+  "signature": "Y99LGfpd3NuEJFuLLN5mlT/3tMey35wqTzS/4ezgi3zU0BNAkm/tc7xHARPFd9gwMZJzjGAEwKLk2thTB4UZAQ=="
 }

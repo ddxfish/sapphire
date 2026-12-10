@@ -563,6 +563,11 @@ def _retry(arg):
     key, _, raw = str(arg or '').partition('=')
     if key not in KEYS or not raw:
         raise ValueError(f"not a switch: {arg}")
+    if busy(key):
+        # the failed job is still letting go of its slot: a click in that
+        # moment joined the dying job, nothing retried, and the row read
+        # "Trying again" with no button left
+        raise RuntimeError("That switch is still finishing. Try again in a moment.")
     start([(key, {'True': True, 'False': False}.get(raw, raw))], wake=True, keep=True)
     return notify.Began("Trying again.")        # started, not done: the switch's own row tells the rest
 

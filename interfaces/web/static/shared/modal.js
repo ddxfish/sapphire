@@ -186,10 +186,16 @@ export function showModal(title, fields, onSave = null, options = {}) {
   // the work continues server-side either way, and a vanished modal only
   // hid it (then a re-click ran a second batch) — E3#3, 2026-09-08.
   let busy = false;
+  let closed = false;
   const close = () => {
     if (busy) return;
+    if (closed) return;
+    closed = true;
     overlay.classList.remove('active');
     setTimeout(() => overlay.remove(), 300);
+    // options.onClose: the dialog went away, by Save or by Cancel / ✕ / Esc /
+    // the backdrop. A caller waiting on an answer learns of every way out.
+    if (typeof options.onClose === 'function') options.onClose();
   };
   
   // Event handlers
@@ -250,10 +256,17 @@ export function showConfirm(message, onConfirm, options = {}) {
  * Simple prompt dialog
  */
 export function showPrompt(title, label, defaultValue = '') {
+  // Resolves with the text on Save, with null on any other way out. It used
+  // to resolve on Save only: Cancel left the caller waiting for good, and
+  // Enter in the field did nothing.
   return new Promise(resolve => {
-    showModal(title, [
+    let answer = null;
+    const modal = showModal(title, [
       { id: 'value', label, type: 'text', value: defaultValue }
-    ], data => resolve(data.value));
+    ], data => { answer = data.value; }, { onClose: () => resolve(answer) });
+    modal.element.querySelector('#value')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); modal.element.querySelector('.modal-save')?.click(); }
+    });
   });
 }
 

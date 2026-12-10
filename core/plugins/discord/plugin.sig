@@ -33,7 +33,7 @@
     "conversation/trigger_service.py": "sha256:00a9ef21bc6c684b2b1963f554488199d3084125dbddea871e9bf458152df7ca",
     "conversation/typing_indicator.py": "sha256:8e30d7076eab8e412a1278efc9c122673ff30fef24f9e8887add1a6321485d3f",
     "daemon.py": "sha256:32122a7e35f81672cb8b97137604d2da9d477fcc9662a9091d7daa6d554c79c8",
-    "greetings.py": "sha256:6c85a7f008cb2ee3e69a786c8b21960e5fae62e9f261512d80eb8cf8e448af42",
+    "greetings.py": "sha256:f1d14673c8c3331f7543ca24300d4000ae131bb0c222203e8298e28bb084c809",
     "hooks/hangup_sentinel.py": "sha256:c83e5826fb9c083fe050b4c8fcc3894cc05b3e3500b84f69842955448e5b9190",
     "hooks/voice_prompt_inject.py": "sha256:eafafcdee9c26d17acbc712a22602fa52b337985823afdf662cd75734d072664",
     "hooks_out.py": "sha256:77253d2dca5d415614d81826794daba1bfac9dd929ee08bee6696340a5fef48d",
@@ -88,7 +88,7 @@
     "tests/test_discord_voice_sink.py": "sha256:6298801a164bb1b9f4c9b412853d9defdc3bbaa0f2fc1363e10f8678a68aeeff",
     "tests/test_event_adapter.py": "sha256:52ef9f043b8798da486c933e603fa21cd3966c7a53b2156d3a0c563aa2445a04",
     "tests/test_gif_service.py": "sha256:183a27f432bdfd19346204a545a5613d5edea0656a7f9c04032921f12609b64e",
-    "tests/test_greetings_clock.py": "sha256:be76c9313853cbdff7547f4683d0caba886d16c32621563eba3a512c23394415",
+    "tests/test_greetings_clock.py": "sha256:c18ab65828247820b2508d8ee8795510b54d8a10ec2352c35e0b7024a48025f6",
     "tests/test_hangup_sentinel.py": "sha256:5a2624087a287eae5db7216d319fc86301480aaad84dda130e4f5963c65a697a",
     "tests/test_hooks_out.py": "sha256:71e5061d1052f123fec7085ebf2da6bf97bb6ed739fdc58fed432465c8429288",
     "tests/test_ignored_channels.py": "sha256:4b464ec7c55b6687a24fb305ad2a84390b94f0f1c9ba080e0ca911c1e459f424",
@@ -153,5 +153,5 @@
     "voice/voice_workers.py": "sha256:9a120b61ae0b94d90fae64b39a847e84463632bc348c00ea1e71b9759c9a1698",
     "web/index.js": "sha256:41c824acfb6517d4709f975a96f4176185624d4aad4793ef1179f0f3967b0682"
   },
-  "signature": "ci3Zv2csKf9mKUhPekx900v25+8O22NOd+ya/vI7bUxfJIprHxK460EVSr6e6Id40nXf8PAHmAgFVCWJiBrSAg=="
+  "signature": "3KpMD9jJIbk342hJR4HLPKqeJR2ytq5PWkP2FbRueNkOa+hh527bvV2rXJXl4ZX5JuJzBr4jkBNCsLaR+YWYAQ=="
 }

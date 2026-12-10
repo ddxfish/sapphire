@@ -184,10 +184,11 @@ def source_of(pair) -> str:
 
 
 def _user_tz():
-    from zoneinfo import ZoneInfo
-    import config
+    """The person's zone (core/clock.py), or this computer's own offset when
+    none was ever chosen: the clock the compact cuts a day on."""
     try:
-        return ZoneInfo(getattr(config, 'USER_TIMEZONE', 'UTC') or 'UTC')
+        from core import clock
+        return clock.zone() or datetime.now().astimezone().tzinfo
     except Exception:
         return timezone.utc                 # needs no tz database (Windows without tzdata)
 
@@ -993,27 +994,15 @@ def _system_clock():
 
 
 def clock_gap():
-    """None, or what is apart. With a time zone set, a day is cut in it
-    (core/chat/compress.py day_of) and her scheduled tasks run on it: the
-    computer's clock no longer matters. Left unset (the "UTC" default), tasks
-    run on UTC while days are cut on the computer's clock. On a computer that
-    is not on UTC a nightly /compact-daily then fires hours away from the
-    day's end, and nobody could see that from the app (Krem, 2026-11-21): the
-    Daily tab and one notice say it, and the fix is one setting."""
-    try:
-        from core.chat import compress
-        if compress._user_zone() is not None:
-            return None
-        off, name = _system_clock()
-        if not off:
-            return None
-        minutes = int(off.total_seconds() // 60)
-        apart = abs(minutes) / 60
-        return {'system': name, 'system_clock': f"UTC{'+' if minutes >= 0 else '-'}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}",
-                'hours': int(apart) if apart == int(apart) else round(apart, 2)}
-    except Exception as e:
-        logger.debug(f"[DAILY] clocks not compared: {e}")
-        return None
+    """None: nothing is apart. Until 2.18, with no zone chosen (the "UTC"
+    default), tasks ran on UTC while days were cut on the computer's clock,
+    and on a computer off UTC a nightly /compact-daily fired hours from the
+    day's end (Krem, 2026-11-21): the Daily tab and one notice said so. Kept
+    for the tab's route, which still asks."""
+    # Since 2.18 nothing is apart: with no zone chosen, her tasks run on this
+    # computer's clock too (core/clock.py), the clock a day is cut on. The
+    # scheduler's own notice names the tasks whose time moved.
+    return None
 
 
 def clock_words(gap) -> str:

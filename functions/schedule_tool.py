@@ -96,14 +96,10 @@ def _is_cron(time_str):
 def _get_user_now():
     """Get current time in user's timezone."""
     try:
-        import config
-        tz_name = getattr(config, 'USER_TIMEZONE', '')
-        if tz_name:
-            from zoneinfo import ZoneInfo
-            return datetime.now(ZoneInfo(tz_name))
+        from core import clock
+        return clock.now()              # the clock her tasks fire on (core/clock.py)
     except Exception:
-        pass
-    return datetime.now().astimezone()
+        return datetime.now().astimezone()
 
 
 PRIVATE_CHAT_MSG = ("Nothing was scheduled: this chat is private, and a scheduled task's words are "
