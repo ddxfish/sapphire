@@ -63,7 +63,7 @@ def start(plugin_loader, settings):
         _thread = acting.house(target=_poll_loop, daemon=True, name="email-daemon")
         _thread.start()
 
-        plugin_loader.register_reply_handler("email", _reply_handler)
+        plugin_loader.register_reply_handler("email", _reply_handler, note=_reply_note)
     logger.info(f"[EMAIL] Daemon started (poll every {_poll_interval}s)")
 
 
@@ -327,6 +327,21 @@ def _say_not_a_contact(scope, people=True):
                       body=body, key=key, go={'view': 'settings', 'tab': 'email'})
     except Exception as e:
         logger.debug(f"[EMAIL] notice not shown: {e}")
+
+
+def _reply_note(task, event_data):
+    """What she is told about her answer to a new mail, in the task's own
+    instructions. Before 2.18 her answer was mailed out and she only knew it
+    if the person had written so into the prompt. Says only what is sure:
+    whether THIS sender is allowed is decided when the reply goes out."""
+    if not (task.get("trigger_config") or {}).get("auto_reply"):
+        return None
+    if (event_data or {}).get("bulk"):
+        return ("Auto-reply is on for this task, but this mail is automated or bulk, and those are never "
+                "answered automatically: nothing you answer here is emailed.")
+    return ("Auto-reply is on for this task: your final answer to this turn is emailed to the sender as a reply, "
+            "word for word, when the sender is someone automatic replies may go to. "
+            f"Put {unattended.pass_mark()} in your answer to send nothing.")
 
 
 def _reply_handler(task, event_data: dict, response_text: str):

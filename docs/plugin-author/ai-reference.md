@@ -24,7 +24,7 @@ When creating or modifying plugins:
 - Plugin scripts = `web/main.js` auto-loaded on app startup, listen for `sapphire:tool_start` DOM events
 - Daemon = background thread with `start(plugin_loader, settings)` / `stop()`, emits events via `plugin_loader.emit_daemon_event(source_name, json_payload)`
 - Daemon event sources declared in manifest `capabilities.daemon.event_sources[]` — `name`, `label`, `description`, `filter_fields`, `task_fields`, `realtime`. Optional daemon `on_settings_saved(settings)`
-- Reply handlers: `plugin_loader.register_reply_handler(plugin_name, handler)` — routes LLM responses back to source platform
+- Reply handlers: `plugin_loader.register_reply_handler(plugin_name, handler, note=None)` — routes LLM responses back to source platform; `note(task, event_data) -> str|None` = what she is told (inside the task's own label) about where her answer goes
 - Providers = register TTS/STT/Embedding/LLM backends via `capabilities.providers` — appear in settings dropdowns
 - App = full-page plugin UI via `capabilities.app` — `label`, `icon`, `description`, `nav`, `places`. `nav`: absent = Apps grid tile; `true` = own rail icon (max 3); a group (`chat`|`personas`|`triggers`|`mind`|`settings`) = entry in that flyout; `"apps"` = start pinned on the Apps menu (shipped plugins only; users pin with 📌, `user/webui/apps_pins.json`). `places`: `["apps"]` default, add `"stage"` to open beside the chat (`open_stage` tool)
 - Themes = custom CSS themes via `capabilities.themes[]` — `id`, `name`, `css`, `preview`, `font`, `bg`, `motion`, per-theme `settings` (`scripts` is deprecated — animate with a motion)

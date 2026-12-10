@@ -1,7 +1,7 @@
 {
   "name": "email",
   "short_display_name": "Email",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "description": "Email: read any folder, search, send, reply, reply-all, forward, drafts, spam, archive & trash via IMAP/SMTP, whitelisted contacts, and an Email page of your own",
   "author": "sapphire",
   "icon": "📧",
@@ -155,7 +155,7 @@
               "type": "boolean",
               "label": "Auto-reply to sender",
               "default": true,
-              "help": "ON (default): the AI's answer is emailed back to the sender, when the sender is in People with 'Allow email' ticked (Settings > Plugins > Email can open that to anyone). The AI can answer <<PASS>> to send nothing for a mail; say so in the task's prompt. OFF: the task still runs on incoming mail and nothing is sent by itself. A reply she sends with her email tools in that run follows the same rules: the sender only, and only people with that tick."
+              "help": "ON (default): the AI's answer is emailed back to the sender, when the sender is in People with 'Allow email' ticked (Settings > Plugins > Email can open that to anyone). The AI is told this in each run, and that answering <<PASS>> sends nothing for that mail. OFF: the task still runs on incoming mail and nothing is sent by itself. A reply she sends with her email tools in that run follows the same rules: the sender only, and only people with that tick."
             }
           ]
         }

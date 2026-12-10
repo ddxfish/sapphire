@@ -366,6 +366,8 @@ class PluginLoader:
         self._event_sources: Dict[str, list] = {}
         # Daemon reply handlers: {plugin_name: callable(task, event_data_dict, response_text)}
         self._reply_handlers: Dict[str, Callable] = {}
+        # What each says, to her, about where her answer goes: {plugin_name: callable(task, event_data_dict) -> str|None}
+        self._reply_notes: Dict[str, Callable] = {}
         # Per-plugin reload locks — serializes reload against concurrent toggle/watcher
         self._reload_locks: Dict[str, threading.Lock] = {}
         self._reload_locks_lock = threading.Lock()
@@ -2023,6 +2025,7 @@ class PluginLoader:
                 daemon_mod = self._plugins[name].get("daemon_module")
             if not (daemon_mod and hasattr(daemon_mod, "stop")):
                 self._reply_handlers.pop(name, None)
+                self._reply_notes.pop(name, None)
 
         # Stop daemon outside _lock (daemon.stop() acquires _lifecycle_lock)
         if daemon_mod and hasattr(daemon_mod, "stop"):
@@ -2036,6 +2039,7 @@ class PluginLoader:
             # scheduler dropped the answer (reply_callback=None, no log).
             with self._lock:
                 self._reply_handlers.pop(name, None)
+                self._reply_notes.pop(name, None)
             # Clean sys.modules so file handles are released (needed for Windows rmtree)
             pkg = getattr(daemon_mod, "_pkg_name", None)
             if pkg:
@@ -3279,21 +3283,51 @@ class PluginLoader:
                         return bool(src.get("realtime"))
         return False
 
-    def register_reply_handler(self, plugin_name: str, handler: Callable):
+    def register_reply_handler(self, plugin_name: str, handler: Callable, note: Callable = None):
         """Register a reply handler for a daemon plugin.
 
         The handler is called when an event-triggered task completes:
             handler(task: dict, event_data: dict, response_text: str)
+
+        `note(task, event_data) -> str | None`: one or two plain sentences,
+        for HER, about what the handler will do with her answer to this event
+        ("your answer is emailed to the sender; <<PASS>> sends nothing"). It
+        is put inside the task's own labeled instructions for that run, so it
+        is the app's word and never sits beside what a stranger wrote. Without
+        it she only knew if the person had written it into the task's prompt.
         """
         with self._lock:
             self._reply_handlers[plugin_name] = handler
+            if callable(note):
+                self._reply_notes[plugin_name] = note
+            else:
+                self._reply_notes.pop(plugin_name, None)
         logger.debug(f"[PLUGINS] Registered reply handler for {plugin_name}")
+
+    def reply_note(self, source_name: str, task: dict, event_data) -> Optional[str]:
+        """The note the source's plugin has for this run, or None. One
+        paragraph, capped: it goes into a prompt. Never raises."""
+        try:
+            owner = self._source_plugin(source_name) if source_name else None
+            with self._lock:
+                fn = self._reply_notes.get(owner) if owner else None
+            if fn is None:
+                return None
+            if isinstance(event_data, str):
+                event_data = json.loads(event_data)
+            said = fn(task, event_data if isinstance(event_data, dict) else {})
+            said = ' '.join(str(said).split()) if said else ''
+            return said[:400] or None
+        except Exception as e:
+            logger.warning(f"[PLUGINS] reply note for '{source_name}' not made: {e}")
+            return None
 
     def unregister_reply_handler(self, plugin_name: str):
         """Drop a daemon's reply handler (its stop() calls this — a handler bound
         to a dead runtime consumed events into 'runtime unavailable', row 85)."""
         with self._lock:
             self._reply_handlers.pop(plugin_name, None)
+            self._reply_notes.pop(plugin_name, None)
 
     def _source_plugin(self, source_name: str) -> Optional[str]:
         """Which plugin declared this event source (None = nobody)."""

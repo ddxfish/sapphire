@@ -236,6 +236,7 @@
   "core/plugin_loader.py::PluginLoader._plugins": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._reload_locks": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._reply_handlers": "HOUSE plugins and their hooks are the install's",
+  "core/plugin_loader.py::PluginLoader._reply_notes": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._routes": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._socket_doors": "HOUSE plugins and their hooks are the install's",
   "core/plugin_loader.py::PluginLoader._sockets": "HOUSE plugins and their hooks are the install's",

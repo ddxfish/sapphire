@@ -450,6 +450,20 @@ def test_she_can_pass_and_strangers_get_no_automatic_answer_unless_allowed(daemo
     assert notes[-1] == ('work', False)         # ... and the notice says the task has no People book (list L155)
 
 
+def test_she_is_told_where_her_answer_goes_and_when_nothing_will_be_sent():
+    """Krem 2026-12-10: "she should know if auto-reply is on." Her answer was
+    mailed to the sender and she only knew if the task's prompt said so."""
+    import inspect
+    from plugins.email import daemon as d
+    assert d._reply_note(_task(auto=False), {'uid': 'inbox:1'}) is None            # nothing is sent: nothing to say
+    told = d._reply_note(_task(), {'uid': 'inbox:1', 'bulk': False})
+    assert 'emailed to the sender' in told and d.unattended.pass_mark() in told and 'send nothing' in told
+    bulk = d._reply_note(_task(), {'uid': 'inbox:1', 'bulk': True})
+    assert 'nothing you answer here is emailed' in bulk and d.unattended.pass_mark() not in bulk
+    assert d._reply_note({'name': 't'}, None) is None and d._reply_note(_task(), None)
+    assert 'register_reply_handler("email", _reply_handler, note=_reply_note)' in inspect.getsource(d)
+
+
 def test_the_notice_for_a_task_with_no_people_book_does_not_send_them_to_a_card(monkeypatch):
     from plugins.email import daemon as d
     from core import notify

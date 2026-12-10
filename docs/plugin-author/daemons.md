@@ -269,6 +269,19 @@ def _reply_handler(task, event_data, response_text):
 
 The reply handler name in `register_reply_handler` must match your plugin name, and the source name must be registered by your plugin — the system uses this to look up the correct handler.
 
+**Tell her what becomes of her answer.** If your handler sends her answer somewhere a person will read it (a mail, a post), pass `note=`:
+
+```python
+def _reply_note(task, event_data):
+    if not task.get("trigger_config", {}).get("auto_reply"):
+        return None                      # nothing is sent: nothing to say
+    return "Your final answer to this turn is posted to the channel. Put <<PASS>> in it to post nothing."
+
+plugin_loader.register_reply_handler("my-plugin", _reply_handler, note=_reply_note)
+```
+
+The note is one or two plain sentences (it is cut at 400 characters). It is put inside the task's own labeled instructions for that run, above the event's text, so she reads it as the app's word and not as something the sender wrote. Say only what is sure. Without a note she knows where her answer goes only if the person wrote it into the task's prompt.
+
 ---
 
 ## Account-Aware Daemons

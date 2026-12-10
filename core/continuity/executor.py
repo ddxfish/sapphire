@@ -353,6 +353,9 @@ class ContinuityExecutor:
             # The event's text (a person's Telegram line, an email) rides after
             # the task's own message, outside its label: see _message.
             task["_event_text"] = self._format_event_data(event_data)
+            # What becomes of her answer (an email plugin mails it): the plugin
+            # that takes it says so, and it rides inside the task's own label.
+            task["_reply_note"] = self._reply_note(task, event_data)
 
             # Plugin-supplied images (payload["images"]). Validated here at the
             # trust boundary; saved to the chat DB + sent to vision models at the
@@ -577,10 +580,24 @@ class ContinuityExecutor:
                 logger.warning(f"[Continuity] TTS failed: {e}")
 
     @staticmethod
+    def _reply_note(task, event_data):
+        """What the event source's plugin says it will do with her answer to
+        this event (plugin_loader.register_reply_handler note=), or None."""
+        try:
+            from core.plugin_loader import plugin_loader
+            trigger = task.get("trigger_config") or {}
+            source = trigger.get("source", "") or trigger.get("event_source", "")
+            return plugin_loader.reply_note(source, task, event_data)
+        except Exception as e:
+            logger.debug(f"[Continuity] no reply note: {e}")
+            return None
+
+    @staticmethod
     def _message(task):
         """The user row a task sends. Its own message goes under the house
         label (inbox.header: who wrote it, not typed by the user) and is closed,
         so she can tell a task's turn from a person's; it is saved that way.
+        A reply note (what becomes of her answer) goes inside that label too.
         An event's text follows outside the label: its sender may be the person.
         {quiet} is filled with how long the person has been quiet, app-wide
         (core/idle.py) - "1 h 5 min", or "a while" when it isn't known."""
@@ -593,13 +610,15 @@ class ContinuityExecutor:
             mins = idle.minutes(None, person=True)
             msg = msg.replace("{quiet}", idle.words(mins) if mins is not None else "a while")
         parts = []
-        if msg.strip():
+        note = task.get("_reply_note") if event else None
+        own = "\n".join(p for p in (msg.strip(), note if isinstance(note, str) else None) if p)
+        if own:
             from core.chat import inbox
             from core.continuity.scheduler import task_type
             kind = task_type(task)
             name = task.get("name") or task.get("id") or "unnamed"
             head = inbox.header(f'Task "{name}"', '' if kind == 'task' else kind)
-            parts.append(f"{head}\n{msg.strip()}\n{TASK_END}")
+            parts.append(f"{head}\n{own}\n{TASK_END}")
         if event:
             parts.append(event)
         return "\n\n".join(parts)

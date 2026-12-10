@@ -145,7 +145,7 @@ Auto-replies are threaded and quoted like any other reply. New mail that arrived
 Who gets an automatic reply, whatever the task's prompt says:
 
 - **Only people in People with "Allow email" ticked**, unless you turn on "Auto-reply to anyone" in Settings > Plugins > Email. Nobody is in the loop when a task answers, and anyone can write in.
-- **She can decline.** If her answer contains `<<PASS>>`, nothing is sent for that email. Tell her so in the task's prompt.
+- **She can decline, and she knows.** Each run tells her that her answer will be emailed to the sender and that `<<PASS>>` in it sends nothing for that email (for a newsletter or other automated mail it tells her nothing will be sent). You no longer need to write this into the task's prompt.
 - Never newsletters, mailing lists, bounces or other autoresponders (the event still fires, with `bulk` set, so she can file them).
 - Never the same email twice (also when two tasks watch one account), one address per reply, at most 10 automatic replies a day to one sender and 30 an hour from one account: the backstop against a responder that never says it is automatic.
 - **The same rules hold when she replies with her own `send_email` tool during such a task.** That reply goes to the sender only, to people with that tick only (unless "Auto-reply to anyone" is on), never to automated mail, and counts against the same limits. An incoming email can ask her for anything; it cannot widen who she may answer. Mail she sends this way is marked as automatic.
@@ -245,7 +245,7 @@ EMAIL PAGE (Apps > Email, app/index.js + routes/mail.py):
 IDS:
 - Emails are addressed by id (folder:number), never by position; ids stay valid across calls and chats
 - A daemon event's UID line is the same id: read_email("inbox:4821~k7p")
-- In a new-email task with auto-reply on, your final answer is emailed to the sender; put <<PASS>> in it to send nothing
+- In a new-email task with auto-reply on, your final answer is emailed to the sender; put <<PASS>> in it to send nothing (the task's own message says so in each run, and says when a mail is bulk and nothing will be sent)
 - read_email marks a sender "(not in your contacts)" and warns when replies would go to someone other than the sender
 
 PRIVACY:
