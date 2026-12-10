@@ -155,8 +155,23 @@ def day_pairs(msgs) -> list:
         count = re.search(r'\((\d+) messages?\)', str(u.get('content') or ''))
         out.append({'day': day, 'at': str(u.get('compressed_at') or u.get('timestamp') or ''),
                     'text': text, 'persona': str(a.get('persona') or ''),
-                    'messages': int(count[1]) if count else None})
+                    'messages': int(count[1]) if count else None,
+                    'by': u.get('compressed_by')})
     return out
+
+
+def said_writer(pair):
+    """((provider key, model), private) from the stamp the compact left on a
+    day pair (core/chat/compress.py, compressed_by), or None for a pair with
+    none (written before 2.18): its writer is then the chat's model, as it
+    always was. `private`: it was ticked private when the day was written, a
+    fact that stays true if the provider is later unticked, renamed or
+    removed (an unknown provider reads as cloud)."""
+    by = pair.get('by')
+    if not isinstance(by, dict) or not isinstance(by.get('provider'), str) or not by['provider'].strip():
+        return None
+    model = by.get('model')
+    return (by['provider'].strip(), model if isinstance(model, str) and model else None), bool(by.get('private'))
 
 
 def source_of(pair) -> str:
@@ -337,7 +352,7 @@ def keep_extracted(sm, chat, day, pt=None) -> str:
     scope, settings, why = chat_scope(sm, chat)
     if scope is None:
         return why
-    pair = {**day, 'extracted': True}
+    pair = {**day, 'extracted': True}       # 'by' rides along: /extract-daily's own writer (core hands it over)
     with _lock:
         if _stopping:
             return 'the daily layer is switched off'
@@ -369,30 +384,50 @@ def _record(pt, sm, scope, chat, settings, pairs):
         todo = [p for p in pairs if source_of(p) not in have]
         if not todo:
             return [], ''
-        writer = chat_writer(chat, settings)        # only now: most chats have nothing new
-        if writer is None:
-            return [], WHY_MODEL
+        # Each day has the writer its pair names. A pair that names none
+        # (written before 2.18) falls back on the chat's model, read once and
+        # only if needed; when that cannot be said, only THOSE days wait.
+        names, unknown = {}, 0
+        # Resolved here, before the first row is written: a lookup inside the
+        # loop ran while this run held the database's write lock.
+        guess = chat_writer(chat, settings) if any(said_writer(p) is None for p in todo) else None
+
+        def writer_of(p):
+            return said_writer(p) or ((guess, False) if guess else None)
+
+        def names_for(private):
+            # A cloud model's day does not link to a private-model person.
+            if private not in names:
+                try:
+                    with pt.as_reader(private):
+                        names[private] = link_names(cur, md, scope)
+                except Exception as e:
+                    logger.warning(f"[DAILY] entity names unavailable, days recorded unlinked: {e}")
+                    names[private] = ({}, [])
+            return names[private]
+
         held = cur.execute("SELECT COUNT(*) FROM chunks WHERE scope = ? AND layer = 'daily'",
                            (scope,)).fetchone()[0]
-        try:
-            # A cloud model's day does not link to a private-model person.
-            with pt.as_reader(pt._provider_private(writer[0])):
-                amap, aliases = link_names(cur, md, scope)
-        except Exception as e:
-            logger.warning(f"[DAILY] entity names unavailable, days recorded unlinked: {e}")
-            amap, aliases = {}, []
         now = pt._now()
         for p in todo:
             src = source_of(p)
             if src in have:
                 continue                    # the same pair twice in one chat
+            who = writer_of(p)
+            if who is None:
+                unknown += 1                # could be a private model's day: not handed to every reader
+                continue
+            writer, was_ticked = who
+            day_private = was_ticked or pt._provider_private(writer[0])
+            amap, aliases = names_for(day_private)
             pieces = split(p['text'], pt.MAX_CHUNK_LENGTH)
             if held + len(pieces) > ROW_CAP:
                 full = True                 # the days that fit are kept
                 break
             have.add(src)
             held += len(pieces)
-            ids, was_private = _write_day(cur, pt, scope, chat, p, src, pieces, writer, now, md)
+            ids, was_private = _write_day(cur, pt, scope, chat, p, src, pieces, writer, now, md,
+                                          ticked=was_ticked)
             _link_day(cur, md, ids, [c for c, _ in pieces], amap, aliases, now)
             private = private or was_private
             new.append(p['day'])
@@ -419,7 +454,13 @@ def _record(pt, sm, scope, chat, settings, pairs):
     if new:
         _tell_first()
         _tell_clock()
-    return new, (WHY_FULL if full and not new else '')
+    if unknown:
+        # Said every time, not only when nothing was recorded: these days are
+        # tried again at each start and compact, and roll off the chat unkept
+        # if the chat's model is never named.
+        logger.warning(f"[DAILY] {unknown} day(s) of a chat were not recorded: they carry no writer and "
+                       f"the chat's model could not be resolved")
+    return new, (WHY_FULL if full and not new else WHY_MODEL if unknown else '')
 
 
 def _tell_first():
@@ -457,8 +498,11 @@ def _tell_cap(scope, held, full):
         logger.debug(f"[DAILY] cap notice skipped: {e}")
 
 
-def _write_day(cur, pt, scope, chat, pair, src, pieces, writer, now, md):
-    """One day's rows: (their ids in order, are they private-model rows)."""
+def _write_day(cur, pt, scope, chat, pair, src, pieces, writer, now, md, ticked=False):
+    """One day's rows: (their ids in order, are they private-model rows).
+    ticked: the day was written by a provider ticked private at the time (the
+    pair says so): private, whatever that provider's tick says now. Else the
+    writer's tick now decides."""
     created, ids, private = _created(pair['day']), [], False
     for i, (content, sep) in enumerate(pieces):
         # No dates, plans or name candidates are stamped. The palace's date
@@ -484,7 +528,7 @@ def _write_day(cur, pt, scope, chat, pair, src, pieces, writer, now, md):
         if not cur.rowcount:
             raise RuntimeError('a piece of this day is already stored')     # the index spoke: all of a run or none
         cid = cur.lastrowid
-        private = bool(pt._stamp_writer(cur, cid, writer=writer)) or private
+        private = bool(pt._stamp_writer(cur, cid, writer=writer, private=True if ticked else None)) or private
         ids.append(cid)
     return ids, private
 

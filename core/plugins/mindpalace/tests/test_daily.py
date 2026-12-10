@@ -1569,3 +1569,157 @@ def test_the_start_up_pass_goes_through_every_persons_chats_as_that_person(monke
     monkeypatch.setattr(daily, '_tell_clock', lambda: None)
     acting.nobody(daily._catch_up)()
     assert seen == [('alice', 'boot', 'the chats of alice'), ('bob', 'boot', 'the chats of bob')]
+
+
+# ── a day is recorded with the writer its pair names (2.16.7 list 189; local memory) ──
+
+def _by(provider, model='m', private=False):
+    return {'provider': provider, 'model': model, 'private': private}
+
+
+def _stamped(day, text, by, **kw):
+    rows = _pair(day, text, **kw)
+    for r in rows:
+        r['compressed_by'] = dict(by)
+    return rows
+
+
+def test_a_private_models_day_stays_private_after_the_chat_moves_to_a_cloud_model():
+    """The writer was guessed from the chat's model at the moment of
+    recording. A day a private model wrote, recorded after the chat had moved
+    to a cloud model (a late sweep, a model change), was handed to everyone."""
+    rows = _stamped('2026-11-02', 'told GLM about the house', _by(LOCAL, 'glm-local', True))
+    daily.record_chat('sunshine', SM(rows, llm_primary=CLOUD, llm_model='opus'))            # the chat is on cloud NOW
+    row = _rows()[0]
+    assert (row[8], row[9], row[10]) == (1, 'glm-local', LOCAL)
+    fm.tool_context.set({'provider': CLOUD, 'model': 'opus', 'chat': 'c'})
+    assert 'No days' in daily.recent_text(S) and 'No days' in daily.search_text('house', S)
+    fm.tool_context.set({'provider': LOCAL, 'model': 'glm-local', 'chat': 'c'})
+    assert 'told GLM about the house' in daily.search_text('house', S)
+
+
+def test_a_cloud_models_day_stays_public_after_the_chat_moves_to_a_private_model():
+    rows = _stamped('2026-11-02', 'talked about the weather', _by(CLOUD, 'opus'))
+    daily.record_chat('main', SM(rows, llm_primary=LOCAL, llm_model='glm-local'))
+    row = _rows()[0]
+    assert (row[8], row[9], row[10]) == (0, 'opus', CLOUD)
+
+
+def test_a_day_written_private_stays_private_when_the_provider_is_gone_or_unticked():
+    """An unknown provider reads as cloud. The pair remembers that it was
+    ticked private on the day it was written."""
+    rows = _stamped('2026-11-02', 'a private day', _by('a-provider-since-deleted', 'old-model', True))
+    daily.record_chat('sunshine', SM(rows))
+    row = _rows()[0]
+    assert (row[8], row[9], row[10]) == (1, 'old-model', 'a-provider-since-deleted')
+
+
+def test_a_provider_ticked_private_since_makes_its_older_day_private_too():
+    rows = _stamped('2026-11-02', 'written before the tick', _by(LOCAL, 'glm-local', False))
+    daily.record_chat('sunshine', SM(rows))
+    assert _rows()[0][8] == 1                                                                # the stricter of the two
+
+
+def test_a_pair_with_no_writer_is_the_chats_model_as_before_and_the_stamped_days_do_not_wait_for_it(palace, monkeypatch):
+    old = _pair('2026-11-01', 'an old day, no stamp')
+    new = _stamped('2026-11-02', 'a stamped day', _by(CLOUD, 'opus'))
+    daily.record_chat('main', SM(old + new, llm_primary=LOCAL, llm_model='glm-local'))
+    by_day = {r[4]: (r[8], r[9], r[10]) for r in _rows()}
+    assert by_day == {'2026-11-01': (1, 'glm-local', LOCAL), '2026-11-02': (0, 'opus', CLOUD)}
+    # the chat's model cannot be said: the stamped day is kept, only the unstamped one waits
+    with pt._get_connection() as conn:
+        conn.execute("DELETE FROM chunks WHERE layer = 'daily'")
+        conn.commit()
+    out = daily.record_chat('other', SM(_pair('2026-11-03', 'no stamp') + _stamped('2026-11-04', 'stamped', _by(CLOUD)),
+                                        llm_primary='none'))
+    assert out['days'] == ['2026-11-04'] and [r[4] for r in _rows()] == ['2026-11-04']
+    assert out['skipped'] == daily.WHY_MODEL and out['scope'] == S                           # kept one, and SAYS one waits
+    palace.resolved.clear()
+    daily.record_chat('third', SM(_stamped('2026-11-05', 'only stamped', _by(CLOUD)), llm_primary='auto'))
+    assert palace.resolved == []                                                             # nothing to guess: no model resolved
+
+
+def test_a_private_days_people_are_linked_as_its_writer_may_see_them():
+    eid = _person('Ada')
+    with pt._get_connection() as conn:
+        conn.execute('UPDATE entities SET wr_private = 1 WHERE id = ?', (eid,))
+        conn.commit()
+    rows = (_stamped('2026-11-02', 'Ada came by.', _by(CLOUD, 'opus'))
+            + _stamped('2026-11-03', 'Ada came by again.', _by(LOCAL, 'glm-local', True)))
+    daily.record_chat('main', SM(rows, llm_primary=CLOUD))                                   # one chat, two writers
+    with pt._get_connection() as conn:
+        linked = conn.execute("SELECT c.label FROM edges g JOIN chunks c ON c.id = g.src_id "
+                              "WHERE g.dst_id = ? AND g.kind = 'retells'", (eid,)).fetchall()
+    assert linked == [('2026-11-03',)]
+
+
+def test_a_stamp_that_is_not_one_is_no_stamp():
+    for junk in (None, 'glm', {}, {'provider': ''}, {'provider': 7}, {'model': 'x'}, ['glm']):
+        assert daily.said_writer({'by': junk}) is None
+    assert daily.said_writer({'by': {'provider': ' glm ', 'model': '', 'private': 1}}) == (('glm', None), True)
+    assert daily.day_pairs(_stamped('2026-11-02', 'x', _by(CLOUD)))[0]['by'] == _by(CLOUD)
+    assert daily.day_pairs(_pair('2026-11-02', 'x'))[0]['by'] is None
+
+
+def test_an_extracted_day_carries_the_writer_core_hands_over():
+    sm = SM([], llm_primary=CLOUD)
+    why = daily.keep_extracted(sm, 'sunshine', {'day': '2026-11-02', 'at': '2026-11-20T10:00:00', 'text': 'an extracted private day',
+                                               'persona': 'sapphire', 'messages': 9, 'by': _by(LOCAL, 'glm-local', True)})
+    assert why == '' and (_rows()[0][8], _rows()[0][10]) == (1, LOCAL)
+
+
+def test_the_chats_model_is_looked_up_before_the_first_row_is_written(monkeypatch):
+    """Looked up inside the loop, it ran while this run held the database's write lock."""
+    order = []
+    real_write = daily._write_day
+    monkeypatch.setattr(daily, '_write_day', lambda *a, **k: (order.append('write'), real_write(*a, **k))[1])
+    monkeypatch.setattr(daily, 'chat_writer', lambda chat, settings: (order.append('lookup'), (CLOUD, 'opus'))[1])
+    daily.record_chat('main', SM(_stamped('2026-11-01', 'stamped first', _by(CLOUD)) + _pair('2026-11-02', 'no stamp')))
+    assert order == ['lookup', 'write', 'write']
+
+
+def test_a_real_compact_stamps_its_days_and_memory_records_that_writer(tmp_path, monkeypatch):
+    """The whole chain, with the real make_provider: the chat is on a cloud
+    model when its days are recorded, the days were written by a private one."""
+    import time
+    from datetime import datetime, timedelta
+    from unittest.mock import patch
+    from core.chat import compress
+
+    class Local:
+        def chat_completion(self, msgs, generation_params=None):
+            return SimpleNamespace(content='A private day, told by the local model.')
+
+    monkeypatch.setattr(resolve, 'resolve', lambda key, model='', **k: SimpleNamespace(
+        key=key, effective_model=model or f'{key}-default', provider=Local()))
+    rows = []
+    for back in (3, 2):
+        ts = (datetime.now() - timedelta(days=back)).replace(hour=14).isoformat()
+        rows += [{'role': 'user', 'content': 'something only the local model should know ' * 40, 'timestamp': ts},
+                 {'role': 'assistant', 'content': 'understood, kept here ' * 40, 'timestamp': ts}]
+    now = datetime.now().isoformat()
+    rows += [{'role': 'user', 'content': 'good morning', 'timestamp': now},
+             {'role': 'assistant', 'content': 'morning', 'timestamp': now}]
+    mgr = _real_chat(tmp_path, rows, persona='sapphire')
+    defaults = {'prompt': 'default'}
+    with patch('core.chat.history.get_system_defaults', side_effect=lambda: dict(defaults)), \
+            patch('core.chat.history.get_user_defaults', side_effect=lambda: dict(defaults)):
+        monkeypatch.setattr(daily, '_session_manager', lambda: mgr)
+        monkeypatch.setattr(daily, '_on_compressed', lambda event: None)           # recorded by hand below, once the chat has moved
+        ok, err = compress.start_compress_job(mgr, 'diary', mode='daily', provider_key=LOCAL, model='glm-local',
+                                              target_tokens=2000, keep_last_turns=1, backup=False, persona='sapphire')
+        assert ok, err
+        for _ in range(200):
+            if not compress.get_job_status().get('running'):
+                break
+            time.sleep(0.02)
+        assert compress.get_job_status().get('ok'), compress.get_job_status()
+        stored = mgr.export_chat('diary')['messages']
+        stamps = [m.get('compressed_by') for m in stored if m.get('compressed_day')]
+        assert stamps == [{'provider': LOCAL, 'model': 'glm-local', 'private': True}] * 4     # it survived the store
+        assert mgr.set_named_chat_settings('diary', {'llm_primary': CLOUD, 'llm_model': 'opus'})
+        out = daily.record_chat('diary', mgr)                                                 # the chat is on cloud NOW
+        assert len(out['days']) == 2
+        assert {(r[8], r[9], r[10]) for r in _rows()} == {(1, 'glm-local', LOCAL)}
+        fm.tool_context.set({'provider': CLOUD, 'model': 'opus', 'chat': 'c'})
+        assert 'No days' in daily.search_text('private day', S)

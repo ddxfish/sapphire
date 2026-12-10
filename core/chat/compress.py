@@ -186,12 +186,18 @@ def day_label(day: date) -> str:
 
 
 def _summary_pair(summary: str, source_msgs: List[Dict[str, Any]],
-                  persona: str = "", day: Optional[date] = None) -> List[Dict[str, Any]]:
+                  persona: str = "", day: Optional[date] = None,
+                  by: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """Build the synthetic user/assistant pair that replaces source_msgs.
     Timestamp inherits from the newest compressed message so the visual
     chronology holds; `compressed` flags let the UI badge the seam; `persona`
     gives the summary the face of whoever it speaks as. `day` makes it one
-    day's summary: the date she reads, and compressed_day for the next run."""
+    day's summary: the date she reads, and compressed_day for the next run.
+    `by`: who wrote it (make_provider's `writer`), kept on both rows as
+    compressed_by. Daily memory records a day with ITS writer: it used to
+    guess the chat's model at the moment of recording, so a day a private
+    model wrote, recorded after the chat had moved to a cloud one, was handed
+    to every reader."""
     ts = next((m.get("timestamp") for m in reversed(source_msgs)
                if m.get("timestamp")), None) or datetime.now().isoformat()
     stamp = {"timestamp": ts, "compressed": True,
@@ -200,6 +206,9 @@ def _summary_pair(summary: str, source_msgs: List[Dict[str, Any]],
                      if m.get("timestamp")), "?")
     marker = (f"[Compressed history: {len(source_msgs)} messages "
               f"({str(first_ts)[:10]} to {str(ts)[:10]}) summarized below]")
+    if isinstance(by, dict) and by.get("provider"):
+        stamp["compressed_by"] = {"provider": str(by["provider"]), "model": str(by.get("model") or ""),
+                                  "private": bool(by.get("private"))}
     if day:
         stamp["compressed_day"] = day.isoformat()
         marker = f"[Day summary: {day_label(day)} ({len(source_msgs)} messages)]"
@@ -238,6 +247,18 @@ def make_provider(provider_key: str, model: str = "", conversation: str = None,
     except Exception:
         room = 0
     sel.provider.output_room = max(room, ROOM_FLOOR)     # read by _summarize
+    # Who writes the summaries (read by compress_messages for the pair's
+    # stamp). `private`: the provider's tick NOW, at the moment of writing. A
+    # check that cannot answer says private: the stricter reading.
+    key = getattr(sel, "key", None)
+    if key:
+        try:
+            from core.chat.llm_providers.resolve import is_local
+            ticked = bool(is_local(key))
+        except Exception:
+            ticked = True
+        sel.provider.writer = {"provider": key, "model": getattr(sel, "effective_model", "") or "",
+                               "private": ticked}
     return sel.provider
 
 
@@ -508,7 +529,7 @@ def compress_messages(head: List[Dict[str, Any]], mode: str, provider,
                 on_progress(f"chunk {i + 1}/{len(chunks)}")
             summary = _summarize(provider, _CHUNK_FRAME,
                                  render_transcript(chunk, persona, room, results), per, guide)
-            pairs.extend(_summary_pair(summary, chunk, persona))
+            pairs.extend(_summary_pair(summary, chunk, persona, by=_writer_of(provider)))
         return pairs
     # whole: map-reduce → one pair
     if len(chunks) == 1:
@@ -528,7 +549,13 @@ def compress_messages(head: List[Dict[str, Any]], mode: str, provider,
             partials.append(_summarize(provider, _CHUNK_FRAME,
                                        render_transcript(c, persona, room, results), per, guide))
         summary = _merge_partials(provider, partials, target_tokens, on_progress, guide)
-    return _summary_pair(summary, head, persona, day)
+    return _summary_pair(summary, head, persona, day, by=_writer_of(provider))
+
+
+def _writer_of(provider) -> Optional[Dict[str, Any]]:
+    """make_provider's stamp, or None for a provider that carries none."""
+    by = getattr(provider, "writer", None)
+    return by if isinstance(by, dict) else None
 
 
 # ── daily: one labelled pair per day, the last N days ──────────────────────
@@ -984,7 +1011,8 @@ def _extract_chat(session_manager, chat_name: str, provider_key: str, model: str
             # work, and a failure at day 150 must not cost the 149 before it.
             why = keeper.keep_extracted(session_manager, chat_name, {
                 "day": day.isoformat(), "at": pair[0]["compressed_at"],
-                "text": _text_of(pair[1].get("content")).strip(), "persona": persona, "messages": len(rows)})
+                "text": _text_of(pair[1].get("content")).strip(), "persona": persona, "messages": len(rows),
+                "by": pair[0].get("compressed_by")})
             if why:
                 raise RuntimeError(f"{day.isoformat()} was not kept: {why}")
         except Exception as e:
