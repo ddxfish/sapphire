@@ -660,17 +660,17 @@ def test_the_size_is_the_written_summary_and_thinking_has_its_own_room():
     same limit on every OpenAI-style endpoint."""
     p = Replies({'content': 'the day'})
     p.output_room = 16000                                               # what a turn on this model gets (make_provider)
-    assert _sum(p) == 'the day' and p.asked == [2800 + 16000]
+    assert _sum(p) == 'the day' and p.asked == [3000 + 16000]
     assert 'at most about 2000 tokens' in p.prompts[0]                  # the size she is asked to write to is unchanged
     bare = Replies({'content': 'the day'})                              # no room known: the floor
     _sum(bare)
-    assert bare.asked == [2800 + compress.ROOM_FLOOR]
+    assert bare.asked == [3000 + compress.ROOM_FLOOR]
 
 
 def test_a_cut_off_summary_is_asked_for_again_with_double_the_room_then_fails():
     p = Replies({'content': 'half a sen', 'finish_reason': 'length'}, {'content': 'the whole day'})
     assert _sum(p) == 'the whole day'
-    assert p.asked == [2800 + compress.ROOM_FLOOR, 2800 + 2 * compress.ROOM_FLOOR]
+    assert p.asked == [3000 + compress.ROOM_FLOOR, 3000 + 2 * compress.ROOM_FLOOR]
     for finish in ('length', 'max_tokens'):                             # openai-style, and Claude's word for it
         p = Replies({'content': 'half a sen', 'finish_reason': finish})
         with pytest.raises(RuntimeError, match='cut off.*thinking.*not kept'):

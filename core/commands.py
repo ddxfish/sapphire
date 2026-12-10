@@ -273,7 +273,8 @@ def _compact_daily(chat, args, by):
         return compress.start_compress_job(
             sm, chat, mode='daily', provider_key=settings.get('llm_primary') or 'auto',
             model=settings.get('llm_model') or '', target_tokens=tokens, keep_last_turns=1,
-            backup=not settings.get('private_chat'), persona=persona, note=note)
+            backup=not settings.get('private_chat'), persona=persona, note=note,
+            tell_her=by != 'user')
 
     if by == 'user':
         if sm.is_streaming(chat):

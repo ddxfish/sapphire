@@ -39,6 +39,7 @@ CHUNK_INPUT_TOKENS = 6000      # turn-snapped input span per summarize call
 PARTIAL_SUMMARY_TOKENS = 1000  # per-chunk budget for whole-mode partials
 MIN_PAIR_TOKENS = 300          # floor per summary pair in chunked mode
 REQUEST_TIMEOUT = 600          # background job — generous beats truncated
+GROWTH_SLACK_TOKENS = 300      # per new day: a daily run's summaries may outgrow quiet days by this much
 # Hard per-call input ceiling. A chunk can exceed CHUNK_INPUT_TOKENS when a
 # single turn is huge (one 30k-token tool result), and whole-mode merge input
 # grows with chat length — both get middle-truncated to this before any LLM
@@ -410,7 +411,11 @@ def _summarize(provider, frame: str, text: str, budget: int, guide: Dict[str, st
     from core import think
     from core.chat.llm_providers.base import LENGTH_FINISH
     prompt = frame.format(budget=budget, text=cap_text(text), **guide)
-    allowed = int(budget * 1.3) + 200
+    # Half again over the size asked for (Krem, 2026-12-10): told 2K she aims
+    # at 2K, and one that lands at 2,999 is kept. A summary a little over was
+    # the common reason a whole night's run was thrown away. Never tighter
+    # than the old allowance (x 1.3 + 200), which was the wider one under 1K.
+    allowed = max(int(budget * 1.5), int(budget * 1.3) + 200)
     room = getattr(provider, "output_room", ROOM_FLOOR)
     why = ""
     for attempt in (1, 2):
@@ -648,6 +653,28 @@ def _write_backup(session_manager, chat_name: str, exported: Dict[str, Any]) -> 
     return str(path)
 
 
+def plain_runs(head: List[Dict[str, Any]]) -> List[tuple]:
+    """head as [(is_day_pair, rows)] in order: each day pair /compact-daily
+    wrote alone, the turns between and after them together. A plain compact
+    summarizes only the second kind. It used to fold the day pairs into its
+    one summary, and the next daily compact then took that block for raw
+    turns of ONE day: three days retold under the wrong date, and recorded
+    so in Daily memory beside the real ones (2026-11-21)."""
+    runs: List[tuple] = []
+    for start, end in turn_spans(head):
+        rows = head[start:end]
+        if _stamped_day(rows) is not None:
+            runs.append((True, rows[:2]))
+            rows = rows[2:]                 # rows glued after a pair are not the pair
+            if not rows:
+                continue
+        if runs and not runs[-1][0]:
+            runs[-1][1].extend(rows)
+        else:
+            runs.append((False, list(rows)))
+    return runs
+
+
 def _int_setting(config, key: str, default: int, lo: int, hi: int) -> int:
     try:
         return max(lo, min(hi, int(getattr(config, key, default))))
@@ -663,13 +690,21 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
     if exported is None:
         raise ValueError(f"Chat '{chat_name}' not found")
     msgs = exported["messages"]
-    spans = turn_spans(msgs)
-    keep_last = max(1, int(keep_last_turns))
-    if len(spans) <= keep_last:
-        raise NothingToCompress("Nothing to compress — the whole chat fits inside "
-                                "the kept tail")
-    cut = spans[len(spans) - keep_last][0]
-    head, tail = msgs[:cut], msgs[cut:]
+    if mode == "daily":
+        # No kept tail. Today's turns stay raw by the plan's own rule, and a
+        # tail cut by COUNT took the chat's last turn out of the plan whatever
+        # its day: /compact-daily typed first thing in the morning left
+        # yesterday's last turn out of yesterday, and the next run wrote a
+        # second pair for yesterday from that one turn (both went to memory).
+        head, tail = msgs, []
+    else:
+        spans = turn_spans(msgs)
+        keep_last = max(1, int(keep_last_turns))
+        if len(spans) <= keep_last:
+            raise NothingToCompress("Nothing to compress — the whole chat fits inside "
+                                    "the kept tail")
+        cut = spans[len(spans) - keep_last][0]
+        head, tail = msgs[:cut], msgs[cut:]
 
     # A private chat's export is fully decrypted while the vault is open —
     # writing it to exports/ would park PLAINTEXT on disk that outlives the
@@ -700,6 +735,14 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
         if not plan["raw"] and not plan["dropped"]:
             raise NothingToCompress("Nothing new to compact since the last run "
                                     "(today stays as it is until it ends)")
+        if not plan["raw"] and not plan["kept"] and not plan["today"]:
+            # Everything is older than the window and would roll off: the chat
+            # would be left EMPTY. The tail this mode used to keep (its last
+            # turn) stays, as it always did: she is never left with no chat.
+            last = turn_spans(head)[-1][0]
+            if last == 0:
+                raise NothingToCompress("Nothing to compact: the chat is one turn, older than the days kept")
+            plan["today"] = [(date.max, last, head[last:])]
     if backup and _private:
         logger.info(f"[COMPRESS] Skipping plaintext backup for private chat '{chat_name}'")
     backup_path = _write_backup(session_manager, chat_name, exported) if (backup and not _private) else None
@@ -710,16 +753,45 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
                             instructions=instructions, persona="" if room else persona, room=room,
                             daily_instructions=day_wording, note=note)
     else:
-        pairs = compress_messages(head, mode, provider, int(target_tokens),
-                                  on_progress=on_progress, instructions=instructions,
-                                  persona="" if room else persona, room=room)
+        # Day pairs pass through as they are; only the turns between and after
+        # them are summarized (plain_runs). No day pairs = one run = as before.
+        runs = plain_runs(head)
+        if all(day for day, _ in runs):
+            raise NothingToCompress("Nothing to compress: everything before the kept turns is "
+                                    "already a day summary, and those stay as they are")
+        sized = [sum(count_tokens(_text_of(m.get("content"))) for m in rows) for day, rows in runs if not day]
+        total, pairs, n = sum(sized) or 1, [], 0
+        for day, rows in runs:
+            if day:
+                pairs.extend(rows)
+                continue
+            share = int(target_tokens) if len(sized) == 1 else max(MIN_PAIR_TOKENS, int(target_tokens) * sized[n] // total)
+            n += 1
+            pairs.extend(compress_messages(rows, mode, provider, share,
+                                           on_progress=on_progress, instructions=instructions,
+                                           persona="" if room else persona, room=room))
 
     # Fork 4A (2026-07-16): "compression" that grows the chat is refused —
     # chatty local models can summarize a small head into MORE tokens than
     # the original. Write-last means the chat is untouched by this abort.
     summary_tokens = sum(count_tokens(_text_of(p.get("content"))) for p in pairs)
     head_tokens = sum(count_tokens(_text_of(m.get("content"))) for m in head)
-    if summary_tokens >= head_tokens:
+    grew = summary_tokens >= head_tokens
+    was = {id(m) for m in head}
+    if plan is not None:
+        # A daily run is judged on its NEW summaries against the days they
+        # replace, their own words only. Counted whole, the marker row
+        # ("[Day summary: Monday, ... (2 messages)]") made a finished day of a
+        # few words always "grow": the run aborted that night and every night
+        # after, until the day fell out of the window unsummarized.
+        # The slack is per day: summed once, two quiet days after one missed
+        # night outgrew it together, and every later night added a day.
+        summary_tokens = sum(count_tokens(_text_of(p.get("content"))) for p in pairs
+                             if id(p) not in was and p.get("role") == "assistant")
+        head_tokens = sum(count_tokens(_text_of(m.get("content")))
+                          for _, rows in plan["raw"].values() for m in rows)
+        grew = summary_tokens >= head_tokens and summary_tokens > GROWTH_SLACK_TOKENS * len(plan["raw"])
+    if grew:
         raise RuntimeError(
             f"Compression would grow the chat (summary ~{summary_tokens} tokens vs "
             f"~{head_tokens} in the compressed span) — aborted, nothing written. "
@@ -742,8 +814,10 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
         "chat": chat_name, "mode": mode,
         "messages_before": len(msgs), "messages_after": len(new_msgs),
         # the summaries only: a daily run hands back today's raw turns too,
-        # and four days read as "6 summary pairs"
-        "summary_pairs": sum(1 for p in pairs if p.get("compressed")) // 2,
+        # and four days read as "6 summary pairs". In a plain run the day pairs
+        # that passed through are not this run's summaries either.
+        "summary_pairs": sum(1 for p in pairs if p.get("compressed")
+                             and (plan is not None or id(p) not in was)) // 2,
         "summary_tokens_est": sum(count_tokens(_text_of(p.get("content")))
                                   for p in pairs),
         "backup_path": backup_path,
@@ -961,9 +1035,13 @@ def get_job_status() -> Dict[str, Any]:
 
 def start_compress_job(session_manager, chat_name: str, *, mode: str,
                        provider_key: str, model: str, target_tokens: int,
-                       keep_last_turns: int, backup: bool, persona: str = "", note: str = ""):
+                       keep_last_turns: int, backup: bool, persona: str = "", note: str = "",
+                       tell_her: bool = False):
     """Start the one-at-a-time background compress. Returns (ok, error).
-    note: this run's own instruction for the days (daily mode only)."""
+    note: this run's own instruction for the days (daily mode only).
+    tell_her: SHE started it (her nightly task): if it fails she reads why in
+    this chat's next turn. It ran after her turn ended, and only the person's
+    notification knew: she went on believing the chat had been compacted."""
     def work(on_progress):
         return _compress_chat(session_manager, chat_name, mode, provider_key, model, target_tokens,
                               keep_last_turns, backup, on_progress=on_progress, persona=persona, note=note)
@@ -971,11 +1049,25 @@ def start_compress_job(session_manager, chat_name: str, *, mode: str,
         session_manager, chat_name, mode, work, begin=f"Compressing a chat ({mode})",
         done=lambda r: f"Chat compressed: {r.get('messages_before')} to {r.get('messages_after')} messages",
         failed='Chat compression failed', go={'view': 'chat-manage'},
-        after=lambda r: publish(Events.CHAT_COMPRESSED, {"chat_name": chat_name, "report": r}))
+        after=lambda r: publish(Events.CHAT_COMPRESSED, {"chat_name": chat_name, "report": r}),
+        on_fail=(lambda why: _tell_her_it_failed(chat_name, mode, why)) if tell_her else None)
+
+
+def _tell_her_it_failed(chat_name: str, mode: str, why: str) -> None:
+    """A line for her next turn in that chat (core/ghost_messages.leave_note).
+    It is read by the chat's own model, so the reason may be said in full."""
+    try:
+        from core import ghost_messages
+        what = "/compact-daily" if mode == "daily" else "compact"
+        ghost_messages.leave_note(
+            chat_name, f"The {what} you started here on {datetime.now():%B} {datetime.now().day} at "
+                       f"{datetime.now():%H:%M} FAILED, and this chat was left exactly as it was: {why}")
+    except Exception as e:
+        logger.warning(f"Compress failed; she could not be told: {type(e).__name__}")
 
 
 def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, done, failed: str,
-               go: Dict[str, Any], after=None):
+               go: Dict[str, Any], after=None, on_fail=None):
     """The one background job at a time (compress, extract). work(on_progress)
     returns the report; done(report) is the finished row's title; after(report)
     runs once it has ended well. Returns (ok, error)."""
@@ -1066,6 +1158,11 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                 _job.update({"running": False, "done": True, "ok": False,
                              "error": str(e),
                              "finished": datetime.now().isoformat()})
+            if on_fail:
+                try:
+                    on_fail(str(e) or type(e).__name__)
+                except Exception as te:
+                    logger.warning(f"Compress failed; telling about it failed: {type(te).__name__}")
 
     try:
         acting.spawn(target=_run, daemon=True,

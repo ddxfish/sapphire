@@ -287,7 +287,7 @@ ENVELOPE:
 - One attributed line per source; attribution is runner-enforced (no label spoofing)
 
 SOURCES:
-- (core) Time — chat setting inject_datetime (default off); (core) Idle — "Quiet here: X since the last message in this chat." once quiet ≥ IDLE_NOTICE_MINUTES (60; 0 = never); (core) Spice — spice_enabled (new chats ship off) unless SPICE_DELIVERY='system' (then it rides the system prompt)
+- (core) a note left for the chat's next turn (ghost_messages.leave_note: said once; her own /compact-daily failed after her turn ended); (core) Time — chat setting inject_datetime (default off); (core) Idle — "Quiet here: X since the last message in this chat." once quiet ≥ IDLE_NOTICE_MINUTES (60; 0 = never); (core) Spice — spice_enabled (new chats ship off) unless SPICE_DELIVERY='system' (then it rides the system prompt)
 - (operator) — per-chat ghost_context setting ("Ghost Message" box, chat surface sidebar); same line every turn, no length cap
 - <plugin> — ghost_inject hook: set event.ghost_text (string); errors isolated, non-strings coerced, 2 KB/plugin cap; event.config is None (import config directly)
 

@@ -761,7 +761,7 @@ class LLMChat:
         except Exception:
             chat = None
         text = build_ghost_message(getattr(self, 'system', None), settings, user_input or "",
-                                   chat_name=chat if isinstance(chat, str) else None)
+                                   chat_name=chat if isinstance(chat, str) else None, turn=True)
         if isinstance(chat, str):
             from core import ghost_messages as _gm
             _gm.remember(chat, text)     # the sidebar's "last ghost" (private: never kept)

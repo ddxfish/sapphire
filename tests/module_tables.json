@@ -185,6 +185,7 @@
   "core/games_registry.py::_games": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/games_registry.py::_generation": "HOUSE change counter for the games registry (scout-read 2026-12-05)",
   "core/ghost_messages.py::_last": "PERSON keyed (person, chat name) via acting.key (v3 rung 4, the tail)",
+  "core/ghost_messages.py::_notes": "PERSON keyed (person, chat name) via acting.key, as _last beside it",
   "core/gpu_status.py::_cached": "HOUSE GPU and torch probe result for the machine (scout-read 2026-12-05)",
   "core/hf_fetch.py::_locks": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/hooks.py::HookRunner._bad_voice_match": "HOUSE plugins and their hooks are the install's",

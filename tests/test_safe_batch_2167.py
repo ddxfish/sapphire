@@ -114,7 +114,7 @@ def test_summary_pairs_counts_summaries_not_todays_raw_turns():
     assert len(pairs) // 2 == 4                                  # what was reported
     assert sum(1 for p in pairs if p.get("compressed")) // 2 == 2
     import inspect
-    assert 'sum(1 for p in pairs if p.get("compressed")) // 2' in inspect.getsource(compress._compress_chat)
+    assert 'sum(1 for p in pairs if p.get("compressed")' in inspect.getsource(compress._compress_chat)
 
 
 # ── voice ────────────────────────────────────────────────────────────────────

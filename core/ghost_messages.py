@@ -150,8 +150,12 @@ def build_ghost_message(
     chat_settings: dict,
     user_input: str = "",
     chat_name: Optional[str] = None,
+    turn: bool = False,
 ) -> Optional[str]:
     """Build the ghost-message envelope for one LLM call.
+
+    `turn`: this is a real turn of the chat (not a preview of its prompt), so
+    the notes left for its next turn (leave_note) are said now and are gone.
 
     Returns the full envelope string ready to be sent as a user-role message,
     or None if there's nothing to inject. Callers wrap it with `row()` and
@@ -182,6 +186,11 @@ def build_ghost_message(
     idle_line = _idle_contribution(chat_name)
     if idle_line:
         contributions.append(("(core)", idle_line))
+
+    # Built-in: what the app left for her to read in this chat's next turn
+    # (leave_note): something of hers ended badly while she was not there.
+    for note_line in notes(chat_name, take=turn):
+        contributions.append(("(core)", note_line))
 
     # Built-in: she has no memory engine because her memories wait for an
     # import (classic memory left core, v3 rung 3I). Said every turn until
@@ -328,6 +337,37 @@ def _is_private(chat) -> bool:
         return True
 
 
+_notes: dict = {}           # (person, chat) -> [line, ...]: said once, in that chat's next turn
+NOTES_MAX = 5
+NOTE_CHARS = 400
+
+
+def leave_note(chat, line) -> None:
+    """One plain line for her, said ONCE, in this chat's next turn: the app
+    telling her what became of something she started and could not see end
+    (her nightly /compact-daily failed; before, only the person's bell knew).
+    Held in memory only: a restart forgets it, and the person's notice stays.
+    A handful at most, each cut short: this goes into a prompt."""
+    line = ' '.join(str(line or '').split())[:NOTE_CHARS]
+    if not chat or not line:
+        return
+    with _last_lock:
+        held = _notes.setdefault(_k(chat), [])
+        if line not in held:
+            held.append(line)
+            del held[:-NOTES_MAX]
+
+
+def notes(chat, take=False) -> list:
+    """The lines waiting for this chat's next turn. `take`: they are being
+    said now, and are gone."""
+    if not chat:
+        return []
+    with _last_lock:
+        key = _k(chat)
+        return list(_notes.pop(key, []) if take else _notes.get(key, []))
+
+
 def remember(chat, text) -> None:
     if not chat:
         return
@@ -353,6 +393,9 @@ def forget(chat, new_name=None) -> None:
         v = _last.pop(_k(chat), None)
         if new_name and v:
             _last[_k(new_name)] = v
+        waiting = _notes.pop(_k(chat), None)
+        if new_name and waiting:
+            _notes[_k(new_name)] = waiting
 
 
 def forget_all() -> None:
@@ -363,3 +406,5 @@ def forget_all() -> None:
     with _last_lock:
         for k in [k for k in _last if me is None or k[0] == me]:
             _last.pop(k, None)
+        for k in [k for k in _notes if me is None or k[0] == me]:
+            _notes.pop(k, None)

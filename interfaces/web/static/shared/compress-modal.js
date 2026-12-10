@@ -84,7 +84,7 @@ export async function openCompressModal(name, chat = null) {
         <p class="cm-hint">Older history becomes AI-written summaries; the recent
         tail stays verbatim. Runs in the background — minutes on a local model.</p>
         <div class="cm-hint" style="font-weight:600">This chat: ${chat.message_count ?? '?'} messages · ${chat.turn_count ?? '?'} turns</div>
-        <div class="cm-hint" id="cm-c-days" hidden style="color:var(--warning, #d9a441)"></div>
+        <div class="cm-hint" id="cm-c-days" hidden></div>
         <div class="cm-form-row">
             <label><input type="radio" name="cm-cmode" value="whole" checked> One summary</label>
             <label><input type="radio" name="cm-cmode" value="chunked"> Timeline chunks (one summary pair per ~6k tokens)</label>
@@ -125,17 +125,18 @@ export async function openCompressModal(name, chat = null) {
             <button class="cm-btn cm-danger" id="cm-c-go">Compress</button>
         </div>`);
 
-    // A plain compact folds the day summaries /compact-daily wrote into its one
-    // summary, and the next daily compact then writes that block as one day
-    // (2026-11-21). The fix waits on the core list; until then, say so before
-    // it happens. Read apart from everything else: a failure here shows nothing.
+    // A plain compact leaves the day summaries /compact-daily wrote as they are
+    // and summarizes only what is between and after them (core/chat/compress.py
+    // plain_runs, 2.18; it used to fold them into its one summary). Said here so
+    // the count of messages afterwards is no surprise. Read apart from
+    // everything else: a failure here shows nothing.
     fetch(`/api/chats/${encodeURIComponent(name)}/export`).then(r => r.ok ? r.json() : null).then(d => {
         const days = new Set((d?.messages || []).map(m => m.compressed_day).filter(Boolean)).size;
         const warn = overlay.querySelector('#cm-c-days');
         if (!days || !warn) return;
         warn.textContent = `This chat holds ${days} day ${days === 1 ? 'summary' : 'summaries'} from /compact-daily. `
-            + `Compressing here folds the ones outside the kept turns into this summary, and the next /compact-daily `
-            + `writes that block as part of one day. Their copies in Mind > Daily stay as they are.`;
+            + `${days === 1 ? 'It stays' : 'They stay'} as ${days === 1 ? 'it is' : 'they are'}: only the turns around `
+            + `${days === 1 ? 'it' : 'them'} are summarized.`;
         warn.hidden = false;
     }).catch(() => {});
 
