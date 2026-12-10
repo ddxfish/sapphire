@@ -32,7 +32,7 @@
     "tests/test_keyed_containment.py": "sha256:121585fe7bc474b9c645c75df6fd18afbeb02e6383908f0082c988836ab3e7d2",
     "tests/test_librarian_drain.py": "sha256:24bfebd8ab3175abc7a2a4995e5e48c528c47e37029e4426ba28fef95b226ff9",
     "tests/test_librarian_hardening.py": "sha256:165c8084ee320bff322a7c675f850942626daafe1c71677e98fe5d6b4ad31079",
-    "tests/test_librarian_sheet.py": "sha256:73ab67bf94cef99d9f0ffc11ee9db20708b7ff2bd8c322275f5554563db5cb21",
+    "tests/test_librarian_sheet.py": "sha256:fe180cbacd3b761c1e765a8600f1fed03f193ccd8c7fb886e6e55dbffce35358",
     "tests/test_library.py": "sha256:3b3ab4c33422b400d8fc4a6942a89ebf0cddba1dc9a32432f1aa35ea24e0c8fc",
     "tests/test_library_export.py": "sha256:cf972e1355fa5e748f9a3d9133dc4d29aaeff18994571d85283e85c6d88a62a5",
     "tests/test_library_path_fallback.py": "sha256:59ba6c815030cbc4dcab8b15acf3f105e19fca18b237ab53d22ffe451524cc06",
@@ -90,5 +90,5 @@
     "tools/trash.py": "sha256:dd53055b85543289c66ffb89eef9f301df48b3709beadc14c63b6c83cdc21ec0",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "FkdLMxanWKbbMeggBqoi2isjfIts7YpRqPfO0ZH1QS1/a6TczHsqAhQwQaChf4TW6vu/5TpfEYkV6/wbbr3ABg=="
+  "signature": "54Oj70KlZaxIlCFHgkRAFlslyF4Y6Dlr7HCqyYGxe9xztwz9nMPuI5MZq2h3icoe5XA7NkiSuSfnh6L7dCVFCg=="
 }

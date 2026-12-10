@@ -14,12 +14,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "hello from the kitchen",
        "role": "user"
       },
       {
-       "content": "hello from the kitchen",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -284,12 +285,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "first",
        "role": "user"
       },
       {
-       "content": "first",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -483,12 +485,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "hello there",
        "role": "user"
       },
       {
-       "content": "hello there",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -587,12 +590,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "what time is it",
        "role": "user"
       },
       {
-       "content": "what time is it",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -620,11 +624,6 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
-       "role": "user"
-      },
-      {
        "content": "what time is it",
        "role": "user"
       },
@@ -649,6 +648,12 @@
        "name": "core_time",
        "role": "tool",
        "tool_call_id": "call_1"
+      },
+      {
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
+       "role": "user"
       }
      ],
      "model": "stub-1",
@@ -763,12 +768,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "one",
        "role": "user"
       },
       {
-       "content": "one",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -873,12 +879,13 @@
        "role": "assistant"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "two, by voice",
        "role": "user"
       },
       {
-       "content": "two, by voice",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -991,12 +998,13 @@
        "role": "assistant"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context]",
+       "content": "three",
        "role": "user"
       },
       {
-       "content": "three",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -1327,12 +1335,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "turn 1",
        "role": "user"
       },
       {
-       "content": "turn 1",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -1437,12 +1446,13 @@
        "role": "assistant"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "turn 2",
        "role": "user"
       },
       {
-       "content": "turn 2",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -1555,12 +1565,13 @@
        "role": "assistant"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context]",
+       "content": "turn 3",
        "role": "user"
       },
       {
-       "content": "turn 3",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Shorter than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -1659,12 +1670,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "one",
        "role": "user"
       },
       {
-       "content": "one",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -1761,12 +1773,13 @@
        "role": "system"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Be dry.\n[End of system context]",
+       "content": "tick",
        "role": "user"
       },
       {
-       "content": "tick",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Spice: Be dry.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],
@@ -1866,12 +1879,13 @@
        "role": "assistant"
       },
       {
-       "_inject": true,
-       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context]",
+       "content": "two",
        "role": "user"
       },
       {
-       "content": "two",
+       "_ghost": true,
+       "_inject": true,
+       "content": "[System context from Sapphire's own app — not written by the user]\n- Time: Friday, November 20, 2026 at 03:00 PM (UTC)\n- Spice: Longer than last time.\n[End of system context. Not a message to answer.]",
        "role": "user"
       }
      ],

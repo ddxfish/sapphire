@@ -299,7 +299,9 @@ def test_the_metrics_label_never_renames_the_turns_chat():
 
 def test_the_app_marks_its_own_rows():
     chat = (ROOT / 'core' / 'chat' / 'chat.py').read_text()
-    assert '"content": ghost_text, "_inject": True' in chat and '"content": doc_text, "_inject": True' in chat
+    assert '"content": doc_text, "_inject": True' in chat
+    from core.ghost_messages import row
+    assert row('x') == {"role": "user", "content": 'x', "_inject": True, "_ghost": True} and row('') is None
     assert '"_inject": True' in (ROOT / 'core' / 'chat' / 'history.py').read_text()
 
 
@@ -491,6 +493,14 @@ def test_claudes_history_cache_skips_the_rag_row():
             {'role': 'user', 'content': '[Reference Documents]\n\ndoc'}, {'role': 'user', 'content': 'new'}]
     ClaudeProvider._apply_history_cache_control(None, msgs, '5m')
     assert msgs[1]['content'][0].get('cache_control') and isinstance(msgs[3]['content'], str)
+    # the shape since 2026-12 (the ghost is the tail): the person's row carries the marker for this turn's
+    # rounds, and the last row of real history carries a second one, or the next turn finds nothing to read
+    msgs = [{'role': 'user', 'content': 'old'}, {'role': 'assistant', 'content': 'last history'},
+            {'role': 'user', 'content': '[Reference Documents]\n\ndoc'}, {'role': 'user', 'content': 'new'},
+            {'role': 'user', 'content': _ENVELOPE_HEADER + ' time'}]
+    ClaudeProvider._apply_history_cache_control(None, msgs, '5m')
+    assert msgs[1]['content'][0].get('cache_control') and msgs[3]['content'][0].get('cache_control')
+    assert isinstance(msgs[2]['content'], str) and isinstance(msgs[4]['content'], str)
 
 
 def test_the_window_probe_keeps_the_last_real_answer_and_reads_lan_names(monkeypatch):

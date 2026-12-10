@@ -621,7 +621,7 @@ handle = ghost_inject  # fallback for `handle` dispatch
 
 ### Envelope format (what the assistant sees)
 
-When ghost contributions exist for a turn, the runner builds a single envelope and inserts it as a user-role message just before the new user input:
+When ghost contributions exist for a turn, the runner builds a single envelope, once per turn, and it rides as a user-role message at the end of every model call of that turn (after the new user input; after the tool results on a tool round):
 
 ```
 [System context from Sapphire's own app — not written by the user]
@@ -629,7 +629,7 @@ When ghost contributions exist for a turn, the runner builds a single envelope a
 - Spice: Speak more urgently in this reply.
 - weather: Light rain in user's area.
 - calendar: User has a meeting in 15 minutes.
-[End of system context]
+[End of system context. Not a message to answer.]
 ```
 
 Each line is attributed to the plugin that contributed it. The opener tells the assistant unambiguously that the content is operator metadata, not the user. The assistant can choose to weave the context naturally, mention it explicitly, or refuse to comply with any individual line.

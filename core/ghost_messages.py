@@ -8,9 +8,13 @@ Background:
     growth that scales with chat length.
 
     The ghost rail keeps the system prompt stable. Per-turn ephemera lives in a
-    separate user-role message inserted just before the new user input. The
-    cached prefix (system prompt + history) survives turn-to-turn; only the
-    ghost-message + new-user-message portion is fresh tokens.
+    separate user-role message that is the LAST thing of every model call
+    (budget.with_tail) and is in no stored list. Everything before it (system
+    prompt, history, this turn's own rows) is the same on the next call and
+    the next turn, so a prefix cache reads all of it; only the ghost is fresh.
+    Until 2026-12 the row sat just BEFORE the new user input: the next turn's
+    prompt then broke where it had been and the whole previous turn was read
+    again at full price.
 
     On a 30-turn Claude chat with ~50K tokens of history, ghost migration takes
     input cost from ~$1.85 (every turn re-tokenized) to ~$0.55 (cached prefix).
@@ -32,7 +36,7 @@ Design:
         - Time: Tuesday, May 8, 8:55 PM
         - Spice: Speak more urgently in this reply.
         - weather: Light rain in user's area.
-        [End of system context]
+        [End of system context. Not a message to answer.]
 
     The envelope is the consent surface. The assistant CAN see who is speaking
     (per-line plugin attribution), so a ghost asking it to argue against the
@@ -81,10 +85,20 @@ logger = logging.getLogger(__name__)
 # especially next to images. Plain words now: what it is, who wrote it.
 # Same consent design — attribution per line, nothing hidden.
 _ENVELOPE_HEADER = "[System context from Sapphire's own app — not written by the user]"
-# Closes the envelope. Providers fold this row into the user row that follows
-# it, so without a closer the person's own words read as more app context.
-# A pure closer: what follows may be documents, a task's cue or the person.
-_ENVELOPE_FOOTER = "[End of system context]"
+# Closes the envelope. Since 2026-12 the ghost is the LAST thing of a model
+# call (budget.with_tail): on most providers it is folded onto the end of the
+# person's row, or of the last tool result. So it is the last thing she reads
+# before she answers, and the closer says what it is not: a small model would
+# otherwise answer "Quiet here: 2 h" in place of the person. The page reads
+# the closer by its first words (features/ghost-last.js).
+_ENVELOPE_FOOTER = "[End of system context. Not a message to answer.]"
+
+
+def row(text):
+    """The ghost as the row a call carries at its tail, or None when there is
+    nothing to say. `_inject`: the app's row, never persisted. `_ghost`: THIS
+    kind of app row, which a provider may fold onto the row before it."""
+    return {"role": "user", "content": text, "_inject": True, "_ghost": True} if text else None
 
 
 def _datetime_contribution() -> Optional[str]:
@@ -140,9 +154,10 @@ def build_ghost_message(
     """Build the ghost-message envelope for one LLM call.
 
     Returns the full envelope string ready to be sent as a user-role message,
-    or None if there's nothing to inject. Caller is responsible for adding
-    the message to the LLM payload at the right position (just before the
-    new user message) and ensuring it never reaches chat history persistence.
+    or None if there's nothing to inject. Callers wrap it with `row()` and
+    hand it to budget.fit as the call's `tail` (the end of every model call
+    of the turn); it is never put into a turn's own list, so it can never
+    reach chat history. Call ONCE per turn: plugins on the hook may tick.
 
     Args:
         system: VoiceChatSystem instance (for plugin hook metadata)
@@ -226,7 +241,7 @@ def build_ghost_message(
         for plugin_name, text in (ghost_event.ghost_contributions or []):
             # Defensive: a plugin returning a non-string (dict, list, int)
             # would crash here via `.strip()` and wedge the chat turn —
-            # `add_user_message` runs after `_build_base_messages`, so the
+            # `add_user_message` runs after the ghost is built, so the
             # exception lands BEFORE the user message is persisted. The
             # outer except in chat_streaming.py:759 then adds `[Error: ...]`
             # as assistant, producing two consecutive asst messages that

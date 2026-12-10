@@ -37,7 +37,7 @@ class HookEvent:
         ghost_inject:      Per-turn ephemeral content — set `ghost_text` to inject a
                            non-persisted operator-metadata note into THIS turn's LLM
                            call only. Goes through the ghost-message rail (a labeled
-                           user-role message just before the new user input), never
+                           user-role message at the end of each model call), never
                            saved to chat history, attributed to the contributing
                            plugin in the envelope so the assistant can see who's
                            talking. Use for time-sensitive context (weather, calendar,

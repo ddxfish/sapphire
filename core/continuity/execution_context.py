@@ -289,8 +289,8 @@ class ExecutionContext:
         system_prompt = system_prompt.replace("{user_name}", username).replace("{ai_name}", ai_name)
 
         # No clock here. Per-turn context (the time when the task asks for it,
-        # plugin ghost text, the idle line) rides the ghost row _run_inner adds
-        # before the live user row (core/ghost_messages.py), as the chat lane
+        # plugin ghost text, the idle line) rides the ghost row _run_inner hands
+        # to each call as its tail (core/ghost_messages.py), as the chat lane
         # has since 2026-05-08. A minute stamp on this prompt re-read the whole
         # prompt at every minute boundary on any backend that caches a prefix
         # (an agent's tool loop runs for minutes); 'date' was the workaround
@@ -563,13 +563,15 @@ class ExecutionContext:
         """The per-turn ghost row the chat lane sends (core/ghost_messages.py):
         the time when the task asks for it (`inject_datetime`, True or 'date'),
         plugin `ghost_inject` text, the idle line for the chat. Labeled as the
-        app's own context, never persisted (`_inject`), placed right before the
-        live user row so the system prompt and the history stay a stable,
-        cacheable prefix. Before 2026-11-01 this lane stamped the minute onto
-        the system prompt instead. Spice stays off for a task: it has none of
+        app's own context, never persisted and never in `messages`: it rides
+        at the END of every model call of the run (budget.with_tail), so the
+        system prompt, the history and this run's own rows stay one stable,
+        cacheable prefix. Built once per run. Before 2026-11-01 this lane
+        stamped the minute onto the system prompt; until 2026-12 the row sat
+        before the task's own row. Spice stays off for a task: it has none of
         its own, and the chat's is the web lane's business."""
         try:
-            from core.ghost_messages import build_ghost_message
+            from core.ghost_messages import build_ghost_message, row
             settings = {'inject_datetime': bool(self.task_settings.get('inject_datetime')),
                         'spice_enabled': False}
             target = self.task_settings.get('chat_target') or None
@@ -580,7 +582,7 @@ class ExecutionContext:
         except Exception as e:
             logger.warning(f"[ExecCtx] ghost row skipped: {e}")
             return None
-        return {"role": "user", "content": text, "_inject": True} if text else None
+        return row(text)
 
     def _with_meta(self, row, response_msg, content, t0, t1):
         """`row` with its metrics block when one could be built; a row without
@@ -600,15 +602,13 @@ class ExecutionContext:
         # deletes front messages, which would make a frozen msg_start_idx stale and
         # silently drop the user turn from the persisted slice. 2026-06-13.
         user_msg = {"role": "user", "content": llm_content}
-        ghost = self._ghost_row(user_input)           # per-turn context rides here, never the system prompt
+        ghost = self._ghost_row(user_input)           # per-turn context: the tail of each call, never a row here
         if history_messages is not None:
             # Foreground mode — use existing chat history
             messages = [{"role": "system", "content": self.system_prompt}] + history_messages
         else:
             # Ephemeral — no history
             messages = [{"role": "system", "content": self.system_prompt}]
-        if ghost:
-            messages.append(ghost)
         msg_start_idx = len(messages)  # the user row's initial position + fallback anchor
         messages.append(user_msg)
 
@@ -699,7 +699,8 @@ class ExecutionContext:
             try:
                 fitted = budget.fit(messages, self.tools, self.provider, self.provider_key, _model,
                                     self.gen_params.get('max_tokens'), chat=_mark, live=user_msg,
-                                    expiry=_expiry, limit=context_limit, label='a task')
+                                    expiry=_expiry, limit=context_limit, label='a task',
+                                    tail=[ghost] if ghost else None)
             except budget.ContextFull as e:
                 overflow_reason = f"(Context overflow - {e})"
                 logger.error(f"[ExecCtx] {overflow_reason}")

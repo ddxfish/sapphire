@@ -124,7 +124,9 @@ class TestEngine:
         _, out, main, provider = _run([{"type": "done", "response": None}])
         main._build_base_messages.assert_called_once()
         assert main._build_base_messages.call_args.kwargs["continue_mode"] is True
+        main.turn_ghost.assert_not_called()          # a Continue opens no turn: no ghost (it rides the tail of a NEW turn's calls)
         sent = provider.chat_completion_stream.call_args.args[0]
+        assert not any(isinstance(m, dict) and m.get("_ghost") for m in sent)
         tail = sent[-1]
         assert tail["role"] == "assistant"
         assert tail["content"] == PREFILL                 # rstripped, string

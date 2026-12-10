@@ -675,9 +675,9 @@ class LLMChat:
         # person's own turns, where the turn starts (chat_streaming).
 
         # Datetime moved to the ghost-message rail (core/ghost_messages.py)
-        # 2026-05-08 — same per-turn freshness, but injected as a separate
-        # operator-metadata message right before the new user input. Keeps
-        # the system prompt cacheable across turns.
+        # 2026-05-08 — same per-turn freshness, but as a separate labeled
+        # message at the end of each model call (turn_ghost). Keeps the
+        # system prompt cacheable across turns.
 
         # Inject custom context if present (LONG-LIVED character info — stays
         # in system prompt where caching it is fine and the AI treats it as
@@ -740,6 +740,32 @@ class LLMChat:
         except Exception as e:
             logger.warning(f"_resolve_toolset_tools('{toolset_name}') failed: {e}")
             return None
+
+    def turn_ghost(self, user_input: str = ""):
+        """This turn's ghost row, or None: the app's own per-turn context
+        (the time, the spice, plugin lines; core/ghost_messages.py), labeled
+        as not written by the person and never persisted.
+
+        Built ONCE per turn, by the turn itself, before its user row is
+        written (a plugin on `ghost_inject` may count rows or tick a journal),
+        and handed to budget.fit as the tail of every call of the turn. Until
+        2026-12 it was a row inside the message list, before the person's:
+        the next turn's prompt then broke where it had been, and the whole
+        previous turn was read again at full price.
+        `system` may be unset in test fixtures: build_ghost_message's hook
+        firing tolerates None."""
+        from core.ghost_messages import build_ghost_message, row as _ghost_row
+        settings = self.session_manager.get_chat_settings()
+        try:
+            chat = self.session_manager._effective_chat_name()
+        except Exception:
+            chat = None
+        text = build_ghost_message(getattr(self, 'system', None), settings, user_input or "",
+                                   chat_name=chat if isinstance(chat, str) else None)
+        if isinstance(chat, str):
+            from core import ghost_messages as _gm
+            _gm.remember(chat, text)     # the sidebar's "last ghost" (private: never kept)
+        return _ghost_row(text)
 
     def _build_base_messages(self, user_input: str, images: list = None, files: list = None,
                              image_handles: list = None, continue_mode: bool = False):
@@ -807,35 +833,14 @@ class LLMChat:
         else:
             user_content = user_input
 
-        # Ghost message — per-turn ephemera (spice, datetime, plugin context)
-        # injected as a labeled operator-metadata user-role message between
-        # history and the new user input. Never persisted to chat history.
-        # Keeps the system prompt + history cacheable across turns. See
-        # core/ghost_messages.py for design + envelope format. 2026-05-08.
-        # `system` attr may be unset in test fixtures; getattr default keeps
-        # build_ghost_message happy (its hook firing tolerates a None system).
-        from core.ghost_messages import build_ghost_message
-        chat_settings_for_ghost = self.session_manager.get_chat_settings()
-        try:
-            _ghost_chat = self.session_manager._effective_chat_name()
-        except Exception:
-            _ghost_chat = None
-        ghost_text = build_ghost_message(
-            getattr(self, 'system', None),
-            chat_settings_for_ghost,
-            user_input or "",
-            chat_name=_ghost_chat if isinstance(_ghost_chat, str) else None,
-        )
-        if isinstance(_ghost_chat, str):
-            from core import ghost_messages as _gm
-            _gm.remember(_ghost_chat, ghost_text)     # the sidebar's "last ghost" (private: never kept)
-
+        # The ghost (spice, the time, plugin context) is NOT in this list any
+        # more: see turn_ghost below. It rides at the end of each model call
+        # (budget.with_tail), so this list is the same from call to call and
+        # from turn to turn.
         messages = [
             {"role": "system", "content": system_prompt},
             *history_messages,
         ]
-        if ghost_text:
-            messages.append({"role": "user", "content": ghost_text, "_inject": True})
         messages.append({"role": "user", "content": user_content})
 
         # Dynamic story context — injected as separate system content for cache efficiency

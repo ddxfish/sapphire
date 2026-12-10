@@ -353,16 +353,67 @@ def _live_index(msgs, live, sys_end) -> int:
     return i
 
 
+def with_tail(messages, tail):
+    """`messages` (a copy) with the call's own tail rows at the end.
+
+    The ghost (the time, the spice, plugin context: core/ghost_messages.py) is
+    the LAST thing of every model call and is never stored. It used to sit
+    BEFORE the person's row, inside the list: the next turn's prompt then
+    differed from the spot where it had been, so every provider read the whole
+    previous turn again at full price (2026-12). At the end, nothing before
+    it ever changes between calls or turns.
+
+    It is added HERE, to the copy a call is sized from, and never to the
+    turn's own list: that list finds the person's row as its last row, keeps
+    growing with tool rounds, and is what gets persisted. Counted like any
+    row, never cut (it follows `live`).
+
+    Two exceptions to "the end":
+
+    A turn that ends on an assistant row with no tool calls is a prefill the
+    model continues from, and that row must stay last (providers key on it).
+    The tail goes just before it.
+
+    SIGNED THINKING pins it. Claude signs each thinking block against every
+    message that was before it when it was made, and during a tool round the
+    block goes back to the API (`thinking_raw`). On the call that made the
+    turn's first signed block, the tail sat right before where that block's
+    row now is. Sent anywhere else, the block is "bound to a different
+    conversation": a 400 on the models that enforce it (Fable 5.2 for every
+    account), and no cache on the rest. So once a row of this turn carries
+    signed thinking, the tail stays right before the first such row for the
+    rest of the turn: every call still carries it, in the one place that
+    keeps the turn append-only. (Only Anthropic-shaped providers keep
+    `thinking_raw`; a finished turn's thinking is not replayed, so the next
+    turn starts clean.)"""
+    msgs = list(messages)
+    rows = [r for r in (tail or ()) if isinstance(r, dict)]
+    if not rows:
+        return msgs
+    at = len(msgs)
+    if msgs and msgs[-1].get('role') == 'assistant' and not msgs[-1].get('tool_calls'):
+        at -= 1
+    for i in range(len(msgs) - 1, -1, -1):      # this turn: back to the row the person wrote
+        if _is_person(msgs[i]):
+            break
+        if msgs[i].get('thinking_raw'):
+            at = i
+    msgs[at:at] = rows
+    return msgs
+
+
 def fit(messages, tools=None, provider=None, provider_key='', model='', max_tokens=None,
         chat=None, live=None, expiry: Optional[Callable[[str], Optional[dict]]] = None,
-        limit: Optional[int] = None, label: Optional[str] = None) -> Fit:
+        limit: Optional[int] = None, label: Optional[str] = None, tail=None) -> Fit:
     """What to send. `live`: this turn's first row (the person's message, or the
     task's) - it and everything after it are this turn and stay whole unless
     nothing else is left. `chat`: whose watermark. `expiry`: see _expire.
     Raises ContextFull when the live turn alone can't fit. `limit`: a task's
     own Context Limit in place of the setting (0/None = the setting). `label`:
-    how the log names the chat (a private chat's name never reaches the log)."""
-    msgs = list(messages)
+    how the log names the chat (a private chat's name never reaches the log).
+    `tail`: rows that ride at the END of THIS call and are in no list anywhere
+    else (the ghost: with_tail)."""
+    msgs = with_tail(messages, tail)
     if not (isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0):
         max_tokens = None                               # unset, or not a number at all
     family = _family(provider)

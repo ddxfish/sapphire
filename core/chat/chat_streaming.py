@@ -827,6 +827,14 @@ class StreamingChat:
             if continue_from:
                 extra['continue_mode'] = True
             messages = self.main_chat._build_base_messages(user_input, images=images, files=files, **extra)
+            # The ghost (the time, the spice, plugin context): built ONCE, here,
+            # before this turn's row is written (a plugin on `ghost_inject` may
+            # count rows or tick a journal), and never put into `messages`: it
+            # rides at the end of every model call of the turn (budget.with_tail
+            # via _fitted). A Continue resumes a reply and opens no turn: none.
+            _ghost = None if continue_from else self.main_chat.turn_ghost(user_input)
+            if not isinstance(_ghost, dict):
+                _ghost = None
             if continue_from:
                 # History's own tail IS the prefill row. Trailing whitespace off
                 # (Claude rejects it), string content (llama.cpp continues a
@@ -1082,7 +1090,8 @@ class StreamingChat:
             def _fitted(tools):
                 f = budget.fit(messages, tools, provider, provider_key, effective_model,
                                gen_params.get('max_tokens'), chat=chat_name, live=_live, expiry=_expiry,
-                               label=_label if isinstance(_label, str) else None)
+                               label=_label if isinstance(_label, str) else None,
+                               tail=[_ghost] if _ghost else None)
                 gp = gen_params if f.max_tokens == gen_params.get('max_tokens') else {**gen_params, 'max_tokens': f.max_tokens}
                 return f, gp
             _fit, _ctx_retried = None, False

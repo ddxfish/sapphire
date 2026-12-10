@@ -205,7 +205,7 @@ def test_update_self_clean_rows_untouched(palace):
 def test_build_prompt_date_granularity_and_append():
     """The librarian's 'date' setting kept the system prompt byte-stable
     across a night. Since 2026-11-01 no clock touches the system prompt on
-    this lane at all: the time rides the ghost row before the live message
+    this lane at all: the time rides the ghost row at the end of each call
     (core/ghost_messages.py), so the prompt is stable for every setting and
     'date' means the same as True. The snapshot still rides the prompt."""
     from core.continuity.execution_context import ExecutionContext

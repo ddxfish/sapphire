@@ -21,7 +21,7 @@ This is mostly automatic — you don't need to fiddle with settings to get the c
 
 A few things change every turn (spice rotation, current time, plugin context). Pre-2.6.4, these lived inside the system prompt — and changing the system prompt every turn defeated caching entirely.
 
-In 2.6.4 these moved to the **ghost-message rail**: a separate per-turn message inserted *after* the cached prefix, just before your new input. Spice and datetime no longer break cache. They also hit the model with stronger compliance because they're closer to the moment of generation (recency effect).
+In 2.6.4 these moved to the **ghost-message rail**: a separate per-turn message at the very end of each request, after everything that is cached (since 2.18 after your new input too: before that, each turn re-read the previous one at full price). Spice and datetime no longer break cache. They also hit the model with stronger compliance because they're closer to the moment of generation (recency effect).
 
 **The only thing that still breaks system-prompt caching:** plugins that register a `prompt_inject` hook (e.g. RAG/context injectors, Vanta-class plugins). When such a plugin is loaded, the system-prompt breakpoint is skipped on Claude to avoid paying the cache-write price for guaranteed misses. Tools and history still cache, and once a chat has history the history breakpoint covers the system prompt too. **A known shortcoming:** Game Room and Discord both ship enabled and both register that hook, so a default install skips the breakpoint on every chat's first turns. Turn those two off if you use neither and want every cached token.
 

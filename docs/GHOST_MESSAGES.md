@@ -9,24 +9,31 @@ The rail exists for one architectural reason: keep the system prompt (and the
 whole history prefix) **cache-stable**. Rotating per-turn content used to be baked
 into the system prompt, which broke Claude's prompt cache every single turn. Moving
 it onto the ghost rail means the cached prefix survives turn-to-turn and only the
-ghost line + the new user message are fresh tokens — roughly an 80% input-cost cut
-on long Claude chats, with *stronger* effect (recency bias: the model sees the note
-right before generating, not buried 50K tokens deep).
+ghost line is fresh — roughly an 80% input-cost cut on long Claude chats, with
+*stronger* effect (recency bias: the model sees the note right before generating,
+not buried 50K tokens deep).
+
+Since 2.18 the ghost is the **last thing of every model call** of a turn, tool
+rounds included. Before, it sat right before the new user message: the next turn's
+prompt then had the old message where the old ghost had been, and every provider
+that caches a prompt prefix read the whole previous turn again at full price.
 
 Core code: `core/ghost_messages.py`. Hook runner: `core/hooks.py`. Build sites:
-`core/chat/chat.py` (`_build_base_messages`, the chat lane) and
+`core/chat/chat.py` (`turn_ghost`, the chat lane) and
 `core/continuity/execution_context.py` (`_ghost_row`, the task lane: cron, agents,
 rooms, triggers — since 2026-11-01; before that a task's time was stamped onto its
-system prompt, and `ghost_inject` never fired for a task). Cache placement:
+system prompt, and `ghost_inject` never fired for a task). Where it lands in a call:
+`budget.with_tail` (`core/chat/budget.py`). Cache placement:
 `core/chat/llm_providers/claude.py`.
 
 ---
 
 ## The envelope
 
-Every ghost message is a single **user-role** message inserted **right before the
-new user turn**, opening with a sentinel header, one attributed line per
-contribution, and a closing line:
+Every ghost message is a single **user-role** message at the **end of each model
+call** (after the new user message; after the tool results on a tool round),
+opening with a sentinel header, one attributed line per contribution, and a
+closing line:
 
 ```
 [System context from Sapphire's own app — not written by the user]
@@ -34,8 +41,13 @@ contribution, and a closing line:
 - Spice: Speak a little more warmly this reply.
 - (operator): You're on a phone call — reply briefly, it's spoken aloud.
 - weather: Light rain in the user's area.
-[End of system context]
+[End of system context. Not a message to answer.]
 ```
+
+It is built once per turn, so every call of a turn carries the same lines: a tool
+that changes something mid-turn (a story beat, an unlocked toolset) is not
+reflected in the ghost until the next turn. A reply resumed with Continue carries
+none.
 
 - The header is `_ENVELOPE_HEADER` in `core/ghost_messages.py`. It is the sentinel
   the Claude provider looks for to find the cache boundary — do not change it lightly.
@@ -197,11 +209,14 @@ ghost rail is encouraged.
   history.)
 - **Never in the transcript.** It's a labeled operator-metadata message the frontend
   never renders among the messages; the sidebar's Last Ghost Sent shows the latest one.
-- **Cache-safe on Claude.** The ghost sits *outside* the marked cache prefix, so its
-  per-turn content never invalidates system/tools/history caching
-  (`_apply_history_cache_control` in the Claude provider). Non-Claude providers still get the
-  rail as a normal user message — it works everywhere, it just only *caches* on
-  Claude-native.
+- **Cache-safe everywhere.** The ghost is the tail of the call, so nothing before it
+  ever changes: system, tools, history and the turn in progress are one stable
+  prefix. On Claude the cache marker sits on the row before the ghost
+  (`_apply_history_cache_control` in the Claude provider). Providers that cache a
+  prompt prefix by themselves (OpenAI, DeepSeek, llama.cpp, LM Studio) read the same
+  prefix. OpenAI-shaped providers get the ghost joined onto the end of the person's
+  message, or of the last tool result on a tool round (a user message after tool
+  results is a shape some chat templates refuse).
 - **Per-context correct.** During an A1 per-stream turn (a conversation running in a
   non-active chat, e.g. a phone call), `get_chat_settings()` returns the *target*
   chat's settings, so `build_ghost_message` reads that chat's `ghost_context` — not
@@ -264,11 +279,11 @@ user, never saved.
 
 ## Reference for AI
 
-Per-turn ephemeral context rail: one user-role message inserted right before the new user turn. Payload order [system, *history, ghost, documents?, new-user]. Never persisted (architectural — built into the payload list, never handed to history saves), never rendered to the user, sits outside Claude's cache prefix (cache-safe; other providers get it as a plain user message).
+Per-turn ephemeral context rail: one user-role message at the END of every model call of a turn (since 2.18; before, right before the new user turn). Payload order [system, *history, documents?, new-user, (tool rounds), ghost]; an inline prefill row stays last, the ghost before it. Built once per turn (same text on every call of the turn); none on a Continue. Never persisted (architectural — it is in no message list: budget.with_tail adds it to each call's own copy), never rendered to the user, sits after Claude's cache marker (cache-safe). OpenAI-shaped providers: joined onto the end of the person's row, or of the last tool result on a tool round.
 
 ENVELOPE:
 - Header sentinel: "[System context from Sapphire's own app — not written by the user]" (_ENVELOPE_HEADER, core/ghost_messages.py)
-- Closing line: "[End of system context]" (_ENVELOPE_FOOTER); the row is folded into the next user row, the closer is where the app's text stops
+- Closing line: "[End of system context. Not a message to answer.]" (_ENVELOPE_FOOTER); the row is folded onto the row before it and is the last thing read before a reply, the closer says where the app's text stops and that it is not the person
 - One attributed line per source; attribution is runner-enforced (no label spoofing)
 
 SOURCES:

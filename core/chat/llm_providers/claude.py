@@ -318,11 +318,10 @@ class ClaudeProvider(BaseProvider):
                 system_prompt, dynamic_system, cache_enabled, cache_system_prompt, cache_ttl
             )
 
-        # Phase 1.5 — extend cache through history. System+tools already
-        # caches; this adds a cache_control marker on the last history
-        # message, which makes the cached prefix cover the full conversation
-        # except the ghost + new user input. ~80% input cost reduction on
-        # long chats. 2026-05-08.
+        # Extend the cache through the conversation. System + tools already
+        # cache; this marks the last row before the ghost at the tail, so the
+        # cached prefix covers everything but the ghost. ~80% input cost
+        # reduction on long chats (_apply_history_cache_control).
         if cache_enabled:
             self._apply_history_cache_control(claude_messages, cache_ttl)
 
@@ -413,8 +412,8 @@ class ClaudeProvider(BaseProvider):
                 system_prompt, dynamic_system, cache_enabled, cache_system_prompt, cache_ttl
             )
 
-        # Phase 1.5 — see chat_completion() for rationale. Extends cache
-        # through full history; only ghost+new-user is fresh.
+        # See chat_completion(): the cache runs through the conversation;
+        # only the ghost at the tail is fresh.
         if cache_enabled:
             self._apply_history_cache_control(claude_messages, cache_ttl)
 
@@ -728,24 +727,35 @@ class ClaudeProvider(BaseProvider):
         return f"toolu_{h}"
 
     def _apply_history_cache_control(self, claude_messages: list, cache_ttl: str) -> None:
-        """Place a cache_control marker on the last message before ghost/new-user.
+        """Mark where the cached prefix ends: the last row that will still be
+        there, unchanged, on the next call.
 
-        Phase 1.5 of cache work (2026-05-08). System prompt + tools are
-        already cached via separate markers in `_build_system_blocks` and
-        `_convert_tools`. This method extends the cached prefix THROUGH the
-        conversation history — only the ghost message + new user input are
-        fresh tokens per turn.
+        System prompt + tools carry their own markers (`_build_system_blocks`,
+        `_convert_tools`). This one carries the cache through the
+        conversation, tool rounds of the turn in progress included.
 
-        Detection: the new user message is always the LAST message. The
-        ghost message (when present) is a user-role string starting with
-        the envelope header from `core/ghost_messages.py`. If we find one,
-        place the cache marker on the message BEFORE it (the actual last
-        history turn). Otherwise place it on the second-to-last (which is
-        then the last history turn directly).
+        Since 2026-12 the ghost (core/ghost_messages.py: a user-role string
+        that starts with the envelope header) is the LAST row of a call
+        (budget.with_tail), or the row before an inline prefill. Everything
+        before it is stable, so the marker goes on the row before it: the
+        person's row on a turn's first call, the last tool result on a later
+        one. The next call, and the next turn, read all of it. (Before, the
+        ghost sat before the person's row and the marker on the last history
+        row: the next turn's prompt broke where the ghost had been, and the
+        whole previous turn was read again at full price.)
 
-        Anthropic auto-skips cache for blocks below the model's minimum
-        cacheable size (~1024 tokens), so short histories silently no-op
-        rather than paying the 1.25x cache-write premium for nothing.
+        No ghost at the tail (a task with no per-turn context): the marker
+        goes on the row before the new one, as it always did.
+
+        This turn's documents (RAG rows: `_inject`, never stored) still sit
+        before the person's row and are gone from that spot next turn. So a
+        turn with documents gets a SECOND marker, on the last row of real
+        history before them: without it the next turn would find nothing to
+        read. Four markers at most per request (system, tools, these two):
+        the API's limit.
+
+        Anthropic skips a prefix below the model's minimum cacheable size, so
+        short histories no-op rather than paying the write premium.
         """
         if not claude_messages or len(claude_messages) < 2:
             return  # too short for any cacheable history
@@ -771,31 +781,41 @@ class ClaudeProvider(BaseProvider):
             return m.get("role") == "user" and (
                 c.startswith(_GHOST_PREFIX) or c.startswith("[Operator metadata for assistant")
                 or c.startswith("[Reference Documents]") or c.startswith("[RAG documents are configured"))
-        cache_idx = -2
-        while abs(cache_idx) <= len(claude_messages) and per_turn(claude_messages[cache_idx]):
-            cache_idx -= 1
-        if abs(cache_idx) > len(claude_messages):
-            return  # nothing to cache (e.g., only ghost + new user)
-
         cache_control = {"type": "ephemeral"}
         if cache_ttl == '1h':
             cache_control["ttl"] = "1h"
 
-        target = claude_messages[cache_idx]
-        content = target.get("content")
-        if isinstance(content, str):
-            # Wrap string content in a single text block with cache_control.
-            target["content"] = [{
-                "type": "text",
-                "text": content,
-                "cache_control": cache_control,
-            }]
-        elif isinstance(content, list) and content:
-            # Mark the last block. Copy the dict so we don't mutate any
-            # block object that might be shared across requests.
-            last_block = dict(content[-1])
-            last_block["cache_control"] = cache_control
-            content[-1] = last_block
+        def mark(target):
+            content = target.get("content")
+            if isinstance(content, str):
+                # Wrap string content in a single text block with cache_control.
+                target["content"] = [{
+                    "type": "text",
+                    "text": content,
+                    "cache_control": dict(cache_control),
+                }]
+            elif isinstance(content, list) and content:
+                # Mark the last block. Copy the dict so we don't mutate any
+                # block object that might be shared across requests.
+                last_block = dict(content[-1])
+                last_block["cache_control"] = dict(cache_control)
+                content[-1] = last_block
+
+        def before(i):
+            """The last row at or before `i` that is not a per-turn row."""
+            while i >= 0 and per_turn(claude_messages[i]):
+                i -= 1
+            return i
+
+        n = len(claude_messages)
+        now = before(n - 1 if per_turn(claude_messages[-1]) else n - 2)
+        if now < 0:
+            return  # nothing to cache (only per-turn rows and the new message)
+        mark(claude_messages[now])
+        docs = next((i for i in range(now - 1, -1, -1) if per_turn(claude_messages[i])), -1)
+        kept = before(docs)
+        if kept >= 0:
+            mark(claude_messages[kept])
 
     def _convert_messages(self, messages: List[Dict[str, Any]]) -> tuple:
         """

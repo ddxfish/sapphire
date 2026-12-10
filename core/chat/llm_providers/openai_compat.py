@@ -832,6 +832,15 @@ class OpenAICompatProvider(BaseProvider):
             # become one: Gemma/Mistral chat templates in LM Studio, Ollama and
             # llama.cpp refuse a conversation whose roles don't alternate.
             prev = clean[-1] if clean else None
+            # The ghost is the tail of every call (budget.with_tail), so on a
+            # tool round it follows the tool results. It joins the last
+            # result's text there: a user row after tool rows is what strict
+            # chat templates refuse (history.py keeps stored rows clear of
+            # that shape for the same reason). Its envelope labels it.
+            if (msg.get('_ghost') and role == 'user' and prev is not None
+                    and prev['role'] == 'tool' and clean_msg['content']):
+                prev['content'] = _join_user(prev.get('content') or '', clean_msg['content'])
+                continue
             if (role == 'user' and prev is not None and prev['role'] == 'user'
                     and not prev.get('name') and not clean_msg.get('name')):
                 prev['content'] = _join_user(prev['content'], clean_msg['content'])
