@@ -236,6 +236,24 @@ def test_a_ticked_tool_knows_its_caller(world):
     mcp.handle(world.system, rpc('tools/call', name='device_action', arguments={}))
     assert seen == ['claude', 'client'] and mcp.client.get() is None
 
+
+
+def test_a_ticked_tool_runs_as_a_turn_at_the_door_never_as_the_apps_own_pages(world):
+    """With no tool context at all, code that asks "a model turn on a cloud
+    provider?" answered "no: the app itself", and the app sees every row: a
+    shared tool that reads the contact book would have been given people kept
+    for private models. The door says what it is, and takes the word back."""
+    from core.chat.function_manager import tool_context
+    seen = []
+    world.fm.execute_function.side_effect = lambda *a, **k: (seen.append(tool_context.get()), ('ok', True))[1]
+    mcp.handle(world.system, rpc('tools/call', name='device_action', arguments={}), persona='claude')
+    assert seen == [{'door': 'mcp', 'client': 'claude'}] and tool_context.get() is None
+    assert not seen[0].get('provider')          # no private provider behind it: a cloud reader to the Mind Palace
+    world.fm.execute_function.side_effect = RuntimeError('boom')
+    with pytest.raises(RuntimeError):
+        mcp.call(world.system, 'device_action', {})
+    assert tool_context.get() is None           # also when the tool raises
+
 # --- the protocol around it ----------------------------------------------------------
 
 def test_notifications_get_no_answer_and_batches_get_a_list(world):

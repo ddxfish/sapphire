@@ -13,6 +13,7 @@ ask it) and names the one download host and nothing else: docs/NETWORK.md.
 Behind a proxy (Sapphire's SOCKS mode included) it does nothing at all.
 """
 import json
+import re
 import logging
 import socket
 import ssl
@@ -69,8 +70,26 @@ def _local(host):
         return []
 
 
+# The only names the public DNS server is ever asked about: the hub's own. A
+# private mirror (HF_ENDPOINT) answers from its own host, and "do you know
+# hf.intranet.example?" tells a third party that name: it is this network's
+# business. So is an address that still carries a port or a login.
+PUBLIC_NAMES = ('huggingface.co', 'hf.co')
+
+
+def _may_ask_out(host) -> bool:
+    h = str(host or '').strip().lower().rstrip('.')
+    if not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)+', h):
+        return False
+    return any(h == d or h.endswith('.' + d) for d in PUBLIC_NAMES)
+
+
 def _public(host, wait=WAIT):
-    """The addresses a public DNS server gives; None when it could not be asked."""
+    """The addresses a public DNS server gives; None when it could not be
+    asked, or may not be (a name that is not the hub's own)."""
+    if not _may_ask_out(host):
+        return None
+    host = str(host).strip().lower().rstrip('.')
     req = urllib.request.Request(f'https://{PUBLIC_DNS}/dns-query?name={host}&type=A',
                                  headers={'accept': 'application/dns-json'})
     try:

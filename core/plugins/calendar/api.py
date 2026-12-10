@@ -224,6 +224,14 @@ def delete_calendar(name):
         store.get().set_meta(f"gauto:{name}", 'off')
     removed = store.get().delete_calendar(name)
     accounts.remove_all(name)                # its CalDAV logins go with it
+    try:
+        # ...and so does every chat, persona and task that named it: left
+        # pointing at the name, they were bound to the next calendar given it.
+        from core.chat.function_manager import SCOPE_REGISTRY
+        from core.chat.scope_cleanup import sweep_orphaned_scope_ref
+        sweep_orphaned_scope_ref((SCOPE_REGISTRY.get('gcal') or {}).get('setting') or 'gcal_scope', name)
+    except Exception as e:
+        logger.warning(f"[CALENDAR] calendar deleted, its users not released: {type(e).__name__}")
     return removed
 
 

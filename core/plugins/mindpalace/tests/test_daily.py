@@ -764,8 +764,13 @@ def test_a_deleted_day_is_not_brought_back_by_the_next_compact():
         assert conn.execute("SELECT COUNT(*) FROM edges WHERE src_type = 'chunk'").fetchone()[0] == 0
     assert daily.record_chat('main', sm)['days'] == []
     assert [r[1] for r in _rows()] == ['kept']
-    pt.delete_scope(S)                                          # the scope gone: a new one starts clean
-    assert daily.record_chat('main', sm)['days'] == ['2026-11-01', '2026-11-02']
+    # The scope itself deleted: it stays empty. Its chats still hold these
+    # summaries, and used to record every one again at the next start, the
+    # hand-deleted one too ("a new scope starts clean" cleared the marks).
+    pt.delete_scope(S)
+    assert daily.record_chat('main', sm)['days'] == [] and _rows() == []
+    sm.rows += _pair('2026-11-03', 'a day written after the scope was deleted')
+    assert daily.record_chat('main', sm)['days'] == ['2026-11-03']     # only a NEW day goes in
 
 
 # ─── The listeners ───────────────────────────────────────────────────────────
@@ -1223,8 +1228,8 @@ def test_what_the_person_deletes_stays_deleted_by_any_button():
     out = browse.maintenance(body={'action': 'wipe_scope', 'scope': S, 'confirm': S})
     assert not isinstance(out, tuple) and _rows() == []
     assert daily.record_chat('main', sm)['days'] == []
-    pt.delete_scope(S)                                          # the scope itself gone: a new one starts clean
-    assert len(daily.record_chat('main', sm)['days']) == 3
+    pt.delete_scope(S)                                          # the scope itself gone: still none of them comes back
+    assert daily.record_chat('main', sm)['days'] == []
 
 
 def test_days_travel_in_a_file_whole_or_not_at_all():

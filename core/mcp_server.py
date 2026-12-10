@@ -511,9 +511,17 @@ def call(system, name, args, where='', persona=None):
     except Exception as e:
         client.reset(token)
         return f"That tool could not be run right now ({type(e).__name__}).", False
+    # A tool run here had no tool context at all, and code that asks "is this
+    # a model turn on a cloud provider?" read "no context" as the app's own
+    # pages, which see everything: a shared tool that reads the contact book
+    # (mail, calendar) would have been handed people kept for private models.
+    # The door says what it is: a turn with no private provider behind it.
+    from core.chat.function_manager import tool_context
+    at_the_door = tool_context.set({'door': 'mcp', 'client': persona or 'client'})
     try:
         result, ok = fm.execute_function(name, args, allowed_tools=allowed, with_success=True)
     finally:
+        tool_context.reset(at_the_door)
         client.reset(token)
         if carried is not None:
             from core.chat import stream_brain

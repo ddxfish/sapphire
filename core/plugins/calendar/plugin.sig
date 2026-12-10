@@ -5,7 +5,7 @@
     "README.md": "sha256:8d982158853bd12cfc356d20232ff2d11323e33e79d5badea058cbba0da91bd9",
     "__init__.py": "sha256:88b42ebf74d8c1dc266ac38f91fc1b2bc3affe97ce2842b80f0176de9a883da2",
     "accounts.py": "sha256:43a66b044c29fc8318078351801ff1e2a4ad5790a0fade509d93655bd2348798",
-    "api.py": "sha256:dc3f40ea6d5df104e8a2979ff8ce5269c1e9ea443cefb4a98103031d0ef15f74",
+    "api.py": "sha256:fb19c1b38f84bfb823a8687f34b18652ad44fcfecee780eff7946957d312030e",
     "app/calendar.css": "sha256:89c6ca1c265b0e134130e22008f06877f110af9b837049487146a42c2b0fa13d",
     "app/index.js": "sha256:626c2a1e73ec273db4476ff39478a99f49c5feb042e74c9799e47bf1927fccf0",
     "caldav.py": "sha256:2528d6f4033c0ed77b000b198c36c0b1e48ca819870ff3ff71ba1690a5200083",
@@ -30,10 +30,10 @@
     "tests/conftest.py": "sha256:3d89082ba88a57647b9eaddfc4f86c11ee89d00f14ea4ecef0b03b94ef2b21a4",
     "tests/test_calendar_caldav.py": "sha256:3bb40528dd804cb82b1e2d589ba46c302ac0fa04418af4cee0d0ccc051351a9c",
     "tests/test_calendar_links.py": "sha256:7b76e85bfc53c18272cd8df97814e939c2d54a713dadee0fb9c45095e8ffd3d8",
-    "tests/test_calendar_plugin.py": "sha256:67ec941fa5779316bd4140d03204bfd65e58bcbed17367c5343cfd1773fa8197",
+    "tests/test_calendar_plugin.py": "sha256:18366e66ad2a55a878f60a8d63bf14be9af7901e22776984d40f75d791437f75",
     "tests/test_calendar_reminders.py": "sha256:c2b7eb179ab40f1fc571b2e79879df382f5e715d2cdd386ae66680b3e83c39ee",
     "tools/calendar_tools.py": "sha256:3fab94c73436e6c3403a0429a956cac734701f6e6e5a6aa6e34355c7da6f779c",
     "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
   },
-  "signature": "zlT5FcOjdlLoF6PHYVUQpStNLYNkS1RZtYzvtM26NENQnJE23mzcfU/6h5Hk8FrDOo/bYO7mc4qcmJ/EcpTRBA=="
+  "signature": "LSKvEMc5qnTQERyhs1kcX8Ot/HzzVjdcXgXPyq67azuWIkVRKcpgpyzqHc3oPYqTt0MCWjLPd/11DjO9W8g5Cg=="
 }

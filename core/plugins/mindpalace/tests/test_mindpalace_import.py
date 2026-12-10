@@ -1097,6 +1097,31 @@ def test_who_may_reach_her_by_email_and_phone_survives_the_import(palace_env):
     assert (people['Bo Example']['email_whitelisted'], people['Bo Example']['call_whitelisted']) == (False, False)
 
 
+def test_the_old_books_tick_does_not_land_over_an_address_the_palace_already_holds(palace_env):
+    """The palace's own fields win over the old store's. The old tick came
+    along all the same and sat over the palace's address: one it was never
+    given for (a tick is for ONE address, palace_tools.honest_ticks)."""
+    env = palace_env
+    pt = env.palace_tools
+    assert pt._ensure_db()
+    with pt._get_connection() as conn:
+        cur = conn.cursor()
+        eid = pt.upsert_entity(cur, 'Ada Example', 'default', kind='person')
+        cur.execute('UPDATE entities SET meta = ? WHERE id = ?',
+                    (json.dumps({'fields': {'email': 'ada@new.example'}}), eid))
+        conn.commit()
+    src = sqlite3.connect(env.user_dir / 'knowledge.db')
+    src.execute("INSERT INTO people (name, email, phone, scope, email_whitelisted, call_whitelisted) "
+                "VALUES ('Ada Example', 'ada@old.example', '+15550100', 'default', 1, 1)")
+    src.commit()
+    src.close()
+    env.import_tools.start(env.config, sync=True)
+    with pt._get_connection() as conn:
+        f = json.loads(conn.execute("SELECT meta FROM entities WHERE name = 'Ada Example'").fetchone()[0])['fields']
+    assert f['email'] == 'ada@new.example' and f['allow_email'] is False    # the palace's address, and no leave for it
+    assert f['phone'] == '+15550100' and f['allow_call'] is True            # the number came whole from the old book
+
+
 def test_the_old_databases_are_not_scrubbed_while_rows_in_them_still_wait(palace_env):
     env = palace_env
     from plugins.mindpalace.routes import import_routes

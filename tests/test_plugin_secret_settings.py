@@ -1005,3 +1005,54 @@ def test_the_other_writers_of_a_settings_file_hold_its_one_lock_and_use_its_one_
     assert "with plugin_settings.lock('mcp_client'):" in mcp and "plugin_settings.read_for_write(settings_path, 'mcp_client')" in mcp
     assert "with plugin_settings.lock(PLUGIN):" in rem and "plugin_settings.read_for_write(path, PLUGIN)" in rem
     assert 'existing = {}' not in mcp.split('def _update_servers')[1].split('def ')[0]
+
+
+# ── a purge lets go of what the plugin holds open, and of its stored accounts (2026-12-10) ──
+
+def test_purging_a_plugin_takes_the_accounts_it_keeps_in_the_credential_store(plug, store, tmp_path, monkeypatch):
+    """A calendar's CalDAV logins and a social connection live in the store's
+    own account table, not in the plugin's state: a purge (and an uninstall)
+    left every password there for good."""
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
+    assert store.set_plugin_account('secretplug', 'work', fields={'url': 'https://dav.example'}, secrets={'password': 'pw-not-real'})
+    assert store.set_plugin_account('secretplug', 'home', fields={}, secrets={'password': 'pw2-not-real'})
+    assert store.set_plugin_account('other', 'work', fields={}, secrets={'password': 'theirs-not-real'})
+    out = plugin_loader.purge_plugin_data('secretplug')
+    assert out['accounts'] == 2 and store.list_plugin_accounts('secretplug') == []
+    assert 'secretplug' not in (_on_disk(store).get('plugin_accounts') or {})
+    assert store.has_plugin_account('other', 'work')                        # another plugin's are not this purge's
+    assert plugin_loader.purge_plugin_data('secretplug')['accounts'] == 0
+
+
+def test_accounts_that_cannot_be_removed_stay_as_they_were(store):
+    assert store.set_plugin_account('secretplug', 'work', fields={}, secrets={'password': 'pw-not-real'})
+    with patch.object(store, '_save', lambda: False):
+        assert store.forget_plugin_accounts('secretplug') == -1
+    assert store.has_plugin_account('secretplug', 'work')                   # memory as the file is
+    assert store.forget_plugin_accounts('never-had-any') == 0
+    assert store.forget_plugin_accounts('../bad name') == 0
+
+
+def test_a_running_plugin_lets_go_of_its_files_before_they_are_deleted_and_comes_back_after(plug, store, tmp_path, monkeypatch):
+    """A calendar keeps its database open. Deleted under it, the "purged"
+    calendar went on answering from the unlinked file until the next start."""
+    folder = tmp_path / 'plugin_state'
+    folder.mkdir()
+    db = folder / 'secretplug_store.db'
+    db.write_text('rows', encoding='utf-8')
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', folder)
+    monkeypatch.setattr(plugin_loader, '_plugin_state_cache', {})
+    order = []
+    monkeypatch.setitem(plugin_loader._plugins['secretplug'], 'loaded', True)
+    monkeypatch.setattr(plugin_loader, 'unload_plugin', lambda name, **k: order.append(('stopped', name, db.exists())))
+    monkeypatch.setattr(plugin_loader, 'reload_plugin', lambda name: order.append(('started', name, db.exists())))
+    plugin_loader.purge_plugin_data('secretplug')
+    assert order == [('stopped', 'secretplug', True), ('started', 'secretplug', False)]
+
+    order.clear()                                                           # one that is not running is not started
+    monkeypatch.setitem(plugin_loader._plugins['secretplug'], 'loaded', False)
+    plugin_loader.purge_plugin_data('secretplug')
+    assert order == []

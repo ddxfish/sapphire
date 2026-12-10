@@ -1954,6 +1954,18 @@ def delete_scope(name: str) -> dict:
                     (src_type = 'entity' AND src_id IN (SELECT id FROM entities WHERE scope = ?)) OR
                     (dst_type = 'entity' AND dst_id IN (SELECT id FROM entities WHERE scope = ?))
             ''', (name, name, name, name))
+            try:
+                # The days it holds are remembered as deleted (a date and a
+                # stamp each, no words), and the ones deleted by hand stay
+                # remembered. The marks used to be cleared here, "a new scope
+                # starts clean": but the chats still set to this scope kept
+                # their day summaries, and recorded every one of them again at
+                # the next start, the hand-deleted ones too. A deleted scope
+                # stays empty until a chat writes a NEW day (Krem, 2026-12-10).
+                from plugins.mindpalace.tools import daily
+                daily.mark_gone(cursor, name)
+            except Exception as e:
+                logger.warning(f"[MINDPALACE] delete_scope: its days were not marked deleted: {e}")
             cursor.execute('DELETE FROM chunks WHERE scope = ?', (name,))
             cursor.execute('DELETE FROM chunks_trash WHERE scope = ?', (name,))      # "ALL of it goes": its trash too
             cursor.execute('DELETE FROM entities WHERE scope = ?', (name,))
@@ -1964,11 +1976,6 @@ def delete_scope(name: str) -> dict:
             # ledger rows die; the ledger module itself stays append-only.
             cursor.execute('DELETE FROM ledger WHERE scope = ?', (name,))
             cursor.execute('DELETE FROM ledger_reads WHERE scope = ?', (name,))
-            try:   # a scope made again under this name starts with no deleted days
-                from plugins.mindpalace.tools import daily
-                daily.reset(cursor, name)
-            except Exception as e:
-                logger.warning(f"[MINDPALACE] delete_scope: deleted-day marks not cleared: {e}")
             try:   # its classic rows read NEW on the Import tab again, quietly
                 from plugins.mindpalace.tools import import_tools
                 import_tools.forget_seen(cursor, name)
@@ -3948,6 +3955,48 @@ def _query_card(query, scope):
             return (pair[1], lines) if lines else None
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# A tick is for ONE address (2026-12-10). "Allow email" and "Allow call" on a
+# person's card are the person's permission for THAT address and THAT number:
+# her mail tools, the unattended auto-reply and calendar invites go by them.
+# An import, a merge or a transfer could put another address under a tick
+# nobody gave it (a file's fields win per key; a merge fills an empty
+# address; the classic store's tick landed over the palace's address). The
+# address and its tick are one unit: where something that is not the
+# person's own save changes the address, the tick does not stand.
+
+TICKED = (('email', 'allow_email'), ('phone', 'allow_call'))
+
+
+def _same_contact(field, a, b) -> bool:
+    a, b = str(a or '').strip(), str(b or '').strip()
+    if field == 'phone':
+        a, b = re.sub(r'\D', '', a), re.sub(r'\D', '', b)
+    return bool(a) and a.lower() == b.lower()
+
+
+def honest_ticks(before: dict, after: dict, source: dict = None) -> list:
+    """`after`: a card's fields about to be stored by something that is not
+    the person's own save. A true tick stays only over the address it was
+    given for: the one `before` held under a true tick, or the one a trusted
+    `source` (the person's own older store) held under ITS true tick, landing
+    on a card that had no address. Anything else is cleared in `after`.
+    Returns the ticks cleared."""
+    before, source, cleared = before or {}, source or {}, []
+    for field, tick in TICKED:
+        if after.get(tick) is not True:
+            continue
+        addr = after.get(field)
+        if before.get(tick) is True and _same_contact(field, before.get(field), addr):
+            continue
+        if (source.get(tick) is True and _same_contact(field, source.get(field), addr)
+                and not str(before.get(field) or '').strip()):
+            continue
+        after[tick] = False
+        cleared.append(tick)
+    return cleared
 
 
 # ---------------------------------------------------------------------------

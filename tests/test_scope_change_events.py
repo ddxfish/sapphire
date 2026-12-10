@@ -105,3 +105,43 @@ def test_signed_plugin_account_routes_publish_scope_changed(rel_path):
     text = (root / rel_path).read_text(encoding="utf-8")
     assert "Events.SCOPE_CHANGED" in text, \
         f"{rel_path} no longer publishes SCOPE_CHANGED — sidebar scope dropdowns will go stale"
+
+
+# ── a deleted account's users let go of its name (2026-12-10) ─────────
+def _sweeps(monkeypatch):
+    seen = []
+    monkeypatch.setattr("core.chat.scope_cleanup.sweep_orphaned_scope_ref",
+                        lambda key, name, reset_to='none': seen.append((key, name)) or [])
+    return seen
+
+
+def test_deleting_an_email_account_releases_the_chats_that_named_it(client, monkeypatch):
+    """Left pointing at the name, a chat that had the old "work" mailbox was
+    handed the NEXT account saved under that name."""
+    c, csrf = client
+    from core.credentials_manager import credentials
+    monkeypatch.setattr(credentials, "delete_email_account", lambda scope: scope == "work", raising=False)
+    seen = _sweeps(monkeypatch)
+    assert c.delete("/api/email/accounts/work", headers={"X-CSRF-Token": csrf}).status_code == 200
+    assert seen == [("email_scope", "work")]
+    assert c.delete("/api/email/accounts/nope", headers={"X-CSRF-Token": csrf}).status_code == 404
+    assert seen == [("email_scope", "work")]                    # nothing was deleted: nobody is released
+
+
+def test_deleting_a_wallet_through_cores_route_releases_its_users_too(client, monkeypatch):
+    """The plugin's own delete always did; core's route to the same store did
+    not: a chat left on the name would spend from the next wallet given it."""
+    c, csrf = client
+    from core.credentials_manager import credentials
+    monkeypatch.setattr(credentials, "delete_bitcoin_wallet", lambda scope: True, raising=False)
+    seen = _sweeps(monkeypatch)
+    assert c.delete("/api/bitcoin/wallets/savings", headers={"X-CSRF-Token": csrf}).status_code == 200
+    assert seen == [("bitcoin_scope", "savings")]
+
+
+def test_a_sweep_that_fails_does_not_undo_the_delete(client, monkeypatch):
+    c, csrf = client
+    from core.credentials_manager import credentials
+    monkeypatch.setattr(credentials, "delete_email_account", lambda scope: True, raising=False)
+    monkeypatch.setattr("core.chat.scope_cleanup.sweep_orphaned_scope_ref", lambda *a, **k: 1 / 0)
+    assert c.delete("/api/email/accounts/work", headers={"X-CSRF-Token": csrf}).status_code == 200

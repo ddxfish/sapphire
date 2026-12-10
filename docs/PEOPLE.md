@@ -42,6 +42,8 @@ The email and phone plugins never see addresses or numbers. They see only the pe
 
 So a confused model or a prompt injection can't email or call an arbitrary address. If the memory engine can't answer, the contact list comes back empty rather than guessing.
 
+A tick is for **one** address or number. If something other than your own edit changes the address under a tick, the tick is switched off and you set it again: importing a people file whose address differs, merging a card into one that was ticked with no address yet, or the old engine's import landing on a card that already had another address. Importing your own export onto a fresh install keeps the ticks; a file imported with an API key never sets one.
+
 **Which cards count:** the chat sidebar's **contacts** selector (the `people` scope) picks whose person cards the email and phone tools see. It's separate from the memory scope on purpose, so one contact book can serve several minds.
 
 ---
@@ -60,7 +62,8 @@ TOOLS:
 - save_memory(content, layer='entities', entity=NAME) — file a fact on a card (a card chunk); nicknames resolve; a partial match saves + asks "did you mean". Always pass BOTH. KNOWN SHORTCOMING: entity= without layer='entities' saves a plain events memory with NO link to that person, while the receipt still prints "entity: NAME". Don't trust that line; pass the layer.
 - list_entities(kind?, limit?) — roster (name, kind, nicknames, fact count); with kind, the filled-in fields (relationship, birthday…).
 - search_memory finds entities too; depth=1 follows a card's connections.
-- Merge/delete entities: UI only (Mind → Settings → Maintenance → Human dedup). No save_person: that was the legacy engine, gone in 2.17. Its import keeps each person's Allow email / Allow phone calls marks; a person the palace already had keeps the palace's details (the Import tab lists the ones that differ).
+- Merge/delete entities: UI only (Mind → Settings → Maintenance → Human dedup). No save_person: that was the legacy engine, gone in 2.17. Its import keeps each person's Allow email / Allow phone calls marks; a person the palace already had keeps the palace's details (the Import tab lists the ones that differ), and an old mark does not carry onto an address or number that differs from the one it was given for.
+- allow_email / allow_call belong to ONE address/number: a transfer import, a merge or the classic import that changes the address under a true tick clears it (palace_tools.honest_ticks); transfer import returns ticks_cleared, merge returns unticked.
 
 CONTACTS (core/contacts.py, provider = the active memory engine; fails closed on error):
 - Person fields allow_email / allow_call gate the tools.

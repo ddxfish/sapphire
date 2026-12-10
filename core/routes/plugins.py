@@ -2103,10 +2103,15 @@ async def set_email_credentials(request: Request, _=Depends(require_browser)):
     if not address:
         raise HTTPException(status_code=400, detail="Email address is required")
 
-    # If no new password provided, keep existing
+    # If no new password provided, keep existing: for the server it was saved for
     if not app_password:
         existing = credentials.get_email_credentials()
         app_password = existing.get('app_password', '')
+        if app_password and _another_server(existing, imap_server=imap_server, smtp_server=smtp_server):
+            raise HTTPException(
+                status_code=400,
+                detail="The mail server changed, so the saved password was not carried over to it. "
+                       "Enter the password for this server and save again.")
 
     if credentials.set_email_credentials(address, app_password, imap_server, smtp_server):
         return {"success": True}
@@ -2139,6 +2144,10 @@ async def test_email_connection(request: Request, _=Depends(require_browser)):
     # Fall back to stored credentials for missing fields
     if not address or not app_password:
         stored = credentials.get_email_credentials()
+        if not app_password and stored.get('app_password') and \
+                _another_server(stored, imap_server=imap_server, imap_port=imap_port):
+            return {"success": False,
+                    "error": "This is not the server the saved password belongs to. Enter the password to test it."}
         address = address or stored['address']
         app_password = app_password or stored['app_password']
         imap_server = imap_server or stored['imap_server']
@@ -2187,6 +2196,51 @@ async def list_email_accounts(request: Request, _=Depends(require_login)):
     return {"accounts": credentials.list_email_accounts()}
 
 
+MAIL_PORTS = {'imap': 993, 'smtp': 465}
+
+
+def _release_users_of(kind: str, name: str) -> None:
+    """An account, wallet or calendar was deleted: every chat, persona and
+    task that named it lets go (core/chat/scope_cleanup). Left pointing at
+    the name, they were bound again to the NEXT account given that name: a
+    chat that had mail access to the old "work" got the new one's, and one
+    left on a deleted wallet's name would spend from its successor. kind:
+    the scope's key in the registry ('email', 'bitcoin')."""
+    try:
+        from core.chat.function_manager import SCOPE_REGISTRY
+        from core.chat.scope_cleanup import sweep_orphaned_scope_ref
+        key = (SCOPE_REGISTRY.get(kind) or {}).get('setting') or f'{kind}_scope'
+        sweep_orphaned_scope_ref(key, name)
+    except Exception as e:
+        logger.warning(f"[PLUGINS] {kind} '{name}' deleted, its users not released: {type(e).__name__}")
+
+
+def _another_server(stored: dict, **given) -> bool:
+    """Does this request name a mail server other than the one the stored
+    password was saved for? given: imap_server, imap_port, smtp_server,
+    smtp_port (a blank host is no server: nothing is sent to it).
+    A stored password only ever goes to the server it was saved for: a form
+    with the password left blank and a new host in it sent the account's
+    password to that host (the plugin's own Test refused this; Save and
+    core's Test did not)."""
+    def host(v):
+        return str(v or '').strip().lower().rstrip('.')
+
+    def port(v, default):
+        try:
+            return int(v) or default
+        except (TypeError, ValueError):
+            return default
+    for kind, default in MAIL_PORTS.items():
+        new = host(given.get(f'{kind}_server'))
+        if not new:
+            continue
+        if new != host(stored.get(f'{kind}_server')) or \
+                port(given.get(f'{kind}_port'), default) != port(stored.get(f'{kind}_port'), default):
+            return True
+    return False
+
+
 @router.put("/api/email/accounts/{scope}")
 async def set_email_account(scope: str, request: Request, _=Depends(require_browser)):
     """Create or update an email account for a scope."""
@@ -2230,6 +2284,12 @@ async def set_email_account(scope: str, request: Request, _=Depends(require_brow
                 ),
             )
         app_password = existing.get('app_password', '')
+        if app_password and _another_server(existing, imap_server=imap_server, imap_port=imap_port,
+                                            smtp_server=smtp_server, smtp_port=smtp_port):
+            raise HTTPException(
+                status_code=400,
+                detail="The mail server or port changed, so the saved password was not carried over to it. "
+                       "Enter the password for this server and save again.")
 
     if credentials.set_email_account(scope, address, app_password, imap_server, smtp_server, imap_port, smtp_port):
         from core.event_bus import publish, Events
@@ -2243,6 +2303,7 @@ async def delete_email_account(scope: str, request: Request, _=Depends(require_l
     """Delete an email account."""
     from core.credentials_manager import credentials
     if credentials.delete_email_account(scope):
+        _release_users_of('email', scope)
         from core.event_bus import publish, Events
         publish(Events.SCOPE_CHANGED, {"kind": "email", "action": "deleted", "name": scope})
         return {"success": True}
@@ -2266,6 +2327,11 @@ async def test_email_account(scope: str, request: Request, _=Depends(require_bro
     # Fall back to stored credentials for missing fields
     if not address or not app_password:
         stored = credentials.get_email_account(scope)
+        if not app_password and stored.get('app_password') and \
+                _another_server(stored, imap_server=imap_server, imap_port=imap_port):
+            # the stored password is never tried against a server it was not saved for
+            return {"success": False,
+                    "error": "This is not the server the saved password belongs to. Enter the password to test it."}
         address = address or stored['address']
         app_password = app_password or stored['app_password']
         imap_server = imap_server or stored['imap_server']
@@ -2375,6 +2441,7 @@ async def delete_bitcoin_wallet(scope: str, request: Request, _=Depends(require_
     """Delete a bitcoin wallet."""
     from core.credentials_manager import credentials
     if credentials.delete_bitcoin_wallet(scope):
+        _release_users_of('bitcoin', scope)
         from core.event_bus import publish, Events
         publish(Events.SCOPE_CHANGED, {"kind": "bitcoin", "action": "deleted", "name": scope})
         return {"success": True}

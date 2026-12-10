@@ -198,7 +198,7 @@ def import_data(body=None, **_):
         return {'success': True, 'imported': out['imported'], 'skipped': out['skipped'],
                 'entities_upserted': 0, 'edges_seeded': 0, 'arrived_as_history': 0}
 
-    imported = skipped = edges_seeded = ents_upserted = as_history = 0
+    imported = skipped = edges_seeded = ents_upserted = as_history = ticks_cleared = 0
     with pt._get_connection() as conn:
         cur = conn.cursor()
         from plugins.mindpalace.tools import metadata as md
@@ -223,8 +223,17 @@ def import_data(body=None, **_):
                 row = cur.execute('SELECT meta FROM entities WHERE id = ?',
                                   (eid,)).fetchone()
                 meta = _parse_meta(row[0]) or {}
-                merged = dict(meta.get('fields') or {})
+                had = dict(meta.get('fields') or {})
+                merged = dict(had)
                 merged.update(fields)          # incoming wins per key
+                # ...but a tick is for ONE address. On a card already here,
+                # only the person's own tick over the same address stands; on
+                # a new card the file's own pair arrives whole, when it is
+                # the person importing (a file is not an API key's way to
+                # give her leave to mail or call someone).
+                trusted = fields if (not known and not pt.token_at_the_page()) else None
+                if pt.honest_ticks(had, merged, trusted):
+                    ticks_cleared += 1
                 meta['fields'] = merged
                 cur.execute('UPDATE entities SET meta = ?, updated = ? WHERE id = ?',
                             (json.dumps(meta, ensure_ascii=False), now, eid))
@@ -387,4 +396,6 @@ def import_data(body=None, **_):
                 f"{skipped} skipped, {ents_upserted} entities, {edges_seeded} edges")
     return {'success': True, 'imported': imported, 'skipped': skipped,
             'entities_upserted': ents_upserted, 'edges_seeded': edges_seeded,
+            # cards whose email or phone changed under an Allow tick: the tick is off, the person sets it again
+            'ticks_cleared': ticks_cleared,
             'arrived_as_history': as_history}

@@ -3,6 +3,7 @@
 import { api, esc } from '../api.js';
 import { qbtn, bindHelp } from '../help.js';
 import { showConfirm } from '/static/shared/modal.js';
+import { saveUrl } from '/static/shared/download.js';
 
 export function render(el, ctx) {
     const p = ctx.state.project;
@@ -52,6 +53,13 @@ async function load(el, ctx, p) {
         <div class="wwm-muted" style="margin-top:6px">A Pi body: the .onnx and its .json into its wakeword models folder, then tell it the name. An ESP32 without the model door: the .tflite and its manifest go in with the next flash.</div>
       </div>`;
     bindHelp(el);
+    // A bare download link fails on the self-signed certificate (the browser's
+    // own fetch of it is not trusted): the file is fetched on the page's
+    // connection and saved from there (shared/download.js).
+    el.querySelectorAll('a[download]').forEach(a => a.addEventListener('click', (e) => {
+        e.preventDefault();
+        saveUrl(a.getAttribute('href'), decodeURIComponent(a.getAttribute('href').split('/').pop()));
+    }));
     el.querySelector('#wwm-inst-desktop')?.addEventListener('click', () => showConfirm(`Swap this computer's wake word to "${d.phrase}" now? It keeps listening; the old model stays on disk.`, async () => {
         try { const r = await api(`/projects/${p.slug}/install/desktop`, { method: 'POST', body: {} }); ctx.toast(r.swapped ? `Listening for "${d.phrase}" at ${r.threshold}` : 'Installed; it applies when the wake word is switched on', 'success'); }
         catch (e) { ctx.toast(e.message, 'error'); }

@@ -1399,6 +1399,26 @@ class CredentialsManager:
             logger.info(f"Deleted plugin account {plugin}/{name}")
             return True
 
+    def forget_plugin_accounts(self, plugin: str) -> int:
+        """Every account of a plugin, gone (its data was purged, or it was
+        uninstalled). Returns how many went; -1 when the store could not be
+        saved (nothing is changed then). A purged Calendar kept every CalDAV
+        login here for good, and a plugin of the same name installed later
+        would have been answered them."""
+        if not self._plugin_acct_ok(plugin):
+            return 0
+        with self._lock:
+            tables = self._credentials.get('plugin_accounts')
+            if not isinstance(tables, dict) or not tables.get(plugin):
+                return 0
+            before = tables.pop(plugin)
+            if not self._save():
+                tables[plugin] = before         # not saved: memory as the file is
+                logger.error(f"Failed to persist removal of the accounts of plugin {plugin}")
+                return -1
+            logger.info(f"Removed {len(before)} stored account(s) of plugin {plugin}")
+            return len(before)
+
     def rename_plugin_account(self, plugin: str, old: str, new: str) -> bool:
         """Move an account to a new name. Never overwrites."""
         if not self._plugin_acct_ok(plugin, old) or not self._plugin_acct_ok(plugin, new):

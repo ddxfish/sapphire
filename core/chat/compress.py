@@ -801,6 +801,14 @@ def _compress_chat(session_manager, chat_name: str, mode: str,
         import config
         plan = daily_plan(head, _int_setting(config, "COMPACT_DAILY_DAYS", 5, 1, 365),
                           _int_setting(config, "DAY_START_HOUR", 4, 0, 23))
+        # A day on which nothing was said (only a failed turn's error row, or
+        # tool rows left after a summary) was still handed to the model: a
+        # summary written from an empty transcript, sometimes a second one
+        # for a date that had its own, and both went to Daily memory. Such
+        # rows stay as they are until they are older than the window.
+        for silent in [d for d, (_, rows) in plan["raw"].items() if _says_nothing(rows)]:
+            start, rows = plan["raw"].pop(silent)
+            plan["today"].append((silent, start, rows))
         older = _older(session_manager, chat_name, plan)
         if not plan["raw"] and not older["leaves"]:
             raise NothingToCompress(
@@ -1060,6 +1068,12 @@ def _n_days(n: int) -> str:
     return f"{n} day{'s' if n != 1 else ''}"
 
 
+def _says_nothing(rows) -> bool:
+    """Is there nothing in these rows a day's summary would be written from?
+    (A day is written from what was said: no tool results, no error rows.)"""
+    return not render_transcript(rows, results=False).strip()
+
+
 def _days_to_give(raw: Dict[date, tuple], held: set):
     """(days, skipped, blends) from {day: (index, rows)}. days: [(day, rows)]
     oldest first, the days with turns of their own that are not in `held`
@@ -1074,7 +1088,7 @@ def _days_to_give(raw: Dict[date, tuple], held: set):
     for day, (_, rows) in sorted(raw.items()):
         own = [m for m in rows if not blend(m)]
         blends += sum(1 for m in rows if blend(m) and m.get("role") == "assistant")
-        if not any(m.get("role") in ("user", "assistant") for m in own):
+        if not any(m.get("role") in ("user", "assistant") for m in own) or _says_nothing(own):
             continue
         if day.isoformat() in held:
             skipped += 1

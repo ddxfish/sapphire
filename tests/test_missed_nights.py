@@ -522,3 +522,37 @@ def test_a_backup_written_takes_the_old_ones_with_it_whatever_the_chat(tmp_path)
     (ex / f'diary_{_stamp(5)}.json').write_text('{}', encoding='utf-8')
     path = compress._write_backup(SimpleNamespace(history_dir=str(tmp_path)), 'diary', {'messages': []})
     assert sorted(f.name for f in ex.iterdir()) == sorted([f'diary_{_stamp(5)}.json', __import__('pathlib').Path(path).name])
+
+
+# ── a day on which nothing was said is not summarized (the list, "empty transcript") ──
+
+def silent(ts):
+    """What a day's summary is written from is what was SAID: a failed turn's
+    error row and what a tool handed back are not in it."""
+    return [{'role': 'assistant', 'content': 'The model could not be reached.', 'timestamp': ts, 'metadata': {'error': True}},
+            {'role': 'tool', 'name': 'read_self', 'content': 'a whole sheet', 'timestamp': ts, 'tool_call_id': 't1'}]
+
+
+def test_rows_with_nothing_said_left_after_a_summary_are_not_made_into_a_day(world, monkeypatch):
+    """Rows with no turn of their own (a failed turn's error row, a tool
+    result) sit after the last summary and take the day of their own stamp.
+    The model was handed their empty transcript and wrote a day from it: a
+    summary of nothing, recorded in Daily memory."""
+    keeper(monkeypatch)
+    sm = SM(pair(3) + silent(at(2)) + turn(at(1), 4) + turn(at(0), 5))
+    run(sm)
+    assert len(world.prompts) == 1 and 'question 4' in world.prompts[0]     # yesterday only: nothing is asked about day 2
+    assert [m.get('compressed_day') for m in sm.written] == [iso(3), iso(3), None, None, iso(1), iso(1), None, None]
+    assert [m['role'] for m in sm.written[2:4]] == ['assistant', 'tool']    # they stay where they were
+    again = SM(sm.written)
+    with pytest.raises(compress.NothingToCompress):
+        run(again)                                                          # and are not "new work" the next night
+    assert compress._says_nothing(silent(at(2))) and not compress._says_nothing(turn(at(2), 1))
+
+
+def test_such_rows_older_than_the_window_are_not_handed_to_memory(world, monkeypatch):
+    kp = keeper(monkeypatch, recorded={iso(9)})
+    sm = SM(pair(9) + silent(at(8)) + turn(at(0), 5))
+    run(sm)
+    assert kp.kept == {} and world.prompts == []
+    assert says(sm.written) == ['question 5', 'answer 5 ans']               # they leave, as rows with no words always did

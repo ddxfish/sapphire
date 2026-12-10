@@ -1242,6 +1242,7 @@ def merge_entities(body=None, **_):
         km = _parse_meta(k[5]) or {}
         lf = (_parse_meta(l[5]) or {}).get('fields') or {}
         kf = km.get('fields') or {}
+        kf_before = dict(kf)
         absorbed = []
         for key, val in lf.items():
             # Booleans are PERMISSION gates (allow_call/allow_email feed the
@@ -1264,6 +1265,9 @@ def merge_entities(body=None, **_):
                 seen_n.add(cand.lower())
         if nicks:
             kf['nicknames'] = ', '.join(nicks)
+        # The keeper's tick was for the keeper's address. An address taken
+        # from the other card under a tick that had none is not what was ticked.
+        unticked = pt.honest_ticks(kf_before, kf)
         km['fields'] = kf
         # The keeper now carries the loser's name and fields: it is private
         # when either was (a merge never releases; the switch does).
@@ -1280,11 +1284,13 @@ def merge_entities(body=None, **_):
                             f'— {moved_edges} links + {moved_chunks} facts '
                             f'moved, "{l[1]}" kept as nickname'
                             + (f', fields absorbed: {", ".join(absorbed)}'
-                               if absorbed else '')))
+                               if absorbed else '')
+                            + (f'; {", ".join(unticked)} switched off (the address under it changed)'
+                               if unticked else '')))
         conn.commit()
     _publish('entities', k[2], 'update')
     return {'success': True, 'keeper': keeper, 'name': k[1],
-            'moved_edges': moved_edges, 'moved_chunks': moved_chunks}
+            'moved_edges': moved_edges, 'moved_chunks': moved_chunks, 'unticked': unticked}
 
 
 def maintenance(body=None, **_):

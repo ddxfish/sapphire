@@ -14,6 +14,7 @@ import * as ui from '../../ui.js';
 import { API, PALACE_TABS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, describeScopeForDelete, rememberMindScope, recallMindScope, privToggle, bindPrivToggles, writerText } from './common.js';
 import { snapFocus, snapScroll } from '../../shared/dom-guard.js';
 import { wordsOf } from '../../shared/fetch.js';
+import { saveUrl } from '../../shared/download.js';
 
 const SCOPE_KEY = 'memory_scope';
 const DOMAIN = 'knowledge';
@@ -218,7 +219,9 @@ async function renderShelf() {
         <input type="file" id="plib-zip-input" hidden accept=".zip">
     `;
     el.querySelector('#plib-export')?.addEventListener('click', () => {
-        location.href = `${API}/library/export?scope=${encodeURIComponent(scope)}`;
+        // through the page's own connection: on the self-signed certificate the
+        // browser's own download of this address fails ("Network error")
+        saveUrl(`${API}/library/export?scope=${encodeURIComponent(scope)}`);
     });
     const zipInput = el.querySelector('#plib-zip-input');
     el.querySelector('#plib-import')?.addEventListener('click', () => {

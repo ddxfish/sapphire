@@ -146,3 +146,36 @@ def test_an_unknown_issuer_is_told_apart_from_a_wrong_name_and_a_wrong_date(monk
     assert [fail_with(c) for c in (18, 19, 20, 21)] == ['inspected'] * 4
     assert fail_with(10) == 'clock' and fail_with(62) == 'wrong-server' and fail_with(7) == 'tls'
     assert set(nc.ORDER) == set(nc._WORDS)
+
+
+# ── which names may go to the public DNS server (2026-12-10) ──
+
+@pytest.mark.parametrize('host, may', [
+    ('huggingface.co', True), ('cdn-lfs.hf.co', True), ('CAS-Bridge.XetHub.HF.co.', True),
+    ('hf.intranet.example', False),                 # a private mirror (HF_ENDPOINT): this network's own business
+    ('mirror.corp:8443', False),                    # a port still on it
+    ('user:pw@huggingface.co', False),              # a login still on it
+    ('nothf.co', False), ('evilhuggingface.co', False), ('huggingface.co.evil.example', False),
+    ('10.0.0.5', False), ('localhost', False), ('', False), (None, False),
+])
+def test_only_the_hubs_own_names_are_asked_of_a_public_dns_server(host, may):
+    assert nc._may_ask_out(host) is may
+
+
+def test_a_private_mirrors_name_never_leaves_for_the_public_dns_server(monkeypatch):
+    """With a private HF_ENDPOINT and its host not answering, the check asked
+    a third party "do you know hf.intranet.example?" over HTTPS."""
+    opened = []
+    monkeypatch.setattr(nc.urllib.request, 'build_opener', lambda *a, **k: opened.append(1) or pytest.fail('went out'))
+    assert nc._public('hf.intranet.example') is None and nc._public('mirror.corp:8443') is None
+    assert opened == []
+    monkeypatch.setattr(nc, '_proxied', lambda: False)
+    monkeypatch.setattr(nc, '_local', lambda host: [])
+    monkeypatch.setattr(nc, '_try', lambda host, ip: 'net')
+    assert nc.diagnose('hf.intranet.example')['verdict'] == 'offline' and opened == []
+
+
+def test_the_download_child_reports_a_host_not_an_address_with_a_port_or_login():
+    from pathlib import Path
+    src = (Path(nc.__file__).parent / 'hf_fetch_worker.py').read_text(encoding='utf-8')
+    assert "urlparse(m.location).hostname" in src and "urlparse(m.location).netloc" not in src

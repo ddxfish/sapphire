@@ -535,7 +535,7 @@ See [NOTIFICATIONS.md](NOTIFICATIONS.md).
 | DELETE | `/api/plugins/{name}/uninstall` | Uninstall user plugin (unload + delete). Browser session only: an API token gets 403 |
 | GET | `/api/plugins/{name}/check-update` | Check for updates from install source |
 | POST | `/api/plugins/{name}/revert` | Swap a plugin back to the version retained by its last update. Browser session only: an API token gets 403 |
-| POST | `/api/plugins/{name}/purge` | Delete everything the plugin stores about you (its state files + its per-chat data rows); it stays installed and configured. Sealed chats' rows are skipped and counted. Browser session only: an API token gets 403 |
+| POST | `/api/plugins/{name}/purge` | Delete everything the plugin stores about you (its state files + its per-chat data rows + the accounts you connected in it, with their stored passwords); it stays installed and configured. A running plugin is stopped first and started again after. Sealed chats' rows are skipped and counted. Browser session only: an API token gets 403 |
 
 ### Plugin Routes & Sockets
 

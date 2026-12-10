@@ -321,6 +321,22 @@ def test_calendar_names(cal):
     assert api.delete_calendar('work-stuff') == 1
 
 
+def test_a_deleted_calendar_releases_the_chats_that_named_it(cal, monkeypatch):
+    """Left pointing at the name, a chat on the deleted "work" calendar was
+    bound to the next calendar given that name."""
+    api, seen = cal.api, []
+    monkeypatch.setattr('core.chat.scope_cleanup.sweep_orphaned_scope_ref',
+                        lambda key, name, reset_to='none': seen.append((key, name)) or [])
+    api.add_calendar('work')
+    assert api.delete_calendar('work') == 0 and seen == [('gcal_scope', 'work')]
+    with pytest.raises(api.CalError):
+        api.delete_calendar('ghost')                            # nothing deleted: nobody released
+    assert len(seen) == 1
+    monkeypatch.setattr('core.chat.scope_cleanup.sweep_orphaned_scope_ref', lambda *a, **k: 1 / 0)
+    api.add_calendar('home')
+    assert api.delete_calendar('home') == 0                     # a sweep that fails does not undo the delete
+
+
 # -- her tools ----------------------------------------------------------------
 
 def _run(cal, name, **args):

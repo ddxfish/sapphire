@@ -431,7 +431,8 @@ def test_an_account_page_never_saves_blank_over_a_secret_it_cannot_read(first, f
     c, csrf = client
     path = files / 'credentials.json'
     h = {'X-CSRF-Token': csrf}
-    mail = {'address': 'one@example.com', 'imap_server': 'imap.example.com', 'smtp_server': 'smtp.example.com'}
+    # the servers the account is stored on: a blank password is kept only for those (test_stored_mail_password.py)
+    mail = {'address': 'one@example.com', 'imap_server': 'imap.gmail.com', 'smtp_server': 'smtp.gmail.com'}
     assert c.put('/api/email/accounts/default', json=mail, headers=h).status_code == 200
     assert first.get_email_account('default')['app_password'] == 'app-pass-not-real', "a readable one is kept"
     assert c.put('/api/gcal/accounts/default', json={'client_id': 'gcal-client', 'label': 'Mine'}, headers=h).status_code == 200

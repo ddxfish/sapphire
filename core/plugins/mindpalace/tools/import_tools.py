@@ -394,7 +394,13 @@ def _import_people(config, dest_cursor, existing_keys, scopes_seen, skip_keys=fr
                         emeta = json.loads(erow[0]) if erow and erow[0] else {}
                     except Exception:
                         emeta = {}
-                    emeta['fields'] = {**efields, **(emeta.get('fields') or {})}
+                    had = emeta.get('fields') or {}
+                    merged = {**efields, **had}
+                    # The old store's tick was for the old store's address:
+                    # it stands only where that address is the one the card
+                    # ends up with (the palace's own address wins above).
+                    palace_tools.honest_ticks(had, merged, efields)
+                    emeta['fields'] = merged
                     dest_cursor.execute('UPDATE entities SET meta = ? WHERE id = ?',
                                         (json.dumps(emeta), entity_id))
                 _insert_chunk(

@@ -1547,17 +1547,10 @@ def span_hint(scope, span, private_key=None, pt=None) -> str:
 
 # ─── The app's side: whole days ──────────────────────────────────────────────
 
-def reset(cursor, scope):
-    """Forget which days were deleted in this scope. Only for a scope that is
-    itself deleted: a new scope under that name starts clean. The caller
-    commits."""
-    _tables(cursor)
-    cursor.execute('DELETE FROM daily_gone WHERE scope = ?', (scope,))
-
-
 def mark_gone(cursor, scope):
     """Every day of the scope is about to be deleted by the person (the Daily
-    tab cleared, the scope wiped): remember each, so none is recorded again.
+    tab cleared, the scope wiped or deleted): remember each, so none is
+    recorded again.
     "Permanently delete" brought back every day a chat still held, the ones
     deleted by hand included, at the next start (two scouts, 2026-11-20).
     The caller deletes the rows and commits."""

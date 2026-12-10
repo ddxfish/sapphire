@@ -24,13 +24,25 @@ export function saveJson(name, data) {
     saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name);
 }
 
+// The name the server gave the file (Content-Disposition), or ''.
+export function namedBy(header) {
+    const h = String(header || '');
+    const star = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(h);
+    if (star) {
+        try { return decodeURIComponent(star[1].trim()); } catch { /* fall through to the plain form */ }
+    }
+    const plain = /filename\s*=\s*("([^"]*)"|[^;]+)/i.exec(h);
+    return plain ? (plain[2] !== undefined ? plain[2] : plain[1]).trim() : '';
+}
+
 // A same-origin URL (session cookie rides along). Says why on failure.
+// No name given: the one the server sends with the file.
 export async function saveUrl(url, name) {
     try {
         const res = await fetch(url, { credentials: 'same-origin' });
         if (!res.ok) throw await responseError(res);
-        saveBlob(await res.blob(), name);
+        saveBlob(await res.blob(), name || namedBy(res.headers.get('Content-Disposition')) || 'download');
     } catch (e) {
-        showToast(`Couldn't download ${name}. ${errWords(e)}`, 'error');
+        showToast(`Couldn't download ${name || 'the file'}. ${errWords(e)}`, 'error');
     }
 }

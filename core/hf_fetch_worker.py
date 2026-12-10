@@ -102,7 +102,8 @@ def _say_host(job, names):
         if getattr(m, 'xet_file_data', None) is not None and not constants.HF_HUB_DISABLE_XET:
             _send(host=XET_HOST)
         elif m.location:
-            _send(host=urlparse(m.location).netloc)
+            # the host alone: netloc carries the port, and a login when the address has one
+            _send(host=urlparse(m.location).hostname or '')
     except Exception:
         pass
 

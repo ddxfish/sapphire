@@ -1122,7 +1122,7 @@ export default {
             const confirmed = await showDangerConfirm({
                 title: `Purge data: ${plugin?.title || name}`,
                 warnings: [
-                    'Everything this plugin stored about you is deleted — its state file and its rows in every chat',
+                    'Everything this plugin stored about you is deleted — its state file, its rows in every chat, and the accounts you connected in it (with their passwords)',
                     'The plugin stays installed and configured',
                     'Rows in sealed (locked-vault) chats are skipped — unlock and purge again to reach them',
                     'This cannot be undone',
@@ -1135,7 +1135,7 @@ export default {
             try {
                 const r = await pluginsAPI.purgePluginData(name);
                 const skipped = r.skipped_sealed ? ` · ${r.skipped_sealed} sealed chat(s) skipped` : '';
-                ui.showToast(`Purged ${plugin?.title || name}: ${r.rows} row(s), ${r.files} file(s)${skipped}`, 'success', 5000);
+                ui.showToast(`Purged ${plugin?.title || name}: ${r.rows} row(s), ${r.files} file(s)${r.accounts ? `, ${r.accounts} account(s)` : ''}${skipped}`, 'success', 5000);
             } catch (err) {
                 ui.showToast(`Purge failed: ${err.message}`, 'error', 5000);
             } finally {

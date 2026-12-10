@@ -2245,7 +2245,18 @@ class PluginLoader:
         it holds (sealed chats skipped, counted). The lever behind the card's
         "Purge data" and the uninstall path (2026-10-02: deleting the state
         file by hand never reached the chat rows). Returns counts."""
-        out = {"rows": 0, "skipped_sealed": 0, "files": 0}
+        out = {"rows": 0, "skipped_sealed": 0, "files": 0, "accounts": 0}
+        # A LOADED plugin holds its files open (a calendar's database): they
+        # were deleted under it, and the "purged" plugin went on answering
+        # from the unlinked file until the next restart, then wrote it back.
+        # It lets go first (its tools' shutdown, its daemon) and comes back
+        # at the end.
+        restart = bool((self._plugins.get(name) or {}).get("loaded"))
+        if restart:
+            try:
+                self.unload_plugin(name)
+            except Exception as e:
+                logger.warning(f"[PLUGINS] purge {name}: it could not be stopped first: {e}")
         try:
             from core.api_fastapi import get_system
             sm = get_system().llm_chat.session_manager
@@ -2280,6 +2291,19 @@ class PluginLoader:
                              f"(it could not be changed)")
         except Exception as e:
             logger.warning(f"[PLUGINS] purge {name}: account secrets not reached: {e}")
+        # ...and the accounts a plugin keeps in the credential store itself
+        # (a calendar's CalDAV logins, a social connection): the person who
+        # purges believes the passwords are gone.
+        try:
+            from core.credentials_manager import credentials
+            gone = credentials.forget_plugin_accounts(name)
+            if gone < 0:
+                logger.error(f"[PLUGINS] purge {name}: its accounts are still in the credential store "
+                             f"(it could not be changed)")
+            else:
+                out["accounts"] = gone
+        except Exception as e:
+            logger.warning(f"[PLUGINS] purge {name}: stored accounts not reached: {e}")
         # Sweep sibling files/dirs in plugin_state whose name starts with
         # the plugin name (+ '-' or '_' separator). Catches conventions
         # like `{name}-logs/`, `{name}_sessions/`, `{name}-sessions.json`.
@@ -2301,6 +2325,11 @@ class PluginLoader:
                         logger.warning(f"[PLUGINS] Could not remove {extra}: {e}")
         except Exception as e:
             logger.warning(f"[PLUGINS] purge sibling sweep failed: {e}")
+        if restart and name in self._plugins:
+            try:
+                self.reload_plugin(name)
+            except Exception as e:
+                logger.error(f"[PLUGINS] purge {name}: it did not come back up: {e}")
         logger.info(f"[PLUGINS] purged data for {name}: {out}")
         return out
 
