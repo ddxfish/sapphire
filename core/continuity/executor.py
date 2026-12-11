@@ -840,6 +840,17 @@ class ContinuityExecutor:
                 f"chat_target {target_chat!r} normalizes to empty — "
                 "refusing to create/write blank-named chat."
             )
+        _kept = getattr(session_manager, 'kept_from_key', None)
+        if callable(_kept) and (_kept(normalized) is True or _kept(target_chat) is True):
+            # The task runs as the API key that made or last shaped it, and its chat is private (made
+            # private since): the store keeps that chat from a key, so the list below cannot see it and
+            # the create collides. It was refused on every run in words that blamed a locked vault,
+            # with the vault open. No NAME here either (see below). The person is told what to do.
+            logger.error("[Continuity] a task that runs as an API key names a private chat: task refused")
+            raise ValueError(
+                "this task was set up by an API key, and its chat is a private one now. An API key's work "
+                "never runs in a private chat. Open the task and save it again from your browser to make "
+                "it yours, or give it another chat. Task refused.")
         existing_chats = {c["name"]: c["name"] for c in session_manager.list_chat_files()}
         match = existing_chats.get(normalized)
         if match:

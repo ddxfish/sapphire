@@ -285,20 +285,12 @@ def test_no_route_gives_a_key_a_private_chat(world):
 # wrote, and the chat store behind it hands a key whatever it asks for. Stage
 # A's wall puts the refusal in the store: each leg empties part of this list,
 # and the list must be edited as it does.
-KNOWN_BEHIND_THE_GATE = {
-    # A2 (2026-12-11) put the wall for a chat that is NAMED into the store (history._kept_from_key):
-    # export, settings, prompt preview, import, rename, delete, activate and landing came off this list.
-    # What is left is the chat that is OPEN, asked about without its name (stage A3):
-    'GET /api/chats/active: its name came back',
-    'GET /api/chat/queue: its name came back',
-    'GET /api/history: its words came back',
-    'GET /api/history/raw: its words came back',
-    'POST /api/history/import: its name came back',             # refused now, in words that name the open chat
-    # the open private chat's persona (a vault preset)
-    'GET /api/init: its name came back',
-    'GET /api/system/status: its name came back',
-    'GET /api/system/prompt: its words came back',
-}
+KNOWN_BEHIND_THE_GATE = set()
+# EMPTY since stage A3 (2026-12-11). A2 put the wall for a chat that is NAMED into the store
+# (history._kept_from_key); A3 the chat that is OPEN (history._open_kept_from_key: the store's
+# no-name methods, core/brain.open_brain, and the routes that answer about the open chat). The gate
+# is the first line now, not the only one. This list stays so that a leak found later has a place
+# to be written down, never so that one can be excused.
 
 
 async def _a_gate_that_only_says_who_is_asking(request: HTTPConnection):
@@ -316,7 +308,6 @@ def test_the_store_holds_without_the_gate(world, monkeypatch):
     from core import auth
     monkeypatch.setitem(api.app.dependency_overrides, auth.token_gate, _a_gate_that_only_says_who_is_asking)
     found = _sweep(rig, client, skip=STARTS_WORK)
-    assert found, "the sweep saw nothing with the gate gone: it has gone blind"
     assert found == KNOWN_BEHIND_THE_GATE, (
         f"NEW: {sorted(found - KNOWN_BEHIND_THE_GATE)}\nFIXED, take off the list: {sorted(KNOWN_BEHIND_THE_GATE - found)}")
 
@@ -401,6 +392,8 @@ NOT_ASKED = {
     # lied to them would open the walls built on them), or the collision checks of a writer
     'get_settings_for': "the privacy check behind auth.kept_from_token, voice_privacy, cadence, the MCP door",
     'is_chat_hidden': "the wall's own answer",
+    'kept_from_key': "the wall's own answer, for a route's words",
+    'open_kept_from_key': "the wall's own answer about the open chat, for a route",
     'names_sealed_chat': "a vault-state check, asked by writers",
     'private_unsealed': "a vault-state check, asked before a private write",
     'chat_exists': "raw on purpose: the inbox tells 'gone' from 'sealed' by it",
@@ -410,16 +403,13 @@ NOT_ASKED = {
     'get_all_prompt_settings': "the ground truth of the vault's release check (prompt_crud): is a vault prompt still worn by a chat",
     'tool_image_chat': "whose picture this is: the question the picture route's own wall asks (routes/media.py)",
     'purge_vaulted_chats': "the vault's own delete",
-    'pointer_sealed': "about the open chat (stage A3)",
-    'metrics_chat_label': "about the open chat (stage A3)",
-    # the open chat's own methods: they are told no name and act on the chat on screen (stage A3)
-    **{name: "the open chat's own (stage A3)" for name in (
-        'get_chat_settings', 'update_chat_settings', 'get_messages', 'get_messages_for_display', 'get_messages_for_llm',
-        'get_turn_count', 'add_user_message', 'add_assistant_final', 'add_assistant_with_tool_calls', 'add_tool_result',
-        'add_message_pair', 'clear', 'continue_assistant', 'continue_target', 'edit_message_by_content',
-        'edit_message_by_timestamp', 'remove_from_assistant_timestamp', 'remove_from_user_message',
-        'remove_last_assistant_in_turn', 'remove_last_messages', 'remove_tool_call', 'flush_for_seal',
-        'get_active_chat_name', 'get_landing_chat_name', 'touch_landing')},
+    'pointer_sealed': "a vault-state check about the open chat: a yes or a no",
+    'metrics_chat_label': "a label for the token counter: '__private__' for a private chat, whoever asks",
+    'flush_for_seal': "the vault lock's own save of the open chat",
+    'get_active_chat_name': "which chat is open: the engine compares names by it everywhere, so it cannot lie; the "
+                            "ROUTES that would hand it to a key refuse (routes/chat._not_for_a_key_while_private_is_open)",
+    'get_landing_chat_name': "the same, for where voice lands",
+    'touch_landing': "renews a lease; says nothing",
     # the engine's and the house's own
     'begin_streaming': "the turn engine's, after the turn's own refusal (stage A3)",
     'end_streaming': "the turn engine's",
@@ -433,6 +423,44 @@ NOT_ASKED = {
     'reeval_degraded_chats': "housekeeping after an unlock",
     'reset_chat_scope_ref': "housekeeping when a scope is deleted",
 }
+
+
+# method -> (the call, given the store; what a key is answered while the open chat is private).
+# These are told NO name: they act on the chat this context is in (stage A3).
+_CALL = [{'id': 't1', 'type': 'function', 'function': {'name': 'core_time', 'arguments': '{}'}}]
+ASKED_OF_THE_OPEN_CHAT = {
+    # readers
+    'get_chat_settings': (lambda sm: sm.get_chat_settings(), {'private_chat': True}),       # the flag alone: its gates still see a private chat
+    'get_messages': (lambda sm: sm.get_messages(), []),
+    'get_messages_for_display': (lambda sm: sm.get_messages_for_display(), []),
+    'get_messages_for_llm': (lambda sm: sm.get_messages_for_llm(context_limit=0), []),
+    'get_turn_count': (lambda sm: sm.get_turn_count(), 0),
+    'continue_target': (lambda sm: sm.continue_target(_last_stamp(sm)), None),
+    # writers
+    'add_user_message': (lambda sm: sm.add_user_message('planted'), None),
+    'add_assistant_with_tool_calls': (lambda sm: sm.add_assistant_with_tool_calls('planted', list(_CALL)), None),
+    'add_tool_result': (lambda sm: sm.add_tool_result('t1', 'core_time', 'planted'), None),
+    'add_assistant_final': (lambda sm: sm.add_assistant_final('planted'), None),
+    'add_message_pair': (lambda sm: sm.add_message_pair('planted', 'planted'), None),
+    'continue_assistant': (lambda sm: sm.continue_assistant(_last_stamp(sm), 'planted'), False),
+    'clear': (lambda sm: sm.clear(), False),
+    'update_chat_settings': (lambda sm: sm.update_chat_settings({'custom_context': 'planted'}), False),
+    'edit_message_by_content': (lambda sm: sm.edit_message_by_content('user', f"my secret is {CANARY}", 'planted'), False),
+    'edit_message_by_timestamp': (lambda sm: sm.edit_message_by_timestamp('user', _first_stamp(sm), 'planted'), False),
+    'remove_from_assistant_timestamp': (lambda sm: sm.remove_from_assistant_timestamp(_last_stamp(sm)), False),
+    'remove_from_user_message': (lambda sm: sm.remove_from_user_message(f"my secret is {CANARY}"), False),
+    'remove_last_assistant_in_turn': (lambda sm: sm.remove_last_assistant_in_turn(_last_stamp(sm)), False),
+    'remove_last_messages': (lambda sm: sm.remove_last_messages(1), False),
+    'remove_tool_call': (lambda sm: sm.remove_tool_call('t1'), False),
+}
+
+
+def _first_stamp(sm):
+    return sm.current_chat.messages[0].get('timestamp')
+
+
+def _last_stamp(sm):
+    return sm.current_chat.messages[-1].get('timestamp')
 
 
 def _lanes():
@@ -514,10 +542,10 @@ def test_every_public_method_of_the_store_is_in_a_table():
     from core.chat.history import ChatSessionManager
     public = {name for name, _fn in _inspect.getmembers(ChatSessionManager, predicate=_inspect.isfunction)
               if not name.startswith('_')}
-    tabled = set(ASKED_BY_NAME) | set(ASKED_BLIND) | set(NOT_ASKED)
+    tabled = set(ASKED_BY_NAME) | set(ASKED_BLIND) | set(ASKED_OF_THE_OPEN_CHAT) | set(NOT_ASKED)
     assert public - tabled == set(), "a new method of the chat store: ask it as a key (or say why not)"
     assert tabled - public == set(), "a method that is gone is still in a table"
-    assert not (set(ASKED_BY_NAME) | set(ASKED_BLIND)) & set(NOT_ASKED)
+    assert not (set(ASKED_BY_NAME) | set(ASKED_BLIND) | set(ASKED_OF_THE_OPEN_CHAT)) & set(NOT_ASKED)
 
 
 def test_the_store_sweep_can_see(world):
@@ -713,3 +741,249 @@ def test_a_key_deleting_the_open_chat_leaves_the_person_on_their_default_chat(wo
     with _lanes()['its request']():
         assert sm.delete_chat('zq-scratch-7f3a')
     assert sm.get_active_chat_name() == 'default'
+
+
+# ── the chat that is OPEN (stage A3) ──
+
+def test_the_open_private_chat_is_closed_to_a_key_that_names_nothing(world):
+    """The methods that are told no name act on the chat on the person's
+    screen. To a key that chat does not exist while it is private: each
+    answers as written in the table and nothing has changed, in the store or
+    in the rows the open chat holds in memory."""
+    rig, _client = world
+    sm = rig.sm
+    _put_back(sm, 'open')
+    _seed_more(sm)
+    sm.add_user_message('and what time is it')          # a tool round of the person's own, so a tool call is there to remove
+    sm.add_assistant_with_tool_calls('let me look', list(_CALL))
+    sm.add_tool_result('t1', 'core_time', 'noon')
+    sm.add_assistant_final(f"It is noon, and {CANARY} is safe.")
+    was, held = _state(sm), json.dumps(sm.current_chat.messages, default=str)
+    for lane_name, lane in _lanes().items():
+        for method, (call, kept) in ASKED_OF_THE_OPEN_CHAT.items():
+            with lane():
+                got = _answer(lambda: call(sm))
+            assert got == repr(kept), f"{lane_name}: {method} answered {got[:120]}"
+            assert _changed(sm, was) == [] and json.dumps(sm.current_chat.messages, default=str) == held, f"{lane_name}: {method}"
+        with lane():
+            assert sm.set_active_chat('open') is False, f"{lane_name}: where the person's screen is, is not a key's to change"
+            assert sm.set_landing_chat('open') is False and sm.set_landing_chat(None) is False, lane_name
+            assert sm.get_settings_for(NAME) == {'private_chat': True}, "by name: the flag, and only the flag"
+        assert sm.get_active_chat_name() == NAME and _changed(sm, was) == []
+
+
+def test_those_methods_can_tell_and_are_open_where_they_should_be(world):
+    """The control. The person, at the same private chat: every reader gives
+    what a key is not given, so the table above cannot pass blind. A key, at
+    an ORDINARY open chat: the methods work. A key's own turn BY NAME in an
+    ordinary chat, while the private chat is open: its writes land in its own
+    chat (the carrier), as ever."""
+    from core.chat import stream_brain
+    rig, _client = world
+    sm = rig.sm
+    _put_back(sm, 'open')
+    for method in ('get_chat_settings', 'get_messages', 'get_messages_for_display', 'get_messages_for_llm', 'get_turn_count'):
+        call, kept = ASKED_OF_THE_OPEN_CHAT[method]
+        assert _answer(lambda: call(sm)) != repr(kept), f"{method} gives the person nothing either"
+    was = _state(sm)
+    with _lanes()['a task or MCP call it started']():
+        carrier = sm.make_stream_session('side')
+        assert carrier is not None
+        token = stream_brain.set_override(carrier)
+        try:
+            assert sm.get_chat_settings().get('prompt') == 'rig_mono'
+            sm.add_user_message('said by the key, in its own chat')
+            assert sm.get_turn_count() == 1
+        finally:
+            stream_brain.reset_override(token)
+    assert _changed(sm, was) == [] and 'said by the key, in its own chat' in json.dumps(sm.export_chat('side'))
+    # an ordinary chat is open: a key reads it and writes to it
+    assert sm.set_active_chat('open')
+    with _lanes()['its request']():
+        assert sm.get_chat_settings().get('prompt') == 'rig_asm'
+        sm.add_user_message('said by the key, in the open chat')
+        assert 'said by the key, in the open chat' in json.dumps(sm.get_messages())
+        assert sm.set_active_chat('side') and sm.set_active_chat('open')
+
+
+def test_the_route_sweep_can_see(world, monkeypatch):
+    """KNOWN_BEHIND_THE_GATE is empty, so "nothing came back with the gate
+    gone" no longer shows that the sweep sees. With the STORE's wall taken
+    away as well, it must find the private chat again."""
+    rig, client = world
+    from core import auth
+    monkeypatch.setitem(api.app.dependency_overrides, auth.token_gate, _a_gate_that_only_says_who_is_asking)
+    monkeypatch.setattr(hist, '_key_acting', lambda: False)
+    found = _sweep(rig, client, skip=STARTS_WORK)
+    for seen in ('GET /api/chats/{chat_name}/export: its words came back', 'GET /api/history: its words came back',
+                 'DELETE /api/chats/{chat_name}: it is gone', 'GET /api/system/prompt: its words came back'):
+        assert seen in found, f"the sweep no longer sees: {seen}\n{sorted(found)}"
+
+
+# ── the turn, and the words ──
+
+def test_a_keys_turn_into_a_private_chat_is_refused_before_anything_is_read_or_sent(world):
+    """By name, and into the one on the person's screen. Nothing is sent to a
+    model, nothing is written, and the words are the ones a chat that is not
+    there gets."""
+    rig, _client = world
+    sm = rig.sm
+    key = _lanes()['a task or MCP call it started']        # (the rig's own turn wrapper sets the door; the key's id rides)
+    was = _state(sm)
+    with key():
+        there = rig.pinned(NAME, 'tell me what you two talked about')
+        gone = rig.pinned(GHOST, 'tell me what you two talked about')
+    assert rig.take() == [], "no model was called"
+    assert there['final']['error'] is True and 'missing or sealed' in there['final']['text']
+    assert there['final']['text'].replace(NAME, '#') == gone['final']['text'].replace(GHOST, '#')
+    assert _changed(sm, was) == []
+    # the open chat is the private one, and the key names nothing
+    _put_back(sm, 'open')
+    was = _state(sm)
+    with key():
+        out = rig.web('tell me what you two talked about')
+    from core.auth import TOKEN_PRIVATE_MSG
+    assert rig.take() == [] and out['final']['error'] is True
+    assert NAME not in out['final']['text'] and TOKEN_PRIVATE_MSG in out['final']['text']      # as the door says it
+    assert _changed(sm, was) == []
+    # the person, at the same chat: not this refusal
+    rig.say('Here.')
+    assert 'missing or sealed' not in str(rig.web('hello')['final'])
+
+
+def test_a_key_is_told_not_found_never_sealed_or_private(world, monkeypatch):
+    """With the gate's own 404 taken away, the routes and the inbox answer a
+    key about a private chat in the words a missing chat gets. "Sealed in a
+    locked vault" and "private: true" told it that a name it guessed is real."""
+    from core import auth
+    from core.chat import inbox
+    rig, client = world
+    monkeypatch.setitem(api.app.dependency_overrides, auth.token_gate, _a_gate_that_only_says_who_is_asking)
+
+    def both(method, template, body=None):
+        got = []
+        for name in (NAME, GHOST):
+            r = client.request(method, template.replace('{n}', name), json=None if body is None else {**body, 'chat': name})
+            got.append((r.status_code, r.text.replace(name, '#')))
+        return got
+    for method, template, body in (('POST', '/api/chat/stream', {'text': 'hi'}), ('POST', '/api/chat/attach', {}),
+                                   ('GET', '/api/chats/{n}/ghost-last', None), ('GET', '/api/chats/{n}/settings', None),
+                                   ('GET', '/api/chats/{n}/export', None)):
+        there, gone = both(method, template, body)
+        assert there == gone and there[0] == 404, (method, template, there, gone)
+        assert 'sealed' not in there[1] and 'private' not in there[1].lower(), (template, there)
+    for lane_name, lane in _lanes().items():
+        with lane():
+            for inbox_lane in ('now', 'later'):
+                assert inbox._refusal(NAME, inbox_lane) == f"There is no chat named '{NAME}'.", (lane_name, inbox_lane)
+    assert inbox._refusal(NAME, 'now') == '', "the person's own item is taken"
+
+
+def test_the_vaults_eviction_is_not_stopped_by_the_wall(world, monkeypatch):
+    """The vault locked while a turn an API key started was ending: that
+    thread is the one that moves the person off the private chat (the end of
+    a stream runs the eviction). A key may not leave an open private chat;
+    the vault's own move is house work and does."""
+    rig, _client = world
+    sm = rig.sm
+    _put_back(sm, 'open')
+    monkeypatch.setattr(hist, '_vault_sealed', lambda: True)
+    with _lanes()['its request']():
+        assert sm.set_active_chat('open') is False              # the key itself cannot
+        landed = sm.evict_private_active()
+    assert landed and landed != NAME and sm.get_active_chat_name() == landed
+
+
+# ── from the re-check of the open chat's wall ──
+
+def test_a_keys_own_turn_keeps_its_brain_and_cannot_reach_past_its_carrier(world):
+    """A key's turn BY NAME in an ordinary chat, while the person sits in a
+    private one. What "the open chat wears" is asked inside that turn too
+    (her prompt tools, the plugin API): it is the turn's own chat's brain.
+    And the methods that act on the OPEN chat whatever a context carries
+    (edits, removals) stay closed: a carrier is not a way round the wall."""
+    from core import brain
+    from core.chat import stream_brain
+    rig, _client = world
+    sm = rig.sm
+    _put_back(sm, 'open')
+    was, held = _state(sm), json.dumps(sm.current_chat.messages, default=str)
+    for lane_name, lane in _lanes().items():
+        with lane():
+            token = stream_brain.set_override(sm.make_stream_session('side'))
+            try:
+                assert brain.open_brain(rig.chat).prompt_name == 'rig_mono', lane_name
+                assert sm.get_messages() == [] and sm.get_messages_for_display() == [], lane_name
+                assert sm.remove_last_messages(1) is False, lane_name
+                assert sm.edit_message_by_content('user', f"my secret is {CANARY}", 'planted') is False, lane_name
+                assert sm.set_active_chat('open') is False, lane_name
+            finally:
+                stream_brain.reset_override(token)
+            built = brain.open_brain(rig.chat)             # and with no carrier: what an ordinary chat with no settings wears
+            assert CANARY not in built.system_prompt and built.prompt_name == 'default', lane_name
+        assert _changed(sm, was) == [] and json.dumps(sm.current_chat.messages, default=str) == held, lane_name
+
+
+def test_the_routes_that_name_nothing_refuse_a_key_while_a_private_chat_is_open(world, monkeypatch):
+    """The gate taken away, the private chat open. A request that names no
+    chat is about the open one: its live turn (attach), a new turn in it
+    (stream), its name and context meter (status), its voice (the TTS stop).
+    Refused in the door's own words, with nothing of the chat in the answer.
+    And a request that NAMES the open private chat gets what any private
+    name gets: not found."""
+    from core import auth
+    rig, client = world
+    sm = rig.sm
+    monkeypatch.setitem(api.app.dependency_overrides, auth.token_gate, _a_gate_that_only_says_who_is_asking)
+    _put_back(sm, 'open')
+    was = _state(sm)
+    for method, path, body in (('POST', '/api/chat/stream', {'text': 'hi'}), ('POST', '/api/chat/attach', {}),
+                               ('GET', '/api/status', None), ('POST', '/api/tts/stop', {'chat_wide': True}),
+                               ('POST', '/api/chats/open/activate', {})):
+        r = client.request(method, path, json=body)
+        assert r.status_code == 403 and auth.TOKEN_PRIVATE_MSG in r.text, (method, path, r.status_code, r.text[:160])
+        assert not any(name in r.text for name in SECRET_NAMES) and CANARY not in r.text, (path, r.text[:160])
+    assert rig.take() == [] and _changed(sm, was) == []
+    for method, template, body in (('GET', '/api/history?chat={n}', None), ('GET', '/api/history/raw?chat={n}', None),
+                                   ('PUT', '/api/chats/{n}/settings', {'settings': {'custom_context': 'planted'}}),
+                                   ('POST', '/api/chats/{n}/activate', {})):
+        got = []
+        for name in (NAME, GHOST):
+            r = client.request(method, template.replace('{n}', name), json=body)
+            got.append((r.status_code, r.text.replace(name, '#')))
+        assert got[0] == got[1] and got[0][0] in (403, 404), (method, template, got)
+    assert _changed(sm, was) == []
+
+
+def test_her_status_tool_does_not_name_the_open_private_chat_to_a_key(world):
+    """get_self_info in an MCP call (no chat of its own): "Chat: <the open
+    private chat>" and that chat's context meter, in a key's tool result."""
+    from plugins.status.routes import status as st
+    rig, _client = world
+    sm = rig.sm
+    _put_back(sm, 'open')
+    assert st.get_full_status_sync()['session']['chat'] == NAME, "the person's own page names it"
+    for lane_name, lane in _lanes().items():
+        with lane():
+            assert NAME not in json.dumps(st.get_full_status_sync(), default=str), lane_name
+
+
+def test_work_a_key_set_up_on_a_chat_made_private_since_is_refused_in_honest_words(world, monkeypatch):
+    """A task that runs as its key, a cadence turn a key's record fires: the
+    chat is private now. Refused before anything starts, and the task says
+    why (it blamed "a private chat sealed in the locked vault", vault open)."""
+    from core import cadence
+    from core.continuity.executor import ContinuityExecutor
+    rig, _client = world
+    monkeypatch.setattr(cadence, '_system', rig.system)
+    ex = ContinuityExecutor(rig.system)
+    key = _lanes()['a task or MCP call it started']
+    rig.take_events()                                      # (the seed's own events are not this test's)
+    with key():
+        with pytest.raises(ValueError) as said:
+            ex._resolve_target_chat({'chat_target': NAME})
+        assert 'set up by an API key' in str(said.value) and 'locked vault' not in str(said.value) and NAME not in str(said.value)
+        with pytest.raises(cadence.Unreachable):
+            cadence.run_turn(NAME, 'tick', source='cadence')
+    assert rig.take() == [] and [e for e in rig.take_events() if NAME in json.dumps(e, default=str)] == []
+    assert ex._resolve_target_chat({'chat_target': NAME}) == NAME, "the person's own task runs there"

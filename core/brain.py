@@ -156,8 +156,17 @@ def open_brain(llm_chat) -> Brain:
     call, chat_streaming._wear_own_brain). What the app's pages show as
     "current" is read from this, never from anything a chat switch left in
     the process: a page and a turn cannot then disagree."""
-    return build_brain(llm_chat.function_manager, llm_chat.session_manager.get_chat_settings() or {},
-                       single_tools=True, timed=True)
+    sm = llm_chat.session_manager
+    settings = sm.get_chat_settings() or {}
+    kept = getattr(sm, 'open_kept_from_key', None)
+    if callable(kept) and kept(carried=True) is True:        # (a key's own turn by name carries its chat: its brain, as ever)
+        # An API key asks what the open chat wears, and the open chat is private. The store hands it
+        # the flag alone, and a brain built from the flag alone is "a private chat on `default`": the
+        # worn outfit, vault pieces rendered. So /api/system/prompt, /api/system/status and /api/init
+        # gave a key the private chat's persona whenever the door's own list missed them. It is shown
+        # what an ordinary chat with no settings wears.
+        settings = {}
+    return build_brain(llm_chat.function_manager, settings, single_tools=True, timed=True)
 
 
 def _names(tools) -> list:

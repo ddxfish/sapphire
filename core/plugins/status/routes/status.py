@@ -514,6 +514,11 @@ def get_full_status_sync(scope=_FROM_CHAT):
                 chat_name = _o["chat"]
         except Exception:
             pass
+        # An API key's call with no chat of its own (an MCP tool call, this page's route), while the
+        # chat on the person's screen is private: that chat is not named to it, nor its context meter.
+        _kept = getattr(session, 'open_kept_from_key', None)
+        if not (_o and _o.get("chat")) and callable(_kept) and _kept() is True:
+            chat_name = None
         _tc = {}
         try:
             from core.chat.function_manager import tool_context

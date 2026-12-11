@@ -375,6 +375,7 @@ class _Held:
         self._sealed = sealed
         self.get_chat_settings = ChatSessionManager.get_chat_settings.__get__(self)
         self._inside_the_open_chats_turn = ChatSessionManager._inside_the_open_chats_turn
+        self._open_kept_from_key = ChatSessionManager._open_kept_from_key.__get__(self)     # (nobody here is an API key)
 
     def pointer_sealed(self):
         return self._sealed
@@ -478,7 +479,7 @@ def test_a_refused_clear_is_said_not_reported_as_done():
     cleared" and told every tab, her tool said "Chat reset", and the rows came
     back at the unlock."""
     hist = (ROOT / 'core/chat/history.py').read_text(encoding='utf-8')
-    clear = hist.split('    def clear(self):')[-1].split('\n    def ', 1)[0]
+    clear = hist.split('    def clear(self):')[-1].split('\n    def ', 1)[0].rsplit('\n    @', 1)[0]      # (the next method's decorator is not clear's)
     assert clear.count('return False') == 2 and clear.rstrip().endswith(
         'return True         # False above: it refused and nothing was touched (the callers say so)')
     assert 'elif sm.clear() is False:' in (ROOT / 'core/routes/chat.py').read_text(encoding='utf-8')

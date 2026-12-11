@@ -434,6 +434,12 @@ def _refusal(chat, lane='now'):
         return ''                                  # before boot: the drainer holds items until cadence is up
     try:
         sm = system.llm_chat.session_manager
+        kept = getattr(sm, 'kept_from_key', None)
+        if callable(kept) and kept(chat) is True:
+            # A private chat, and an API key is the one putting this in: the store keeps the chat from
+            # it for good, so the item is refused in BOTH lanes (held, it would wait for an unlock that
+            # changes nothing for a key) and in the words a chat that is not there gets.
+            return f"There is no chat named '{chat}'."
         if sm.is_chat_hidden(chat) is True:        # only an explicit True hides
             return f"The chat '{chat}' is sealed." if lane == 'now' else _HOLD
         if sm.read_chat_settings(chat) is None:

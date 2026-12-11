@@ -547,6 +547,31 @@ class StreamingChat:
             except Exception:
                 self.active_chat_name = None
 
+            # A turn an API KEY started, into a private chat: one it named, or
+            # the one on the person's screen. The store keeps such a chat from
+            # a key (history.kept_from_key / open_kept_from_key), so the turn is
+            # refused here, before anything of the chat is read, encrypted or
+            # written for it, and in the words a chat that is not there gets.
+            try:
+                _sm0 = self.main_chat.session_manager
+                _named0 = getattr(self, "target_chat", None)
+                _asked0 = getattr(_sm0, 'kept_from_key' if _named0 else 'open_kept_from_key', None)
+                _kept0 = callable(_asked0) and (_asked0(_named0) if _named0 else _asked0()) is True
+            except Exception as _ke:
+                logger.warning(f"could not tell whether an API key's turn is into a private chat, refused: {type(_ke).__name__}")
+                _kept0 = True
+            if _kept0:
+                logger.warning("A turn an API key started was refused: its chat is private")
+                # named: the words a chat that is not there gets. Not named: the open chat cannot be
+                # "missing", so it is said as the door says it (auth.TOKEN_PRIVATE_MSG).
+                from core.auth import TOKEN_PRIVATE_MSG
+                _refusal = (f"🔒 Chat '{_named0}' isn't reachable right now (missing or sealed) — the turn was not run."
+                            if _named0 else f"🔒 {TOKEN_PRIVATE_MSG}")
+                yield {"type": "content", "text": _refusal}
+                yield self._emit_llm_done(tts_pump, refused=True)
+                yield {"type": "final", "text": _refusal, "cancelled": False, "error": True}
+                return
+
             # Vault hunt R3/R4: operator lane — if a lock's eviction moved the
             # world in that uncounted gap, refuse the turn instead of writing
             # the user's private-intent text into the eviction landing chat.

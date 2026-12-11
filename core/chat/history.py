@@ -75,6 +75,23 @@ def _key_acting() -> bool:
         return True
 
 
+def _the_open_chats(answer=None, carried=True):
+    """For a method of the chat store that is told NO name: it acts on the
+    chat this context is in. To an API key that chat does not exist while it
+    is private (ChatSessionManager._open_kept_from_key): the method answers
+    `answer` (a value, or a callable that makes one) and touches nothing.
+    carried=True: under a turn's own carrier (a stream override) the method
+    acts on the carrier's chat, never the open one, and runs as ever."""
+    def wrap(method):
+        @functools.wraps(method)
+        def kept(self, *args, **kwargs):
+            if self._open_kept_from_key(carried):
+                return answer() if callable(answer) else answer
+            return method(self, *args, **kwargs)
+        return kept
+    return wrap
+
+
 def sealed_prompt_name(name) -> bool:
     """True when `name` is a vault prompt asleep behind a LOCKED vault. The
     refs index is the one sealed-state oracle for vault names (ruling C):
@@ -3066,6 +3083,46 @@ class ChatSessionManager:
         except Exception:
             return True
 
+    def kept_from_key(self, chat_name) -> bool:
+        """PUBLIC: is this chat one an API key is not shown, and is a key the
+        one asking? For a route's or a door's WORDS: such a chat is answered
+        as a chat that does not exist is, never as "sealed" or "private"."""
+        return self._kept_from_key(chat_name)
+
+    def open_kept_from_key(self, carried=False) -> bool:
+        """PUBLIC: is the chat on the person's screen one an API key is not
+        shown, and is a key the one asking? For a route that answers about
+        the open chat (its name, what it wears): it refuses then.
+        carried=True, for code a turn runs too (core/brain.open_brain): not
+        while this context carries a chat of its own (_open_kept_from_key)."""
+        return self._open_kept_from_key(carried=carried)
+
+    def _open_kept_from_key(self, carried=True) -> bool:
+        """The other half of the wall: the chat on the person's screen, for
+        the methods that are told no name (get_chat_settings, the message
+        readers, the add/remove/edit writers, the switch). True when an API
+        key is acting and the open chat is private.
+
+        carried=True: not while this context carries a chat of its own (a
+        stream override: a key's turn by name in an ordinary chat, an
+        agent's or a task's working history). Those methods act on the
+        carrier then, and the carrier is what the named wall already let the
+        key have. carried=False is for the methods that reach the open chat
+        whatever is carried. Cannot tell = yes."""
+        if not _key_acting():
+            return False
+        if carried:
+            try:
+                from core.chat.stream_brain import get_override
+                if get_override() is not None:
+                    return False
+            except Exception:
+                return True
+        try:
+            return bool((self.current_settings or {}).get('private_chat'))
+        except Exception:
+            return True
+
     def _vault_hidden(self, chat_name: str) -> bool:
         """Disclosure gate (vaulted chats Phase 1): True when this chat is
         private and the vault is sealed — the caller must then behave exactly
@@ -4135,6 +4192,10 @@ class ChatSessionManager:
         if self._vault_hidden(chat_name):
             logger.warning("Chat switch refused — target is sealed in a locked vault")
             return False
+        if self._open_kept_from_key(carried=False):
+            # the person sits in a private chat: where their screen is, is not an API key's to change
+            logger.warning("Chat switch refused — asked by an API key while the open chat is private")
+            return False
         with self._lock:
             if chat_name != self.active_chat_name:
                 if self._is_streaming:
@@ -4169,6 +4230,8 @@ class ChatSessionManager:
         name = str(chat_name or '').strip() or None
         if name and (self._vault_hidden(name) or not self.chat_exists(name)):
             return False
+        if self._open_kept_from_key(carried=False):
+            return False        # nor where their voice lands
         with self._lock:
             self.landing_chat_name = name
             self._landing_seen = time.monotonic()
@@ -4268,6 +4331,15 @@ class ChatSessionManager:
         return 'backrooms'
 
     def evict_private_active(self) -> Optional[str]:
+        """The eviction below, as HOUSE work: it runs on whatever thread meets
+        the sealed vault (the lock's own, boot, or the end of a turn an API
+        key started), and to a key the open private chat may not be left
+        (set_active_chat). The vault's move is not the key's."""
+        from core import acting
+        with acting.as_(acting.person() or acting.ONE, 'house'):
+            return self._evict_private_active()
+
+    def _evict_private_active(self) -> Optional[str]:
         """Vaulted chats Phase 1 (ruling B): if the ACTIVE chat is private
         while the vault is sealed, land on a safe public chat and publish
         the switch. Two callers: prompt_vault.lock() (true-vanish eviction)
@@ -4767,6 +4839,7 @@ class ChatSessionManager:
         except Exception as e:
             logger.warning(f"post-migration WAL scrub failed: {e}")
 
+    @_the_open_chats(None)
     def add_user_message(self, content: Union[str, List[Dict[str, Any]]], persona: Optional[str] = None,
                          source: Optional[str] = None):
         """source: the turn's lane (cadence.run_turn's source); None = a direct
@@ -4782,6 +4855,7 @@ class ChatSessionManager:
         _landed(self._effective_chat_name(), "user" if person else "assistant")
         publish(Events.MESSAGE_ADDED, {"role": "user", "chat_name": self._effective_chat_name()})
 
+    @_the_open_chats(None)
     def add_assistant_with_tool_calls(
         self,
         content: Optional[str],
@@ -4799,12 +4873,14 @@ class ChatSessionManager:
             )
             self._save_current_chat()
 
+    @_the_open_chats(None)
     def add_tool_result(self, tool_call_id: str, name: str, content: str, inputs: Optional[Dict] = None,
                         error: bool = False):
         with self._lock:
             self._effective_chat().add_tool_result(tool_call_id, name, content, inputs, error=error)
             self._save_current_chat()
 
+    @_the_open_chats(None)
     def add_assistant_final(
         self,
         content: str,
@@ -4826,6 +4902,7 @@ class ChatSessionManager:
         _landed(self._effective_chat_name(), "assistant")
         publish(Events.MESSAGE_ADDED, {"role": "assistant", "chat_name": self._effective_chat_name()})
 
+    @_the_open_chats(None)
     def add_message_pair(self, user_content: str, assistant_content: str):
         with self._lock:
             self._effective_chat().add_message_pair(user_content, assistant_content)
@@ -4833,6 +4910,7 @@ class ChatSessionManager:
         _landed(self._effective_chat_name(), "pair")
         publish(Events.MESSAGE_ADDED, {"role": "pair", "chat_name": self._effective_chat_name()})
 
+    @_the_open_chats(list, carried=False)
     def get_messages(self) -> List[Dict[str, str]]:
         """Get raw messages (for storage/debugging)."""
         return self.current_chat.get_messages()
@@ -4851,7 +4929,7 @@ class ChatSessionManager:
 
     def get_messages_for_display(self) -> List[Dict[str, Any]]:
         """Get messages formatted for UI with <think> tags reconstructed."""
-        if self.pointer_sealed():
+        if self.pointer_sealed() or self._open_kept_from_key(carried=False):
             return []
         return self.current_chat.get_messages_for_display()
 
@@ -5052,6 +5130,7 @@ class ChatSessionManager:
         return {"chat": None, "ephemeral": True, "settings": settings,
                 "system_prompt": "", "tools": None, "history": hist}
 
+    @_the_open_chats(list)
     def get_messages_for_llm(self, reserved_tokens: int = 0, provider: str = None,
                              context_limit: int = None) -> List[Dict[str, str]]:
         """Get messages for LLM with trimming applied. context_limit=0: no token
@@ -5071,6 +5150,7 @@ class ChatSessionManager:
             caption_loader=self.image_caption,
         )
 
+    @_the_open_chats(0)
     def get_turn_count(self) -> int:
         return self._effective_chat().get_turn_count()
 
@@ -5357,6 +5437,7 @@ class ChatSessionManager:
             logger.error(f"Failed to append to chat '{chat_name}': {e}")
             return False
 
+    @_the_open_chats(False, carried=False)
     def remove_last_messages(self, count: int) -> bool:
         result = self.current_chat.remove_last_messages(count)
         if result:
@@ -5365,6 +5446,7 @@ class ChatSessionManager:
             publish(Events.MESSAGE_REMOVED, {"count": count, "chat_name": self.active_chat_name})
         return result
 
+    @_the_open_chats(False, carried=False)
     def remove_from_user_message(self, user_content: str, timestamp: Optional[str] = None) -> bool:
         result = self.current_chat.remove_from_user_message(user_content, timestamp)
         if result:
@@ -5373,6 +5455,7 @@ class ChatSessionManager:
             publish(Events.MESSAGE_REMOVED, {"from": "user_message", "chat_name": self.active_chat_name})
         return result
 
+    @_the_open_chats(False, carried=False)
     def remove_from_assistant_timestamp(self, timestamp: str) -> bool:
         result = self.current_chat.remove_from_assistant_timestamp(timestamp)
         if result:
@@ -5467,6 +5550,7 @@ class ChatSessionManager:
             return True
         return False
 
+    @_the_open_chats(False, carried=False)
     def remove_tool_call(self, tool_call_id: str) -> bool:
         """Remove a specific tool call and its result from history."""
         result = self.current_chat.remove_tool_call(tool_call_id)
@@ -5558,6 +5642,7 @@ class ChatSessionManager:
             logger.warning(f"orphan tool_image prune failed for '{chat_name}': {e}")
             return 0
 
+    @_the_open_chats(False)
     def clear(self):
         # A1: clear the EFFECTIVE chat (a per-stream override's chat, else the
         # active one). Without this, reset_chat from a phone call or a background
@@ -5622,6 +5707,7 @@ class ChatSessionManager:
             logger.warning(f"chat_cleared hook dispatch failed: {e}")
         return True         # False above: it refused and nothing was touched (the callers say so)
 
+    @_the_open_chats(False, carried=False)
     def edit_message_by_content(self, role: str, original_content: str, new_content: str) -> bool:
         """Edit message and save."""
         result = self.current_chat.edit_message_by_content(role, original_content, new_content)
@@ -5641,7 +5727,9 @@ class ChatSessionManager:
                 return dict(o["settings"])
         except Exception:
             pass
-        if self.pointer_sealed() and not self._inside_the_open_chats_turn():
+        if (self.pointer_sealed() and not self._inside_the_open_chats_turn()) or self._open_kept_from_key(carried=False):
+            # (...or an API key asks about the open chat while it is private: the
+            # flag alone for it too, so its own gates still see a private chat.)
             # Locked, and a reply that would not stop still holds the pointer on
             # a private chat: its settings sit decrypted in memory (Custom
             # Context, the prompt's name, its scopes). Only that turn is handed
@@ -5688,8 +5776,8 @@ class ChatSessionManager:
         """Read a specific chat's settings from disk (does NOT activate it).
         Returns None if the chat doesn't exist."""
         if chat_name and chat_name == self.active_chat_name:
-            if self.pointer_sealed() and not self._inside_the_open_chats_turn():
-                return {'private_chat': True}       # locked, held by a stuck reply: the flag alone (get_chat_settings)
+            if (self.pointer_sealed() and not self._inside_the_open_chats_turn()) or self._open_kept_from_key(carried=False):
+                return {'private_chat': True}       # locked and held by a stuck reply, or asked by an API key: the flag alone (get_chat_settings)
             return self.current_settings.copy()
         self._ensure_db()
         try:
@@ -5708,6 +5796,7 @@ class ChatSessionManager:
             logger.error(f"get_settings_for('{chat_name}') failed: {e}")
             return None
 
+    @_the_open_chats(False)
     def update_chat_settings(self, settings: Dict[str, Any],
                              expected_active: Optional[str] = None) -> bool:
         """Update the EFFECTIVE chat's settings and save. Normally the active chat;
@@ -6143,6 +6232,7 @@ class ChatSessionManager:
     def __len__(self):
         return len(self.current_chat)
 
+    @_the_open_chats(False, carried=False)
     def remove_last_assistant_in_turn(self, timestamp: str) -> bool:
         """
         Remove only the LAST assistant message in a turn.
@@ -6212,6 +6302,7 @@ class ChatSessionManager:
                 tail = i
         return tail
 
+    @_the_open_chats(None)
     def continue_target(self, timestamp: str) -> Optional[str]:
         """The prose a Continue resumes from, or None to refuse (untouched).
 
@@ -6232,6 +6323,7 @@ class ChatSessionManager:
                 return None     # a failed turn's words are not hers to continue
             return content
 
+    @_the_open_chats(False)
     def continue_assistant(self, timestamp: str, content: str,
                            thinking: Optional[str] = None,
                            metadata: Optional[Dict] = None) -> bool:
@@ -6265,6 +6357,7 @@ class ChatSessionManager:
                                         "chat_name": self._effective_chat_name(),
                                         "origin": session_origin.get()})
 
+    @_the_open_chats(False, carried=False)
     def edit_message_by_timestamp(self, role: str, timestamp: str, new_content: str) -> bool:
         """
         Edit a message by timestamp.

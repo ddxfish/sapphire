@@ -422,6 +422,12 @@ def run_turn(chat, text, images=None, speak=None, source='cadence', on_event=Non
     settings = sm.get_settings_for(chat) if exists else None
     if settings is None:
         raise Unreachable(f"chat '{chat}' isn't reachable (missing or sealed)")
+    _kept = getattr(sm, 'kept_from_key', None)
+    if callable(_kept) and _kept(chat) is True:
+        # a turn an API key set up (its cadence record, its line in a room), on a chat that is private:
+        # the store keeps the chat from it. Refused HERE, before a stream begins and the cue is
+        # published, as a chat that is not there is (get_settings_for stays truthful for a key).
+        raise Unreachable(f"chat '{chat}' isn't reachable (missing or sealed)")
     if settings.get('mode') == 'room':
         # a room's seats speak through core/rooms.py; her unprompted turn has
         # no brain there (which seat would it be?). A failed turn, not a drop.

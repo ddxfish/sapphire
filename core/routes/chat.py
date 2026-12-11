@@ -43,6 +43,26 @@ async def health_check():
     return out
 
 
+def _not_for_a_key_while_private_is_open(sm):
+    """For a route that answers about the chat on the person's screen (its
+    name, its rows): refused to an API key while that chat is private, in the
+    token gate's own words (core/auth.py). The gate is the first line and a
+    list someone keeps; this is the route's own, and tests/test_key_sweep.py
+    takes the gate away to see that it holds."""
+    asked = getattr(sm, 'open_kept_from_key', None)
+    if callable(asked) and asked() is True:
+        from core.auth import TOKEN_PRIVATE_MSG
+        raise HTTPException(status_code=403, detail=TOKEN_PRIVATE_MSG)
+
+
+def _gone_to_a_key(sm, chat) -> bool:
+    """Is `chat` one the store keeps from the API key that is asking? Then the
+    route answers in the words a chat that does not exist gets. "Sealed in a
+    locked vault" told a key that a name it guessed is a private chat's."""
+    asked = getattr(sm, 'kept_from_key', None)
+    return bool(chat) and callable(asked) and asked(chat) is True
+
+
 @router.get("/api/history")
 async def get_history(request: Request, chat: str = None, _=Depends(require_login), system=Depends(get_system)):
     """Get history formatted for UI display with context usage info.
@@ -79,6 +99,9 @@ async def get_history(request: Request, chat: str = None, _=Depends(require_logi
         except Exception:
             prompt_content = ""
     else:
+        if _gone_to_a_key(sm, chat):         # it named the chat that happens to be open: a name like any other
+            raise HTTPException(status_code=404, detail=f"Chat '{chat}' not found")
+        _not_for_a_key_while_private_is_open(sm)
         raw_messages = sm.get_messages_for_display()
         chat_name = sm.get_active_chat_name()
         # the prompt its next turn builds (core/brain.py), for the context meter
@@ -202,8 +225,14 @@ async def handle_chat_stream(request: Request, _=Depends(require_login), system=
     # reachable chat: sealed or missing refuses HERE, never falls through
     # to whatever happens to be active.
     chat = str(data.get('chat') or '').strip() or None
+    if not chat:
+        # no name: the open chat. Its name rode the refusal ("There is no chat named ...") and the
+        # ticket events to a key that never named it
+        _not_for_a_key_while_private_is_open(system.llm_chat.session_manager)
     if chat:
         _sm = system.llm_chat.session_manager
+        if _gone_to_a_key(_sm, chat):
+            return JSONResponse({"error": f"Chat '{chat}' not found."}, status_code=404)
         if _sm.is_chat_hidden(chat):
             return JSONResponse({"error": f"Chat '{chat}' is sealed in a locked vault."},
                                 status_code=409)
@@ -551,6 +580,8 @@ async def handle_queue_peek(chat: str = None, _=Depends(require_login), system=D
     (the chip by the input). A hidden chat answers like an empty one."""
     from core.chat import inbox
     sm = system.llm_chat.session_manager
+    if not str(chat or '').strip():
+        _not_for_a_key_while_private_is_open(sm)         # no name given: the open chat's, and its name rode the answer
     name = str(chat or '').strip() or (sm.get_active_chat_name() or '')
     try:
         if not name or sm.is_chat_hidden(name) is True:
@@ -636,6 +667,9 @@ async def handle_chat_attach(request: Request, _=Depends(require_login), system=
         e = _ticket_lookup(ticket)
         if e is None:
             return JSONResponse({"error": "That message is not known here any more (a restart, or long ago)."}, status_code=404)
+        if _gone_to_a_key(_sm, e.get('chat')):
+            # the ticket of a private chat's message, held by an API key: as a ticket nobody knows
+            return JSONResponse({"error": "That message is not known here any more (a restart, or long ago)."}, status_code=404)
         if e.get('chat') and (_sm.is_chat_hidden(e['chat']) or _stuck_sealed(_sm, e['chat'])):
             return JSONResponse({"error": "That chat is sealed in a locked vault."}, status_code=409)
         if e.get('chat') and kept_from_token(request, e['chat']):
@@ -665,11 +699,16 @@ async def handle_chat_attach(request: Request, _=Depends(require_login), system=
             return JSONResponse({"state": "queued", "position": inbox.position(e.get('chat'), ticket)}, status_code=202)
         return Response(status_code=204)                  # it ran (or was dropped) while the tab was away
     if chat:
+        if _gone_to_a_key(_sm, chat):
+            return JSONResponse({"error": f"Chat '{chat}' not found."}, status_code=404)
         if _sm.is_chat_hidden(chat):
             return JSONResponse({"error": f"Chat '{chat}' is sealed in a locked vault."}, status_code=409)
         if _sm.read_chat_settings(chat) is None:
             return JSONResponse({"error": f"Chat '{chat}' not found."}, status_code=404)
     else:
+        # no name, no ticket: the open chat's live turn, replayed from the Turn's own ring (reply
+        # text, tool arguments and results), which the store's wall never sees
+        _not_for_a_key_while_private_is_open(_sm)
         chat = _sm.get_active_chat_name()
     if _stuck_sealed(_sm, chat):
         return JSONResponse({"error": "That chat is sealed in a locked vault."}, status_code=409)
@@ -801,6 +840,7 @@ async def event_stream(request: Request, _=Depends(require_login)):
 @router.get("/api/status")
 async def get_unified_status(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Unified status endpoint - single call for all UI state needs."""
+    _not_for_a_key_while_private_is_open(system.llm_chat.session_manager)     # the open chat's name, its spice line, its context meter
     try:
         from core.chat.history import count_tokens, count_message_tokens
 
@@ -911,6 +951,7 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
 @router.get("/api/init")
 async def get_init_data(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Mega-endpoint for initial page load - combines all plugin init data."""
+    _not_for_a_key_while_private_is_open(system.llm_chat.session_manager)      # it names the open chat and what it wears
     try:
         from core.toolsets import toolset_manager
         from core.routes.content import _build_spice_response
@@ -1364,6 +1405,9 @@ async def get_raw_history(request: Request, chat: str = None, _=Depends(require_
         if data is None:
             raise HTTPException(status_code=404, detail=f"Chat '{chat}' not found")
         return data.get("messages") or []
+    if _gone_to_a_key(sm, chat):
+        raise HTTPException(status_code=404, detail=f"Chat '{chat}' not found")
+    _not_for_a_key_while_private_is_open(sm)
     if sm.pointer_sealed() is True:
         return []               # as the display history answers (get_messages_for_display)
     return sm.get_messages()
@@ -1382,6 +1426,7 @@ async def import_history(request: Request, _=Depends(require_login), system=Depe
         # guard (importing over an in-flight generation interleaved/corrupted)
         # and the full offset reset (a >cap chat kept its old head under raw
         # assignment — import wasn't actually a full replace).
+        _not_for_a_key_while_private_is_open(session_manager)     # (the store refuses too, in words that name the chat)
         chat_name = session_manager.active_chat_name
         ok, err = session_manager.replace_messages(chat_name, messages)
         if not ok:
@@ -2017,6 +2062,12 @@ async def compress_chat(chat_name: str, request: Request, _=Depends(require_logi
 @router.post("/api/chats/{chat_name}/activate")
 async def activate_chat(chat_name: str, request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Activate/switch to a chat."""
+    # before anything is muted or moved for it (the TTS tails below, the switch itself)
+    # (the open-chat answer first: while a private chat is open EVERY name gets it, the open chat's
+    # own included, so the answer says nothing about the name that was sent)
+    _not_for_a_key_while_private_is_open(system.llm_chat.session_manager)
+    if _gone_to_a_key(system.llm_chat.session_manager, chat_name):
+        raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
     try:
         # User activity for the vault idle clock (ruling 2026-08-15). The
         # PERSON's: an API key doing this every few minutes kept the vault
@@ -2067,6 +2118,7 @@ async def activate_chat(chat_name: str, request: Request, _=Depends(require_logi
 async def get_active_chat(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """Get active chat name - and where voice lands right now (the same, unless a room is open)."""
     from core.chat.history import landing_chat
+    _not_for_a_key_while_private_is_open(system.llm_chat.session_manager)
     landing = landing_chat(system.llm_chat.session_manager)
     if kept_from_token(request, landing):
         landing = None              # a private room has the person's voice: an API token is not told its name
@@ -2219,7 +2271,9 @@ async def chat_ghost_last(chat_name: str, _=Depends(require_login), system=Depen
     kept; a sealed or unknown one answers 404 like every other chat route."""
     from core import ghost_messages
     settings = system.llm_chat.session_manager.get_settings_for(chat_name)
-    if settings is None:
+    if settings is None or _gone_to_a_key(system.llm_chat.session_manager, chat_name):
+        # (get_settings_for answers a key truthfully: it is the walls' own privacy check.
+        # The READER is asked here, or this answered a key "private: true" for a name it guessed.)
         raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
     if settings.get('private_chat'):
         return {"chat": chat_name, "private": True, "ghost": None, "at": None}
@@ -2260,6 +2314,8 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
             raise HTTPException(status_code=400, detail="Settings object required")
 
         session_manager = system.llm_chat.session_manager
+        if _gone_to_a_key(session_manager, chat_name):
+            raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
         from core.chat.request_keys import from_a_request
         new_settings = from_a_request(data["settings"])     # the keys only code writes are dropped; the stored ones stay
         if 'private_chat' in new_settings and not isinstance(new_settings['private_chat'], bool):

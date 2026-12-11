@@ -392,6 +392,11 @@ async def tts_stop(request: Request, _=Depends(require_login), system=Depends(ge
     Optional body {"stream_id"}: the streaming-TTS pump the browser is
     hearing — mutes exactly that one. Without it the mute is chat-scoped but
     reaches only pumps that have started (LLMChat.stop_tts_streams)."""
+    # the open chat's voice is the person's: not an API key's to stop while that chat is private
+    _kept = getattr(system.llm_chat.session_manager, 'open_kept_from_key', None)
+    if callable(_kept) and _kept() is True:
+        from core.auth import TOKEN_PRIVATE_MSG
+        raise HTTPException(status_code=403, detail=TOKEN_PRIVATE_MSG)
     try:
         _body = await request.json()
     except Exception:
