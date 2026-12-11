@@ -7,7 +7,7 @@
 import { escapeHtml as esc } from '../../shared/modal.js';
 
 const DEFAULT_NAME = 'Human Protagonist';
-const isDefaultZone = z => !z || z === 'UTC' || z === 'Etc/UTC';
+const isDefaultZone = z => !z || z === 'UTC';       // "Etc/UTC" is a zone the person chose
 
 export function renderYou(w, el) {
     const ctx = w.host.createCtx();

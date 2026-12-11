@@ -1051,13 +1051,16 @@ class StreamingChat:
             # Provenance for tool executors (mindpalace metadata). Patches the
             # _scopes snapshot taken above, since the model resolves only here.
             from core.chat.function_manager import set_tool_context
+            from .llm_providers.resolve import read_by_cloud
             set_tool_context(_scopes, chat=chat_name,
                              persona=chat_settings.get('prompt'),
                              model=effective_model,
-                             # what this turn says is heard by a cloud model (a room with
-                             # a cloud seat, core/rooms.heard_by_cloud): private-model
-                             # memory stays out of it, whatever model the turn is on
-                             reader='cloud' if chat_settings.get('reads_as_cloud') else None,
+                             # what this turn says is read by a cloud model: a room with
+                             # a cloud seat (core/rooms.heard_by_cloud), or a chat whose
+                             # later turns can land on one (Auto with a cloud provider in
+                             # reach, resolve.read_by_cloud). Private-model memory stays
+                             # out of it, whatever model this turn is on
+                             reader='cloud' if chat_settings.get('reads_as_cloud') or read_by_cloud(chat_settings) else None,
                              provider=provider_key)   # the key resolve() picked: is_local needs it (Mind Palace private-model rows)
 
             gen_params = get_generation_params(

@@ -4025,11 +4025,13 @@ def ticked(value) -> bool:
 def _same_contact(field, a, b) -> bool:
     a, b = str(a or '').strip(), str(b or '').strip()
     if field == 'phone':
-        # the same number with or without its country code: "+1 555 010 0100"
-        # and "555 010 0100" (seven digits or more of a shared tail)
+        # the same digits, or the same number with and without its country
+        # code: "+1 555 010 0100" and "555 010 0100" (a shared tail of ten
+        # digits or more). Seven let a tick given for "010 0100" stand over
+        # that tail in any other area code.
         a, b = re.sub(r'\D', '', a), re.sub(r'\D', '', b)
         short, long_ = sorted((a, b), key=len)
-        return len(short) >= 7 and long_.endswith(short)
+        return bool(short) and (a == b or (len(short) >= 10 and long_.endswith(short)))
     return bool(a) and a.lower() == b.lower()
 
 

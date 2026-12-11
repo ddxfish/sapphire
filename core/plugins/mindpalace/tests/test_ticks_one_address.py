@@ -184,7 +184,9 @@ def test_a_tick_that_stands_is_stored_as_a_plain_true_and_one_that_is_off_as_a_p
     ('+1 (555) 010-0100', '555 010 0100', True),          # the country code came or went
     ('5550100100', '+15550100100', True),
     ('555 010 0100', '555 010 0199', False),
-    ('010 0100', '+1 555 010 0100', True),                 # seven digits of a shared tail
+    ('010 0100', '+1 555 010 0100', False),                # seven digits fit any area code: not the same number
+    ('010 0100', '0100100', True),                         # the same digits, however short
+    ('555 010 0100', '+1 999 010 0100', False),
     ('0100', '555 010 0100', False),                       # too short to be the same number
     ('', '555 010 0100', False),
 ])

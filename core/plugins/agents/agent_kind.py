@@ -243,12 +243,13 @@ class Agent(BaseAgent):
         task_settings['chat_private'] = bool(self.privacy)
         # Its report is written into the chat that spawned it: an agent on a
         # private model, spawned from a chat set to a cloud provider, reads
-        # memory as that provider would (resolve.read_by_cloud).
+        # memory as that provider would (resolve.read_by_cloud). A chat whose
+        # settings cannot be read (None) = cannot tell = cloud.
         try:
             from core.chat.llm_providers.resolve import read_by_cloud
             _sm = system.llm_chat.session_manager
             task_settings['reads_as_cloud'] = read_by_cloud(
-                (_sm.read_chat_settings(self.chat) if self.chat else _sm.get_chat_settings()) or {})
+                _sm.read_chat_settings(self.chat) if self.chat else _sm.get_chat_settings())
         except Exception:
             task_settings['reads_as_cloud'] = True
         if self.privacy:

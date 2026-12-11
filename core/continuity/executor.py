@@ -489,16 +489,24 @@ class ContinuityExecutor:
         Auto) and was handed the chat's whole history: a nightly task in a
         local-only chat sent its transcript to whatever cloud model Auto
         picked, every night. The task now runs on the chat's provider and
-        model, unless its own provider is a private one too. A chat on Auto,
-        or pinned to a cloud provider, is untouched."""
-        from core.chat.llm_providers.resolve import is_local, normalize_pair
+        model, unless its own provider is a private one too.
+        The same for a chat on Auto whose every provider in Auto's reach is
+        private (resolve.lands_on_private: her turns there read private-model
+        memory): a task that names a cloud provider, one switched on and left
+        out of Auto, runs on Auto. A chat on Auto with a cloud provider in
+        reach, or pinned to a cloud provider, is untouched. So is a private
+        chat on Auto: its own gate refuses a cloud task with words."""
+        from core.chat.llm_providers.resolve import is_local, lands_on_private, normalize_pair
         chat_key, chat_model = normalize_pair(chat_settings.get("llm_primary"), chat_settings.get("llm_model"))
-        if chat_key in ("auto", "none"):
+        if chat_key == "none":
+            return
+        task_key = normalize_pair(task_settings.get("provider"), "")[0]
+        if chat_key == "auto" and (task_key == "auto" or chat_settings.get("private_chat")
+                                   or not lands_on_private(chat_settings)):
             return
         try:
-            if not is_local(chat_key):
+            if chat_key != "auto" and not is_local(chat_key):
                 return
-            task_key = normalize_pair(task_settings.get("provider"), "")[0]
             if task_key not in ("auto", "none") and is_local(task_key):
                 return
         except Exception as e:
@@ -506,7 +514,7 @@ class ContinuityExecutor:
             # one its words already go to
             logger.warning(f"[Continuity] Private check failed, the task runs on its chat's provider: {type(e).__name__}")
         if task_settings.get("provider") != chat_key:
-            logger.info(f"[Continuity] The task's chat is set to the private provider '{chat_key}' only: "
+            logger.info(f"[Continuity] The task's chat keeps to private models ('{chat_key}'): "
                         f"the task runs on it, not on '{task_settings.get('provider') or 'auto'}'")
         task_settings["provider"], task_settings["model"] = chat_key, chat_model
 

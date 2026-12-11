@@ -15,9 +15,14 @@ from core.continuity.executor import ContinuityExecutor
 keep = ContinuityExecutor._keep_to_the_chats_private_pin
 
 
+MIXED = {'glm-local': {'enabled': True}, 'claude': {'enabled': True}}
+ALL_LOCAL = {'glm-local': {'enabled': True}, 'other-local': {'enabled': True}, 'claude': {'enabled': False}}
+
+
 @pytest.fixture(autouse=True)
 def one_private_provider(monkeypatch):
     monkeypatch.setattr(resolve, 'is_local', lambda key, conf=None: key in ('glm-local', 'other-local'))
+    monkeypatch.setattr(resolve, 'providers_config', lambda: MIXED)
 
 
 @pytest.mark.parametrize('task, chat, runs_on', [
@@ -34,6 +39,28 @@ def one_private_provider(monkeypatch):
     ({'provider': 'glm-local', 'model': 'x'}, {'llm_primary': 'claude', 'llm_model': 'opus'}, ('glm-local', 'x')),
 ])
 def test_a_task_in_a_private_pinned_chat_runs_on_the_chats_provider(task, chat, runs_on):
+    settings = dict(task)
+    keep(settings, chat)
+    assert (settings.get('provider', 'auto'), settings.get('model', '')) == runs_on
+
+
+OUT_OF_AUTO = {'glm-local': {'enabled': True}, 'claude': {'enabled': True, 'use_as_fallback': False}}
+
+
+@pytest.mark.parametrize('task, chat, runs_on', [
+    # the chat is on Auto and Auto can only land on private models: her turns there read
+    # private-model memory, so a task naming the cloud provider left out of Auto runs on Auto
+    ({'provider': 'claude', 'model': 'opus'}, {}, ('auto', '')),
+    ({'provider': 'claude', 'model': 'opus'}, {'llm_primary': 'auto'}, ('auto', '')),
+    ({'provider': 'glm-local', 'model': 'x'}, {}, ('glm-local', 'x')),         # a private one stands
+    ({'provider': 'auto', 'model': ''}, {}, ('auto', '')),
+    ({}, {}, ('auto', '')),
+    # a private chat's own gate refuses a cloud task with words: left to it
+    ({'provider': 'claude', 'model': 'opus'}, {'private_chat': True}, ('claude', 'opus')),
+    ({'provider': 'claude', 'model': 'opus'}, {'llm_primary': 'none'}, ('claude', 'opus')),
+])
+def test_a_task_in_a_chat_whose_auto_only_reaches_private_models_stays_on_them(monkeypatch, task, chat, runs_on):
+    monkeypatch.setattr(resolve, 'providers_config', lambda: OUT_OF_AUTO)
     settings = dict(task)
     keep(settings, chat)
     assert (settings.get('provider', 'auto'), settings.get('model', '')) == runs_on
@@ -100,14 +127,26 @@ def test_a_task_written_into_a_cloud_chat_reads_memory_as_that_cloud():
     assert settings['provider'] == 'glm-local' and settings['reads_as_cloud'] is True
     settings, _ = _run_in_chat({'llm_primary': 'glm-local', 'llm_model': 'glm-5'}, {**TASK, 'provider': 'auto'})
     assert settings['reads_as_cloud'] is False
+
+
+def test_a_task_written_into_a_chat_on_auto_reads_as_cloud_while_a_cloud_provider_is_in_reach(monkeypatch):
+    """The chat's next turn can land on the cloud provider and is sent what
+    the task wrote. With every provider Auto can use private, it cannot."""
     settings, _ = _run_in_chat({}, {**TASK, 'provider': 'glm-local'})
-    assert settings['reads_as_cloud'] is False              # a chat on Auto: its own turns read the same way
+    assert settings['reads_as_cloud'] is True
+    monkeypatch.setattr(resolve, 'providers_config', lambda: ALL_LOCAL)
+    settings, _ = _run_in_chat({}, {**TASK, 'provider': 'glm-local'})
+    assert settings['reads_as_cloud'] is False
 
 
 def test_read_by_cloud_fails_closed(monkeypatch):
     assert resolve.read_by_cloud({'llm_primary': 'claude'}) is True
     assert resolve.read_by_cloud({'llm_primary': 'glm-local'}) is False
-    assert resolve.read_by_cloud({'llm_primary': 'auto'}) is False and resolve.read_by_cloud(None) is False
+    assert resolve.read_by_cloud({'llm_primary': 'auto'}) is True and resolve.read_by_cloud({}) is True
+    assert resolve.read_by_cloud({'llm_primary': 'auto'}, ALL_LOCAL) is False and resolve.read_by_cloud({}, ALL_LOCAL) is False
+    # no turns of its own, and a task in it brings any model: nothing is promised there
+    assert resolve.read_by_cloud({'llm_primary': 'none'}, ALL_LOCAL) is True
+    assert resolve.read_by_cloud(None, ALL_LOCAL) is True                    # settings that could not be read
     monkeypatch.setattr(resolve, 'is_local', lambda key, conf=None: 1 / 0)
     assert resolve.read_by_cloud({'llm_primary': 'glm-local'}) is True
 

@@ -260,10 +260,16 @@ def test_a_room_with_any_cloud_seat_reads_memory_as_cloud(world, monkeypatch):
     _, room = rooms._room(chat)
     for elsewhere in (rooms.GUEST, rooms.DOOR):              # another Sapphire, or whoever holds the door seat's key
         assert rooms.heard_by_cloud({'seats': room['seats'] + [{'id': 'x1', 'kind': elsewhere}]}) is True
+    # a private room: every seat's turn is a private chat's, and its Auto walks private providers only
+    cfg['claude']['enabled'] = True
+    assert rooms.heard_by_cloud(room) is True and rooms.heard_by_cloud(room, private=True) is False
+    assert rooms.heard_by_cloud({'seats': room['seats'] + [{'id': 'x1', 'kind': rooms.GUEST}]}, private=True) is True
+    rooms.update_seat(chat, b['id'], {'settings': {'llm_primary': 'claude', 'llm_model': 'opus'}})
+    assert rooms.heard_by_cloud(rooms._room(chat)[1], private=True) is True     # set to the cloud provider: refused there, never private
     monkeypatch.setattr(resolve, 'providers_config', lambda: 1 / 0)
     assert rooms.heard_by_cloud(room) is True                # cannot tell
     # the engine carries it to her tools, where the memory engine's reader rule looks
-    assert "reader='cloud' if chat_settings.get('reads_as_cloud') else None" in inspect.getsource(chat_streaming)
+    assert "reader='cloud' if chat_settings.get('reads_as_cloud') or " in inspect.getsource(chat_streaming)
 
 
 def test_lands_on_private():
@@ -274,6 +280,13 @@ def test_lands_on_private():
     assert resolve.lands_on_private({'llm_primary': 'auto'}, cfg) is False and resolve.lands_on_private({}, cfg) is False
     assert resolve.lands_on_private({}, {'glm': cfg['glm'], 'claude': {'enabled': False}}) is True
     assert resolve.lands_on_private({}, {}) is False and resolve.lands_on_private({'llm_primary': 'none'}, cfg) is False
+    # Auto never lands on a provider left out of it ("Include in Auto fallback" unticked)
+    assert resolve.lands_on_private({}, {'glm': cfg['glm'], 'claude': {'enabled': True, 'use_as_fallback': False}}) is True
+    assert resolve.lands_on_private({}, {'glm': {**cfg['glm'], 'use_as_fallback': False}, 'claude': {'enabled': True}}) is False
+    # a private chat's Auto walks the private providers only
+    assert resolve.lands_on_private({'private_chat': True}, cfg) is True
+    assert resolve.lands_on_private({'private_chat': True}, {'claude': {'enabled': True}}) is False
+    assert resolve.lands_on_private({'private_chat': True, 'llm_primary': 'claude'}, cfg) is False
 
 
 def test_seat_brain_scopes_tools_context_privacy(world):

@@ -188,6 +188,28 @@ def test_empty_prompt_and_toolset_fall_to_the_defaults(kind, monkeypatch):
     assert captured.get('memory_scope') == 'none'
 
 
+def test_an_agent_reads_memory_as_the_chat_its_report_lands_in(kind, monkeypatch):
+    """Its report is written into the spawning chat. A chat that can land on
+    a cloud model, or whose settings cannot be read, = cloud."""
+    import core.api_fastapi as apifa
+    from core.chat.llm_providers import resolve
+    monkeypatch.setattr(resolve, 'is_local', lambda key, conf=None: key == 'glm-local')
+    monkeypatch.setattr(resolve, 'providers_config', lambda: {'glm-local': {'enabled': True}, 'claude': {'enabled': True}})
+    for chat_settings, cloud in (({'llm_primary': 'glm-local'}, False), ({'llm_primary': 'claude'}, True),
+                                 ({'llm_primary': 'auto'}, True), (None, True)):
+        captured = _capture(monkeypatch, None)
+        apifa._system.llm_chat.session_manager.read_chat_settings.return_value = chat_settings
+        kind.Agent(_row(prompt='agent'), _Engine()).run('test')
+        assert captured['reads_as_cloud'] is cloud, chat_settings
+    # unread settings are not "a chat on Auto": with every provider private, Auto reads as private and None does not
+    monkeypatch.setattr(resolve, 'providers_config', lambda: {'glm-local': {'enabled': True}})
+    for chat_settings, cloud in (({'llm_primary': 'auto'}, False), (None, True)):
+        captured = _capture(monkeypatch, None)
+        apifa._system.llm_chat.session_manager.read_chat_settings.return_value = chat_settings
+        kind.Agent(_row(prompt='agent'), _Engine()).run('test')
+        assert captured['reads_as_cloud'] is cloud, chat_settings
+
+
 def test_a_private_spawn_carries_privacy_required(kind, monkeypatch):
     """F4: the worker thread can't read the caller's ContextVar; the row carries
     the snapshot and ExecutionContext gates the provider off it."""

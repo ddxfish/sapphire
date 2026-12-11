@@ -95,24 +95,29 @@ def is_local(key: str, conf: Optional[dict] = None) -> bool:
     return bool(conf.get('is_local', meta.get('is_local', False)))
 
 
-def read_by_cloud(chat_settings) -> bool:
-    """Is this chat set to ONE provider that is not ticked private? Then what
-    a run writes into it (a task's tool results and answer, an agent's
-    report) is sent to that provider on the chat's next turn, whatever model
-    the run itself was on. A chat on Auto answers no: its own turns read by
-    the model each one lands on. Cannot tell = yes."""
+def read_by_cloud(chat_settings, cfg: Optional[dict] = None) -> bool:
+    """Can a turn of this chat land on a model that is not ticked private?
+    Then what is said or written into it (her own turns, a task's tool
+    results and answer, an agent's report) is sent to that model on a later
+    turn, whatever model wrote it. So private-model memory is read only in a
+    chat that stays on private models: set to ONE private provider, or on
+    Auto when every provider Auto can use is private (lands_on_private). A
+    chat on Auto with a cloud provider in reach reads as cloud on every turn,
+    the ones that land on a local model too. So does a chat set to None: it
+    has no turns of its own, and a task in it brings any model. Cannot tell
+    (no settings read, a check that fails) = yes."""
     try:
-        s = chat_settings or {}
-        key = normalize_pair(s.get('llm_primary'), s.get('llm_model'))[0]
-        return key not in ('auto', 'none') and not is_local(key)
+        return chat_settings is None or not lands_on_private(chat_settings, cfg)
     except Exception:
         return True
 
 
 def lands_on_private(chat_settings, cfg: Optional[dict] = None) -> bool:
     """Is every model a turn with these settings can land on ticked private?
-    ONE provider that is private; or Auto, with every ENABLED provider
-    private (Auto walks them all). Cannot tell, or nothing enabled = no."""
+    ONE provider that is private; or Auto, with every provider Auto can use
+    private: the ones switched on and not left out of Auto, and in a private
+    chat only the private ones among them (the walk of _auto). Cannot tell,
+    or nothing to land on = no."""
     try:
         s = chat_settings or {}
         key = normalize_pair(s.get('llm_primary'), s.get('llm_model'))[0]
@@ -122,8 +127,9 @@ def lands_on_private(chat_settings, cfg: Optional[dict] = None) -> bool:
             cfg = providers_config()
         if key != 'auto':
             return bool(is_local(key, cfg.get(key) or {}))
-        on = [k for k, c in cfg.items() if isinstance(c, dict) and c.get('enabled')]
-        return bool(on) and all(is_local(k, cfg[k]) for k in on)
+        local = [bool(is_local(k, c)) for k, c in cfg.items()
+                 if isinstance(c, dict) and c.get('enabled') and c.get('use_as_fallback', True)]
+        return any(local) if s.get('private_chat') else bool(local) and all(local)
     except Exception:
         return False
 
