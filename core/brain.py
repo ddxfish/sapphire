@@ -56,8 +56,13 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
     try:
         # Rendered FOR this chat (the vault's reader rule, core/prompt_vault.py):
         # an ordinary chat's turn gets no vault text while the vault is open.
-        with prompt_vault.reading(bool(settings.get('private_chat'))):
+        # `default` is the outfit the person wears, and in an ordinary chat
+        # only while that outfit is ordinary (prompts.default_for).
+        private = bool(settings.get('private_chat'))
+        with prompt_vault.reading(private):
             prompt = prompts.get_prompt(name)
+            if name == 'default':
+                prompt = prompts.default_for(private, prompt)
             if not isinstance(prompt, dict):
                 # A name that is not there: the default outfit this turn, never
                 # the literal "System prompt not loaded.". Usually it is not
@@ -66,7 +71,7 @@ def build_brain(function_manager, settings, *, missing_toolset='all', single_too
                 # the chat's setting is the person's, it stays, and the turn
                 # says so (`missing_prompt`).
                 missing = name
-                prompt = prompts.get_prompt('default')
+                prompt = prompts.default_for(private, prompts.get_prompt('default'))
             if timed and isinstance(prompt, dict):
                 prompt = _in_her_mood(prompt)
     except Exception as e:

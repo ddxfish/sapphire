@@ -696,3 +696,63 @@ def test_her_prompt_tools_read_no_mirror():
     for name in ('get_active_preset_name', 'set_worn_name', 'get_current_prompt', 'get_prompt_mode', 'is_assembled_mode'):
         assert name not in src, f'functions/meta.py reads the mirror again: {name}'
     assert src.count('_assembled_state') == 1, "the worn outfit is read in ONE place: the piece-delete guard"
+
+
+# ── a private outfit, and an ordinary chat on `default` (2.18 stage A1) ──
+# Krem 2026-12-09: "we wear the factory outfit". The turn's own tests are in
+# test_factory_outfit_chat_lane.py; these are the pages and her tool beside it.
+
+VESPER = 'You are Vesper, and nobody outside this room hears of you.'
+
+
+def _wear_a_private_outfit(rig, monkeypatch):
+    pm = rig.prompts.prompt_manager
+    monkeypatch.setitem(pm._components['character'], 'vesper', VESPER)
+    monkeypatch.setitem(pm._scenario_presets, 'vesper', {
+        'character': 'vesper', 'location': 'bench', 'relationship': 'peer', 'goals': 'none',
+        'format': 'plain', 'scenario': 'default', 'extras': [], 'emotions': [], '_privacy_required': True})
+    with rig._acting():
+        assert rig.prompt_state.apply_scenario('vesper')
+
+
+def test_the_pages_show_the_factory_outfit_an_ordinary_chat_on_default_wears(world, monkeypatch):
+    import json
+    from core.chat.history import count_tokens
+    c, _csrf, rig = world
+    assert rig.sm.create_chat('kitchen', {**BARE, 'prompt': 'default', 'toolset': 'all'})
+    assert rig.sm.create_chat('orphan', {**BARE, 'prompt': 'deleted-last-week', 'toolset': 'all'})
+    rig.open('kitchen')
+    _wear_a_private_outfit(rig, monkeypatch)        # put on while an ordinary chat is open: no switch took it off
+    with rig._acting():
+        built = brain.open_brain(rig.chat)
+    assert VESPER not in built.system_prompt and 'the stock character' in built.system_prompt
+    shown = _prompt_pages(c)
+    assert shown['name'] == {'default'} and shown['blocked'] is False and shown['pieces']['character'] == 'sapphire'
+    current = c.get('/api/init').json()['prompts']['current']
+    assert 'Vesper' not in json.dumps(current) and current['components']['character'] == 'sapphire'
+    assert _prompt_sent(rig).startswith(_named(built.system_prompt))
+    # the context meter of a chat that is NOT open counts the prompt its turn builds
+    # (chats with no turn yet: the meter is the prompt alone)
+    assert rig.sm.create_chat('pantry', {**BARE, 'prompt': 'default', 'toolset': 'all'})
+    rig.open('open')
+    _wear_a_private_outfit(rig, monkeypatch)
+    for chat in ('pantry', 'orphan'):
+        with rig._acting():
+            there = brain.build_brain(rig.fm, rig.sm.read_chat_settings(chat)).system_prompt
+        assert VESPER not in there and there
+        assert c.get('/api/history', params={'chat': chat}).json()['context']['used'] == count_tokens(there), chat
+
+
+def test_her_prompt_tool_by_name_never_shows_the_private_outfit_to_an_ordinary_chat(world, monkeypatch):
+    """A satellite or a call into an ordinary chat while the person sits in a
+    private one. `default`, and a prompt that is not there (its fallback read
+    the worn outfit raw: the whole private preset in a tool result)."""
+    from functions import meta
+    c, _csrf, rig = world
+    assert rig.sm.create_chat('kitchen', {**BARE, 'prompt': 'default', 'toolset': 'all'})
+    assert rig.sm.create_chat('orphan', {**BARE, 'prompt': 'deleted-last-week', 'toolset': 'all'})
+    rig.open('open')
+    _wear_a_private_outfit(rig, monkeypatch)
+    for chat in ('kitchen', 'orphan'):
+        view, _ok = _her_tool(rig, monkeypatch, lambda: meta._prompt_view({}), chat=chat)
+        assert 'Vesper' not in view and 'the stock character' in view, chat

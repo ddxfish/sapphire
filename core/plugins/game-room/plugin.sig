@@ -9,7 +9,7 @@
     "app/room-host.js": "sha256:d85ab7848643c041553397153665a0aeb1239812db03a2a9a09ff8d763c4ae06",
     "app/settings-modal.js": "sha256:f6a1b13aab708c64b59f30b4582130567599ab0fe89e5e98b2b57ed398f48027",
     "app/story-room.js": "sha256:b3a7121b8f6e2ee69354feb8f8168c0554437c86a46c00bd4ea308290464886f",
-    "gameroom_core.py": "sha256:e9811787fe7e292973e816080366f93eab5d98b58f44421e69c5b149d90d94b8",
+    "gameroom_core.py": "sha256:77fde478b5877adc44408e8e4ff25a8502be2b524bd35573ea39a89c0f8e1c04",
     "gameroom_glass.py": "sha256:aad99e137e72f64f1f97adea057b908c26f4a350abe0bba8195b7389c1da23f5",
     "gameroom_story/__init__.py": "sha256:fea74002f94883c47018fdb57f8ce29176b3175d004a5d9366c0384fdc1a27ac",
     "gameroom_story/art.py": "sha256:146aca2bbf0baac9819fb64617c90908c334b6200d23a7012bf41f8899b7285d",
@@ -64,9 +64,9 @@
     "tests/test_tool_fence.py": "sha256:546729f75067b1cc302e4cfdac702d9a602d17bc8dda7b25ac40f26b1568f1cc",
     "tests/test_unsigned_games.py": "sha256:91faa78c4309a46980907c9760d3c73d22f02da0fdf4e6590d6f808b42130030",
     "tests/test_vault_gates_p3.py": "sha256:d15fd0d300cf23800e2cf24785be267d2636b3a01d7297d686004860412deabd",
-    "tests/test_vault_reader_rule.py": "sha256:ea7e660d2e59e44237678a0f0885781ce304cbf6156d920a9d8175942b48f49e",
+    "tests/test_vault_reader_rule.py": "sha256:9bd745cce8efef0f5527bb57710b171211af547396c40461cfacaa494990642a",
     "tools/story_info.py": "sha256:5fb5f37f6342509549e0c3aabee8446a6216a5d0a59fb413fc24664d25b60ad4",
     "tools/story_tools.py": "sha256:a77e584e936ec54837dc0ce1030baef7a3bbf9fc6d7a346815aae0c2c3399a9a"
   },
-  "signature": "Oty3V3JSma4qNZa9jcNw6GEj37ibFCiuQNO28dWoUMUmf0K1F9r9MzB0gQxdsmBo8uRELd0uP5zaY7mxukXgDA=="
+  "signature": "z17QjPG2l3rvvq/RkgEsZzsv+R6+ZwCGXXFuLqgE7LNMd52KkKFUuVqQkszjjnpG9aKD0by+oHdxGzIQskVNCQ=="
 }

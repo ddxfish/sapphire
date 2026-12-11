@@ -37,12 +37,20 @@ def test_the_default_outfits_privacy_follows_the_pieces_not_the_chat_on_screen(m
         # the person opens a private chat that wears the private preset ...
         api_fastapi._apply_prompt_setting(system, {'prompt': 'diary', 'private_chat': True})
         assert prompt_crud.get_prompt('default')['privacy_required'] is True
-        # ... then an ordinary chat on a public MONOLITH: the pieces worn are still the diary's
-        api_fastapi._apply_prompt_setting(system, {'prompt': 'clerk', 'private_chat': False})
+        # ... then another private chat, on a public MONOLITH: the pieces worn are still the diary's
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'clerk', 'private_chat': True})
         assert prompt_state.get_active_preset_name() == 'diary'
         assert prompt_crud.get_prompt('default')['privacy_required'] is True, "it read as public here"
-        with pytest.raises(PrivacyRefused):
-            _prompt_gate('default', private=False)
+        # an ORDINARY chat's turn on `default` meanwhile (a speaker, a call) wears the factory
+        # outfit and is not refused (Krem 2026-12-09); a private chat's wears the diary's
+        _prompt_gate('default', private=False)
+        assert prompt_crud.default_for(False).get('factory') is True
+        assert prompt_crud.default_for(True)['privacy_required'] is True
+        # ... and OPENING an ordinary chat takes the private outfit off, whatever that chat wears
+        api_fastapi._apply_prompt_setting(system, {'prompt': 'clerk', 'private_chat': False})
+        assert prompt_state.get_active_preset_name() == 'default'
+        assert prompt_crud.get_prompt('default')['privacy_required'] is False
+        assert prompt_crud.default_for(False).get('factory') is None, "the worn outfit is ordinary again: it is what is worn"
         # the other way round: public pieces on, a PRIVATE monolith on screen: `default` is not private
         api_fastapi._apply_prompt_setting(system, {'prompt': 'desk', 'private_chat': False})
         api_fastapi._apply_prompt_setting(system, {'prompt': 'vow', 'private_chat': True})

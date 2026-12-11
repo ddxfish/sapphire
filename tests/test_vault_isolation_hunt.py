@@ -268,8 +268,11 @@ def test_gates_stay_shut_for_a_vault_prompt_on_a_closed_reader(world):
         assert ps.get_active_preset_name() == 'private-preset'
         assert pc.get_prompt('default')['privacy_required'] is True
         assert pc.get_prompt('default')['type'] == 'assembled', "and the mode is a fact, not a view"
-        with pytest.raises(PrivacyRefused):
-            _prompt_gate('default', private=False)
+        # an ordinary chat's turn on `default` does not wear it: the factory outfit, and it answers
+        worn_there = pc.default_for(False)
+        assert worn_there.get('factory') is True and worn_there['privacy_required'] is False
+        _prompt_gate('default', private=False)
+        assert pc.default_for(True)['privacy_required'] is True
         # a taken vault name stays taken
         assert pc.prompt_name_problem('private-persona') is not None
 

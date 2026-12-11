@@ -863,16 +863,29 @@ def _apply_prompt_setting(system, settings: dict):
     chat. What stays is the person's own wardrobe (core/prompt_state.py): the
     pieces they last wore, which a chat on `default` renders (Krem's vote 1).
 
-    - an ordinary chat is being put on: no vault piece stays worn or timed
-      from the private chat that was open before it;
+    - an ordinary chat is being put on: a PRIVATE outfit comes off (the
+      pieces of a private or vault preset, and any timed mood over them: the
+      factory outfit is worn until the chat's own preset, below, or the
+      person dresses again), and no vault piece stays worn or timed from the
+      private chat that was open before it. Krem 2026-12-09: "we wear the
+      factory outfit". Before, the private outfit stayed on, and the person's
+      own ordinary chat on `default` was refused until they dressed again;
     - the chat wears an assembled preset: its pieces go on (a preset that
       fails validation leaves the outfit as it was);
     - a monolith, or a prompt that is not there: the outfit is untouched.
       (The turn itself says when its chat's prompt is not there.)
     The pages are told to look again, as they always were."""
     if not (settings or {}).get('private_chat'):
+        from core import prompt_state
         try:
-            from core import prompt_state
+            worn = prompts.get_prompt('default')
+            if isinstance(worn, dict) and worn.get('privacy_required'):
+                prompt_state.reset_to_defaults()
+                prompt_state.clear_transients()
+                logger.info("The private outfit came off: the chat now open is an ordinary one")
+        except Exception as e:
+            logger.warning(f"could not tell whether the worn outfit is private, it stays on: {e}")
+        try:
             if prompt_state.drop_vault_pieces():
                 logger.info("Vault pieces left the worn outfit: the chat now open is an ordinary one")
         except Exception as e:

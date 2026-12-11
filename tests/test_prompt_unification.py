@@ -230,7 +230,8 @@ class TestRuntimeStateHygiene:
                  patch.object(prompt_crud, 'prompt_manager', mgr):
                 for name in ('p', 'default'):
                     assert prompt_state.apply_scenario('p')
-                    state = brain.prompt_shown(brain.build_brain(MagicMock(), {'prompt': name}))['components']
+                    # (a private chat: an ordinary one on `default` would wear the factory outfit, not `p`'s)
+                    state = brain.prompt_shown(brain.build_brain(MagicMock(), {'prompt': name, 'private_chat': True}))['components']
                     assert not [k for k in state if k.startswith('_')] and 'active_preset' not in state, name
                     assert state.get('character') == 'testchar', name
         finally:

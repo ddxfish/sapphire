@@ -181,6 +181,9 @@ def test_a_store_that_cannot_be_read_mid_turn_leaves_the_brain_as_it_was(store, 
     carrier = {'settings': {'prompt': 'mono'}, 'system_prompt': 'You are Mono.', 'tools': ['kept']}
     monkeypatch.setattr(prompts, 'get_prompt', lambda name: (_ for _ in ()).throw(RuntimeError('unreadable')))
     assert brain.rebuild(FM(), carrier) is False
+    on_default = {'settings': {}, 'system_prompt': 'The default outfit.', 'tools': ['kept']}
+    assert brain.rebuild(FM(), on_default) is False and on_default['system_prompt'] == 'The default outfit.', \
+        "an unreadable store never swaps a chat on `default` into the factory outfit mid-turn"
     assert carrier == {'settings': {'prompt': 'mono'}, 'system_prompt': 'You are Mono.', 'tools': ['kept']}
     assert brain.rebuild(FM(), {'settings': None, 'system_prompt': 'x'}) is False       # nonsense in: nothing out
     assert brain.rebuild(None, {}) is False

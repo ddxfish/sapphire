@@ -63,11 +63,18 @@ async def get_history(request: Request, chat: str = None, _=Depends(require_logi
         try:
             from core import prompts as _prompts
             _cs = sm.read_chat_settings(chat) or {}
-            _pn = _cs.get("prompt")
-            # rendered FOR that chat (the vault's reader rule)
+            _pn = _cs.get("prompt") or 'default'
+            _private = bool(_cs.get("private_chat"))
+            # rendered FOR that chat (the vault's reader rule), as its turn
+            # builds it (core/brain.py): `default` and a prompt that is not
+            # there are the outfit an ordinary chat may wear
             from core import prompt_vault as _pv
-            with _pv.reading(bool(_cs.get("private_chat"))):
-                _pd = _prompts.get_prompt(_pn) if _pn else None
+            with _pv.reading(_private):
+                _pd = _prompts.get_prompt(_pn)
+                if _pn == 'default':
+                    _pd = _prompts.default_for(_private, _pd)
+                elif not isinstance(_pd, dict):
+                    _pd = _prompts.default_for(_private, _prompts.get_prompt('default'))
             prompt_content = (_pd.get("content", "") if isinstance(_pd, dict) else "") or ""
         except Exception:
             prompt_content = ""
@@ -1003,6 +1010,11 @@ async def get_init_data(request: Request, _=Depends(require_login), system=Depen
             from core import brain
             current_prompt_name = brain.prompt_shown(brain.open_brain(system.llm_chat))["name"]      # the open chat's own
             current_prompt_data = prompts.get_prompt(current_prompt_name) if current_prompt_name else None
+            if current_prompt_name == 'default':
+                # as the open chat's turn wears it (prompts.default_for), not the raw worn outfit
+                current_prompt_data = prompts.default_for(
+                    bool((system.llm_chat.session_manager.get_chat_settings() or {}).get('private_chat')),
+                    current_prompt_data)
             # Visible view — hidden pack scaffolding stays out of UI payloads
             prompt_components = prompts.visible_components()
             prompt_presets = {k: v for k, v in prompts.prompt_manager.scenario_presets.items()

@@ -401,13 +401,19 @@ def _my_prompt(strict=False):
     """(name, data) of the prompt this turn's chat WEARS, as saved: its own
     `prompt` setting, or `default` (the outfit the person wears,
     core/prompt_state.py) when it names none or one that is not there. From
-    the store, for this turn's reader; no timed pieces."""
+    the store, for this turn's reader; no timed pieces. `default` by the
+    build's own rule (prompts.default_for): an ordinary chat never reads a
+    private outfit here, so her piece tools cannot copy one into a plain
+    preset."""
     from core import prompts
     settings = _my_settings(strict)
     name = settings.get('prompt') or 'default'
+    private = bool(settings.get('private_chat'))
     data = prompts.get_prompt(name)
     if not isinstance(data, dict):
         name, data = 'default', prompts.get_prompt('default')
+    if name == 'default':
+        data = prompts.default_for(private, data)
     return name, (data if isinstance(data, dict) else {})
 
 
@@ -571,14 +577,15 @@ def _prompt_view(args):
         # the open chat's live prompt and piece list to whoever asked - a
         # private chat's persona, read from a public one (isolation hunt B1).
         own = (_system().llm_chat.session_manager.get_chat_settings() or {}).get('prompt') or 'default'
-        if own == 'default' and not _private_turn():
-            # what THIS run wears (prompts.task_default: never a private
-            # outfit), not what the person wears: shown the worn one, an
-            # ordinary task on a cloud model read a private preset's whole
-            # text through this tool, and her tool disagreed with her prompt
-            prompt_data = prompts.task_default()
-        else:
-            prompt_data = prompts.get_prompt(own) or prompts.get_prompt('default') or {}
+        # what THIS run wears, by the build's own rule (prompts.default_for:
+        # an ordinary chat never a private outfit), not what the person
+        # wears: shown the worn one, an ordinary task on a cloud model read
+        # a private preset's whole text through this tool, and her tool
+        # disagreed with her prompt. A prompt that is NOT THERE wears
+        # `default` too: its fallback read the worn outfit raw.
+        prompt_data = prompts.get_prompt(own) if own != 'default' else None
+        if not isinstance(prompt_data, dict):
+            prompt_data = prompts.default_for(_private_turn()) or {}
         content = prompt_data.get('content') or ''
         return f"[This chat's prompt: {own} ({len(content)} chars)]\n\n{content}", True
     if not name:

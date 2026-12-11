@@ -1086,3 +1086,111 @@ def test_a_song_model_that_dies_says_how_and_its_progress_lines_never_hide_the_w
     from plugins.musicvideo.engine import song
     assert "SIGKILL" in song.ended(-9) and "RAM" in song.ended(-9) and "Xid" in song.ended(-11)
     assert "0xc0000005" in song.ended(0xC0000005) and song.ended(0) == "" and "code 1" in song.ended(1)
+
+
+# -- 0.4: take, a second draft, the words of a brought song, the texts a person may rewrite -----------------------
+
+def _long(mv, take=None):
+    """The test file with a chorus long enough to be cut into takes, and its word times."""
+    from plugins.musicvideo.engine import spec
+    words = WORDS + [["la", 20.0 + i, 20.4 + i] for i in range(20)]
+    text = FILE.replace("Stay with me tonight", "Stay with me tonight\n    " + " ".join(["la"] * 20))
+    if take: text = text.replace("    shot: close\n", f"    shot: close\n    take: {take}\n")
+    name = new(mv, text, 44); return name, spec.load(name), words
+
+
+def test_take_one_keeps_a_shot_in_one_take_and_a_loop_also_ends_on_its_still(mv):
+    from plugins.musicvideo.engine import plan
+    _, sp, words = _long(mv)
+    assert len([t for t in plan.build(sp, words, 44.0)["takes"] if t["shot"] == "chorus"]) > 1
+    for take in ("one", "loop"):
+        sp["shots"][-1]["take"] = take
+        got = [t for t in plan.build(sp, words, 44.0)["takes"] if t["shot"] == "chorus"]
+        assert len(got) == 1 and len(got[0]["stretches"]) > 1 and got[0]["loop"] is (take == "loop")
+        assert (plan.LOOPED in got[0]["stretches"][-1]["prompt"]) is (take == "loop") and plan.LOOPED not in got[0]["stretches"][0]["prompt"]
+        if take == "loop": assert got[0]["lead"] == 0
+    own = plan.build(sp, words, 44.0, {"lips": False, "carry": False, "clip": 5.0})      # a workflow of the person's own cannot: said, and cut as before
+    assert len([t for t in own["takes"] if t["shot"] == "chorus"]) > 1 and not any(t["loop"] for t in own["takes"])
+    assert any("cannot be kept" in plan.moved_words(m) for m in own["moved"])
+
+
+def test_a_loop_is_filmed_with_its_still_held_at_the_last_frame(mv, monkeypatch):
+    name, _, words = _long(mv, "loop")
+    monkeypatch.setattr(mv.jobs.song, "hear", lambda files, langs=("en",): [f.with_suffix(".words.json").write_text(json.dumps(words)) for f in files])
+    st = run(mv, name)
+    assert st["status"] == "done", st.get("error")
+    ends = [g for g in mv.c.runs if any(n["class_type"] == "LTXVAddGuide" and n["inputs"]["frame_idx"] == -1 for n in g.values())]
+    assert len(ends) == 1 and "eimg" in ends[0]                         # only the loop's last stretch, which ends on the still
+    others = [g for g in mv.c.runs if "SaveVideo" in {n["class_type"] for n in g.values()} and g not in ends]
+    assert others and not any("eimg" in g for g in others)
+
+
+def test_a_shot_cut_into_takes_gets_a_second_draft_so_a_restart_is_not_a_rewind(mv, monkeypatch):
+    name, _, words = _long(mv)
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 1))             # a small card: one draft of each still
+    monkeypatch.setattr(mv.jobs.song, "hear", lambda files, langs=("en",): [f.with_suffix(".words.json").write_text(json.dumps(words)) for f in files])
+    run(mv, name, "stills"); v = mv.jobs.view(name)
+    assert len(v["shots"]["chorus"]["drafts"]) == 2 and len(v["shots"]["verse"]["drafts"]) == 1
+
+
+def test_her_pictures_follow_the_frame_unless_the_file_says(mv):
+    from plugins.musicvideo.engine import spec
+    plain = FILE.replace("  file: true\n", "")
+    text = plain.replace('frame: "A medium shot: {her} in {room}."', 'frame: "A medium shot: {her} seen from behind in {room}."')
+    by = lambda t: {s["name"]: s["refs"] for s in spec.parse(t, "x")["shots"]}
+    assert by(text)["verse"] is False and by(text)["chorus"] is True
+    text = text.replace("    shot: medium\n", "    shot: medium\n    refs: true\n")
+    assert by(text)["verse"] is True and "refs: true" in spec.dump(spec.raw(text))
+    assert "take" not in spec.dump({"shots": [{"name": "a", "take": "auto"}]})
+    with pytest.raises(mv.lib.Wrong, match="take: auto, one"): spec.parse(plain.replace("    shot: close\n", "    shot: close\n    take: forever\n"), "x")
+
+
+def test_the_guide_and_the_judge_words_can_be_rewritten_and_put_back(mv, monkeypatch):
+    d = mv.director
+    assert d.texts()["guide"]["own"] is False and d.guide().startswith("# Making a music video")
+    d.texts_save("guide", "# My way\nAlways a wide shot first.\n")
+    assert d.guide().startswith("# My way") and d.texts()["guide"]["own"] and not d.texts()["guide"]["stale"]
+    d.texts_save("judge", "Flag any shot with a hat.")
+    asked = mv.jobs.JUDGE("A close-up.", "no red")
+    assert "Flag any shot with a hat." in asked and "no red" in asked and asked.rstrip().endswith('"at most 20 words, naming the frame"}')
+    monkeypatch.setitem(d.TEXTS, "judge", ("_judge.txt", lambda: "a newer built-in"))      # an update changed the built-in one
+    assert d.texts()["judge"]["stale"]
+    d.texts_save("judge", ""); d.texts_save("guide", d.TEXTS["guide"][1]())
+    assert not d.texts()["judge"]["own"] and not d.texts()["guide"]["own"] and "a newer built-in" in mv.jobs.JUDGE("x", "")
+
+
+def test_lyrics_are_written_out_of_what_was_heard_with_marks_from_what_repeats_and_pauses(mv):
+    from plugins.musicvideo.engine import lyrics
+    seg = lambda a, text: [a, a + 3, text, [[w, a + i * 0.4, a + i * 0.4 + 0.3] for i, w in enumerate(text.split())], -0.2, 0.01]
+    chorus = ["Hold the light for me tonight", "Never let the river run dry"]
+    segs = [seg(6, "Walking down a road of stone"), seg(9.5, "Nobody knows my name at all"),
+            seg(13, chorus[0]), seg(16.5, chorus[1]),
+            seg(22, "Morning breaks on the empty town"), seg(25.5, "Every window looking down"),
+            seg(29, chorus[0]), seg(32.5, chorus[1]), seg(36, "Thank you for watching!")]
+    text = lyrics.write(segs, 50.0)
+    assert [l for l in text.splitlines() if l.startswith("[")] == ["[Intro]", "[Verse]", "[Chorus]", "[Verse]", "[Chorus]", "[Outro]"]
+    assert "watching" not in text and text.count(chorus[0]) == 2
+    long = lyrics.write([seg(0.5, "The deeper you go the more there is to see Some of us were born to glow")], 12.0)
+    assert "see\nSome of us" in long and lyrics.write([], 10.0) == ""
+
+
+def test_a_video_started_from_a_song_has_its_words_heard_and_written_in(mv, monkeypatch):
+    heard = "[Verse]\nOne two three four five\nSix seven eight nine ten\n\n[Chorus]\nRed green blue and gold\nStay with me tonight\n"
+    monkeypatch.setattr(mv.jobs.song, "transcribe", lambda f, ears="turbo", log=print, cancel=None: {"lyrics": heard, "lang": "en", "ears": ears})
+    f = mv.tmp / "My_Tune.flac"; subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(f)], check=True)
+    name = mv.jobs.from_song(f.name, f.read_bytes(), "", "base")
+    assert mv.jobs._queue()[-1]["upto"] == "lyrics" and mv.jobs._queue()[-1]["ears"] == "base"
+    job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); job["chat"] = "trinity"; mv.jobs._now[0] = job
+    try: mv.jobs._run(job)
+    finally: mv.jobs._now[0] = None
+    d = mv.jobs.spec.raw(mv.jobs.read(name)[0])
+    assert d["title"] == "My Tune" and d["song"]["file"] is True and d["song"]["lyrics"].strip() == heard.strip()
+    assert mv.jobs.problems(name, mv.jobs.read(name)[0]) == "" and mv.jobs.state(name)["status"] == "done"
+    assert "It is in the file now" in mv.told[-1][1] and mv.jobs.view(name)["song"]["heard"] is None
+    monkeypatch.setattr(mv.jobs.song, "transcribe", lambda f, ears="turbo", log=print, cancel=None: {"lyrics": "[Verse]\nSomething else\n", "lang": "en", "ears": ears})
+    run(mv, name, "lyrics")                                            # lyrics there already: never written over, offered instead
+    assert mv.jobs.spec.raw(mv.jobs.read(name)[0])["song"]["lyrics"].strip() == heard.strip()
+    assert mv.jobs.view(name)["song"]["heard"]["lyrics"] == "[Verse]\nSomething else\n"
+    bare = mv.jobs.create("No Song")
+    with pytest.raises(mv.lib.Wrong, match="no song of yours"): mv.jobs.queue(bare, "lyrics")
+    with pytest.raises(mv.lib.Wrong, match="speech recognisers"): mv.jobs.from_song("x.flac", b"x", "", "huge")

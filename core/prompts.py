@@ -51,6 +51,7 @@ from .prompt_crud import (
     activate_prompt,
     revalidate_active,
     task_default,
+    default_for,
     for_token,
     costume_kept,
 )
@@ -96,6 +97,7 @@ __all__ = [
     'activate_prompt',
     'revalidate_active',
     'task_default',
+    'default_for',
     'for_token',
     'costume_kept',
 ]

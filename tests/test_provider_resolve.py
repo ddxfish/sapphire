@@ -5,6 +5,7 @@ core/chat/llm_providers/resolve.py replaced six hand-rolled copies of
 Every lane ports onto resolve() behind these tests; a row here is the
 contract each copy used to keep (or drift from) on its own.
 """
+import contextlib
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -87,38 +88,46 @@ def test_prompt_gate_passes_when_turn_is_private(monkeypatch):
         assert resolve('lanbox', private=True, prompt_name='secret', health='skip').key == 'lanbox'
 
 
+@contextlib.contextmanager
 def _store(default_private, **named):
-    """A prompt store: `default` (the outfit the person wears) and named ones."""
+    """A prompt store: `default` (the outfit the person wears) and named ones.
+    (Both names of the reader: the gate asks core.prompts, the outfit rule
+    beside it asks core.prompt_crud.)"""
     def get_prompt(name):
         if name == 'default':
             return {'name': 'default', 'type': 'assembled', 'content': 'worn', 'privacy_required': default_private}
         return named.get(name)
-    return patch('core.prompts.get_prompt', side_effect=get_prompt)
+    with patch('core.prompts.get_prompt', side_effect=get_prompt), \
+         patch('core.prompt_crud.get_prompt', side_effect=get_prompt):
+        yield
 
 
-def test_prompt_gate_a_chat_that_names_no_prompt_is_judged_by_the_default_outfit(monkeypatch):
-    """GLOBAL = the chat has no prompt of its own. Its turn wears `default`
-    (core/brain.py), so that is what the gate judges. It read "the active
-    prompt": the chat on screen's, whatever chat the turn was in."""
+def test_prompt_gate_the_worn_outfit_never_refuses_an_ordinary_chats_turn(monkeypatch):
+    """GLOBAL = the chat has no prompt of its own: its turn wears `default`
+    (core/brain.py). While the person wears a private outfit, an ordinary
+    chat's turn wears the factory one (prompts.default_for) and answers. It
+    was refused: the kitchen speaker went quiet while they sat in a private
+    chat (Krem 2026-12-09: "we wear the factory outfit")."""
+    from core import prompt_crud
     monkeypatch.setattr(lp, 'get_provider_by_key', MagicMock(return_value=_prov()))
-    with _store(default_private=True), patch('core.prompts.is_current_prompt_private', return_value=False):
-        with pytest.raises(PrivacyRefused):
-            resolve('lanbox', prompt_name=GLOBAL)
-    with _store(default_private=False), patch('core.prompts.is_current_prompt_private', return_value=True):
-        assert resolve('lanbox', prompt_name=GLOBAL, health='skip').key == 'lanbox'
-
-
-def test_prompt_gate_a_name_that_is_not_there_is_judged_by_the_default_outfit_it_wears(monkeypatch):
-    """The turn falls back to `default` (core/brain.py), which carries the
-    privacy of the outfit the person wears. The gate took "not there" as "not
-    private", so that outfit could ride a public chat's turn to a cloud model."""
-    monkeypatch.setattr(lp, 'get_provider_by_key', MagicMock(return_value=_prov()))
-    with _store(default_private=False):
-        assert resolve('lanbox', prompt_name='gone', health='skip').key == 'lanbox'
     with _store(default_private=True):
+        for name in (GLOBAL, 'default', 'gone'):          # no name, `default` by name, a name that is not there
+            assert resolve('lanbox', prompt_name=name, health='skip').key == 'lanbox'
+            assert resolve('lanbox', private=True, prompt_name=name, health='skip').key == 'lanbox'
+        assert prompt_crud.default_for(False).get('factory') is True and not prompt_crud.default_for(False)['privacy_required']
+        assert prompt_crud.default_for(True) == {'name': 'default', 'type': 'assembled', 'content': 'worn', 'privacy_required': True}
+    with _store(default_private=False):
+        assert resolve('lanbox', prompt_name=GLOBAL, health='skip').key == 'lanbox'
+        assert prompt_crud.default_for(False)['content'] == 'worn', "an ordinary outfit is worn as it is"
+
+
+def test_prompt_gate_a_named_private_prompt_still_refuses_an_ordinary_chat(monkeypatch):
+    """Only `default` changed. A chat that NAMES a private preset says so itself."""
+    monkeypatch.setattr(lp, 'get_provider_by_key', MagicMock(return_value=_prov()))
+    with _store(default_private=False, diary={'name': 'diary', 'type': 'assembled', 'content': 'd', 'privacy_required': True}):
         with pytest.raises(PrivacyRefused):
-            resolve('lanbox', prompt_name='gone')
-        assert resolve('lanbox', private=True, prompt_name='gone', health='skip').key == 'lanbox'
+            resolve('lanbox', prompt_name='diary')
+        assert resolve('lanbox', private=True, prompt_name='diary', health='skip').key == 'lanbox'
 
 
 def test_prompt_gate_no_prompt_at_all_is_not_private(monkeypatch):

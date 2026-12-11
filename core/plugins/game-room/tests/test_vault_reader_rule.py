@@ -57,6 +57,27 @@ def test_a_private_seat_reads_the_vault(vault):
     assert pv.reader_ok() is False, "and it closes again"
 
 
+def test_a_public_seat_on_default_never_plays_as_the_private_outfit_the_person_wears(vault, monkeypatch):
+    """`default` is the outfit the person wears. This lane has no prompt gate:
+    a session chat on `default` sent a worn PRIVATE preset's text (a plain
+    one, not in the vault) to whatever provider played the move. An ordinary
+    session gets the factory outfit (prompts.default_for), a private one what
+    is worn."""
+    from core import prompt_state
+    worn = 'You are Vesper, in the private room.'
+    monkeypatch.setitem(pm._components['character'], 'vesper', worn)
+    monkeypatch.setitem(pm._scenario_presets, 'vesper', {'character': 'vesper', '_privacy_required': True})
+    saved = dict(prompt_state._assembled_state)
+    try:
+        assert prompt_state.apply_scenario('vesper')
+        text = gc._system_prompt('RULES', VIEW, {'prompt': 'default'})
+        assert worn not in text and 'You are Sapphire.' in text
+        assert worn in gc._system_prompt('RULES', VIEW, {'prompt': 'default', 'privacy_required': True})
+    finally:
+        prompt_state._assembled_state.clear()
+        prompt_state._assembled_state.update(saved)
+
+
 class _Reached(Exception):
     pass
 

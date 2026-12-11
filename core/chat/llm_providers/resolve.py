@@ -307,14 +307,18 @@ def _prompt_gate(prompt_name, private: bool) -> None:
     """Refuse a prompt marked private in a chat that is not. Judges the prompt
     the turn WEARS, by the rule its build uses (core/brain.py): the chat's own
     prompt name, and `default` when it names none (GLOBAL) or one that is not
-    there. `default` is the outfit the person wears, and carries that
-    outfit's privacy: it was taken as never private here, and a chat with no
-    prompt key was judged by whatever chat was on screen."""
+    there. `default` is the outfit the person wears; an ordinary chat's turn
+    wears it only while it is ordinary, else the factory outfit
+    (prompts.default_for), so `default` itself is never what refuses a turn.
+    A NAMED private preset or a vault prompt on an ordinary chat still is."""
     try:
         from core import prompts as _prompts
-        data = _prompts.get_prompt('default' if prompt_name is GLOBAL else prompt_name)
+        worn = prompt_name is GLOBAL or prompt_name == 'default'
+        data = _prompts.get_prompt('default' if worn else prompt_name)
         if not isinstance(data, dict):
-            data = _prompts.get_prompt('default')
+            worn, data = True, _prompts.get_prompt('default')
+        if worn:
+            data = _prompts.default_for(private, data)
         required = bool(isinstance(data, dict) and data.get('privacy_required', False))
         if required and not private:
             raise PrivacyRefused(

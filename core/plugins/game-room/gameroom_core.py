@@ -1071,7 +1071,7 @@ def _resolve_persona_prompt(name):
         from core.personas import persona_manager
         rec = persona_manager.get(name) or {}
         prompt_name = (rec.get('settings') or {}).get('prompt') or name
-        p = prompts.get_prompt(prompt_name) or {}
+        p = _a_prompt(prompt_name) or {}
         content = (p.get('content') or '').strip()
         if not content:
             logger.warning(f'game-room: persona {name!r} resolved to empty prompt {prompt_name!r}')
@@ -1082,14 +1082,27 @@ def _resolve_persona_prompt(name):
         return None
 
 
+def _a_prompt(prompt_name):
+    """A prompt by name, for a seat's persona. `default` is the outfit the
+    person wears, and only a PRIVATE session wears it while it is a private
+    one: an ordinary session gets the factory outfit (prompts.default_for).
+    This lane has no prompt gate, so a session chat on `default` sent the
+    worn private preset's text to whatever provider played the move. The
+    session's privacy is the reader `_system_prompt` opened around this."""
+    from core import prompts, prompt_vault
+    data = prompts.get_prompt(prompt_name)
+    if prompt_name == 'default':
+        data = prompts.default_for(prompt_vault.reader_ok(), data)
+    return data
+
+
 def _resolve_prompt_text(prompt_name):
     """Direct prompt-name resolution — session chats carry a `prompt` setting
     rather than (or beside) a persona. Same hot-reload rule: never cached."""
     if not prompt_name:
         return None
     try:
-        from core import prompts
-        p = prompts.get_prompt(prompt_name) or {}
+        p = _a_prompt(prompt_name) or {}
         return (p.get('content') or '').strip() or None
     except Exception as e:
         logger.warning(f'game-room: prompt resolve failed for {prompt_name!r}: {e}')

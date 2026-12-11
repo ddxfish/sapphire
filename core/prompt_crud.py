@@ -203,14 +203,54 @@ def task_default() -> dict:
             return worn
     except Exception as e:
         logger.warning(f"[PROMPTS] the worn outfit could not be read for a task, the factory one is used: {type(e).__name__}")
+    return _factory_outfit()
+
+
+def _factory_outfit() -> dict:
+    """The outfit a fresh install wears (prompt_state._STATE_DEFAULTS), as a
+    prompt. Nobody's secret. Never raises."""
     components = {k: (list(v) if isinstance(v, list) else v) for k, v in prompt_state._STATE_DEFAULTS.items()}
     try:
         content = prompt_manager._replace_templates(prompt_manager.assemble_from_components(components))
     except Exception as e:
-        logger.error(f"[PROMPTS] the factory outfit could not be assembled for a task: {e}")
+        logger.error(f"[PROMPTS] the factory outfit could not be assembled: {e}")
         content = ''
     return {'name': 'default', 'type': 'assembled', 'components': components, 'content': content,
             'privacy_required': False, 'vault': False, 'factory': True}
+
+
+_UNREAD = object()
+
+
+def default_for(private, worn=_UNREAD) -> dict:
+    """`default` for a turn of a CHAT: the outfit the person wears now, and
+    in an ORDINARY chat only while that outfit is an ordinary one, else the
+    factory outfit (task_default: the one rule, for a chat's turn as for a
+    task's).
+
+    Krem's ruling for the chat lane, 2026-12-09 ("B, sure, we wear the factory
+    outfit"). `default`'s privacy followed the outfit, so while the person sat
+    in a private chat on a private persona every turn into an ORDINARY chat on
+    `default` was refused by the prompt gate: the kitchen speaker into the
+    main chat, a phone call, the cadence tick, a room seat, an MCP ask, and
+    their own ordinary chat after the vault locked over a private preset.
+    Such a turn now answers, in the factory outfit, which is nobody's secret.
+    A private chat's turn wears what the person wears, as ever. The gate, the
+    build and her prompt tools all ask here, so they cannot disagree; the
+    editor's own read of the outfit stays get_prompt('default').
+
+    worn: get_prompt('default') as the caller has just read it (the build
+    and the gate read it for their own reader, through core.prompts); not
+    given, it is read here. A store that cannot be read raises as get_prompt
+    does (a task's outfit never does): a turn in flight keeps the prompt it
+    has, and the gate blocks (core/brain.py, resolve._prompt_gate)."""
+    if worn is _UNREAD:
+        worn = get_prompt('default')
+    if private or not isinstance(worn, dict):
+        return worn
+    if not worn.get('privacy_required') and not _wears_a_vault_key():
+        return worn
+    return _factory_outfit()
 
 
 def get_prompt(name: str):
