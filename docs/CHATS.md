@@ -185,7 +185,8 @@ One guard: if *most* of a chat can't be decrypted, that usually means the vault 
 
 There is no Chats section on the Settings page — per-chat settings *are* the sidebar, and each chat stores its own. Related knobs elsewhere:
 
-- **Settings → LLM → General** — the LLM history window (`LLM_MAX_HISTORY`, 0 = unlimited), the context limit (`CONTEXT_LIMIT`, see [CONTEXT.md](CONTEXT.md)), tool decay (`TOOL_EXPIRES_AFTER`), the idle notice (`IDLE_NOTICE_MINUTES`, see [GHOST_MESSAGES.md](GHOST_MESSAGES.md)), the request timeout (`LLM_REQUEST_TIMEOUT`, 240 s) and spice delivery. Providers and models are on the same page.
+- **Settings → LLM → General** — the LLM history window (`LLM_MAX_HISTORY`, 0 = unlimited), the context limit (`CONTEXT_LIMIT`, see [CONTEXT.md](CONTEXT.md)), tool decay (`TOOL_EXPIRES_AFTER`) and the request timeout (`LLM_REQUEST_TIMEOUT`, 240 s). Providers and models are on the same page.
+- **Settings → Behavior** — the app-wide rules for what she is told and what she reads: idle awareness (`IDLE_NOTICE_MINUTES`, see [GHOST_MESSAGES.md](GHOST_MESSAGES.md)), spice delivery ([SPICE.md](SPICE.md)) and, with Mind Palace running, the switch that keeps private-model memories from cloud models ([MEMORY.md](MEMORY.md)).
 - **Prompts, Toolsets, Spices pages** — the ↗ buttons beside sidebar dropdowns jump straight there.
 - **Vault** — configured via the sidebar padlock; see [PRIVACY.md](PRIVACY.md).
 

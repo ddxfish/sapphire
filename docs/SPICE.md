@@ -10,7 +10,7 @@ Spice prevents stories from going stale and helps avoid loops or repetitive form
 4. Each message, one random snippet reaches the AI — by default on the **ghost-message rail**, a labeled note inserted just before your input, visible to the AI but not to you
 5. Rotates every X messages based on your settings
 
-**Two ways to deliver it.** Settings → LLM → General → **Spice Delivery** picks the rail. It applies immediately, no restart:
+**Two ways to deliver it.** Settings → Behavior → **Spice Delivery** picks the rail. It applies immediately, no restart:
 
 - **Ghost message** (default) — the snippet rides a labeled per-turn note (`Spice: ...`) just before your input. The system prompt never changes, so prompt caching on cloud models stays intact, and the line lands right before generation where models weight it most (recency effect). Trade-off: the note is labeled as coming from Sapphire's own app, so the AI knows it was injected and may say so out loud.
 - **System prompt** — the snippet is appended to the system prompt unattributed, so the AI wears it as its own inclination instead of an instruction handed to it. Feels the most natural. Trade-off: the prompt changes on every rotation, which re-tokenizes the cached prefix on cache-billed cloud models (free on local models).
@@ -99,7 +99,7 @@ QUICK ACCESS:
 
 HOW IT WORKS:
 - One random snippet per interval; only the active chat's set categories contribute to the pool
-- Delivery picked by SPICE_DELIVERY (Settings > LLM > General, hot-reload, default 'ghost'):
+- Delivery picked by SPICE_DELIVERY (Settings > Behavior, hot-reload, default 'ghost'):
   - 'ghost' — rides the ghost-message rail as a labeled line (since 2.6.4); system prompt stays cached
   - 'system' — appended to the system prompt unattributed; prompt changes each rotation, so cache-billed cloud models re-tokenize (free on local models)
 - Spice pool stored in user/prompts/prompt_spices.json; sets in user/spice_sets/spice_sets.json (seeded from core defaults on first run, user file authoritative after)

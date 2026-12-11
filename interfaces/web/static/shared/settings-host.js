@@ -50,6 +50,7 @@ const LABEL_OVERRIDES = {
     DAY_START_HOUR: 'New day starts at (hour)',
     LLM_REQUEST_TIMEOUT: 'LLM Request Timeout',   // error messages name it; "Llm" read as a typo
     LLM_MAX_HISTORY: 'LLM Max History',
+    IDLE_NOTICE_MINUTES: 'Idle awareness (minutes)',
 };
 
 export function formatLabel(key) {

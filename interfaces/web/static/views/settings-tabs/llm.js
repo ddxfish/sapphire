@@ -18,7 +18,7 @@ export default {
     name: 'LLM',
     icon: '\uD83E\uDDE0',
     description: 'Language model providers and fallback order',
-    generalKeys: ['LLM_MAX_HISTORY', 'CONTEXT_LIMIT', 'TOOL_EXPIRES_AFTER', 'IDLE_NOTICE_MINUTES', 'LLM_REQUEST_TIMEOUT', 'SPICE_DELIVERY'],
+    generalKeys: ['LLM_MAX_HISTORY', 'CONTEXT_LIMIT', 'TOOL_EXPIRES_AFTER', 'LLM_REQUEST_TIMEOUT'],
 
     render(ctx) {
         const coreProviders = ctx.getValue('LLM_PROVIDERS') || {};
@@ -51,6 +51,7 @@ export default {
             ${ctx.wizard ? '' : `<div style="margin-top:24px">
                 <h4 style="margin:0 0 12px">General</h4>
                 ${ctx.renderFields(this.generalKeys)}
+                <p class="text-muted" style="font-size:var(--font-sm);margin-top:10px">Idle awareness and spice delivery are on the <a href="#" id="llm-to-behavior">Behavior</a> page now.</p>
             </div>`}
         `;
     },
@@ -62,6 +63,7 @@ export default {
         }
 
         refreshProviderKeyStatus(el);
+        el.querySelector('#llm-to-behavior')?.addEventListener('click', e => { e.preventDefault(); ctx.navigate('behavior'); });
 
         // Collapse toggle (core cards + custom edit accordions). Ignore clicks
         // on the drag handle and on the custom rows' inline controls.

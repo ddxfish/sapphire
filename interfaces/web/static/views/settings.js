@@ -10,6 +10,7 @@ import { createHost } from '../shared/settings-host.js';
 
 // Tab registry
 import dashboardTab from './settings-tabs/dashboard.js';
+import behaviorTab from './settings-tabs/behavior.js';
 import appearanceTab from './settings-tabs/appearance.js';
 import audioTab from './settings-tabs/audio.js';
 import ttsTab from './settings-tabs/tts.js';
@@ -35,7 +36,7 @@ import storeTab from './settings-tabs/store-tab.js';
 import { getRegisteredTabs } from '../shared/plugin-registry.js';
 import { escapeHtml } from '../shared/modal.js';
 
-const STATIC_TABS = [dashboardTab, appearanceTab, audioTab, ttsTab, sttTab, embeddingTab, llmTab, imagesTab, toolsTab, networkTab, privacyTab, wakewordTab, conversationTab, pluginsTab, storeTab, backupTab, devicesTab, mcpTab, systemTab, helpTab, videosTab];
+const STATIC_TABS = [dashboardTab, behaviorTab, appearanceTab, audioTab, ttsTab, sttTab, embeddingTab, llmTab, imagesTab, toolsTab, networkTab, privacyTab, wakewordTab, conversationTab, pluginsTab, storeTab, backupTab, devicesTab, mcpTab, systemTab, helpTab, videosTab];
 
 let container = null;
 let activeTab = 'dashboard';

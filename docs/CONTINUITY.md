@@ -126,7 +126,7 @@ An Idle Heartbeat (Triggers › Heartbeat › **+ Idle**) is a heartbeat that wa
 - A laptop asleep counts as quiet: open it after a night away and she may greet you.
 - They have their own column and their own 4 slots.
 
-Separate from idle heartbeats: when you write after a chat has been quiet at least **`IDLE_NOTICE_MINUTES`** (Settings › LLM › General, default 60; 0 = never), she's told how long it was ("Quiet here: 2 h 10 min since the last message in this chat.") in the per-turn note beside the time — see [GHOST_MESSAGES.md](GHOST_MESSAGES.md).
+Separate from idle heartbeats: when you write after a chat has been quiet at least **`IDLE_NOTICE_MINUTES`** (Settings › Behavior, "Idle awareness", default 60; 0 = never), she's told how long it was ("Quiet here: 2 h 10 min since the last message in this chat.") in the per-turn note beside the time — see [GHOST_MESSAGES.md](GHOST_MESSAGES.md).
 
 ### A task an API key made
 
@@ -151,7 +151,7 @@ A TASK AN API KEY MADE OR EDITED (also one YOU scheduled in a turn a key started
 TASK CREATION (UI):
 - Triggers > Scheduled > "+ Task" (heartbeats: Triggers > Heartbeat > "+ Heartbeat"; idle heartbeats: "+ Idle")
 - Idle Heartbeat = a heartbeat with `idle_minutes` > 0: fires once the person has been quiet that long app-wide (core/idle.py, person=True); `idle_backoff` (default on) = 1x/2x/4x then rest until they speak (a long quiet at the first look jumps to its rung: one beat); `{quiet}` in the message = the quiet in words
-- IDLE_NOTICE_MINUTES (Settings > LLM > General, default 60, 0 = never): a message after that much quiet in a chat tells her "Quiet here: X since the last message in this chat." in the ghost message — not a heartbeat, no turn of her own
+- IDLE_NOTICE_MINUTES (Settings > Behavior, default 60, 0 = never): a message after that much quiet in a chat tells her "Quiet here: X since the last message in this chat." in the ghost message — not a heartbeat, no turn of her own
 - Set schedule (cron or simple time picker), initial message, prompt, toolset; picking a Persona auto-fills prompt/voice/toolset/model/scopes
 
 SELF-SCHEDULING (tool):

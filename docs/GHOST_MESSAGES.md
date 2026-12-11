@@ -81,7 +81,7 @@ Driven by settings, zero plugin involvement:
 - **Datetime** — when `inject_datetime` is true (**default off**). Emits the current
   time in `USER_TIMEZONE`.
 - **Idle** — when the chat was quiet for at least `IDLE_NOTICE_MINUTES` (default 60,
-  0 = never, Settings → LLM → General): *"Quiet here: 2 h 10 min since the last message
+  0 = never, Settings → Behavior): *"Quiet here: 2 h 10 min since the last message
   in this chat."*
 - **Spice** — when `spice_enabled` is true and a spice is selected. New chats ship with
   spice **off**; a persona can turn it on. With `SPICE_DELIVERY` set to `system`, spice
