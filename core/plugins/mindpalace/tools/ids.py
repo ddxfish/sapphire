@@ -50,6 +50,20 @@ def reserve(cursor, n=1, above=0) -> int:
     return top - n + 1
 
 
+def seed(cursor, above) -> int:
+    """Raise the counter to at least `above`; it is never lowered. Returns the
+    counter. For a store as it opens: the highest number in use anywhere a
+    number of hers is kept (the trash, the ledger, the library beside it, a
+    folder a document left behind), so a counter that started over or came
+    back older from a backup never hands out a number something still has."""
+    above = max(0, int(above or 0))
+    done = cursor.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'chunks'", (above,))
+    if done.rowcount == 0 and above:
+        cursor.execute("INSERT INTO sqlite_sequence (name, seq) "
+                       "SELECT 'chunks', MAX(COALESCE((SELECT MAX(id) FROM chunks), 0), ?)", (above,))
+    return counter(cursor)
+
+
 def counter(cursor) -> int:
     """The highest number handed out so far (0 on a palace nothing was saved in)."""
     row = cursor.execute("SELECT seq FROM sqlite_sequence WHERE name = 'chunks'").fetchall()

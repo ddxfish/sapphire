@@ -91,27 +91,22 @@ def test_a_private_room_tells_a_guests_box_nothing_when_it_is_cleared(monkeypatc
     assert len(spawned) == 1, "an ordinary room: her box is told, as ever"
 
 
-def test_her_memory_file_set_aside_is_said_loudly(monkeypatch, tmp_path):
-    """A failed integrity check moved mind.db aside and started an EMPTY one, with a log line and nothing else."""
-    import core.fs_utils as fs_utils
+def test_her_memory_file_failing_its_check_is_said_loudly(monkeypatch, tmp_path):
+    """A failed integrity check moved mind.db aside and started an EMPTY one, with a log line and nothing else.
+    Since 2.18 (B2) nothing is moved and nothing starts empty: the palace closes, and says so once."""
     from core import notify
     from plugins.mindpalace.tools import palace_tools as pt
     said = []
     monkeypatch.setattr(notify, 'notify', lambda title, level='info', body='', **k: said.append((title, level, body, k.get('key'))))
-    monkeypatch.setattr(pt, '_SAID_ASIDE', set())
-    monkeypatch.setattr(fs_utils, 'move_db_aside', lambda src, dst: True)
-    assert pt._safe_rename_corrupted(tmp_path / 'mind.db') is True
+    st = pt.PalaceStore(tmp_path / 'mind.db')
+    pt._close(st, ['Tree 5 page 3: btreeInitPage() returns error code 11'])
     title, level, body, key = said[0]
-    assert level == 'critical' and 'set aside' in title and 'mind.db.corrupted' in body and 'EMPTY' in body
-    monkeypatch.setattr(fs_utils, 'move_db_aside', lambda src, dst: False)
-    assert pt._safe_rename_corrupted(tmp_path / 'mind.db') is False
-    assert said[1][1] == 'critical' and 'could not be set aside' in said[1][0] and said[1][3] == key
-    assert pt._safe_rename_corrupted(tmp_path / 'mind.db') is False
-    assert len(said) == 2, "said once per run: a move that keeps failing is re-tried on every palace call"
-    monkeypatch.setattr(pt, '_SAID_ASIDE', set())
+    assert level == 'critical' and 'closed' in title and 'mind.db' in body and 'Nothing was changed' in body
+    assert key == 'mindpalace:closed' and st.closed.startswith('Tree 5 page 3')
     monkeypatch.setattr(notify, 'notify', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('no bus')))
-    monkeypatch.setattr(fs_utils, 'move_db_aside', lambda src, dst: True)
-    assert pt._safe_rename_corrupted(tmp_path / 'mind.db') is True, "a notice that cannot be posted never stops the open"
+    st2 = pt.PalaceStore(tmp_path / 'other.db')
+    pt._close(st2, ['x'])
+    assert st2.closed == 'x', "a notice that cannot be posted never stops the verdict"
 
 
 def test_a_mail_that_could_not_be_put_on_the_wire_is_a_plain_failure():

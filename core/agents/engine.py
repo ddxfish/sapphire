@@ -284,6 +284,17 @@ class AgentManager:
             return True
         return s is None or bool(s.get('private_chat'))
 
+    def _failure_words(self, agent, status, limit):
+        """Why an agent failed, for a notification row or a bus event: places
+        outside its chat. A private agent's (spawned private, or its chat is
+        private now, or that cannot be read) is the error's kind only: the
+        words are in its own chat's report, which is the chat's store."""
+        why = agent.error or ('its process vanished' if status == 'lost' else 'unknown error')
+        if getattr(agent, 'privacy', False) or (agent.chat and self._chat_private(agent.chat)):
+            kind = getattr(agent, 'error_kind', None) or ('lost' if status == 'lost' else 'error')
+            return f"{kind} (the details are in its private chat)"
+        return _short(why, limit)
+
     def _private(self, chat, row=None):
         """True when an action on `chat` must stay local: the caller's turn is
         private, the chat is private now, the agent was spawned private, or
@@ -589,7 +600,7 @@ class AgentManager:
             try:
                 from core.notify import notify as _notify
                 _notify(f"Agent {agent.name} {status}", 'error',
-                        _short(agent.error or ('its process vanished' if status == 'lost' else 'unknown error'), 300),
+                        self._failure_words(agent, status, 300),
                         source='agents', key=f"agent:{agent.id}", go={'view': 'chat'},
                         owner=getattr(agent, 'person', None))      # the person's row, not the house's
             except Exception as e:
@@ -597,7 +608,7 @@ class AgentManager:
         if not self._hidden(agent.chat):
             publish(Events.AGENT_COMPLETED, {
                 'id': agent.id, 'name': agent.name, 'status': status, 'elapsed': agent.elapsed,
-                'warning': agent.warning, 'error': (agent.error or '')[:200] or None,
+                'warning': agent.warning, 'error': (self._failure_words(agent, status, 200) if agent.error else None),
                 'agent_type': agent.kind, 'chat_name': agent.chat,
             }, ephemeral=True)
         logger.info(f"Agent {agent.name} ({agent.id}) {status} after {agent.elapsed}s")

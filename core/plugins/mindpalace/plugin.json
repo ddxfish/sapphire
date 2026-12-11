@@ -381,6 +381,12 @@
         "class": "read"
       },
       {
+        "method": "POST",
+        "path": "store",
+        "handler": "routes/browse.py:store_action",
+        "browser": true
+      },
+      {
         "method": "GET",
         "path": "layers",
         "handler": "routes/browse.py:list_layers",

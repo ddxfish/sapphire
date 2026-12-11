@@ -380,6 +380,16 @@ Full voice triage lives in VOICE.md's Quick Troubleshooting. The two hottest one
 - The bad file is renamed `prompt_vault.enc.bad-<timestamp>` beside itself, never deleted.
 - Restore the vault file from a backup, paired with `vault_refs.json` and the chat database from the same backup (this rolls every chat back to that backup's date).
 
+## Her memory
+
+**"Her memory is closed: its file failed its check"**
+- When Sapphire opens the Mind Palace database she checks it. Damage that is only in its indexes is repaired by itself (you get a notice, and a copy of the file as it was is kept beside it as `mind.db.before-repair.<date>`: delete it when you are satisfied).
+- Anything else: the file is left exactly where it is, untouched, and she has **no memory** until you choose. She never starts an empty one by herself. The Mind page shows what the check said and three ways on:
+  - **Restore a backup** (Settings › Backup). The safest.
+  - **Check again**, if you put a good file back or the disk or network share was having a bad moment.
+  - **Start empty**: type the words it asks for. The old file is kept whole beside the new one as `mind.db.corrupted`, but she starts with no memories.
+- She tells you herself when asked to remember something while it is closed.
+
 ## Chat Database Issues
 
 **A chat shows "⚠ degraded" and became read-only**

@@ -17,6 +17,12 @@ from core.event_bus import publish, Events
 
 logger = logging.getLogger(__name__)
 
+
+class TaskRefused(ValueError):
+    """A task that was not run, in OUR OWN words: why its chat cannot be
+    reached and what the person can do. Never a model's or a tool's text, so
+    a private run's failure handler shows it whole (_fail)."""
+
 TASK_END = "[End of task message]"      # closes the label _message puts on a task's own words
 
 
@@ -673,14 +679,35 @@ class ContinuityExecutor:
             parts.append(event)
         return "\n\n".join(parts)
 
+    def _private_run(self, task, result=None) -> bool:
+        """Does this run's failure text stay out of the plain stores (the log,
+        activity.json, a notification row)? A task marked private, a run that
+        said so itself, or one whose chat is private or sealed. Cannot tell =
+        yes. Asked HERE, of the task: the turn's own flag is set only inside
+        the run and is gone by the time a failure is written."""
+        try:
+            if (result or {}).get("private") or task.get("privacy_required"):
+                return True
+            target = (task.get("chat_target") or "").strip()
+            if not target:
+                return False
+            sm = self.system.llm_chat.session_manager
+            return bool(sm.is_chat_hidden(target) or (sm.get_settings_for(target) or {}).get("private_chat"))
+        except Exception:
+            return True
+
     def _fail(self, result, task, prefix, e):
-        """One failure's words: logged, on the result, and to the UI."""
+        """One failure's words: logged, on the result, and to the UI. A private
+        run's are its kind only (core/log_safe.py): the three plain stores these
+        reach are read with the vault locked, and ride in every backup."""
+        from core import log_safe
         from core.chat.chat import friendly_llm_error
-        friendly = friendly_llm_error(e)
-        error_msg = f"{prefix}: {friendly or e}"
-        logger.error(f"[Continuity] {error_msg}", exc_info=True)
+        private = self._private_run(task, result)
+        shown = friendly_llm_error(e) or (str(e) if isinstance(e, TaskRefused) else log_safe.err(e, private=private))
+        error_msg = f"{prefix}: {shown}"
+        logger.error(f"[Continuity] {error_msg}", exc_info=log_safe.exc(e, private=private))
         result["errors"].append(error_msg)
-        publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": friendly or str(e)})
+        publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": shown})
 
     def _run_background(self, task: Dict[str, Any], result: Dict[str, Any],
                         progress_cb=None, response_cb=None, cancel_event=None) -> Dict[str, Any]:
@@ -836,7 +863,7 @@ class ContinuityExecutor:
         # on-disk state and session_manager behavior for "" is undefined.
         # Fail the task loudly instead. Chaos scout #15 — 2026-04-20.
         if not normalized:
-            raise ValueError(
+            raise TaskRefused(
                 f"chat_target {target_chat!r} normalizes to empty — "
                 "refusing to create/write blank-named chat."
             )
@@ -847,7 +874,7 @@ class ContinuityExecutor:
             # the create collides. It was refused on every run in words that blamed a locked vault,
             # with the vault open. No NAME here either (see below). The person is told what to do.
             logger.error("[Continuity] a task that runs as an API key names a private chat: task refused")
-            raise ValueError(
+            raise TaskRefused(
                 "this task was set up by an API key, and its chat is a private one now. An API key's work "
                 "never runs in a private chat. Open the task and save it again from your browser to make "
                 "it yours, or give it another chat. Task refused.")
@@ -870,7 +897,7 @@ class ContinuityExecutor:
             # sealed private chat's. The task's own page shows its target (as
             # "locked vault" while it is). Blue hunt, 2026-12-08.
             logger.error(f"[Continuity] chat_target '{target_chat}' could not be created — task refused")
-            raise ValueError(
+            raise TaskRefused(
                 "this task's chat could not be opened or made: its name is taken, "
                 "possibly by a private chat sealed in the locked vault. Task refused.")
         return normalized
@@ -886,10 +913,15 @@ class ContinuityExecutor:
         try:
             target_chat = self._resolve_target_chat(task)
         except Exception as e:
-            error_msg = f"Persistent chat task failed: {e}"
-            logger.error(f"[Continuity] {error_msg}", exc_info=True)
+            # Our own sentences (TaskRefused: why the chat cannot be reached and what to
+            # do) are said whole; anything else of a private run is its kind only.
+            from core import log_safe
+            private = not isinstance(e, TaskRefused) and self._private_run(task, result)
+            shown = log_safe.err(e, private=private)
+            error_msg = f"Persistent chat task failed: {shown}"
+            logger.error(f"[Continuity] {error_msg}", exc_info=log_safe.exc(e, private=private))
             result["errors"].append(error_msg)
-            publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": str(e)})
+            publish(Events.CONTINUITY_TASK_ERROR, {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": shown})
             result["completed_at"] = datetime.now().isoformat()
             return result
 
@@ -1320,11 +1352,14 @@ class ContinuityExecutor:
                 except Exception as _e: logger.error(f"[Continuity] Response callback failed: {_e}")
 
         except Exception as e:
-            logger.error(f"[Continuity] Plugin task '{task.get('name')}' failed: {e}", exc_info=True)
-            result["errors"].append(str(e))
+            from core import log_safe
+            private = self._private_run(task, result)
+            shown = log_safe.err(e, private=private)
+            logger.error(f"[Continuity] Plugin task '{task.get('name')}' failed: {shown}", exc_info=log_safe.exc(e, private=private))
+            result["errors"].append(shown)
             publish(Events.CONTINUITY_TASK_ERROR, {
                 "task": task.get("name", "Unknown"), "task_id": task.get("id"),
-                "error": str(e),
+                "error": shown,
             })
 
         if progress_cb:

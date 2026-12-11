@@ -444,6 +444,19 @@ class ContinuityScheduler:
     
     # =========================================================================
     # TASK CRUD
+    @staticmethod
+    def _failure(task_id, e):
+        """(words, exc_info) for a run that raised out of the executor. A
+        private task's (marked private, or answering in a private chat) are
+        the error's kind only: the log and activity.json are plain files."""
+        from core import log_safe
+        try:
+            from core.notify import kept_task
+            private = kept_task(task_id)
+        except Exception:
+            private = True
+        return log_safe.err(e, private=private), log_safe.exc(e, private=private)
+
     def _log_result(self, task_id, task_name, result, **extra):
         """One activity row for a finished run - the same fields from the cron,
         manual and event paths (the event path had dropped `errors`)."""
@@ -1179,8 +1192,9 @@ class ContinuityScheduler:
                 # after the run finished must not relabel real work.
                 self._log_result(task_id, task_name, result)
             except Exception as e:
-                logger.error(f"[Continuity] Task '{task_name}' execution failed: {e}", exc_info=True)
-                self._log_activity(task_id, task_name, "error", {"exception": str(e)})
+                words, trace = self._failure(task_id, e)
+                logger.error(f"[Continuity] Task '{task_name}' execution failed: {words}", exc_info=trace)
+                self._log_activity(task_id, task_name, "error", {"exception": words})
                 with self._lock:
                     self._task_progress.pop(task_id, None)
 
@@ -1361,9 +1375,10 @@ class ContinuityScheduler:
             return result
 
         except Exception as e:
-            logger.error(f"[Continuity] Manual run failed: {e}", exc_info=True)
-            self._log_activity(task_id, task_name, "error", {"manual": True, "exception": str(e)})
-            return {"success": False, "error": str(e)}
+            words, trace = self._failure(task_id, e)
+            logger.error(f"[Continuity] Manual run failed: {words}", exc_info=trace)
+            self._log_activity(task_id, task_name, "error", {"manual": True, "exception": words})
+            return {"success": False, "error": words}
 
         finally:
             with self._lock:
@@ -1534,8 +1549,9 @@ class ContinuityScheduler:
 
                     self._log_result(task_id, task_name, result, trigger=ttype)
                 except Exception as e:
-                    logger.error(f"[Continuity] Event task '{task_name}' failed: {e}", exc_info=True)
-                    self._log_activity(task_id, task_name, "error", {"trigger": ttype, "exception": str(e)})
+                    words, trace = self._failure(task_id, e)
+                    logger.error(f"[Continuity] Event task '{task_name}' failed: {words}", exc_info=trace)
+                    self._log_activity(task_id, task_name, "error", {"trigger": ttype, "exception": words})
                     with self._lock:
                         self._task_progress.pop(task_id, None)
 

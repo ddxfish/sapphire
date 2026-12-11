@@ -13,6 +13,8 @@
 // for history and the live stream alike. Never hand-roll a
 // gallery. The marker is UI-only: strip_ui_markers drops it from the LLM copy.
 
+import { remoteAllowed } from './inline-md.js';
+
 export const GALLERY_RE = /<!--GALLERY:([\[{][^\n]*[\]}])-->[ \t]*\n?/;
 const TOOL_IMAGE = '/api/tool-image/';
 
@@ -21,8 +23,12 @@ const TOOL_IMAGE = '/api/tool-image/';
 // tile pointing anywhere else would make the user's browser call a
 // stranger's server on render, around SOCKS (hunt 19). A page link is
 // http(s) only. Old markers with bare outside URLs draw nothing.
+// The proxy is still another site: in a private chat (shared/inline-md.js,
+// remoteAllowed) a tile is drawn only from Sapphire's own routes. A marker
+// echoed into a tool result could otherwise have the proxy fetch an address
+// with the chat's words in it.
 const PROXY = 'https://external-content.duckduckgo.com/iu/?';
-const ours = u => (typeof u === 'string' && (/^\/(?![\/\\])/.test(u) || u.startsWith(PROXY))) ? u : '';
+const ours = u => (typeof u === 'string' && (/^\/(?![\/\\])/.test(u) || (u.startsWith(PROXY) && remoteAllowed()))) ? u : '';
 const web = u => (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : '';
 
 export function normalizeEntries(raw) {

@@ -34,16 +34,18 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 // Probe cache shared across all the dispatcher instances via window —
 // module scope is per-instance here. Short TTL: one probe per Mind visit,
 // not one per tab click within it.
-async function palaceActive() {
+// `closed`: her memory file failed its check and waits for the person
+// ({closed: what the check said, file}). Never active then.
+async function palaceProbe() {
     const cached = window._palaceProbe;
-    if (cached && Date.now() - cached.ts < 3000) return cached.active;
-    let active = false;
+    if (cached && Date.now() - cached.ts < 3000) return cached;
+    let active = false, closed = null;
     try {
         const r = await fetch('/api/plugin/mindpalace/status', { credentials: 'same-origin' });
         active = r.ok;
+        if (!r.ok) closed = (await r.json().catch(() => ({}))).closed || null;
     } catch { active = false; }
-    window._palaceProbe = { ts: Date.now(), active };
-    return active;
+    return window._palaceProbe = { ts: Date.now(), active, closed };
 }
 
 // What her memory is right now, from core: {state, waiting, title, words, label}.
@@ -118,6 +120,60 @@ function showWhy(state) {
     });
 }
 
+// Her memory file failed its check. It is where it was, untouched, and the
+// palace stays closed until the person acts: restore a backup, look again,
+// or start an empty memory (typed, and the old file is kept).
+function showClosed(closed, self) {
+    container.innerHTML = `<div class="view-placeholder">
+        <h2>\u{1F9E0} Her memory is closed</h2>
+        <p style="font-size:var(--font-sm);max-width:640px">The memory file <b>${esc(closed.file)}</b> did not pass its integrity check when it was opened, and it could not be repaired safely. Nothing was changed, moved or deleted. She has no memory until you choose.</p>
+        <p style="color:var(--text-muted);font-size:var(--font-sm);max-width:640px">The check said: ${esc(closed.closed)}</p>
+        <p style="color:var(--text-muted);font-size:var(--font-sm);max-width:640px"><b>Restore a backup</b> in Settings › Backup (the safest). <b>Check again</b> if you put a good file back, or the disk or share was having a bad moment. <b>Start empty</b> keeps this file beside the new one, but she starts with no memories.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+            <button class="mind-btn" id="mind-closed-backup">Open Settings › Backup</button>
+            <button class="mind-btn" id="mind-closed-check">Check again</button>
+            <button class="mind-btn" id="mind-closed-empty">Start empty…</button>
+        </div>
+        <p style="color:var(--text-muted);font-size:var(--font-sm)" id="mind-closed-said"></p>
+    </div>`;
+    const said = container.querySelector('#mind-closed-said');
+    const act = async (payload) => {
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        const r = await fetch('/api/plugin/mindpalace/store', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || d.detail || `the server said ${r.status}`);
+        return d;
+    };
+    const after = (d, words) => {
+        window._palaceProbe = null;
+        if (d.open) { said.textContent = words; const mine = turn; setTimeout(() => { if (mine === turn) self.show(); }, 1200); }
+        else said.textContent = `Still closed. The check said: ${d.closed || 'unknown'}`;
+    };
+    container.querySelector('#mind-closed-backup')?.addEventListener('click', async () => {
+        const notify = await import('../shared/notify.js');
+        notify.goTo({ view: 'settings', tab: 'backup' });
+    });
+    container.querySelector('#mind-closed-check')?.addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        said.textContent = 'Checking…';
+        try { after(await act({ action: 'check' }), 'The file passes its check. Opening her memory…'); }
+        catch (err) { said.textContent = `The check could not run: ${err.message}`; }
+        e.target.disabled = false;
+    });
+    container.querySelector('#mind-closed-empty')?.addEventListener('click', async (e) => {
+        const typed = prompt('This starts an EMPTY memory. The file that failed its check is kept beside the new one, but she will not read it.\n\nType START EMPTY to go on.');
+        if (typed === null) return;
+        e.target.disabled = true;
+        try {
+            const d = await act({ action: 'start_empty', confirm: typed });
+            after(d, `An empty memory was started. The old file is kept as ${d.kept}.`);
+        } catch (err) { said.textContent = `Not started: ${err.message}`; }
+        e.target.disabled = false;
+    });
+}
+
 function drop() {
     if (impl?.hide) { try { impl.hide(); } catch {} }
     impl = null;
@@ -131,8 +187,9 @@ export default {
     // palace view, or started a view's timers on a hidden page.
     async show() {
         const mine = ++turn;
-        const active = await palaceActive();
+        const { active, closed } = await palaceProbe();
         if (mine !== turn) return;
+        if (closed) { drop(); showClosed(closed, this); return; }
         if (!active) {
             drop();
             const e = await engine();

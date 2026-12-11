@@ -70,6 +70,7 @@ class LibraryState:
     def __init__(self, path, seed=None):
         self.path = Path(path)
         self.ready = False                  # tables in place
+        self.swept_at = None                # (stopwatch, clock) of this process's last trash sweep (trash.vouch)
         self.open_lock = threading.Lock()   # one caller puts them in place; the rest wait for it
         self.matrix = {}                    # (scope, provider, dim) / ('img', scope, dim) -> (stamp, ids, scales, matrix)
         self.portable_hits = set()          # documents found under this install's sources though stored elsewhere
@@ -282,7 +283,7 @@ def get_connection():
                             conn.execute(f'ALTER TABLE documents ADD COLUMN {col} {kind}')
                     conn.execute('CREATE INDEX IF NOT EXISTS idx_documents_was ON documents(was)')
                     _claim_documents(conn, first='origin' not in have)
-                    _trash_ensure(conn)         # the documents' trash, in step with the table it mirrors
+                    gone = _trash_ensure(conn, st)      # the documents' trash, in step with the table it mirrors
                     conn.commit()
                     try:
                         _renumber(conn)
@@ -292,6 +293,13 @@ def get_connection():
                         conn.rollback()
                         logger.error(f"[LIBRARY] documents were not renumbered onto the palace's counter "
                                      f"this start ({type(e).__name__}: {e}); it is tried again at the next")
+                    try:
+                        _seed_palace(conn)
+                    except Exception as e:
+                        # never the library's open: _mint lands above this file's own numbers anyway
+                        logger.warning(f"[LIBRARY] the palace's counter was not checked against the library's "
+                                       f"numbers ({type(e).__name__}: {e})")
+                    _trash_gone(gone, 'system', f'{_keep_days()} days in the trash')     # after the commit above
                     st.ready = True
         yield conn
     finally:
@@ -744,7 +752,7 @@ def remove_watch_folder(scope, fid):
             (int(fid),)).fetchall()]
     for did in dids:
         delete_document(scope, did)
-    purge_trashed(watch=fid)            # and what of this folder waited in the trash
+    purge_trashed(watch=fid, by='user', why='its watched folder was removed')    # what of this folder waited in the trash
     with get_connection() as conn:
         conn.execute('DELETE FROM watch_folders WHERE id = ?', (int(fid),))
         conn.commit()
@@ -1350,6 +1358,16 @@ def _palace():
     return pt
 
 
+def _nobody() -> bool:
+    """Nobody is acting, on an install that refuses that (core.acting rule 1):
+    a house thread opened the library. The palace is not reached from there,
+    and asking would leave a refusal notice. What waits for the palace (the
+    counter check, a sweep's removals and their ledger line) waits for the
+    next open or sweep by someone."""
+    from core import acting
+    return acting.refusing() and acting.who() is None
+
+
 def _mint(cur):
     """A new document's number, or None with no palace (the table then numbers
     it, unmarked, and _renumber moves it the day a palace is beside it). It
@@ -1361,11 +1379,43 @@ def _mint(cur):
     if pt is None:
         return None
     from plugins.mindpalace.tools import ids
-    top = cur.execute('SELECT COALESCE(MAX(id), 0) FROM documents').fetchall()[0][0]
+    top = _top_number(cur)
     with pt._get_connection() as conn:
         n = ids.reserve(conn.cursor(), above=top)
         conn.commit()
     return n
+
+
+def _top_number(cur) -> int:
+    """The highest number this library holds anywhere: a document, a trashed
+    one (it takes its own number back on restore, and its folder waits under
+    it), a folder left behind. No new number may meet any of them."""
+    top = 0
+    for sql in ('SELECT MAX(id) FROM documents', 'SELECT MAX(id) FROM documents_trash'):
+        top = max(top, int(cur.execute(sql).fetchall()[0][0] or 0))
+    return max(top, _highest_folder())
+
+
+def _seed_palace(conn):
+    """As the library opens: the palace's counter is raised above this
+    library's numbers (a memory file made new, or restored older, beside it).
+    The palace does the same from its side when IT opens
+    (palace_tools._seed_counter); this covers a library put in place later."""
+    if _nobody():
+        return
+    pt = _palace()
+    if pt is None:
+        return
+    from plugins.mindpalace.tools import ids
+    top = _top_number(conn.cursor())
+    if not top:
+        return
+    with pt._get_connection() as mind:
+        cur = mind.cursor()
+        if ids.counter(cur) < top:
+            ids.seed(cur, top)
+            mind.commit()
+            logger.warning(f"[LIBRARY] the palace's number counter was below a document's number ({top}): raised")
 
 
 def doc_number(cur, n):
@@ -2738,7 +2788,7 @@ def _doc_cols(conn):
     return [r[1] for r in conn.execute('PRAGMA table_info(documents)').fetchall()]
 
 
-def _trash_ensure(conn):
+def _trash_ensure(conn, state=None):
     conn.execute('CREATE TABLE IF NOT EXISTS documents_trash (id INTEGER PRIMARY KEY)')
     have = {r[1] for r in conn.execute('PRAGMA table_info(documents_trash)').fetchall()}
     for name, kind in ([(r[1], r[2] or '') for r in conn.execute('PRAGMA table_info(documents)').fetchall()]
@@ -2749,7 +2799,7 @@ def _trash_ensure(conn):
                  'chapter TEXT, content TEXT NOT NULL, created TEXT, '
                  'v_provider TEXT, v_dim INTEGER, v_scale REAL, v_q BLOB)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_doc_chunks_trash ON doc_chunks_trash(doc_id, seq)')
-    _trash_sweep(conn)
+    return _trash_sweep(conn, state)
 
 
 def _keep_days():
@@ -2867,28 +2917,80 @@ def restore_document(doc_id):
 
 
 def _trash_purge(conn, ids):
-    """Remove these trashed documents for good: their rows, and their folders."""
-    import shutil
-    ids = [int(i) for i in ids]
-    for did in ids:
+    """Remove these trashed documents' rows for good. Returns their FOLDERS,
+    for the caller to remove AFTER its commit (_trash_gone): they used to go
+    here, inside the transaction, and a commit that then failed brought the
+    rows back with their files gone."""
+    dirs = []
+    for did in [int(i) for i in ids]:
         conn.execute('DELETE FROM doc_chunks_trash WHERE doc_id = ?', (did,))
         conn.execute('DELETE FROM documents_trash WHERE id = ?', (did,))
         if not conn.execute('SELECT 1 FROM documents WHERE id = ?', (did,)).fetchone():
             ddir = sources_dir() / str(did)
             if ddir.exists():
-                shutil.rmtree(ddir, ignore_errors=True)
-    return len(ids)
+                dirs.append(ddir)
+    return dirs
 
 
-def _trash_sweep(conn):
-    """Past their days: removed for good (tools/trash.py has the ruling)."""
-    from datetime import datetime, timedelta, timezone
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=_keep_days())).isoformat(timespec='seconds')
-    old = [r[0] for r in conn.execute('SELECT id FROM documents_trash WHERE trashed_at < ?', (cutoff,)).fetchall()]
+def _trash_sweep(conn, state=None):
+    """Past their days: removed for good, unless this store is held (the
+    clock rule and the ruling are in tools/trash.py; this file keeps its own
+    two stamps in lib_meta, because a restore can bring back one file without
+    the other). Returns what went ({'rows': as trash.gone_line takes them,
+    'dirs': their folders}) for _trash_gone, AFTER the caller's commit: the
+    files go and the ledger line is written only once the removal is real."""
+    from datetime import timedelta
+    from plugins.mindpalace.tools import trash
+    now, cur = datetime.now(timezone.utc), conn.cursor()
+    has_rows = cur.execute('SELECT 1 FROM documents_trash LIMIT 1').fetchone() is not None
+    until = trash.hold_until(_lib_meta(cur, trash.SWEPT), _lib_meta(cur, trash.HOLD), has_rows, now,
+                             vouched=trash.vouch(state) if state is not None else False)
+    _lib_meta(cur, trash.SWEPT, now.isoformat(timespec='seconds'))
+    _lib_meta(cur, trash.HOLD, until.isoformat(timespec='seconds') if until else '')
+    if until or _nobody():              # held; or no ledger line could be written for what went
+        return {}
+    cutoff = (now - timedelta(days=_keep_days())).isoformat(timespec='seconds')
+    old = cur.execute('SELECT id, scope, COALESCE(wr_private, 0) FROM documents_trash WHERE trashed_at < ?',
+                      (cutoff,)).fetchall()
+    dirs = []
     if old:
-        _trash_purge(conn, old)
+        dirs = _trash_purge(conn, [r[0] for r in old])
         logger.info(f"[LIBRARY] {len(old)} document(s) left the trash after {_keep_days()} days")
-    return len(old)
+    return {'rows': [(r[0], r[1], 'knowledge', r[2]) for r in old], 'dirs': dirs}
+
+
+def _trash_gone(gone, by, why):
+    """AFTER the caller's commit, for documents removed from the trash for
+    good: their folders go, and the ledger line is written (which numbers, by
+    whom, why; `by` None = no line). No palace beside the library: no ledger
+    to write in. Never stops what called it."""
+    import shutil
+    for ddir in (gone or {}).get('dirs') or ():
+        shutil.rmtree(ddir, ignore_errors=True)
+    rows = (gone or {}).get('rows')
+    if not rows or not by:
+        return
+    try:
+        if _palace() is None:
+            return
+        from plugins.mindpalace.tools import ledger, trash
+        trash.gone_line(ledger.record, rows, by, why, what='document')
+    except Exception as e:
+        logger.warning(f"[LIBRARY] {len(rows)} document(s) removed from the trash were not written to the ledger: {e}")
+
+
+def trash_sweep_now():
+    """The documents' sweep on its own (palace_tools.trash_tick, twice a day)."""
+    with get_connection() as conn:
+        gone = _trash_sweep(conn, _state())
+        conn.commit()
+    _trash_gone(gone, 'system', f'{_keep_days()} days in the trash')
+
+
+def _trash_held(conn):
+    from plugins.mindpalace.tools import trash
+    t = trash._when(_lib_meta(conn.cursor(), trash.HOLD))
+    return t if t is not None and t > datetime.now(timezone.utc) else None
 
 
 _DOC_STRANGER = ' AND COALESCE(wr_private, 0) = 0 AND private_key IS NULL'
@@ -2899,15 +3001,17 @@ def trash_listing(scope, stranger=False):
     the page) is not shown private-model or keyed ones."""
     from plugins.mindpalace.tools import trash
     with get_connection() as conn:
-        _trash_sweep(conn)
+        gone = _trash_sweep(conn, _state())
         conn.commit()
+        hold = _trash_held(conn)
         rows = conn.execute(
             'SELECT id, title, kind, description, private_key, wr_private, trashed_at, trashed_by '
             'FROM documents_trash WHERE scope = ?' + (_DOC_STRANGER if stranger else '')
             + ' ORDER BY trashed_at DESC, id DESC', (scope,)).fetchall()
+    _trash_gone(gone, 'system', f'{_keep_days()} days in the trash')
     return [{'id': r[0], 'layer': 'document', 'kind': r[2], 'content': r[1] + (f' — {r[3]}' if r[3] else ''),
              'private_key': r[4], 'private_model': bool(r[5]), 'trashed_at': r[6], 'trashed_by': r[7],
-             'group': None, 'entity_name': None, 'days_left': trash.days_left(r[6])} for r in rows]
+             'group': None, 'entity_name': None, 'days_left': trash.days_left(r[6], hold=hold)} for r in rows]
 
 
 def trash_count(scope, stranger=False):
@@ -2924,9 +3028,11 @@ def trash_has(doc_id, scope=None, stranger=False):
     return bool(row) and (scope is None or row[0] == scope)
 
 
-def purge_trashed(doc_id=None, scope=None, stranger=False, watch=None):
+def purge_trashed(doc_id=None, scope=None, stranger=False, watch=None, by=None, why='deleted for good'):
     """Delete for good from the trash: one document, a scope's (the person's
-    "empty trash", or the scope's end), or a watched folder's. Returns how many."""
+    "empty trash", or the scope's end), or a watched folder's. Returns how
+    many. `by`: who, for the ledger line (None = no line: a scope's own end
+    razes its ledger too)."""
     with get_connection() as conn:
         if doc_id is not None:
             ids = [int(doc_id)] if conn.execute('SELECT 1 FROM documents_trash WHERE id = ?',
@@ -2939,9 +3045,13 @@ def purge_trashed(doc_id=None, scope=None, stranger=False, watch=None):
                                               + (_DOC_STRANGER if stranger else ''), (scope,)).fetchall()]
         else:
             ids = []
-        n = _trash_purge(conn, ids)
+        gone = [(r[0], r[1], 'knowledge', r[2]) for r in conn.execute(
+            f"SELECT id, scope, COALESCE(wr_private, 0) FROM documents_trash WHERE id IN ({','.join('?' * len(ids))})",
+            ids).fetchall()] if ids else []
+        dirs = _trash_purge(conn, ids)
         conn.commit()
-    return n
+    _trash_gone({'rows': gone, 'dirs': dirs}, by, why)
+    return len(ids)
 
 
 def remove_document(scope, doc_id, private_key=None, permanent=False, by='ai'):
@@ -2989,6 +3099,25 @@ def remove_document(scope, doc_id, private_key=None, permanent=False, by='ai'):
         return (f"[doc {did}] \"{title}\" comes from a folder the user has Sapphire watch. Its file is theirs, and "
                 f"the next scan would bring it back: tell them to remove the file from that folder, or to stop "
                 f"watching it. Nothing was changed."), False
+    if did != asked:
+        # An OLD number (the one this document had before the renumbering) that is
+        # somebody's number NOW never picks: with memory [12] and the document that
+        # used to be 12, delete_document(12) trashed the document and said so. A
+        # number that is current beats a number that was. Cannot tell = the same.
+        kind = 'unknown' if pt is not None else None       # no palace beside it: no memory has any number
+        try:
+            if pt is not None:
+                with pt._get_connection() as mind:
+                    now = mind.execute('SELECT layer FROM chunks WHERE id = ?', (asked,)).fetchone()
+                kind = None if not now else ('goal' if now[0] == 'goals' else 'memory')
+        except Exception:
+            pass
+        if kind:
+            taken = f"[{asked}] is a {kind}'s number now." if kind != 'unknown' else \
+                f"Whether [{asked}] is a memory's number now could not be checked just now."
+            return (f"{taken} The document that used to be [doc {asked}] is "
+                    f"[doc {did}] \"{title}\": delete_document(document_id={did}) deletes that one. "
+                    f"Nothing was changed."), False
     if permanent and did != asked:
         return (f"[doc {asked}] is the number this document had before; it is [doc {did}] \"{title}\" now. "
                 f"Deleting for good takes its number now. Nothing was changed."), False

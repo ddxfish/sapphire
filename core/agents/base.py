@@ -143,9 +143,18 @@ class Agent:
             elif self.status in ('running', 'waiting'):
                 self.status = 'done'
         except Exception as e:
-            logger.error(f"Agent {self.name} ({self.kind}) failed: {e}", exc_info=True)
+            from core import log_safe
+            private = bool(getattr(self, 'privacy', True))      # a private agent's words stay out of the log...
+            try:
+                from core.agents.engine import AgentManager        # ...and one whose chat is private NOW
+                private = private or bool(self.chat and AgentManager._chat_private(self.chat))
+            except Exception:
+                private = True
+            logger.error(f"Agent {self.name} ({self.kind}) failed: {log_safe.err(e, private=private)}",
+                         exc_info=log_safe.exc(e, private=private))
             self.status = 'failed'
-            self.error = str(e)
+            self.error = str(e)                 # for its own chat's report (the chat's own store)
+            self.error_kind = type(e).__name__  # for a row or an event outside that chat
         finally:
             self._end_time = time.time()
             self._engine.release_carrier(token)

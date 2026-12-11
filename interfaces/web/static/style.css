@@ -4427,6 +4427,12 @@ div.hb-response-summary {
     transition: opacity var(--transition-fast);
 }
 
+/* a remote picture that was not loaded (a private chat): shared/inline-md.js */
+.message-content .chat-img-pending {
+    display: inline-block; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px;
+    color: var(--text-muted); font-size: var(--font-sm); cursor: pointer;
+}
+.message-content .chat-img-pending:hover { color: var(--text); border-style: solid; }
 .message-content .chat-img:hover {
     opacity: 0.85;
 }

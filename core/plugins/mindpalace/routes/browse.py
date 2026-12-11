@@ -79,9 +79,15 @@ _CHUNK_COLS = ('c.id, c.layer, c.content, c.entity_id, e.name, c.tier, '
 
 
 def status(query=None, **_):
-    """Dispatcher probe + header counts. 200 here == palace active."""
+    """Dispatcher probe + header counts. 200 here == palace active. A memory
+    file that failed its check answers with `closed` (what the check said and
+    the file's name): the Mind pages show that, with the two things the person
+    can do here (store_action below)."""
     pt = _pt()
     if not pt._ensure_db():
+        state = pt.store_state()
+        if state.get('closed'):
+            return {'error': 'her memory is closed: its file failed its check', 'closed': state}, 503
         return {'error': 'mind database unavailable'}, 500
     scope = (query or {}).get('scope')
     with pt._get_connection() as conn:
@@ -100,6 +106,28 @@ def status(query=None, **_):
     from plugins.mindpalace.tools import import_tools
     return {'active': True, 'layers': dict(rows), 'entities': ents, 'edges': edges,
             'import_finished': import_tools.import_finished()}
+
+
+START_EMPTY_WORDS = 'START EMPTY'
+
+
+def store_action(body=None, **_):
+    """The person's two acts on a memory file that failed its check (browser
+    only): `check` looks again (a good file was put back, or the damage was a
+    bad read), `start_empty` sets the file aside WHOLE and starts an empty
+    memory. The second needs the words typed: nothing else in the app ever
+    starts her memory over."""
+    pt = _pt()
+    b = body or {}
+    action = (b.get('action') or '').strip()
+    if action == 'check':
+        return pt.store_check_again()
+    if action == 'start_empty':
+        if (b.get('confirm') or '').strip().upper() != START_EMPTY_WORDS:
+            return {'error': f'type {START_EMPTY_WORDS} to confirm'}, 400
+        state = pt.store_start_empty()
+        return (state, 409) if state.get('error') else state
+    return {'error': f'unknown action: {action}'}, 400
 
 
 def list_layers(query=None, **_):

@@ -136,6 +136,7 @@ class _Chat:
         self.alive = False
         self.thread = None
         self.idle_since = None
+        self.in_hand = False        # the drainer holds a picked item outside both lanes (keep_private_lines waits for it)
 
 
 _chats = {}                   # (person, chat name) -> _Chat
@@ -599,6 +600,79 @@ def _push_back(c, picked):
         q = c.now_q if items[0].lane == 'now' else c.later_q
         for it in reversed(items):
             q.appendleft(it)
+        c.in_hand = False
+
+
+def _line_of(it):
+    """The words of a person's own line waiting in the `now` lane, or ''. A
+    typed send keeps them in its payload; a spoken one (a satellite, the
+    phone) in `text`. A continue, a regenerate or a prefill is no line."""
+    if it.lane != 'now':
+        return ''
+    if it.source == 'web' and not (it.fold_key or '').startswith('web'):
+        return ''
+    words = it.payload.get('text') if isinstance(it.payload, dict) else None
+    return str(words or it.text or '').strip()
+
+
+KEEP_WAIT_S = 1.5             # how long the seal waits for a line the drainer has in its hand
+
+
+def keep_private_lines(write, wait_s=KEEP_WAIT_S) -> int:
+    """The vault is sealing (prompt_vault.lock calls this: the key is still
+    there, the private turns are stopped, nothing new can start). A line the
+    person sent into a PRIVATE chat and that still waits here was refused the
+    moment the chat sealed: its words went back to a box that the lock then
+    cleared, so it was lost. It is KEPT: `write(chat, text)` puts it in the
+    chat as their row, encrypted with the rest, unanswered (Krem's ruling,
+    2.18). Written before the seal or not at all: afterwards nothing can
+    encrypt it, and it is dropped as before.
+
+    Only a chat that is private NOW: a line put while a chat was private that
+    is public now never ran public and is never written there either (privacy
+    rolls downhill). Machines' `later` items are not touched: they wait for
+    the unlock. Pictures and files of a kept line are not kept. Returns how
+    many lines were kept. Never raises: a lock must not fail on a queue."""
+    kept, deadline = 0, time.monotonic() + max(0.0, wait_s)
+    while True:
+        waiting = False
+        with _lock:
+            chats = list(_chats.values())
+        for c in chats:
+            try:
+                with c.lock:
+                    lines = [it for it in c.now_q if _line_of(it)]
+                    busy = c.in_hand
+                if not lines and not busy:
+                    continue
+                with acting.as_(c.person, 'house'):
+                    private = _chat_private(c.name) is True
+                if not private:
+                    continue
+                waiting = waiting or busy           # the drainer bounces off the seal and puts it back in a moment
+                for it in lines:
+                    with c.lock:
+                        if it not in c.now_q:
+                            continue                # the drainer picked it meanwhile: the next pass
+                        c.now_q.remove(it)
+                    done = False
+                    try:
+                        with acting.as_(c.person, 'house'):
+                            done = bool(write(c.name, _line_of(it)))
+                    except Exception as e:
+                        logger.warning(f"[INBOX] a line waiting at the seal was not kept ({type(e).__name__})")
+                    if done:
+                        kept += 1
+                        _dropped(it, 'The vault locked: your message was kept in the private chat, unanswered.', 'kept')
+                    else:
+                        with c.lock:
+                            c.now_q.appendleft(it)  # not written: it is refused at the seal, as before
+                _changed(c)
+            except Exception as e:
+                logger.warning(f"[INBOX] the seal's look at a chat's line failed ({type(e).__name__}: {e})")
+        if not waiting or time.monotonic() >= deadline:
+            return kept
+        time.sleep(0.05)
 
 
 def _expire(c):
@@ -665,6 +739,7 @@ def _drain_loop(c):
         c.wake.clear()
         _expire(c)
         with c.lock:
+            c.in_hand = False                       # whatever was picked last time round has run, gone back or been dropped
             empty = not c.now_q and not c.later_q
             if empty:
                 if c.idle_since is None:
@@ -686,6 +761,7 @@ def _drain_loop(c):
         hinted_since = None
         with c.lock:
             picked = _pick(c)
+            c.in_hand = picked is not None
         if picked is None:
             continue
         needs_organ = (picked[0] if isinstance(picked, list) else picked).run is None
@@ -710,15 +786,18 @@ def _drain_loop(c):
         if why:
             for it in items:
                 _dropped(it, why, 'sealed' if 'sealed' in why else 'gone')
+            c.in_hand = False
             _changed(c)
             continue
         picked = _gated(c, picked)                  # each door's own run-time rule
         if picked is None:
+            c.in_hand = False
             _changed(c)
             continue
         _changed(c)                                 # the chip counts what WAITS - the picked item runs now
         try:
             _run(c, picked)
+            c.in_hand = False                       # (a lock that waited on it waited a second and a half for nothing)
             backoff = BACKOFF_MIN
         except _Busy:
             _push_back(c, picked)                   # a typed turn won the race

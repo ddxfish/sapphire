@@ -24,16 +24,33 @@ privacy as they were, because that person may be gone by the time it returns.
 A restored row takes its OWN number back: the palace's counter never hands a
 number out twice (tools/ids.py), so it is still free.
 
+THE CLOCK (2026-12-11, Krem's ruling). The sweep trusted the wall clock: a
+backup older than KEEP_DAYS, restored to get back what was deleted, had its
+whole trash removed at the first open, and a clock that jumped ahead emptied
+it at once. Each store now keeps when it was last swept. A store that has
+not been swept for more than GAP_DAYS (a restore, a long stop, a clock that
+moved, the first start with this code) removes NOTHING for HOLD_DAYS: the
+person has a week to take things back out. A gap this process can VOUCH for
+(it swept before, and its stopwatch and its clock agree about the time since:
+`vouch`) is only days with nobody asking, and holds nothing. While she is in
+use the trash is swept twice a day (palace_tools.trash_tick).
+And nothing leaves the trash for good without a ledger line that says which
+numbers went, by whom and why: never their words.
+
 All functions work on the caller's mind.db cursor, inside its transaction.
 """
 import json
 import logging
 import math
+import time
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
 KEEP_DAYS = 30
+GAP_DAYS = 3            # not swept for longer than this: the store was away
+HOLD_DAYS = 7           # ...and nothing is removed for this long after it comes back
+SWEPT, HOLD = 'trash_swept', 'trash_hold'       # the two stamps, per store (palace_kv here, lib_meta in the library)
 
 _EXTRA = (('trashed_at', 'TEXT'), ('trashed_by', 'TEXT'), ('trash_group', 'INTEGER'),
           ('edges_json', 'TEXT'), ('entity_name', 'TEXT'), ('entity_private', 'INTEGER'))
@@ -44,8 +61,9 @@ def _chunk_cols(cursor):
 
 
 def ensure(cursor):
-    """The table, in step with `chunks`, and anything past its days removed.
-    Called as the store opens (palace_tools._ensure_db)."""
+    """The table, in step with `chunks`. Called as the store opens
+    (palace_tools._ensure_db), which then seeds the number counter and only
+    then sweeps: the sweep's ledger line takes a number."""
     cursor.execute('CREATE TABLE IF NOT EXISTS chunks_trash (id INTEGER PRIMARY KEY)')
     have = {r[1] for r in cursor.execute('PRAGMA table_info(chunks_trash)').fetchall()}
     for name, kind in ([(r[1], r[2] or '') for r in cursor.execute('PRAGMA table_info(chunks)').fetchall()]
@@ -53,7 +71,7 @@ def ensure(cursor):
         if name not in have:
             cursor.execute(f'ALTER TABLE chunks_trash ADD COLUMN {name} {kind}')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_chunks_trash_scope ON chunks_trash(scope, trashed_at)')
-    sweep(cursor)
+    cursor.execute('CREATE TABLE IF NOT EXISTS palace_kv (key TEXT PRIMARY KEY, value TEXT)')
 
 
 def _now():
@@ -147,60 +165,175 @@ def restore(cursor, tid):
     return ids, None
 
 
-def purge(cursor, tid=None, scope=None, layer=None):
-    """Remove from the trash for good: one row with its group, or a scope's
-    whole trash (the person's "empty trash"; a scope deleted or wiped), or one
-    layer of it (that layer cleared). Returns how many rows."""
-    if tid is not None:
-        ids = _group_ids(cursor, tid)
-        if not ids:
-            return 0
-        cursor.execute(f"DELETE FROM chunks_trash WHERE id IN ({','.join('?' * len(ids))})", ids)
-        return len(ids)
-    if scope is None:
-        return 0
-    if layer is not None:
-        cursor.execute('DELETE FROM chunks_trash WHERE scope = ? AND layer = ?', (scope, layer))
-    else:
-        cursor.execute('DELETE FROM chunks_trash WHERE scope = ?', (scope,))
-    return cursor.rowcount
-
-
-def sweep(cursor, days=KEEP_DAYS):
-    """What has been in the trash longer than its days is removed for good.
-    The one place a memory is deleted by nobody's hand, and only a memory
-    somebody already deleted (Krem, 2026-12-06)."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec='seconds')
-    cursor.execute('DELETE FROM chunks_trash WHERE trashed_at < ?', (cutoff,))
-    if cursor.rowcount:
-        logger.info(f"[MINDPALACE] {cursor.rowcount} memory row(s) left the trash after {days} days")
-    return cursor.rowcount
-
-
 STRANGER = ' AND COALESCE(wr_private, 0) = 0 AND COALESCE(entity_private, 0) = 0 AND private_key IS NULL'
 
 
-def days_left(trashed_at, days=KEEP_DAYS):
+def gone_line(record, rows, by, why, what='memory row'):
+    """One ledger line per scope for rows removed from a trash for good.
+    `rows`: (id, scope, layer, private). `record`: ledger.record with whatever
+    cursor the caller rides. The numbers, who and why: never a row's words."""
+    by_scope = {}
+    for rid, scope, layer, private in rows:
+        by_scope.setdefault(scope, []).append((rid, layer, private))
+    for scope, mine in sorted(by_scope.items()):
+        ids = sorted(r[0] for r in mine)
+        shown = ', '.join(f'[{i}]' for i in ids[:12]) + (f' and {len(ids) - 12} more' if len(ids) > 12 else '')
+        layers = {r[1] for r in mine}
+        record(scope, by, 'deleted', layer=layers.pop() if len(layers) == 1 else None,
+               private=any(r[2] for r in mine), detail={'ids': ids, 'why': why},
+               summary=f"removed for good from the trash ({why}): {len(ids)} {what}{'' if len(ids) == 1 else 's'} {shown}")
+
+
+def _record(cursor):
+    from plugins.mindpalace.tools import ledger
+    return lambda *a, **k: ledger.record(*a, cursor=cursor, **k)
+
+
+def purge(cursor, tid=None, scope=None, layer=None, by=None, why='deleted for good', stranger=False):
+    """Remove from the trash for good: one row with its group, or a scope's
+    whole trash (the person's "empty trash"; a scope deleted or wiped), or one
+    layer of it (that layer cleared). Returns how many rows. `by`: who, for
+    the ledger line (None = no line: the scope's own end, which razes its
+    ledger too). `stranger`: only what an API key is shown."""
+    if tid is not None:
+        ids = _group_ids(cursor, tid)
+        where, args = f"id IN ({','.join('?' * len(ids))})", ids
+    elif scope is not None:
+        where, args = 'scope = ?' + (' AND layer = ?' if layer is not None else ''), [scope] + ([layer] if layer is not None else [])
+        ids = True
+    else:
+        ids = []
+    if not ids:
+        return 0
+    if stranger:
+        where += STRANGER
+    rows = cursor.execute(f'SELECT id, scope, layer, COALESCE(wr_private, 0) + COALESCE(entity_private, 0) '
+                          f'FROM chunks_trash WHERE {where}', args).fetchall()
+    if not rows:
+        return 0
+    cursor.execute(f'DELETE FROM chunks_trash WHERE {where}', args)
+    if by:
+        gone_line(_record(cursor), rows, by, why)
+    return len(rows)
+
+
+def _kv(cursor, key, value=None):
+    if value is None:
+        row = cursor.execute('SELECT value FROM palace_kv WHERE key = ?', (key,)).fetchone()
+        return row[0] if row else None
+    cursor.execute('INSERT OR REPLACE INTO palace_kv (key, value) VALUES (?, ?)', (key, value))
+
+
+def _when(stamp):
     try:
-        gone = datetime.fromisoformat(trashed_at) + timedelta(days=days)
-        left = (gone - datetime.now(timezone.utc)).total_seconds() / 86400
+        t = datetime.fromisoformat(stamp)
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+VOUCH_SLACK_S = 3600
+
+
+def vouch(state) -> bool:
+    """Did THIS process sweep this store before, with its stopwatch and its
+    clock agreeing about the time since? Then a long gap between two sweeps
+    is days with nobody asking (she had no tool call, nobody opened the
+    page), not a restore, a stop or a clock that moved: without this a
+    long-running install used once a week held its trash for ever. `state`:
+    the store's object in this process (PalaceStore, LibraryState); the mark
+    lives there and nowhere on disk, so a new process never vouches for the
+    last one. A machine that slept counts as away (the stopwatch stood)."""
+    now = (time.monotonic(), time.time())
+    was = getattr(state, 'swept_at', None)
+    try:
+        state.swept_at = now
+    except Exception:
+        return False
+    return bool(was) and abs((now[1] - was[1]) - (now[0] - was[0])) < VOUCH_SLACK_S
+
+
+def hold_until(swept, hold, has_rows, now, vouched=False):
+    """Until when this store's trash is held (a datetime), or None. `swept`,
+    `hold`: the store's two stamps as it kept them. Shared by both stores.
+     - never swept by this code, and rows in it: held (a file from before the
+       stamps, or a backup of one);
+     - last swept more than GAP_DAYS ago, and this process cannot vouch for
+       the time between (`vouched`): held (it was away);
+     - a hold never reaches further than HOLD_DAYS from now: a clock that
+       jumped ahead and came back does not hold the trash for years.
+    A clock that moved BACK holds nothing: rows only look younger."""
+    cap = now + timedelta(days=HOLD_DAYS)
+    held, last = _when(hold), _when(swept)
+    if last is None:
+        if has_rows:
+            held = cap
+    elif not vouched and now - last > timedelta(days=GAP_DAYS):
+        held = cap
+    if held is not None and held > cap:
+        held = cap
+    return held if held is not None and held > now else None
+
+
+def held(cursor):
+    """The hold as the last sweep left it (a datetime still ahead), or None."""
+    t = _when(_kv(cursor, HOLD))
+    return t if t is not None and t > datetime.now(timezone.utc) else None
+
+
+def sweep(cursor, days=KEEP_DAYS, state=None):
+    """What has been in the trash longer than its days is removed for good,
+    unless the store is held (the clock rule above). The one place a memory is
+    deleted by nobody's hand, and only a memory somebody already deleted
+    (Krem, 2026-12-06). Each removal is a ledger line."""
+    now = datetime.now(timezone.utc)
+    has_rows = cursor.execute('SELECT 1 FROM chunks_trash LIMIT 1').fetchone() is not None
+    until = hold_until(_kv(cursor, SWEPT), _kv(cursor, HOLD), has_rows, now,
+                       vouched=vouch(state) if state is not None else False)
+    _kv(cursor, SWEPT, now.isoformat(timespec='seconds'))
+    _kv(cursor, HOLD, until.isoformat(timespec='seconds') if until else '')
+    if until:
+        if has_rows:
+            logger.info(f"[MINDPALACE] the trash is held until {until.isoformat(timespec='minutes')}: nothing is removed")
+        return 0
+    cutoff = (now - timedelta(days=days)).isoformat(timespec='seconds')
+    rows = cursor.execute('SELECT id, scope, layer, COALESCE(wr_private, 0) + COALESCE(entity_private, 0) '
+                          'FROM chunks_trash WHERE trashed_at < ?', (cutoff,)).fetchall()
+    if not rows:
+        return 0
+    cursor.execute('DELETE FROM chunks_trash WHERE trashed_at < ?', (cutoff,))
+    gone_line(_record(cursor), rows, 'system', f'{days} days in the trash')
+    logger.info(f"[MINDPALACE] {len(rows)} memory row(s) left the trash after {days} days")
+    return len(rows)
+
+
+def days_left(trashed_at, days=KEEP_DAYS, hold=None):
+    """Days until this row is removed. `hold`: the store's hold (a datetime):
+    while it stands nothing goes, so the page never says "gone today"."""
+    try:
+        now = datetime.now(timezone.utc)
+        gone = _when(trashed_at) + timedelta(days=days)
+        if hold is not None and hold > gone:
+            gone = hold
+        left = (gone - now).total_seconds() / 86400
         return max(0, math.ceil(left))          # "30 days" the moment it is deleted, "1 day" through its last one
     except (TypeError, ValueError):
         return None
 
 
-def listing(cursor, scope, stranger=False, limit=500):
+def listing(cursor, scope, stranger=False, limit=500, state=None):
     """What is in a scope's trash, newest first. `stranger`: an API key reading
     the page is not shown private-model rows (its own mark, or its person's as
     it was when the row left) nor keyed ones, as on every Mind page."""
-    sweep(cursor)
+    sweep(cursor, state=state)
+    hold = held(cursor)
     rows = cursor.execute(
         'SELECT id, layer, content, label, private_key, meta, created, trashed_at, trashed_by, trash_group, '
         'entity_name, wr_private FROM chunks_trash WHERE scope = ?' + (STRANGER if stranger else '')
         + ' ORDER BY trashed_at DESC, id DESC LIMIT ?', (scope, int(limit))).fetchall()
     return [{'id': r[0], 'layer': r[1], 'content': r[2], 'label': r[3], 'private_key': r[4],
              'created': r[6], 'trashed_at': r[7], 'trashed_by': r[8], 'group': r[9],
-             'entity_name': r[10], 'private_model': bool(r[11]), 'days_left': days_left(r[7])} for r in rows]
+             'entity_name': r[10], 'private_model': bool(r[11]), 'days_left': days_left(r[7], hold=hold)} for r in rows]
 
 
 def count(cursor, scope, stranger=False):

@@ -80,11 +80,12 @@ async def get_history(request: Request, chat: str = None, _=Depends(require_logi
             raise HTTPException(status_code=404, detail=f"Chat '{chat}' not found")
         chat_name = chat
         prompt_content = ""
+        chat_private = True                  # cannot tell = private (the page then loads no remote picture)
         try:
             from core import prompts as _prompts
             _cs = sm.read_chat_settings(chat) or {}
             _pn = _cs.get("prompt") or 'default'
-            _private = bool(_cs.get("private_chat"))
+            _private = chat_private = bool(_cs.get("private_chat"))
             # rendered FOR that chat (the vault's reader rule), as its turn
             # builds it (core/brain.py): `default` and a prompt that is not
             # there are the outfit an ordinary chat may wear
@@ -104,6 +105,10 @@ async def get_history(request: Request, chat: str = None, _=Depends(require_logi
         _not_for_a_key_while_private_is_open(sm)
         raw_messages = sm.get_messages_for_display()
         chat_name = sm.get_active_chat_name()
+        try:
+            chat_private = bool((sm.get_chat_settings() or {}).get("private_chat"))
+        except Exception:
+            chat_private = True
         # the prompt its next turn builds (core/brain.py), for the context meter
         try:
             from core.brain import open_brain
@@ -131,6 +136,10 @@ async def get_history(request: Request, chat: str = None, _=Depends(require_logi
         "messages": display_messages,
         "chat_name": chat_name,
         "context": budget.meter(chat_name, total_used),
+        # The page draws a remote picture (`![](https://…)`) only where this is False:
+        # drawn in a private chat, the browser itself sends the address, and the chat's
+        # words with it (interfaces/web/static/shared/inline-md.js).
+        "private": chat_private,
     }
     # F2 latch: unreadable rows were skipped at load — chat is read-only.
     # Absent key = healthy (additive; old frontends unaffected).
@@ -380,7 +389,7 @@ async def handle_chat_stream(request: Request, _=Depends(require_login), system=
     item = inbox.Item(run=_body, run_folded=_body, fold_key='web' if not (cont_in or prefill_in or skip_in) else '',
                       source='web', lane='now', payload=payload)
     ticket_box['ticket'] = item.ticket
-    item.on_drop = lambda why: _ticket_dropped(item.ticket, why)    # × on the bubble, a sealed chat, a restart
+    item.on_drop = lambda why: _ticket_dropped(item.ticket, why, kept=item.drop_kind == 'kept')    # × on the bubble, a sealed chat, a restart
     _ticket_note(item.ticket, chat=chat_key, item=item, started=started)
     try:
         inbox.put(chat_key, item)
@@ -424,6 +433,23 @@ def _ticket_note(ticket, **fields):
         e.update(fields)
 
 
+def forget_private_tickets(private) -> int:
+    """The vault locked (prompt_vault.lock). A finished turn's ticket keeps its
+    replay ring (the reply, tool arguments and results) for TICKET_KEEP_S so a
+    tab can reattach: a private chat's is let go now. The attach route already
+    answers "sealed" for it; this is the plain copy in memory. `private(chat)`
+    says which chats. Returns how many tickets were emptied."""
+    n = 0
+    with _TICKETS_LOCK:
+        for e in _TICKETS.values():
+            if (e.get('turn') is not None or e.get('item') is not None) and e.get('chat') and private(e['chat']):
+                e['turn'] = e['item'] = None
+                if e.get('ended') is None:
+                    e['ended'] = time.monotonic()
+                n += 1
+    return n
+
+
 def _ticket_lookup(ticket):
     """The ticket's note, for the person whose send it was; None for anyone else."""
     mine = acting.person()
@@ -447,11 +473,13 @@ def _ticket_event(ticket, state, reason=''):
         logger.debug(f"[CHAT-STREAM] inbox_ticket not published: {e}")
 
 
-def _ticket_dropped(ticket, why):
+def _ticket_dropped(ticket, why, kept=False):
     # A dropped item never ran: close its note (the payload - text, pasted
     # images - must not sit in memory for the process lifetime) and tell the tab.
+    # kept: the vault locked and the line was written into its private chat,
+    # unanswered (inbox.keep_private_lines): the tab must NOT put the words back.
     _ticket_note(ticket, ended=time.monotonic(), item=None)
-    _ticket_event(ticket, 'dropped', why)
+    _ticket_event(ticket, 'kept' if kept else 'dropped', why)
 
 
 def _sse_line(event):
@@ -523,7 +551,7 @@ def _turn_response(item, started, chat_key, sock, sock_lock):
                         item.reply.result(timeout=0)
                     except Exception as e:
                         why = str(e)
-                    yield f"data: {json.dumps({'type': 'queued_dropped', 'reason': why})}\n\n"
+                    yield f"data: {json.dumps({'type': 'queued_dropped', 'reason': why, 'kept': item.drop_kind == 'kept'})}\n\n"
                     return
                 if started.done():
                     # the drainer ran us in the gap with no socket waiting (folded, or

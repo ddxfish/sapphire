@@ -52,6 +52,7 @@ on('inbox_ticket', (d) => {
     if (d.state === 'started') ctl.started();
     else if (d.state === 'merged') ctl.merged();
     else if (d.state === 'dropped') ctl.dropped(d.reason || 'dropped');
+    else if (d.state === 'kept') ctl.kept();
 });
 const checkPending = () => { for (const ctl of pending.values()) ctl.checkIn(); };
 on('bus_connected', checkPending);
@@ -227,7 +228,7 @@ export async function handleSend({ refocus = true, text = null, attach = true } 
             ctl.state = 'queued';               // the socket closes after this line
             pulse(position);
         },
-        onQueuedDropped: (reason) => ctl.dropped(reason),
+        onQueuedDropped: (reason, kept) => kept ? ctl.kept() : ctl.dropped(reason),
         onMerged: () => ctl.merged(),
     };
 
@@ -406,6 +407,11 @@ export async function handleSend({ refocus = true, text = null, attach = true } 
     ctl.dropped = (reason) => {
         restoreDraft();
         ui.showToast(`Not sent: ${reason}`, 'warning');
+        release();
+    };
+    ctl.kept = () => {                          // the vault locked with this line still waiting: it is IN the private chat now,
+        solid();                                // unanswered, so the words do not go back in the box (the lock clears that box)
+        ui.showToast('The vault locked. Your message was kept in the private chat, unanswered.', 'info');
         release();
     };
     ctl.checkIn = () => {                       // visibility / online / bus reconnect / the slow belt

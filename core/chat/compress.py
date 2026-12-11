@@ -62,6 +62,10 @@ _job: Dict[str, Any] = {"running": False, "done": False}
 # to stop, and its row in the notification center is theirs. Kept beside the
 # job, never in it: the job is served as JSON (hunt, v3 rung 4).
 _job_owner = None
+# Is the job in the slot a private chat's (or one whose privacy could not be
+# read)? Its name, progress, result and error are then served to nobody while
+# the vault is locked (get_job_status).
+_job_private = False
 
 
 def _mine() -> bool:
@@ -1345,8 +1349,23 @@ def get_job_status() -> Dict[str, Any]:
     result), and nothing once it has ended."""
     with _job_lock:
         if _mine():
-            return dict(_job)
+            job = dict(_job)
+            if _job_private and _sealed():
+                # the status route served a sealed chat's NAME and its last error to the
+                # person's own browser for as long as the process lived
+                for k in ("chat", "progress", "error", "result"):
+                    job.pop(k, None)
+            return job
         return {"running": bool(_job.get("running")), "done": False, "someone_elses": bool(_job.get("running"))}
+
+
+def _sealed() -> bool:
+    """Is the vault there and locked? Cannot tell = yes."""
+    try:
+        from core import prompt_vault
+        return prompt_vault.vault_exists() and not prompt_vault.vault_unlocked()
+    except Exception:
+        return True
 
 
 def start_compress_job(session_manager, chat_name: str, *, mode: str,
@@ -1428,6 +1447,9 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
         _priv = _read is None or bool(_read.get("private_chat"))    # unreadable: a private chat's until shown otherwise
     except Exception:
         _priv = True
+    global _job_private
+    with _job_lock:
+        _job_private = _priv
 
     def _give_back(why):
         """The slot was taken above. If the job cannot even start (the
@@ -1501,7 +1523,7 @@ def _start_job(session_manager, chat_name: str, mode: str, work, *, begin: str, 
                            body='See the log.' if _priv else str(e))
             with _job_lock:
                 _job.update({"running": False, "done": True, "ok": False,
-                             "error": str(e),
+                             "error": str(e),            # the person's own page; get_job_status withholds it while sealed
                              "finished": datetime.now().isoformat()})
             if on_fail:
                 try:

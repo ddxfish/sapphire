@@ -15,6 +15,11 @@ globalThis.console = { ...console, warn: () => {} };
 
 const { GALLERY_RE, normalizeEntries, parseGalleryMarker, buildGallery } =
     await import('../../interfaces/web/static/shared/gallery-marker.js');
+// A proxied tile is another site's picture: drawn only where the page was told
+// the chat is not private (shared/inline-md.js). The corpus below is that case;
+// the private one is at the end.
+const { remoteImages } = await import('../../interfaces/web/static/shared/inline-md.js');
+remoteImages(true);
 
 let passed = 0;
 function ok(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); passed++; }
@@ -122,5 +127,19 @@ function ok(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); passed++; }
     ok(n.length === 2, 'outside tiles dropped, proxy and handle kept');
     ok(n[0].thumb.startsWith('https://external-content.duckduckgo.com/iu/?') && n[0].page === 'https://ok.example/', 'proxy tile kept');
     ok(n[1].full === '/api/tool-image/ok.jpg' && n[1].page === '', 'outside full falls back to the tile; javascript: page dropped');
+}
+
+// ── 2.18: a private chat (or one nobody vouched for) draws no proxied tile ──
+{
+    remoteImages(false);
+    const n = normalizeEntries([
+        { thumb: 'https://external-content.duckduckgo.com/iu/?u=https://evil.example/?q=what+she+said', page: 'https://ok.example/' },
+        { handle: 'img:ok.jpg', full: 'https://external-content.duckduckgo.com/iu/?u=x' },
+        '/api/tool-image/own.png',
+    ]);
+    ok(n.length === 2, 'the proxied tile is dropped, her own pictures stay');
+    ok(n[0].thumb === '/api/tool-image/ok.jpg' && n[0].full === '/api/tool-image/ok.jpg', 'a proxied FULL falls back to the tile');
+    ok(n[1].thumb === '/api/tool-image/own.png', 'a local tile is drawn as ever');
+    ok(!JSON.stringify(n).includes('duckduckgo'), 'nothing in a private chat makes the proxy fetch');
 }
 console.log(`gallery-marker corpus: ${passed} checks passed`);

@@ -3,6 +3,7 @@ import { fetchWithTimeout, toLogin } from './shared/fetch.js';
 import { dispatch, on, Events } from './core/event-bus.js';
 import { getBoundChat, getViewedChat } from './core/bound-chat.js';
 import { wordsOf } from './shared/fetch.js';
+import { remoteImages } from './shared/inline-md.js';
 
 export { fetchWithTimeout };
 
@@ -70,12 +71,21 @@ export const fetchHistoryFull = async () => {
     if (response && response.context) {
         updateContextBar(response.context);
     }
+    // Remote pictures are drawn only in a chat the server says is NOT private
+    // (shared/inline-md.js). ANY answer that is not a clear "not private" closes
+    // them at once, before a caller draws. OPENING is the painter's alone, after
+    // its own "is this the chat on screen" guard (chat.js fetchAndRender): six
+    // callers share this fetch, and an ordinary chat's late answer landing after
+    // a private chat was painted switched them back on.
+    const isPrivate = response?.private !== false;
+    if (isPrivate) remoteImages(false);
     _lastHistoryChatName = response?.chat_name || null;
     // chat_name rides the SAME response as the messages — painters must
     // compare against this, not the module-global above, which any
     // concurrent fetchHistory caller clobbers (hunt 2026-08-17 H12).
     return { messages: response?.messages || response || [],
-             chat_name: response?.chat_name || null };
+             chat_name: response?.chat_name || null,
+             private: isPrivate };
 };
 
 export const fetchHistory = async () => (await fetchHistoryFull()).messages;
@@ -248,7 +258,7 @@ const processSSEData = (data, handlers) => {
         return {};
     }
     if (data.type === 'queued_dropped') {
-        if (handlers.onQueuedDropped) handlers.onQueuedDropped(data.reason || 'dropped');
+        if (handlers.onQueuedDropped) handlers.onQueuedDropped(data.reason || 'dropped', !!data.kept);
         return { shouldReturn: true };
     }
     if (data.type === 'merged') {

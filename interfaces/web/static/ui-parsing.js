@@ -8,6 +8,26 @@ import { parseStageMarker, buildStageCards } from './shared/stage-marker.js';
 import { thinkSegments, stripThink, isSeedThink } from './shared/think.js';
 import { proseBlocks, dedent } from './shared/prose.js';
 import { inlineMarkdown as processInlineMarkdown } from './shared/inline-md.js';
+
+// A remote picture that was not loaded (shared/inline-md.js: a private chat,
+// or a chat nobody vouched for) loads when the person asks for it.
+if (typeof document !== 'undefined') {
+    const load = (e) => {
+        const el = e.target?.closest?.('.chat-img-pending');
+        if (!el || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const img = document.createElement('img');
+        img.src = el.dataset.src;
+        img.alt = el.dataset.alt || '';
+        img.className = 'chat-img';
+        img.referrerPolicy = 'no-referrer';
+        img.loading = 'lazy';
+        el.replaceWith(img);
+    };
+    document.addEventListener('click', load, true);
+    document.addEventListener('keydown', load, true);
+}
 import { errWords } from './shared/fetch.js';
 
 let globalThinkCounter = 0;

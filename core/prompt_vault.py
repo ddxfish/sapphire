@@ -675,6 +675,7 @@ def lock(reason="", wait=False) -> bool:
         try:
             if held:
                 _stop_turns(held)
+            _keep_queued_lines()   # key still present: a line that waited is written, encrypted, or not at all
             _flush_active_chat()   # key still present: the private chat saves encrypted
         finally:
             with _v().lock:
@@ -732,6 +733,7 @@ def lock(reason="", wait=False) -> bool:
         ghost_messages.forget_all()       # the sidebar's "last ghost" memory, every chat
     except Exception:
         pass
+    _forget_private_memory()
     _fire_plugin_hook("vault_locked")
     _publish("vault_changed")
     return True
@@ -886,6 +888,64 @@ def _reeval_degraded_chats():
         get_system().llm_chat.session_manager.reeval_degraded_chats()
     except Exception as e:
         logger.warning(f"[VAULT] degraded-chat re-eval skipped: {e}")
+
+
+def _forget_private_memory():
+    """After the seal: the plain copies of a private chat's words this
+    process still holds outside the chat store. The token counter's cache is
+    keyed by the TEXT it counted (every message and prompt, 8192 of them); a
+    finished turn's ticket keeps its replay ring for three minutes; a frame
+    shown to her waits ten. None is served to anyone while sealed (their
+    routes ask first), but "locked" should mean the words are not lying
+    about. Each in its own try: a lock never fails on a cache."""
+    try:
+        from core.chat import history
+        history._count_tokens_cached.cache_clear()
+    except Exception as e:
+        logger.debug(f"[VAULT] token cache not cleared at lock: {type(e).__name__}")
+    try:
+        from core.api_fastapi import get_system
+        sm = get_system().llm_chat.session_manager
+
+        def private(chat):
+            # after the seal a private chat IS a hidden one. Asked that alone: a
+            # settings read that hiccups must not take an ordinary chat's live
+            # ticket (its Stop, its reattach) with it.
+            try:
+                return sm.is_chat_hidden(chat) is True
+            except Exception:
+                return True
+    except Exception as e:
+        logger.debug(f"[VAULT] private memory not looked at after lock: {type(e).__name__}")
+        return
+    for what, forget in (('tickets', 'core.routes.chat:forget_private_tickets'),
+                         ('perception', 'core.perception:forget_private')):
+        try:
+            import importlib
+            mod, fn = forget.split(':')
+            getattr(importlib.import_module(mod), fn)(private)
+        except Exception as e:
+            logger.debug(f"[VAULT] {what} not cleared at lock: {type(e).__name__}")
+
+
+def _keep_queued_lines():
+    """Lock step, BEFORE the key drops: a line the person sent into a private
+    chat that is still waiting behind her reply is written into that chat as
+    their row (core/chat/inbox.keep_private_lines has the rule). A chat still
+    streaming after its stop is not waited for: the line is then dropped at
+    the seal, as it always was. Never raises."""
+    try:
+        from core.api_fastapi import get_system
+        from core.chat import inbox
+        sm = get_system().llm_chat.session_manager
+
+        def write(chat, text):
+            return sm.append_messages_to_chat(chat, [{'role': 'user', 'content': text}], max_wait_if_streaming=2.0)
+        kept = inbox.keep_private_lines(write)
+        if kept:
+            logger.info(f"[VAULT] {kept} line(s) waiting in a private chat were kept in it, unanswered")
+    except Exception as e:
+        logger.warning(f"[VAULT] lines waiting at the lock were not looked at: {type(e).__name__}")
 
 
 def _flush_active_chat():

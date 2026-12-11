@@ -52,14 +52,41 @@ def list_trash(query=None, **_):
     stranger = pt.token_at_the_page()
     with pt._get_connection() as conn:
         cur = conn.cursor()
-        rows = _trash().listing(cur, scope, stranger=stranger)
+        rows = _trash().listing(cur, scope, stranger=stranger, state=pt._store())
         conn.commit()                       # the listing removes what is past its days
     try:
         rows += _lib().trash_listing(scope, stranger=stranger)
     except Exception as e:
         logger.warning(f"[MINDPALACE] the library's trash could not be read: {e}")
     rows.sort(key=lambda r: (r.get('trashed_at') or '', r['id']), reverse=True)
-    return {'trash': rows, 'count': len(rows), 'keep_days': _trash().KEEP_DAYS}
+    return {'trash': rows, 'count': len(rows), 'keep_days': _trash().KEEP_DAYS, 'held_days': _held_days(pt)}
+
+
+def _held_days(pt):
+    """Days the trash is still held (either store), or 0: tools/trash.py, the clock."""
+    import math
+    from datetime import datetime, timezone
+    ends = []
+    try:
+        with pt._get_connection() as conn:
+            ends.append(_trash().held(conn.cursor()))
+        lib = _lib()
+        with lib.get_connection() as lconn:
+            ends.append(lib._trash_held(lconn))
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] the trash's hold could not be read: {e}")
+    ends = [e for e in ends if e]
+    return math.ceil((max(ends) - datetime.now(timezone.utc)).total_seconds() / 86400) if ends else 0
+
+
+def _kind(query, body):
+    """Which trash a number is meant for, when the page says ('document' or
+    'memory'). One counter numbers both, but a counter that once started over
+    left the same number in each: "delete for good" on a document's card then
+    removed the MEMORY of that number, because the memories' trash was looked
+    in first. The page says which card was clicked; nothing said = as before."""
+    kind = str((query or {}).get('kind') or (body or {}).get('kind') or '').strip().lower()
+    return kind if kind in ('document', 'memory') else None
 
 
 def _document(tid, stranger):
@@ -70,7 +97,7 @@ def _document(tid, stranger):
         return False
 
 
-def restore(tid=None, **_):
+def restore(tid=None, query=None, body=None, **_):
     pt = _pt()
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500
@@ -78,9 +105,12 @@ def restore(tid=None, **_):
         tid = int(tid)
     except (TypeError, ValueError):
         return {'error': 'Invalid id'}, 400
+    kind = _kind(query, body)
     with pt._get_connection() as conn:
-        row = _row(conn.cursor(), tid, pt.token_at_the_page())
-    if not row and _document(tid, pt.token_at_the_page()):
+        row = None if kind == 'document' else _row(conn.cursor(), tid, pt.token_at_the_page())
+    if kind == 'document' and not _document(tid, pt.token_at_the_page()):
+        return {'error': 'Not in the trash'}, 404
+    if not row and kind != 'memory' and _document(tid, pt.token_at_the_page()):
         lib = _lib()
         with lib.get_connection() as lconn:
             doc = lconn.execute('SELECT scope, title, private_key, wr_private FROM documents_trash WHERE id = ?',
@@ -115,7 +145,7 @@ def restore(tid=None, **_):
     return {'success': True, 'restored': ids}
 
 
-def delete_for_good(tid=None, **_):
+def delete_for_good(tid=None, query=None, body=None, **_):
     pt = _pt()
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500
@@ -123,13 +153,14 @@ def delete_for_good(tid=None, **_):
         tid = int(tid)
     except (TypeError, ValueError):
         return {'error': 'Invalid id'}, 400
+    kind = _kind(query, body)
     with pt._get_connection() as conn:
         cur = conn.cursor()
-        if not _row(cur, tid, pt.token_at_the_page()):
-            if _document(tid, pt.token_at_the_page()):
-                return {'success': True, 'removed': _lib().purge_trashed(doc_id=tid)}
+        if kind == 'document' or not _row(cur, tid, pt.token_at_the_page()):
+            if kind != 'memory' and _document(tid, pt.token_at_the_page()):
+                return {'success': True, 'removed': _lib().purge_trashed(doc_id=tid, by='user')}
             return {'error': 'Not in the trash'}, 404
-        n = _trash().purge(cur, tid=tid)
+        n = _trash().purge(cur, tid=tid, by='user')
         conn.commit()
     return {'success': True, 'removed': n}
 
@@ -143,14 +174,11 @@ def empty(query=None, body=None, **_):
         return {'error': 'scope required'}, 400
     with pt._get_connection() as conn:
         cur = conn.cursor()
-        if pt.token_at_the_page():          # only what it is shown
-            cur.execute('DELETE FROM chunks_trash WHERE scope = ?' + _trash().STRANGER, (scope,))
-            n = cur.rowcount
-        else:
-            n = _trash().purge(cur, scope=scope)
+        # an API key empties only what it is shown
+        n = _trash().purge(cur, scope=scope, by='user', why='the trash was emptied', stranger=pt.token_at_the_page())
         conn.commit()
     try:
-        n += _lib().purge_trashed(scope=scope, stranger=pt.token_at_the_page())
+        n += _lib().purge_trashed(scope=scope, stranger=pt.token_at_the_page(), by='user', why='the trash was emptied')
     except Exception as e:
         logger.warning(f"[MINDPALACE] the library's trash was not emptied: {e}")
     return {'success': True, 'removed': n}

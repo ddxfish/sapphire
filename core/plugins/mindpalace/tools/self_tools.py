@@ -1716,12 +1716,26 @@ def _librarian_instructions(scope, stage=None, instructions=None):
 
 # ─── Executor ────────────────────────────────────────────────────────────────
 
+# A private chat does not write what every model reads (Krem's vote, 2.18 A4).
+# Her sheet and the librarian's night charters are read on every wake and every
+# night, by whatever model runs then, cloud ones included: a private chat's
+# words written there left the chat for good. Refused HERE, at her tool's door:
+# the person's own editor (routes/self_routes.py) calls write_section too. The
+# shape of the words is schedule_tool.PRIVATE_CHAT_MSG's.
+PRIVATE_SHEET_MSG = ("Nothing was written: this chat is private, and your self sheet is read by every model you run "
+                     "on, cloud ones included. Tell the user they can write it themselves in Mind > Self, or ask you "
+                     "again from an ordinary chat.")
+PRIVATE_CHARTER_MSG = ("Nothing was written: this chat is private, and the librarian's instructions are read by "
+                       "whatever model tends your memory at night. Tell the user, or ask again from an ordinary chat.")
+
+
 def execute(function_name: str, arguments: dict, config) -> tuple:
     try:
         pt = _pt()
         scope = pt._get_current_scope()
         if scope is None:
             return "Memory is disabled for this chat.", False
+        pt.trash_tick()                 # her wake is the one call every day has
 
         if function_name == "read_self":
             return _read_self(scope, section=arguments.get("section"),
@@ -1732,6 +1746,8 @@ def execute(function_name: str, arguments: dict, config) -> tuple:
                                 new_only=bool(arguments.get("new_only", False)),
                                 ids=_parse_ledger_ids(arguments.get("id")))
         elif function_name == "librarian_instructions":
+            if arguments.get("instructions") is not None and pt.in_private_turn():
+                return PRIVATE_CHARTER_MSG, False
             return _librarian_instructions(
                 scope, stage=arguments.get("stage"),
                 instructions=arguments.get("instructions"))
@@ -1741,6 +1757,8 @@ def execute(function_name: str, arguments: dict, config) -> tuple:
                         "the AI — only the user can add entries there via the UI."), False
             if "section" not in arguments or "content" not in arguments:
                 return "update_self needs both section and content.", False
+            if pt.in_private_turn():
+                return PRIVATE_SHEET_MSG, False
             return write_section(scope, arguments.get("section"),
                                  arguments.get("content"))
         else:

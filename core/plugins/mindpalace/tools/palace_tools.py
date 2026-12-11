@@ -22,10 +22,15 @@
 #   - 'global' scope: read-only overlay, AI writes blocked
 #   - private_key: plaintext gate, cross-persona behavioral separation
 #
-# Corruption policy v1: integrity failure → preserve as .corrupted, recreate
-# fresh. No salvage-rebuild yet — in v1 the old DBs remain the source of truth
-# and import_v2 re-runs idempotently, so recovery = re-import. Revisit once
-# the palace holds data that exists nowhere else (librarian output).
+# Corruption policy v2 (2026-12-11, Krem's ruling "B then C"): the palace NEVER
+# starts empty by itself. A failed integrity check that names only index
+# damage is repaired (a copy first; REINDEX and the search index's rebuild
+# touch nothing but what is derived from her rows). Anything else, or a
+# repair that does not pass the check, leaves the file where it is and the
+# palace CLOSED and loud until the person restores a backup, asks for
+# another check, or says "start empty" (store_start_empty: the old file is
+# kept whole beside the new one). v1 moved the file aside and went on with
+# an empty one, on repairable damage too.
 
 import json
 import sqlite3
@@ -70,6 +75,12 @@ class PalaceStore:
         self.path = Path(path)
         self.lock = threading.Lock()            # the open check
         self.ready = False                      # opened, checked, tables in place
+        self.checked = False                    # the integrity check passed this run: a failed SETUP does not run it again
+        self.closed = None                      # what a failed check said: closed until the person acts (never tried again by itself)
+        self.repair_tried = False               # one repair, one copy, per look
+        self.retry_at = 0.0                     # a busy file is not asked again before this (time.monotonic())
+        self.swept_at = None                    # (stopwatch, clock) of this process's last trash sweep (trash.vouch)
+        self.next_sweep = 0.0                   # time.monotonic() of the next trash sweep (trash_tick)
         self.backfill_done = False              # False, True (any provider), or the (provider, dim) it completed under
         self.backfill_running = False
         self.backfill_guard = threading.Lock()
@@ -512,9 +523,32 @@ def _get_db_path():
     return paths.user("memory", "mind.db")
 
 
+BUSY_RETRY_S = 5.0
+
+
+class PalaceClosed(sqlite3.OperationalError):
+    """Her memory is not open: the file failed its check and waits for the
+    person, or it is busy or could not be set up this time. An
+    OperationalError, so a caller that already treats 'locked' as 'not now'
+    treats this the same. The words are for her and for the page."""
+
+
+def not_open_words() -> str:
+    why = _store().closed
+    if why:
+        return ("Memory is closed: the memory file failed its integrity check when it was opened, and it is "
+                "waiting for the user to restore a backup or repair it (the Mind page says how). Nothing can be "
+                "read or saved until then. Not your error: tell the user, and do not retry.")
+    return "Memory is not available right now (the memory file is busy or could not be opened). Try again in a moment."
+
+
 @contextmanager
 def _get_connection():
-    _ensure_db()
+    # A file that is not open is never connected to: the old `_ensure_db()`
+    # with its answer ignored went on to query (and write) a file that had
+    # just failed its check, or one whose tables were never brought in step.
+    if not _ensure_db():
+        raise PalaceClosed(not_open_words())
     conn = sqlite3.connect(_get_db_path(), timeout=10)
     try:
         conn.execute("PRAGMA busy_timeout=10000")
@@ -523,8 +557,10 @@ def _get_connection():
         conn.close()
 
 
-def _safe_rename_corrupted(db_path):
-    """Rename db_path → .db.corrupted, timestamp-suffixed if a prior backup exists."""
+def _set_aside(db_path):
+    """Rename db_path to .db.corrupted (timestamped when one is there already),
+    sidecars with it. Returns the new path, or None when it could not be moved.
+    Only ever on the person's word (store_start_empty)."""
     base_backup = db_path.with_suffix('.db.corrupted')
     if not base_backup.exists():
         target = base_backup
@@ -535,49 +571,171 @@ def _safe_rename_corrupted(db_path):
     # holds its newest writes, and must never sit beside the fresh DB.
     from core.fs_utils import move_db_aside
     if move_db_aside(db_path, target):
-        logger.error(f"[MINDPALACE] Corrupted DB preserved at {target} — "
-                     f"fresh DB will be created; re-run import_v2 to recover copied data")
-        _say_set_aside(target, True)
-        return True
-    logger.error(f"[MINDPALACE] Could not preserve corrupted DB at {target}")
-    _say_set_aside(target, False)
-    return False
+        logger.error(f"[MINDPALACE] the memory file was set aside as {target} on the person's word")
+        return target
+    logger.error(f"[MINDPALACE] could not set the memory file aside as {target}")
+    return None
 
 
-_SAID_ASIDE = set()      # (the memory file's folder, set aside or not) said this run
+def _set_journal_aside(db_path):
+    """The memory file is missing and its journal is not: the journal is kept
+    (renamed, never deleted) so an empty memory can be started beside it.
+    Returns the first new path, or None when one could not be moved."""
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    first = None
+    for suffix in ('-wal', '-journal', '-shm'):
+        src = db_path.with_name(db_path.name + suffix)
+        if not src.exists():
+            continue
+        dst = db_path.with_name(f'{db_path.name}.orphaned.{stamp}{suffix}')
+        try:
+            src.rename(dst)
+        except OSError as e:
+            logger.error(f"[MINDPALACE] could not set the journal {src.name} aside: {e}")
+            return None
+        first = first or dst
+    return first
 
 
-def _say_set_aside(target, moved):
-    """Tell the person, loudly, that her memory file failed its check. This was a
-    line in the log and nothing else: the file was set aside, an EMPTY one took
-    its place, she went on writing into it, and the nightly backup check saw a
-    healthy database (the memory-safety hunt, 2026-12-09). The row names the
-    file, never a memory's words. A failure to say it is itself only logged:
-    it must not stop the open. Said once per run for each case: a move that
-    keeps failing is re-tried on every palace call, and each try re-posted
-    the row and published it again."""
-    said = (str(target.parent), bool(moved))       # by the memory's own folder: one person's notice never silences another's
-    if said in _SAID_ASIDE:
-        return
-    _SAID_ASIDE.add(said)
+def _integrity(db_path) -> list:
+    """What `PRAGMA integrity_check` says, every line (['ok'] = sound). Raises
+    sqlite3.OperationalError for a file that is busy or cannot be opened, and
+    sqlite3.DatabaseError for one SQLite cannot read as a database.
+
+    Opened READ-ONLY. The file is in WAL mode, and an ordinary connection
+    folds the -wal into the file and deletes it as it closes: the check
+    itself rewrote the file it had just failed (measured: after an unclean
+    stop the file's bytes changed and its journal was gone), and "nothing was
+    changed" was not true. Read-only reads the journal and leaves both alone.
+    Only where a read-only open is refused outright is the old way used."""
+    from core.fs_utils import ro_uri
+    try:
+        conn = sqlite3.connect(ro_uri(db_path), uri=True, timeout=10)
+    except sqlite3.OperationalError:
+        conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        return [str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()]
+    finally:
+        conn.close()
+
+
+# The damage a repair may touch: an index out of step with its table, and the
+# search index (FTS5 shadow tables). Both are DERIVED from her rows. Anything
+# else the check says (a page, the freelist, a tree) is damage to the file
+# itself: a rebuild allocates pages, and on a file like that it could write
+# over a table. Then nothing is written at all.
+_INDEX_DAMAGE = re.compile(r'^(row \d+ missing from index \S+'
+                           r'|wrong # of entries in index \S+'
+                           r'|malformed inverted index for FTS5 table \S+'
+                           r'|fts5: corruption found reading blob \d+ from table "\w+")$')
+
+
+def _repairable(said) -> bool:
+    return bool(said) and all(_INDEX_DAMAGE.match(line) for line in said)
+
+
+def _repair(db_path, said) -> list:
+    """Rebuild the indexes of a file whose check named index damage only.
+    A whole copy is taken first (no copy, no repair). Returns what the check
+    says afterwards; on any error, what it said before (SQLite rolled back)."""
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    copy = db_path.with_name(db_path.name + f'.before-repair.{stamp}')
+    try:
+        import shutil
+        for suffix in ('', '-wal', '-shm'):
+            src = db_path.with_name(db_path.name + suffix)
+            if src.exists():
+                shutil.copy2(src, copy.with_name(copy.name + suffix))
+    except Exception as e:
+        logger.error(f"[MINDPALACE] no copy could be made before the repair, so none was tried: {e}")
+        return said
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        try:
+            conn.execute('REINDEX')
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunks_fts'").fetchone():
+                conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+            conn.commit()
+        finally:
+            conn.close()
+        after = _integrity(db_path)
+    except sqlite3.DatabaseError as e:
+        logger.error(f"[MINDPALACE] the index repair failed, the file is as it was: {e}")
+        return said
+    if after == ['ok']:
+        logger.warning(f"[MINDPALACE] the memory file's indexes were rebuilt ({len(said)} finding(s)); "
+                       f"the file as it was is kept as {copy.name}")
+        _say('mindpalace:repaired', "Her memory's indexes were rebuilt", 'warning',
+             f"The Mind Palace database did not pass its integrity check when it was opened: {len(said)} finding(s), "
+             f"all in its indexes. The indexes were rebuilt from her memories and the file passes the check now. "
+             f"No memory was changed. The file as it was is kept beside it as '{copy.name}': delete it when you are "
+             f"satisfied. An index that goes out of step can be a sign of a failing disk.")
+    return after
+
+
+def _say(key, title, level, body):
+    """A notice about her memory file. Never a memory's words. A failure to
+    say it is only logged: it must not stop the open."""
     try:
         from core import notify
-        if moved:
-            notify.notify(
-                "Her memory file failed its check and was set aside", 'critical',
-                f"The Mind Palace database did not pass its integrity check when it was opened. It was kept WHOLE as "
-                f"'{target.name}' beside the new file, and a new EMPTY memory was started. Nothing was deleted, but "
-                f"she is not reading her old memories now, and what she saves goes into the empty file. Before she "
-                f"writes much more: stop Sapphire and restore a backup, or put the set-aside file back.",
-                source='mindpalace', key='mindpalace:set-aside')
-        else:
-            notify.notify(
-                "Her memory file failed its check and could not be set aside", 'critical',
-                "The Mind Palace database did not pass its integrity check and could not be moved (a file held open). "
-                "Her memory is closed until this is fixed: nothing was changed. Stop Sapphire and restore a backup.",
-                source='mindpalace', key='mindpalace:set-aside')
+        notify.notify(title, level, body, source='mindpalace', key=key)
     except Exception as e:
-        logger.error(f"[MINDPALACE] could not post the notice about the set-aside database: {e}")
+        logger.error(f"[MINDPALACE] could not post the notice '{title}': {e}")
+
+
+def _close(st, said):
+    """The check failed and nothing more may be tried without the person.
+    The file is NOT moved and NOT written. Said once: `closed` is a latch,
+    the check does not run again by itself (it used to run on every call)."""
+    st.closed = '; '.join(said[:5]) or 'unreadable'
+    logger.error(f"[MINDPALACE] the memory file failed its check and is CLOSED until the person acts: {st.closed}")
+    _say('mindpalace:closed', "Her memory is closed: its file failed its check", 'critical',
+         f"The Mind Palace database '{st.path.name}' did not pass its integrity check when it was opened, and it "
+         f"could not be repaired safely. Nothing was changed, moved or deleted: the file is where it was. She has "
+         f"no memory until you choose. Restore a backup (Settings > Backup), or open the Mind page: it can check "
+         f"the file again, or start an empty memory and keep this file beside it.")
+
+
+def store_state() -> dict:
+    """For the Mind page: is her memory open, and if not, why."""
+    st = _store()
+    return {'open': bool(st.ready), 'closed': st.closed, 'file': st.path.name}
+
+
+def store_check_again() -> dict:
+    """The person asked for another look (after putting a good file back, or
+    when the damage was a bad read). The latch is lifted; one repair per run."""
+    st = _store()
+    with st.lock:
+        if not st.ready:
+            st.closed = None
+            st.repair_tried = False             # (a repair that had no room for its copy may have it now)
+            st.retry_at = 0.0
+    _ensure_db()
+    return store_state()
+
+
+def store_start_empty() -> dict:
+    """The person's word, and nothing else, starts an empty memory: the file
+    that failed its check is set aside WHOLE and a new one is made. Only while
+    closed. Returns the state plus `kept` (the old file's new name)."""
+    st = _store()
+    with st.lock:
+        if st.ready or not st.closed:
+            return {**store_state(), 'error': 'Her memory is not closed: there is nothing to start over.'}
+        target = _set_aside(st.path) if st.path.exists() else _set_journal_aside(st.path)
+        if target is None:
+            return {**store_state(), 'error': 'The file could not be moved (it may be held open). Stop Sapphire and move it by hand.'}
+        was, st.closed, st.checked = st.closed, None, False
+    if _ensure_db():
+        with suppress(Exception):
+            from plugins.mindpalace.tools import ledger as _lg
+            with _get_connection() as conn:
+                _lg.record('default', 'user', 'maintenance', cursor=conn.cursor(),
+                           summary=f"memory started empty: the file that failed its check is kept as '{target.name}'")
+                conn.commit()
+    logger.error(f"[MINDPALACE] an EMPTY memory was started on the person's word; the old file is {target.name} ({was})")
+    return {**store_state(), 'kept': target.name}
 
 
 def _setup_fts(cursor):
@@ -631,38 +789,53 @@ def _ensure_db():
     st = _store()
     if st.ready:
         return True
+    if st.closed or time.monotonic() < st.retry_at:
+        return False                    # closed: only the person lifts it (store_check_again, store_start_empty). Busy: not yet
     with st.lock:
         if st.ready:
             return True
+        if st.closed or time.monotonic() < st.retry_at:
+            return False
         try:
             db_path = st.path
             db_path.parent.mkdir(parents=True, exist_ok=True)
 
-            if db_path.exists():
+            if not db_path.exists():
+                # The memory file is not there and its journal IS: the file was moved
+                # or lost (a restore half done, a hand at work), and the journal holds
+                # her newest writes. It used to be deleted and an empty memory made in
+                # its place, with nobody told.
+                orphans = [s for s in ('-wal', '-journal') if db_path.with_name(db_path.name + s).exists()]
+                if orphans:
+                    _close(st, [f"the memory file is missing, but its journal ({', '.join(db_path.name + s for s in orphans)}) is there"])
+                    return False
+
+            if db_path.exists() and not st.checked:
                 try:
-                    conn = sqlite3.connect(db_path, timeout=10)
-                    result = conn.execute("PRAGMA integrity_check").fetchone()
-                    conn.close()
-                    if result[0] != 'ok':
-                        logger.error(f"[MINDPALACE] Integrity check failed: {result[0]}")
-                        # Windows can refuse the rename (open handle) — do not
-                        # build a fresh schema on top of the corrupt file.
-                        if not _safe_rename_corrupted(db_path):
-                            return False
+                    said = _integrity(db_path)
+                    if said != ['ok']:
+                        logger.error(f"[MINDPALACE] Integrity check failed: {'; '.join(said[:5])}")
+                        if _repairable(said) and not st.repair_tried:
+                            st.repair_tried = True
+                            said = _repair(db_path, said)
                 except sqlite3.OperationalError as e:
                     # Locked, busy, unreadable is not corruption (another process still
-                    # holds it); never rename the live DB for that. Next call retries.
+                    # holds it): the file is left alone and asked again in a few seconds
+                    # (every call used to run the whole check again, each waiting ten
+                    # seconds on the lock with her memory queued behind it).
+                    st.retry_at = time.monotonic() + BUSY_RETRY_S
                     logger.error(f"[MINDPALACE] DB not available at boot, leaving it untouched: {e}")
                     return False
                 except sqlite3.DatabaseError as e:
-                    logger.error(f"[MINDPALACE] Database corrupted: {e}")
-                    if not _safe_rename_corrupted(db_path):
-                        return False
+                    said = [str(e)]
+                if said != ['ok']:
+                    _close(st, said)
+                    return False
+                st.checked = True
 
-            for suffix in ['-wal', '-shm', '-journal']:
-                stale = db_path.with_name(db_path.name + suffix)
-                if stale.exists() and not db_path.exists():
-                    stale.unlink()
+            stale = db_path.with_name(db_path.name + '-shm')    # an index of a journal that is not there: no data
+            if stale.exists() and not db_path.exists():
+                stale.unlink()
 
             conn = sqlite3.connect(db_path, timeout=10)
             cursor = conn.cursor()
@@ -822,6 +995,7 @@ def _ensure_db():
                 if col not in lcols:
                     cursor.execute(f'ALTER TABLE ledger ADD COLUMN {col} INTEGER')
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_ledger_was ON ledger(was)')
+            _seed_counter(cursor, db_path)      # before anything below takes a number: the renumber, a migration's ledger line, the trash sweep's
             _renumber_ledger(cursor)
 
             # Migration (2026-07-11, idempotent): knowledge chunks gain
@@ -836,7 +1010,9 @@ def _ensure_db():
                               OR json_extract(meta, '$.chat') IS NOT NULL
                          THEN 'ai' ELSE 'user' END)
                 WHERE layer = 'knowledge'
-                AND json_extract(meta, '$.added_by') IS NULL
+                AND CASE WHEN meta IS NULL THEN 1
+                         WHEN json_valid(meta) THEN json_extract(meta, '$.added_by') IS NULL
+                         ELSE 0 END
             ''')
 
             # Migration (2026-07-12, idempotent): recall instrumentation for
@@ -988,12 +1164,14 @@ def _ensure_db():
             # and brought in step here, after every chunks column is in place.
             from plugins.mindpalace.tools import trash as _trash
             _trash.ensure(cursor)
+            _trash.sweep(cursor, state=st)
             _follow_instance_name(cursor)
 
             conn.commit()
             conn.close()
 
             st.ready = True
+            st.next_sweep = time.monotonic() + 600      # the open swept this file; the library's soon after
             logger.info(f"[MINDPALACE] Mind database ready at {db_path} "
                         f"({len(LAYERS)} layers, FTS5 + embeddings)")
             return True
@@ -1004,6 +1182,78 @@ def _ensure_db():
                 conn.rollback()
                 conn.close()
             return False
+
+
+def _numbers_beside(db_path) -> int:
+    """The highest number the LIBRARY beside this memory file holds: a
+    document, a trashed one, a folder one left behind. Read raw and read-only
+    in effect (SELECTs on a file that is there), never through
+    library.get_connection(): the library's open takes its own lock and then
+    this store's, and the other order here would be a deadlock. Anything that
+    cannot be read counts as 0: the library seeds the counter itself when it
+    opens (library._seed_palace), and mints above its own numbers."""
+    top = 0
+    lib = db_path.parent / 'library.db'
+    if lib.exists():
+        try:
+            conn = sqlite3.connect(lib, timeout=2)
+            try:
+                for sql in ('SELECT MAX(id) FROM documents', 'SELECT MAX(id) FROM documents_trash'):
+                    with suppress(sqlite3.Error):
+                        top = max(top, int(conn.execute(sql).fetchone()[0] or 0))
+            finally:
+                conn.close()
+        except sqlite3.Error as e:
+            logger.warning(f"[MINDPALACE] the library's numbers could not be read as her memory opened: {e}")
+    with suppress(OSError):
+        folders = db_path.parent / 'library'
+        if folders.is_dir():
+            top = max([top] + [int(d.name) for d in folders.iterdir() if d.name.isdigit()])
+    return top
+
+
+def _seed_counter(cursor, db_path):
+    """One number, one thing, after a bad day too. The counter is this file's
+    own (tools/ids.py), so a memory file made new, or restored from an older
+    backup, beside a library that kept its documents started numbering below
+    them: a new memory took a document's number, "delete for good" on one
+    could reach the other, and a new document wrote into a trashed one's
+    folder. As the store opens the counter is raised above every number in
+    use: her memories, the trash, the ledger, and the library beside it."""
+    from plugins.mindpalace.tools import ids
+    top = _numbers_beside(db_path)
+    for sql in ('SELECT MAX(id) FROM chunks', 'SELECT MAX(id) FROM chunks_trash', 'SELECT MAX(id) FROM ledger'):
+        with suppress(sqlite3.OperationalError):        # (a table the open has not made yet)
+            top = max(top, int(cursor.execute(sql).fetchone()[0] or 0))
+    if top > ids.counter(cursor):
+        was = ids.counter(cursor)
+        ids.seed(cursor, top)
+        logger.warning(f"[MINDPALACE] the number counter was at {was}, below a number in use ({top}): "
+                       f"raised, so no new memory or document takes a number something has")
+
+
+SWEEP_EVERY_S = 12 * 3600
+
+
+def trash_tick():
+    """Sweep both trashes twice a day while she is in use (her tools' doors
+    call this; it is two comparisons when it is not time). The trash's clock
+    rule holds everything back when a store has not been swept for days
+    (tools/trash.py): this is what makes "not swept" mean the app was stopped,
+    restored or its clock moved, and not only that nobody opened the trash
+    page or restarted. Never raises: a sweep is no part of what she asked."""
+    st = _store()
+    if not st.ready or time.monotonic() < st.next_sweep:
+        return
+    st.next_sweep = time.monotonic() + SWEEP_EVERY_S
+    try:
+        from plugins.mindpalace.tools import library, trash
+        with _get_connection() as conn:
+            trash.sweep(conn.cursor(), state=st)
+            conn.commit()
+        library.trash_sweep_now()
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] the trash was not swept this time: {e}")
 
 
 def _renumber_ledger(cursor):
@@ -3811,6 +4061,9 @@ def execute(function_name: str, arguments: dict, config) -> tuple:
         scope = _get_current_scope()
         if scope is None:
             return "Memory is disabled for this chat.", False
+        if not _ensure_db():
+            return not_open_words(), False
+        trash_tick()
         if scope == 'global':
             return ("Cannot write to the global scope. Global is read-only for the AI — "
                     "only the user can add entries there via the UI."), False

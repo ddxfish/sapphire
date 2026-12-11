@@ -76,6 +76,8 @@ Deleting a memory, a goal or a library document does not destroy it at once. Her
 - **↩ restore** puts it back whole, under the same number, with its links. A goal comes back with its subtasks and notes; a document with its sections, its search index and its files.
 - **✕ delete for good** removes it now. **Empty the trash** does that for everything in the scope.
 - After **30 days** in the trash a memory is removed for good by itself.
+- **The trash does not trust the clock.** If Sapphire was stopped for more than three days, her memory was restored from a backup, or the computer's clock jumped, nothing is removed for **seven days**: the page says "Held" and for how long, so you can take things back out first. While she runs, the trash is checked twice a day.
+- Everything removed for good, by you or by its 30 days, is a line in the ledger: which numbers, by whom and why. Never the words.
 
 She can skip the trash with `permanent=true` on `delete_memory` or `delete_document`; the default is the trash. A document's files stay in place while it waits and go when it does. She cannot delete a document that comes from a watched folder (the file is yours: remove it there or stop watching the folder); if you delete one on the Knowledge page, its file is not imported again while the document waits in the trash, and is once it has left. Deleting a whole scope, wiping it or clearing a layer (Mind → Settings) takes its trash with it. A day summary and a person are deleted as before, for good.
 

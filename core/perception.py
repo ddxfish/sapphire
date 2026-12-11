@@ -88,6 +88,17 @@ def take(chat):
     return entry
 
 
+def forget_private(private) -> int:
+    """The vault locked: what was shown to her for a private chat and not yet
+    taken (frames, text; it would wait TTL_S) is dropped. `private(chat)`
+    says which chats. Returns how many deposits went."""
+    with _lock:
+        gone = [k for k in _inbox if private(k[-1])]
+        for k in gone:
+            _inbox.pop(k, None)
+    return len(gone)
+
+
 def peek(chat):
     with _lock:
         e = _inbox.get(_key(chat))

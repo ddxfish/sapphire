@@ -9,6 +9,7 @@ import { restorePending } from './ui-images.js';
 import { proseBlocks } from './shared/prose.js';
 import { thinkSegments } from './shared/think.js';
 import { parseFilesMarker } from './shared/files-marker.js';
+import { remoteImages } from './shared/inline-md.js';
 
 const handleError = (e, action) => {
     if (e.message === 'Cancelled') return console.log(`${action} cancelled by user`);
@@ -69,7 +70,7 @@ export const fetchAndRender = async (playAudio = false, audioFn, lastLen) => {
         // fetchAndRender paints, and the chat name comes from the same
         // response as the messages it labels.
         const seq = ++_histPaintSeq;
-        const { messages: hist, chat_name: returnedChat, degraded } = await api.fetchHistoryFull();
+        const { messages: hist, chat_name: returnedChat, degraded, private: chatPrivate } = await api.fetchHistoryFull();
         if (seq !== _histPaintSeq) return { hist: null, len: lastLen };
         noteDegraded(returnedChat, degraded);
 
@@ -86,6 +87,9 @@ export const fetchAndRender = async (playAudio = false, audioFn, lastLen) => {
         if (returnedChat && expectedChat && returnedChat !== expectedChat) {
             return { hist: null, len: lastLen };
         }
+        // These rows ARE the chat on screen: what they say about privacy decides
+        // whether a remote picture in them, and in the replies that follow, is drawn.
+        remoteImages(chatPrivate === false);
 
         // ...and again after the fetch: a turn that went live while it was in flight
         // (a chat room's next seat, within ms of the last) lost its bubble here (2026-11-04)

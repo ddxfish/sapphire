@@ -10,6 +10,12 @@ voiced, and a private reply sat in user/logs.
 Only for code that runs inside the turn (the tool door, the provider call,
 the streaming loop): there the turn's own flag is readable. Anything logged
 outside a turn must not carry content at all.
+
+A caller OUTSIDE the turn that knows its run is private says so (`private=`):
+the task executor's failure handler, the scheduler's, an agent's. The turn's
+flag is set only inside the run, and these write after it ended: the log,
+activity.json and a notification row took a private run's raw error text
+(a model server's error body echoes the request) until 2.18.
 """
 
 
@@ -29,18 +35,19 @@ def words(text) -> str:
     return f"<{len(str(text or ''))} chars, withheld: private chat>"
 
 
-def err(e) -> str:
+def err(e, private=None) -> str:
     """An exception for a log line: its words, or only its kind and HTTP
-    status in a private turn."""
-    if not private_turn():
+    status in a private turn. `private`: the caller knows (None = ask the
+    turn's flag)."""
+    if not (private_turn() if private is None else private):
         return str(e)
     status = getattr(e, 'status_code', None)
     return f"{type(e).__name__}{f' (HTTP {status})' if status else ''} <words withheld: private chat>"
 
 
-def exc(e):
+def exc(e, private=None):
     """The exc_info to log with: True, or in a private turn the same stack
     under a stand-in exception, because a traceback ends with the words."""
-    if not private_turn():
+    if not (private_turn() if private is None else private):
         return True
     return (Exception, Exception(f"{type(e).__name__} <words withheld: private chat>"), e.__traceback__)

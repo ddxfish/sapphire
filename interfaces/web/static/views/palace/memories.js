@@ -117,8 +117,8 @@ function trashCard(r) {
             </div>
             <div class="ui-card-body">${escHtml(r.content)}</div>
             <div class="ui-card-actions">
-                <button class="mind-btn-sm pal-trash-restore" data-id="${r.id}" title="Put it back, under the same number">↩ restore</button>
-                <button class="mind-btn-sm pal-trash-kill" data-id="${r.id}" title="Delete for good. This cannot be undone.">✕ delete for good</button>
+                <button class="mind-btn-sm pal-trash-restore" data-id="${r.id}" data-kind="${r.layer === 'document' ? 'document' : 'memory'}" title="Put it back, under the same number">↩ restore</button>
+                <button class="mind-btn-sm pal-trash-kill" data-id="${r.id}" data-kind="${r.layer === 'document' ? 'document' : 'memory'}" title="Delete for good. This cannot be undone.">✕ delete for good</button>
             </div>
         </div>`;
 }
@@ -137,7 +137,7 @@ async function renderTrash(el) {
         <div class="ui-rows">
             <div class="ui-row">
                 <button class="ui-pill ui-pill-on" id="pal-mem-trash" title="Back to her memories">\u{1F5D1} Trash · ${rows.length}</button>
-                <span class="palace-count">Memories, goals and documents deleted in this scope. She cannot see or recall any of it. Each is removed for good ${data.keep_days || 30} days after it was deleted.</span>
+                <span class="palace-count">Memories, goals and documents deleted in this scope. She cannot see or recall any of it. Each is removed for good ${data.keep_days || 30} days after it was deleted.${data.held_days && rows.length ? ` <b>Held:</b> her memory was restored, or Sapphire was stopped for a while, so nothing is removed for ${data.held_days} more day${data.held_days === 1 ? '' : 's'}.` : ''}</span>
             </div>
             ${rows.length ? '<div class="ui-row"><button class="mind-btn" id="pal-trash-empty">Empty the trash</button></div>' : ''}
         </div>
@@ -153,7 +153,7 @@ async function renderTrash(el) {
     });
     el.querySelectorAll('.pal-trash-restore').forEach(btn => btn.addEventListener('click', async () => {
         try {
-            const out = await palaceSend(`trash/${btn.dataset.id}/restore`, 'POST', {});
+            const out = await palaceSend(`trash/${btn.dataset.id}/restore`, 'POST', { kind: btn.dataset.kind });
             const n = (out.restored || []).length;
             ui.showToast(n > 1 ? `Restored, with ${n - 1} that went with it` : 'Restored', 'success');
         } catch (e) { ui.showToast(`Restore failed: ${e.message}`, 'error'); }
@@ -162,7 +162,7 @@ async function renderTrash(el) {
     el.querySelectorAll('.pal-trash-kill').forEach(btn => btn.addEventListener('click', async () => {
         if (!confirm('Delete this for good?\n\nThis cannot be undone.')) return;
         try {
-            await palaceSend(`trash/${btn.dataset.id}`, 'DELETE');
+            await palaceSend(`trash/${btn.dataset.id}?kind=${btn.dataset.kind}`, 'DELETE');
             ui.showToast('Deleted for good', 'success');
         } catch (e) { ui.showToast(`Delete failed: ${e.message}`, 'error'); }
         renderList();
