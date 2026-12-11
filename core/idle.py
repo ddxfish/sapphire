@@ -143,8 +143,13 @@ def _seed(chat: Optional[str]):
     if (chat is None and me in _all_seeded) or (chat is not None and (me, chat) in _seeded):
         return
     try:
+        from core import acting
         from core.api_fastapi import get_system
-        rows = get_system().llm_chat.session_manager.last_activity(chat)
+        # the clock's own bookkeeping, whoever asks first: read as an API key
+        # (the store keeps private chats from one) the seed was latched
+        # without the private chats' stamps until the next restart
+        with acting.as_(acting.person() or acting.ONE, 'house'):
+            rows = get_system().llm_chat.session_manager.last_activity(chat)
     except Exception as e:
         logger.debug(f"[IDLE] seed skipped: {e}")
         return                          # not latched: the next ask tries again (early boot)

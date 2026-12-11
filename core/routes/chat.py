@@ -2137,11 +2137,14 @@ async def get_chat_settings(chat_name: str, request: Request, _=Depends(require_
     try:
         session_manager = system.llm_chat.session_manager
         if chat_name == session_manager.active_chat_name:
-            if session_manager.pointer_sealed() is True:
+            if session_manager.pointer_sealed() is True or session_manager.is_chat_hidden(chat_name) is True:
                 # locked, and a reply that would not stop still holds the pointer
                 # on a private chat: its settings (Custom Context, the prompt's
                 # name) are decrypted in memory and were served here; "locked"
                 # has to mean locked (Blue hunt, 2026-12-08). As a sealed chat answers.
+                # The same for an API key that NAMES the open private chat: the
+                # store keeps it from a key by name (is_chat_hidden), and this
+                # branch read the open chat's settings in its place.
                 raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
             return {"settings": _backfill_persona_visuals(session_manager.get_chat_settings())}
 
@@ -2181,8 +2184,9 @@ async def chat_prompt_preview(chat_name: str, request: Request, _=Depends(requir
             sess["system_prompt"], sess["tools"] = b.system_prompt, b.tools
             token = stream_brain.set_override(sess)
         else:
-            if sm.pointer_sealed() is True:
-                raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")      # locked means locked
+            if sm.pointer_sealed() is True or sm.is_chat_hidden(chat_name) is True:
+                # locked means locked; and to an API key the open private chat is no chat at all
+                raise HTTPException(status_code=404, detail=f"Chat '{chat_name}' not found")
             # the open chat: its own turn builds its brain too, and wears it the same way
             b = build_brain(llm.function_manager, sm.get_chat_settings() or {}, single_tools=True, timed=True)
             if b.prompt is not None:

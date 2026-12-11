@@ -48,6 +48,33 @@ def _vault_sealed() -> bool:
         return True
 
 
+def _key_acting() -> bool:
+    """Is an API key the one acting? Its own request (acting.by_token), a
+    thread spawned from it (the door is carried, the key's id is not), or
+    what it started and outlives its request: a turn, a tell, a task run as
+    its key, an MCP call (token_perms.caller_id; the door is 'task' or 'mcp'
+    there). Either signal. Cannot tell = yes: a key gets less, never more.
+
+    Not a key: HOUSE work, which says so itself (`acting.as_(person,
+    'house')`). It runs wherever it is needed, a key's request included, and
+    it needs the ground truth: the prompt pack every chat shares is rebuilt
+    from every chat's costumes when a story ends, the idle clock seeds every
+    chat's last stamp once. Given a key's view, the pack lost the private
+    chats' costumes and the clock latched without them (the re-check of this
+    wall). The door changes with `as_`; the key's id does not, so it is
+    asked for the door first. House work hands nothing back to the request
+    it happens to run in."""
+    try:
+        from core import acting, token_perms
+        who = acting.who()
+        if who is not None and who.door == 'house':
+            return False
+        return acting.by_token() or token_perms.caller_id() is not None
+    except Exception as e:
+        logger.warning(f"could not tell whether an API key is acting, private chats are kept: {type(e).__name__}")
+        return True
+
+
 def sealed_prompt_name(name) -> bool:
     """True when `name` is a vault prompt asleep behind a LOCKED vault. The
     refs index is the one sealed-state oracle for vault names (ruling C):
@@ -2094,6 +2121,14 @@ class ChatSessionManager:
         # the ACTIVE chat's settings+messages under the override's name — a
         # cross-chat clobber (how trinity got default's row). Fail loudly,
         # never write.
+        if is_override and self._kept_from_key(eff_name):
+            # A carrier a key's work holds on a chat that is private (an
+            # agent a key started, bound to a chat made private since): the
+            # wall seeded it EMPTY (make_agent_override), and a save from an
+            # empty seed is a rewrite of the whole chat. Dropped, as a save
+            # to a chat that was deleted is.
+            logger.warning("A save through a carrier of an API key's work was dropped: its chat is not the key's to write")
+            return False
         if not is_override and eff_name != self.active_chat_name:
             logger.error(
                 f"Save invariant breach: stream override names '{eff_name}' "
@@ -2527,6 +2562,8 @@ class ChatSessionManager:
         The active chat routes through clear() so the in-memory list resets
         too. Total wipe regardless of storage format: blob nulled, rows
         deleted, tool images swept. Route layer refuses live-call chats."""
+        if self._kept_from_key(chat_name):
+            return False        # before anything is forgotten about it (its budget cut, its idle clock)
         _forget_fit(chat_name)
         _chat_moved(chat_name)
         if self._vault_hidden(chat_name):
@@ -2637,6 +2674,8 @@ class ChatSessionManager:
         agent refusal, and live-call refusal; this owns chats +
         chat_messages + tool_images + plugin_chat_data + active-name/marker,
         one transaction."""
+        if self._kept_from_key(old_name):
+            return False, f"Chat '{old_name}' not found"
         _forget_fit(old_name)
         if old_name == "default":
             return False, "Cannot rename the default chat"
@@ -2691,6 +2730,8 @@ class ChatSessionManager:
         Serializes the LIVE rows — not the frozen blob — so it loses nothing
         and works even after the frozen blob was privacy-nulled. Refuses
         while the chat could be mid-write. One transaction."""
+        if self._kept_from_key(chat_name):
+            return False
         if self.is_streaming(chat_name):
             logger.warning(f"revert_chat_to_blob('{chat_name}') refused — streaming in progress")
             return False
@@ -2771,6 +2812,8 @@ class ChatSessionManager:
         between (a heartbeat turn during a minutes-long compress) — abort
         rather than clobber their words. Checked under the same lock as the
         write."""
+        if self._kept_from_key(chat_name):
+            return False, f"Chat '{chat_name}' not found"
         if self.is_streaming(chat_name):
             return False, "Chat is streaming — try again in a moment"
         _unsealed = self.private_unsealed(chat_name)
@@ -2978,6 +3021,51 @@ class ChatSessionManager:
         except Exception as e:
             logger.warning(f"Chat documents didn't follow ({move}): {e}")
 
+    def _kept_from_key(self, chat_name) -> bool:
+        """THE WALL FOR AN API KEY (2.18 stage A; Krem's ruling 2026-11-26: a
+        key gets the locked-vault view, no private chat, even while the vault
+        is open). True when a key is the one acting and this chat is private
+        NOW: the caller then behaves exactly as if the chat does not exist.
+
+        Until this, the only thing between a key and a private chat was the
+        token gate at the door (core/auth.py): a list of routes and of the
+        keys a name may ride under, which someone had to keep complete. The
+        store behind it handed a key whatever it asked for
+        (tests/test_key_sweep.py lists what came back with the gate gone).
+        The refusal lives here now, where every lane ends up; the gate stays
+        as the first line.
+
+        The ACTIVE chat is NOT exempt (it is for the sealed rule below): a
+        private chat open on the person's screen is as closed to a key as any
+        other. What stays TRUTHFUL for a key, on purpose: get_settings_for
+        (it IS the privacy check behind the walls: auth.kept_from_token, the
+        MCP door, voice_privacy, cadence), chat_exists, the collision checks
+        of create and rename (pretending a private name is free would
+        overwrite the chat), and list_chat_files(include_hidden=True), the
+        ground truth of the vault's own eviction.
+        Cannot read the row = kept."""
+        if not chat_name or not _key_acting():
+            return False
+        if chat_name == self.active_chat_name and (self.current_settings or {}).get('private_chat'):
+            return True
+        try:
+            with self._get_connection() as conn:
+                row = conn.execute("SELECT vaulted, settings FROM chats WHERE name = ?", (chat_name,)).fetchone()
+        except Exception as e:
+            logger.warning(f"could not read a chat's privacy for an API key, it is kept: {type(e).__name__}")
+            return True
+        if not row:
+            return False
+        if row[0]:
+            return True
+        stored = row[1]
+        if isinstance(stored, str) and stored.startswith("@enc1:"):
+            return True
+        try:
+            return bool(json.loads(stored or "{}").get("private_chat"))
+        except Exception:
+            return True
+
     def _vault_hidden(self, chat_name: str) -> bool:
         """Disclosure gate (vaulted chats Phase 1): True when this chat is
         private and the vault is sealed — the caller must then behave exactly
@@ -2986,7 +3074,16 @@ class ChatSessionManager:
         and hiding its settings would blind the very privacy gates that read
         them to ENFORCE local-only — hiding would fail open. A DB error here
         fails open instead (systemic posture, matches voice_privacy): the
-        caller's own read is about to fail the same way anyway."""
+        caller's own read is about to fail the same way anyway.
+        Also True, vault open or not, for an API key and a chat that is
+        private (_kept_from_key): every method gated here is closed to a key."""
+        return self._kept_from_key(chat_name) or self._sealed_away(chat_name)
+
+    def _sealed_away(self, chat_name: str) -> bool:
+        """The sealed rule alone (see _vault_hidden), whoever is acting. For a
+        question about where the PERSON lands, which is not the key's to
+        shape: `default` is no less theirs because a key deleted the chat
+        they had open."""
         sealed = _vault_sealed()
         if not sealed:
             # Vault hunt G4: "not sealed" is not the same as "key present" —
@@ -3247,6 +3344,8 @@ class ChatSessionManager:
 
     def _plugin_data_writable(self, conn, chat_name: str):
         """Raise if this chat can't accept plugin data right now."""
+        if self._kept_from_key(chat_name):
+            raise ValueError(f"Chat '{chat_name}' not found")        # to a key: the words a chat that is gone gets
         if self._vault_hidden(chat_name):
             raise RuntimeError("plugin data write refused — chat hidden (vault sealed)")
         row = conn.execute("SELECT settings, vaulted FROM chats WHERE name = ?", (chat_name,)).fetchone()
@@ -3430,6 +3529,8 @@ class ChatSessionManager:
         """Delete one key (all seqs) or, with key=None, every key this
         plugin holds for the chat. Refuses on hidden; tolerates a missing
         chat (cleanup after chat_deleted must not throw)."""
+        if self._kept_from_key(chat_name):
+            return          # to a key: a chat that is gone (tolerated, above), and nothing is deleted
         if self._vault_hidden(chat_name):
             raise RuntimeError("plugin data delete refused — chat hidden (vault sealed)")
         with self._lock, self._get_connection() as conn:
@@ -3570,6 +3671,7 @@ class ChatSessionManager:
 
         chats = []
         sealed = (not include_hidden) and _vault_sealed()
+        to_a_key = (not include_hidden) and _key_acting()      # no private chat, the open one included (_kept_from_key)
         # Vault hunt G4: a MISSING vault file isn't "unlocked" — vaulted rows
         # are ciphertext with no key, so their names stay hidden then too.
         # chat_data_key is the truth (None in every keyless state, G3 guard).
@@ -3617,6 +3719,8 @@ class ChatSessionManager:
                     # name is already on screen.
                     if sealed and settings.get("private_chat") \
                             and row["name"] != self.active_chat_name:
+                        continue
+                    if to_a_key and (row["vaulted"] or settings.get("private_chat")):
                         continue
 
                     entry = {
@@ -3681,7 +3785,8 @@ class ChatSessionManager:
         # If the exclusion set itself can't be built, return NO results:
         # a broken filter must not become the oracle it exists to prevent.
         hidden: set = set()
-        if _vault_sealed():
+        to_a_key = _key_acting()        # a key searches no private chat, vault open or not, the open one included
+        if _vault_sealed() or to_a_key:
             # Vault hunt G1 sibling: built in PYTHON through the settings
             # funnel — SQL json_extract on a vaulted chat's `@enc1:` settings
             # RAISES (the seed defect's family), which used to disable search
@@ -3697,7 +3802,8 @@ class ChatSessionManager:
                     s = self._settings_dict(r["settings"], r["name"])
                     if s is None or s.get("private_chat"):
                         hidden.add(r["name"])
-                hidden.discard(self.active_chat_name)
+                if not to_a_key:            # (to a key the open chat is no exception: _kept_from_key)
+                    hidden.discard(self.active_chat_name)
             except Exception as e:
                 logger.warning(f"search privacy filter unreadable — search disabled while sealed: {e}")
                 return {}
@@ -3737,7 +3843,7 @@ class ChatSessionManager:
         # Vaulted chats while UNLOCKED: LIKE can't see ciphertext — decrypt-
         # scan in Python (Chat Manager deep search must find private content
         # when the key is present). Sealed: excluded above, oracle stays shut.
-        if not _vault_sealed():
+        if not _vault_sealed() and not to_a_key:
             try:
                 needle = q.lower()
                 with self._get_connection() as conn:
@@ -3838,6 +3944,8 @@ class ChatSessionManager:
 
     def delete_chat(self, chat_name: str) -> bool:
         """Delete chat. Recreates default if deleted, switches active if needed."""
+        if self._kept_from_key(chat_name):
+            return False
         _forget_fit(chat_name)
         _chat_moved(chat_name)
         self._ensure_db()
@@ -3916,7 +4024,7 @@ class ChatSessionManager:
                 if was_active:
                     # 'default' when it's readable, else THE landing pick —
                     # a sealed default must never brick delete (Teri 2026-11-07).
-                    target = "default" if not self._vault_hidden("default") \
+                    target = "default" if not self._sealed_away("default") \
                         else self._safe_landing(chat_name)
                     if target and self._load_chat(target):
                         self.active_chat_name = target
@@ -4442,6 +4550,8 @@ class ChatSessionManager:
         any undecryptable piece aborts the whole transaction — a public chat
         never sits with half-encrypted rows."""
         from core import prompt_vault
+        if self._kept_from_key(chat_name):
+            return False, f"Chat '{chat_name}' not found"
         if prompt_vault.chat_data_key() is None:
             return False, "vault locked — unlock to decrypt"
         try:
@@ -4750,6 +4860,8 @@ class ChatSessionManager:
         rail of a room bound to a non-active session). The active chat reads
         the live singleton (in-flight rows included); any other chat reads
         the store. None = no such chat / sealed (behaves as nonexistent)."""
+        if chat_name and self._kept_from_key(chat_name):
+            return None
         if not chat_name or chat_name == self.active_chat_name:
             return self.get_messages_for_display()
         data = self.export_chat(chat_name)
@@ -4821,6 +4933,8 @@ class ChatSessionManager:
         window; a resync from a partial seed would destroy them, so callers
         must refuse or latch read-only, never save."""
         self._ensure_db()
+        if self._kept_from_key(chat_name):
+            return None, None, 0
         with self._get_connection() as conn:
             row = conn.execute(
                 "SELECT messages, storage_format FROM chats WHERE name = ?",
@@ -5011,6 +5125,8 @@ class ChatSessionManager:
         non-active chat because the JSON file it expected was never
         written. Silent-default class bug (2026-04-19)."""
         self._ensure_db()
+        if self._kept_from_key(chat_name):
+            return None
         try:
             with self._get_connection() as conn:
                 cursor = conn.execute(
@@ -5280,6 +5396,8 @@ class ChatSessionManager:
                'edit': self.edit_message_by_timestamp, 'remove_tool_call': self.remove_tool_call}
         if op not in own:
             return False, f"no such edit: {op}"
+        if self._kept_from_key(chat_name):
+            return False, f"Chat '{chat_name}' not found"
         if chat_name == self.get_active_chat_name():
             return (True, None) if own[op](*args) else (False, 'not found')
         rows, _state, _skips = self._read_store_messages(chat_name)
@@ -5714,6 +5832,8 @@ class ChatSessionManager:
         origin so every tab repaints once. Tools/plugins call this; the
         browser doors PUT through the route, which normalizes the same way."""
         from core.chat.llm_providers.resolve import normalize_pair, providers_config
+        if self._kept_from_key(chat_name):
+            return False        # the open private chat too: its pin is written through the open chat's own funnel
         primary, model = normalize_pair(primary, model)
         if validate and primary not in ('auto', 'none'):
             if primary not in providers_config():
@@ -5743,6 +5863,8 @@ class ChatSessionManager:
         feeds the Manager's 'Last active' sort and its 'Older than N days' bulk
         selector — bumping it for a shade toggle blinds both."""
         self._ensure_db()
+        if self._kept_from_key(chat_name):
+            return False        # a key can neither change a private chat's settings nor release it
         try:
             with self._lock, self._get_connection() as conn:
                 row = conn.execute(
@@ -6236,6 +6358,9 @@ class ChatSessionManager:
         if not owner:
             logger.info(f"Tool image '{image_id}' dropped — no owning chat (background turn)")
             return False
+        if self._kept_from_key(owner):
+            logger.info(f"Tool image '{image_id}' dropped: its chat is gone")
+            return False
         if isinstance(self.private_unsealed(owner), str):
             logger.warning(f"Tool image '{image_id}' dropped: its chat is marked private and could not be encrypted")
             return False
@@ -6336,7 +6461,7 @@ class ChatSessionManager:
     def images_in_view(self, chat_name: str) -> list:
         """The active chat's images the vision window will still replay. [] for any
         other chat: only the active one's rows are in memory, and sealed rows stay shut."""
-        if chat_name != self.get_active_chat_name():
+        if chat_name != self.get_active_chat_name() or self._kept_from_key(chat_name):
             return []
         try:
             window = max(0, int(getattr(config, 'IMAGE_MEMORY_TURNS', 0) or 0))
@@ -6348,6 +6473,8 @@ class ChatSessionManager:
         """Stop replaying an image. It stays in the chat and she can still open it by
         its handle: visible=0 is what a stashed image already is to the vision window."""
         self._ensure_db()
+        if self._kept_from_key(chat_name):
+            return False
         with self._get_connection() as conn:
             done = conn.execute("UPDATE tool_images SET visible = 0 WHERE id = ? AND chat_name = ?",
                                 (image_id, chat_name)).rowcount
@@ -6384,7 +6511,7 @@ class ChatSessionManager:
             with self._get_connection() as conn:
                 row = conn.execute("SELECT chat_name FROM tool_images WHERE id = ?",
                                    (image_id,)).fetchone()
-                if not row:
+                if not row or self._kept_from_key(row[0]):
                     return False
                 payload = self._enc_value(text) if self._is_vaulted_conn(conn, row[0]) else text
                 conn.execute("UPDATE tool_images SET caption = ? WHERE id = ?", (payload, image_id))

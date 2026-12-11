@@ -309,7 +309,7 @@ def execute(function_name, arguments, config=None):
                 try:
                     from core.api_fastapi import get_system
                     _sm = get_system().llm_chat.session_manager
-                    _private = [c['name'] for c in _sm.list_chat_files() if c.get('private_chat') and c.get('name')]
+                    _private = [c['name'] for c in _sm.list_chat_files(include_hidden=True) if c.get('private_chat') and c.get('name')]
                 except Exception:
                     lines.append("\nRecent warnings/errors: hidden (could not check them for private chat names).")
                     return "\n".join(lines), True
