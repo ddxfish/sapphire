@@ -265,15 +265,17 @@ def test_a_maker_that_cannot_carry_a_take_on_gets_short_takes_each_from_a_still(
     assert [t["name"] for t in built["takes"] if t["shot"] == "chorus"] == ["chorus"]
 
 
-def test_hold_lets_one_take_run_longer_than_its_kind_allows(mv):
+def test_a_shot_is_one_take_whatever_its_kind_and_an_old_hold_still_cuts(mv):
     from plugins.musicvideo.engine import plan, spec
     long_words = WORDS + [["la", 20.0 + i, 20.4 + i] for i in range(20)]
     text = FILE.replace("Stay with me tonight", "Stay with me tonight\n    " + " ".join(["la"] * 20))
     name = new(mv, text); sp = spec.load(name)
-    cut = [t for t in plan.build(sp, long_words, 44.0)["takes"] if t["shot"] == "chorus"]
-    sp["shots"][-1]["hold"] = 40.0
+    one = [t for t in plan.build(sp, long_words, 44.0)["takes"] if t["shot"] == "chorus"]      # a close shot of ~24 s: no timer of its kind
+    sp["shots"][-1]["hold"] = 9.0
     held = [t for t in plan.build(sp, long_words, 44.0)["takes"] if t["shot"] == "chorus"]
-    assert len(cut) > 1 and len(held) == 1 and len(held[0]["stretches"]) > 1
+    assert len(one) == 1 and len(one[0]["stretches"]) > 1 and len(held) > 1
+    assert len(plan.split(0, 3 * 130, plan.LONGEST, 0.0, [], False)) == 3                    # past a minute: cut once a minute
+    assert len(plan.split(0, 3 * 30, plan.LONGEST, 0.0, [], False, n=3)) == 3
 
 
 # -- a job from start to end -------------------------------------------------------------------------------------
@@ -681,8 +683,11 @@ def test_the_judge_switched_off_describes_nothing_either(mv, monkeypatch):
     from plugins.musicvideo import describe
     monkeypatch.setattr(image_describe, "engine", lambda: "clip"); mv.conf["judge"] = "eyes"
     assert describe.who() == ["eyes"]
+    mv.conf["judge"] = ""; assert describe.who() == []                        # nobody: the one switch
+    mv.conf["judge"] = "eyes"; mv.conf["auto_judge"] = False                   # the old second switch, still in a settings file
+    assert describe.who() == [] and mv.lib.judge() == ""
+    mv.conf["auto_judge"] = None; assert mv.lib.judge() == "eyes"             # cleared by the page when a judge is picked
     mv.conf["auto_judge"] = False
-    assert describe.who() == []
     monkeypatch.setattr(image_describe, "engine", lambda: "glm")
     assert describe.who() == ["glm"]                                           # the describer picked in Settings > Images is its own choice
 
@@ -1113,7 +1118,11 @@ def _long(mv, take=None):
 def test_take_one_keeps_a_shot_in_one_take_and_a_loop_also_ends_on_its_still(mv):
     from plugins.musicvideo.engine import plan
     _, sp, words = _long(mv)
-    assert len([t for t in plan.build(sp, words, 44.0)["takes"] if t["shot"] == "chorus"]) > 1
+    p = plan.build(sp, words, 44.0)
+    assert len([t for t in p["takes"] if t["shot"] == "chorus"]) == 1 and plan.many(p) == ""
+    sp["shots"][-1]["take"] = 3
+    p = plan.build(sp, words, 44.0)
+    assert len([t for t in p["takes"] if t["shot"] == "chorus"]) == 3 and " clips (" in plan.table(p)
     for take in ("one", "loop"):
         sp["shots"][-1]["take"] = take
         got = [t for t in plan.build(sp, words, 44.0)["takes"] if t["shot"] == "chorus"]
@@ -1123,6 +1132,7 @@ def test_take_one_keeps_a_shot_in_one_take_and_a_loop_also_ends_on_its_still(mv)
     own = plan.build(sp, words, 44.0, {"lips": False, "carry": False, "clip": 5.0})      # a workflow of the person's own cannot: said, and cut as before
     assert len([t for t in own["takes"] if t["shot"] == "chorus"]) > 1 and not any(t["loop"] for t in own["takes"])
     assert any("cannot be kept" in plan.moved_words(m) for m in own["moved"])
+    assert "MANY CUTS" in plan.many(own) and "chorus" in plan.many(own) and "MANY CUTS" in plan.table(own)
 
 
 def test_a_loop_is_filmed_with_its_still_held_at_the_last_frame(mv, monkeypatch):
@@ -1137,7 +1147,7 @@ def test_a_loop_is_filmed_with_its_still_held_at_the_last_frame(mv, monkeypatch)
 
 
 def test_a_shot_cut_into_takes_gets_a_second_draft_so_a_restart_is_not_a_rewind(mv, monkeypatch):
-    name, _, words = _long(mv)
+    name, _, words = _long(mv, 2)
     monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 1))             # a small card: one draft of each still
     monkeypatch.setattr(mv.jobs.song, "hear", lambda files, langs=("en",): [f.with_suffix(".words.json").write_text(json.dumps(words)) for f in files])
     run(mv, name, "stills"); v = mv.jobs.view(name)
@@ -1153,7 +1163,9 @@ def test_her_pictures_follow_the_frame_unless_the_file_says(mv):
     text = text.replace("    shot: medium\n", "    shot: medium\n    refs: true\n")
     assert by(text)["verse"] is True and "refs: true" in spec.dump(spec.raw(text))
     assert "take" not in spec.dump({"shots": [{"name": "a", "take": "auto"}]})
-    with pytest.raises(mv.lib.Wrong, match="take: auto, one"): spec.parse(plain.replace("    shot: close\n", "    shot: close\n    take: forever\n"), "x")
+    for bad in ("forever", "9", "1.5"):
+        with pytest.raises(mv.lib.Wrong, match="take: auto"): spec.parse(plain.replace("    shot: close\n", f"    shot: close\n    take: {bad}\n"), "x")
+    assert [s["take"] for s in spec.parse(plain.replace("    shot: close\n", "    shot: close\n    take: '4'\n"), "x")["shots"]][-1] == 4
 
 
 def test_the_guide_and_the_judge_words_can_be_rewritten_and_put_back(mv, monkeypatch):

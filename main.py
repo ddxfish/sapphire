@@ -7,7 +7,8 @@
 #   42 = Restart requested
 #   43 = Another Sapphire is running (instance lock or web port held) - not restarted
 #   44 = Configuration error (web host, port or certificate), or a data folder a
-#        newer version moved (core/layout.py) - not restarted
+#        newer version moved (core/layout.py) that nobody asked to be taken
+#        back (core/rollback.py) - not restarted
 #   *  = Crash/error
 #
 # Signal exit codes (treated as clean shutdown):
@@ -113,10 +114,15 @@ def _not_ours() -> str:
         from core import paths as _paths
         from core import layout as _layout
         from core import datastamp as _stamp
+        from core import rollback as _rollback
         user = _paths.user()
+        last = _rollback.last_refusal(user)
+        half = _rollback.half_done(user)        # a taking-back the app goes on with (core/rollback.py)
+        if half:
+            return half + (f"\n\n{last}" if last else '')
         moved = _layout.moved_to(user)
         if moved:
-            return _layout.refusal(moved)
+            return _layout.refusal(moved) + (f"\n\n{last}" if last and moved > 0 else '')
         gen = _stamp.newer_generation(user)
         if gen:
             return _stamp.refusal(gen, str((_stamp.read(user) or {}).get('version') or ''))
@@ -220,7 +226,7 @@ def run_sapphire():
     _refusal = _not_ours()
     if _refusal:
         log("The data folder is not one this version opens, so the runner's own steps (a pending update, a "
-            "restore, a GPU install) are skipped. The app says why:", YELLOW)
+            "restore, a GPU install) are skipped. The app decides what to do with it:", YELLOW)
     else:
         code = _prestart()
         if code is not None:

@@ -6,10 +6,11 @@ the one it has always used. Booting on a moved folder would look like an empty
 install and scatter fresh old-layout files across it, so `main.py` and
 `sapphire.py` ask here first and refuse.
 
-This version never writes that file, so the file being there at all means a
-newer version was here. A marker that cannot be read as a layout number is
-therefore refused too: the likeliest time to find one torn is half way through
-a move, the worst time to boot the old layout on top of it.
+This version writes that file only when it takes a moved folder back
+(core/rollback.py: the layout number becomes 2 again), so the file being there
+means a newer version was here. A marker that cannot be read as a layout
+number is therefore refused too: the likeliest time to find one torn is half
+way through a move, the worst time to boot the old layout on top of it.
 
 Standard library only: it runs before anything else is imported. The file's
 name and its `layout` number are frozen; nothing else about it is, yet.
@@ -84,5 +85,8 @@ def refusal(n: int) -> str:
                 f"This version has not touched the folder. Start the newer version again and let it finish.")
     return (f"This data folder was moved to a newer layout (layout {n}) by a newer Sapphire.\n"
             f"This version cannot open it, and it has not touched it.\n"
-            f"Start the newer version again. To come back to this one for good, use its "
-            f"\"Go back\" in Settings > Backup.")
+            f"Start the newer version again. Or, to come back to this version for good: stop Sapphire, run\n"
+            f"    python tools/rollback.py\n"
+            f"in Sapphire's folder (Docker: docker compose run --rm sapphire python tools/rollback.py), and start "
+            f"it again.\nThe tool checks the copy the newer version kept of the folder as it was, and says what "
+            f"comes back and what does not, before anything is changed.")

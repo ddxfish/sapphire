@@ -1,3 +1,7 @@
+# 2.17.14 - Time machine invented
+## Dec 11, 2026
+- Can roll back to older sapphire versions
+- Time machine problem - cant go back before it was invented, today
 # 2.17.13 - Bridge version
 - This version is aware of v3, so updater is changed to be version aware
 - If v3 upgrade fails, this version is a safe landing fallback

@@ -65,3 +65,12 @@ class TestIsNewer:
 
     def test_multipart(self):
         assert is_newer('1.10.0', '1.9.9') is True
+
+
+def test_a_digit_that_is_not_a_plain_one_and_a_number_too_long_do_not_raise():
+    """A version comes from files anyone can write (a manifest, a pointer): '²'.isdigit() is True and
+    int('²') raises; int() refuses a number of thousands of digits."""
+    from core.versions import is_newer, parse_version
+    assert parse_version('2\u00b2.1') == (2, 1)
+    assert parse_version('1.' + '9' * 5000) is None
+    assert is_newer('1.' + '9' * 5000, '1.0') is False

@@ -702,6 +702,13 @@ def apply_pending_restore(log=print):
         new_user = paths.user(base=USER_NEW)        # the archive holds one folder, user/
         if not new_user.is_dir():
             raise ValueError("archive has no user/ root after extract")
+        # Asked again of what was unpacked: the request may have been staged by a NEWER Sapphire (which
+        # takes its own archives) and the code changed back since. Applied, it would leave a folder this
+        # version cannot open, with the one before it set aside.
+        from core import datastamp, layout
+        if layout.moved_to(new_user) or datastamp.newer_generation(new_user):
+            raise NewerBackup("This backup was made by a newer Sapphire, in a form this version cannot open. "
+                              "It was not restored; the data folder is as it was.")
         if _keep_this_machines_config(USER, new_user, log):
             log("[Restore] this machine's config folder (login, saved keys) is kept as it is: a backup does not replace it")
         if hasattr(os, "sync"):

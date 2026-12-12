@@ -77,6 +77,31 @@ def test_a_restore_keeps_the_way_backs_folder_in_place(tmp_path, monkeypatch):
     assert json.loads((R.USER / '.rollback' / 'hold.json').read_text())['reason'] == 'went back to 2.18'
 
 
+def test_a_restore_a_newer_sapphire_staged_is_not_applied_by_this_one(tmp_path, monkeypatch):
+    """The newer version takes its own archives. Staged there, then the code went back: applied, it would
+    leave a folder this version cannot open, with the good one set aside."""
+    for name, val in (('USER', tmp_path / 'user'), ('USER_OLD', tmp_path / 'user.old'), ('USER_OLD_PREV', tmp_path / 'user.old.prev'),
+                      ('USER_NEW', tmp_path / 'user.new'), ('RESTORE_DIR', tmp_path / 'user_restore'),
+                      ('MARKER', tmp_path / 'user_restore' / 'pending_restore.json'),
+                      ('STAGED', tmp_path / 'user_restore' / 'pending.tar.gz'),
+                      ('RESULT', tmp_path / 'user_restore' / 'last_restore_result.json')):
+        monkeypatch.setattr(R, name, val)
+    R.USER.mkdir()
+    (R.USER / 'f.txt').write_text('LIVE')
+    src = tmp_path / 'src' / 'user'
+    src.mkdir(parents=True)
+    (src / 'f.txt').write_text('FROM A NEWER LAYOUT')
+    (src / layout.MARKER).write_text('{"layout": 3}')
+    R.RESTORE_DIR.mkdir()
+    with tarfile.open(R.STAGED, 'w:gz') as t:
+        t.add(src, arcname='user')
+    R.MARKER.write_text(json.dumps({'staged': str(R.STAGED), 'source': 'newer.tar.gz', 'trusted': True, 'ts': 'x'}))
+    lines = []
+    assert R.apply_pending_restore(lines.append) is False
+    assert (R.USER / 'f.txt').read_text() == 'LIVE' and not R.USER_OLD.exists() and not R.MARKER.exists()
+    assert 'newer Sapphire' in (R.read_restore_result() or {}).get('error', ''), lines
+
+
 # ── R1: an archive from a newer Sapphire ──
 
 def _archive(tmp_path, **files):
@@ -292,7 +317,8 @@ def _stand_in(tmp_path, port=None, **marks):
     (app / 'core').mkdir(parents=True)
     for name in ('sapphire.py', 'main.py', 'VERSION'):
         (app / name).write_bytes((ROOT / name).read_bytes())
-    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py'):
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py',
+                 'rollback.py', 'fs_utils.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     (app / 'user').mkdir()
     for name, text in marks.items():

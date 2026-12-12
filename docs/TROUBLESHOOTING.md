@@ -198,6 +198,19 @@ You'll need to re-run setup and reconfigure settings.
 - Start the newer version again, or restore a backup that this version made. Nothing in the folder was changed.
 - The bell row "This data was used by a newer Sapphire" is the mild form: the files read the same in both versions, and only what the newer one added is not shown.
 
+**"This data folder was moved to a newer layout (layout N) by a newer Sapphire" (it does not start)**
+- A newer version of Sapphire rearranged the `user/` folder. This version cannot open it and has not touched it (exit 44, never retried).
+- To keep using the newer version, start that one again.
+- To come back to this version for good: stop Sapphire, then run `python tools/rollback.py` in the Sapphire folder (Windows: `tools\rollback.bat`; Docker: see [DOCKER.md](DOCKER.md)). The newer version kept a copy of your folder as it was just before it moved it. The tool checks that copy, tells you what comes back and what does not, and asks. Type `go back`, then start Sapphire: it puts the folder back before it opens it.
+  - **Comes back:** your data as it was just before the newer version moved it. Models and other large files the copy never held are carried over as they are now.
+  - **Does not come back:** chats, memories and settings made after that. They are not deleted: the newer version's whole tree is kept in `user/.rollback/after-<date>/` until you delete it yourself. That folder is not part of any backup.
+  - **Updates go on hold**, so the newer version is not installed again by itself (see "Updates are on hold" below).
+- The go-ahead is good for one hour. `python tools/rollback.py --abort` takes it back before Sapphire has started on it; `--status` says what is there and changes nothing.
+- A refusal ("the checksum differs", "it has run out", "not enough room") changes nothing in the folder; fix what it names and run the tool again.
+- "Taking the data folder back stopped half way": something held a file open, or the machine went down. Nothing is lost. Start Sapphire again and it goes on from where it stopped.
+- What was done is written to `user/.status.json`: anything that could not be carried over (it is still in the kept tree), anything in the copy that was not put back because that name is a mounted volume, and files that appeared mid-way and were set aside in `user/.rollback/strays-<date>/`.
+- "`.rollback` in the data folder is a link": the tool keeps its files in a real folder inside the data folder and does nothing through a link. Replace the link with the real folder.
+
 **"Your data folder is set aside as user.old and could not be put back" (it does not start)**
 - A restore failed part way with your data folder already moved aside, and something (an open file, on Windows usually) kept it from being moved back. Your data is whole, in `user.old`. Sapphire does not start, because a start would make a new empty `user/` in its place.
 - It tries again by itself at each start. To fix it by hand: stop Sapphire, close anything that has a file open under the Sapphire folder, and rename `user.old` to `user`.
@@ -216,7 +229,7 @@ You'll need to re-run setup and reconfigure settings.
 - "can only be reached from version X or later": this version is too old to be taken to the newest one in one step and no step in between is offered. See the release notes.
 
 **"Updates are on hold"**
-- Sapphire was taken back to an earlier version on purpose, and the hold keeps the version you left from being offered again. **lift the hold** on the Updates widget turns updates back on.
+- Sapphire was taken back to an earlier version on purpose (`tools/rollback.py`), and the hold keeps the version you left from being offered again. **lift the hold** on the Updates widget turns updates back on. What the newer version made is still in `user/.rollback/after-<date>/`; delete that folder when you no longer want it.
 
 **Boot log shows `[INTEGRITY]` warnings / files don't match the manifest**
 - Core files drifted from the shipped set (edits, a partial update, disk corruption). Settings > System → integrity check shows per-file status, and Repair (git installs) restores only the offending files.

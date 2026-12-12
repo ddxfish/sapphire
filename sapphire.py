@@ -29,6 +29,18 @@ if __name__ == "__main__" and not os.environ.get('SAPPHIRE_INSTANCE_LOCK', '').s
 # back, on a go-ahead) must never be done by two processes at once. Taking
 # the lock removes an old lock file from user/ and nothing else.
 if __name__ == "__main__":
+    # First: a person may have asked for a folder a newer Sapphire moved to be
+    # taken back (tools/rollback.py writes the go-ahead), or a taking-back is
+    # half done. It is done here and nowhere else (core/rollback.py); when it
+    # ends well the folder is this version's again and the start goes on.
+    from core import rollback as _rollback
+    try:
+        _version = (Path(__file__).parent / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        _version = '0'
+    _stop = _rollback.in_the_slot(_paths.user(), _version, log=_rollback.to_console)
+    if _stop is not None:
+        sys.exit(_stop)
     from core import layout as _layout
     _moved = _layout.moved_to(_paths.user())
     if _moved:

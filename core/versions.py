@@ -23,10 +23,12 @@ def parse_version(v):
     for chunk in s.split('.'):
         num = ''
         for ch in chunk:
-            if ch.isdigit():
+            if ch in '0123456789':          # ASCII only: '²'.isdigit() is True and int('²') raises
                 num += ch
             else:
                 break
+        if len(num) > 9:                    # no version has a number that long, and int() refuses very long ones
+            return None
         parts.append(int(num) if num else 0)
         if num:
             any_digits = True

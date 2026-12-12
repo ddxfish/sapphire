@@ -481,7 +481,7 @@ def _stand_in_app(tmp_path):
     (app / 'core').mkdir(parents=True)
     for name in ('sapphire.py', 'main.py', 'VERSION'):
         (app / name).write_bytes((ROOT / name).read_bytes())
-    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py'):
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py', 'rollback.py', 'fs_utils.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     (app / 'user').mkdir()
     env = {**os.environ, 'SAPPHIRE_INSTANCE_LOCK': 'v2:1', 'PYTHONDONTWRITEBYTECODE': '1',
