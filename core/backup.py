@@ -79,6 +79,7 @@ def select_doomed(names, keep):
 #    bearer tokens) — plaintext live credentials; backups land on RAID + offsite,
 #    and these are re-issuable in the plugin/MCP admin UI. Witch-hunt findings
 #    C5 (2026-04-21) + MCP C1 (2026-05-07).
+_WAY_BACK = ('.rollback', '.restore', '.move-journal.json', '.swap-journal.json', '.status.json', '.move-refused.json')
 _TEMP_NAME = re.compile(r'\.tmp(\.[0-9a-f]+)*$')      # x.tmp, x.json.tmp.<pid>, x.tmp.<pid>.<hex>
 _QUARANTINE_NAME = re.compile(r'\.bad-[0-9T-]+$')      # x.bad-<timestamp>
 
@@ -151,6 +152,14 @@ def _privacy_why(rel: str):
     # starts her browser logged out.
     if rel == 'browser' or rel.startswith('browser/'):
         return "her browser's logins and cache (browser/)"
+    # The way back's own folder and files (the bridge, tmp/v3/ROLLBACK.md):
+    # the copy a move makes of the whole data folder, the tree it replaced,
+    # the go-ahead, the HOLD on updates, the journals. They are about this
+    # INSTALL: a backup that held them would hold a second copy of everything
+    # every night, and a restore would bring an old hold back or take the
+    # live one away. Left out here, a restore keeps them in place.
+    if rel.split('/', 1)[0] in _WAY_BACK:
+        return "the way back's own files (.rollback/, .restore/)"
     # .config/ - the machine's config folder, where an install keeps it INSIDE
     # the data folder (the managed image: XDG_CONFIG_HOME=<user>/.config). It
     # holds the login, the API tokens, the credential store AND the salt that

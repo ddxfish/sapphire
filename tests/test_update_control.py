@@ -481,13 +481,14 @@ def _stand_in_app(tmp_path):
     (app / 'core').mkdir(parents=True)
     for name in ('sapphire.py', 'main.py', 'VERSION'):
         (app / name).write_bytes((ROOT / name).read_bytes())
-    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py'):
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     (app / 'user').mkdir()
     env = {**os.environ, 'SAPPHIRE_INSTANCE_LOCK': 'v2:1', 'PYTHONDONTWRITEBYTECODE': '1',
            'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path / 'cfg'),
            'APPDATA': str(tmp_path / 'cfg'), 'LOCALAPPDATA': str(tmp_path / 'cfg')}
-    env.pop('SAPPHIRE_TEST_BASE', None)
+    for name in ('SAPPHIRE_TEST_BASE', 'SAPPHIRE_DOCKER', 'SAPPHIRE_MANAGED'):
+        env.pop(name, None)
     return app, env
 
 
@@ -501,19 +502,19 @@ def test_data_in_a_newer_form_is_refused_and_nothing_is_touched(tmp_path, entry)
     r = subprocess.run([sys.executable, entry], cwd=app, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 44, (r.stdout + r.stderr)[-400:]
     assert 'data generation' in (r.stdout + r.stderr) and '2.30.0' in (r.stdout + r.stderr)
-    # the runner stops by ITSELF, before its lock and its update and restore window: it does not
-    # start a child and pass on the child's refusal
-    assert 'Not restarting' not in (r.stdout + r.stderr) and 'apply raised' not in (r.stdout + r.stderr)
+    if entry == 'main.py':
+        # the runner keeps its own hands off the folder (its update and restore steps would fail loudly in
+        # this stand-in tree, which has neither) and starts the app, which is what refuses
+        said = r.stdout + r.stderr
+        assert "the runner's own steps" in said and 'apply raised' not in said and 'Not restarting' in said
     assert sorted(p.name for p in (app / 'user').iterdir()) == [datastamp.FILE] and stamp.read_bytes() == before
 
 
-def test_the_generation_is_asked_before_the_lock_and_the_stamp_written_after_the_migrations():
+def test_the_generation_is_asked_in_the_slot_and_the_stamp_written_after_the_migrations():
     runner = (ROOT / 'main.py').read_text(encoding='utf-8')
-    assert runner.index('from core.layout import') < runner.index('_stamp.newer_generation(') \
-        < runner.index('from core.single_instance import acquire_or_exit')
     assert runner.index("os.environ['SAPPHIRE_RUNNER_VERSION']") < runner.index('exit_code = run_sapphire()')
     child = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
-    assert child.index('_layout.moved_to(') < child.index('_datastamp.newer_generation(') < child.index('_acquire_or_exit(Path')
+    assert child.index('_acquire_or_exit(Path') < child.index('_layout.moved_to(') < child.index('_datastamp.newer_generation(')
     assert child.index('run_migrations()') < child.index('_datastamp_w.write(') < child.index('from core.api_fastapi import')
     assert child.index('_datastamp_w.newer_version(') < child.index('_datastamp_w.write('), "read before it is overwritten"
 

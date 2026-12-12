@@ -167,6 +167,38 @@ def palace_memory_rows(user_dir: Path):
     return n
 
 
+def core_too_old(manifest) -> str:
+    """The Sapphire version a plugin says it needs, when this one is OLDER;
+    '' when this one will do, or the plugin does not say (or says something
+    that is not a version). `min_core_version` in its plugin.json; the store
+    calls the same thing `min_sapphire_version`, so both are read.
+
+    ONE rule for every door: the loader does not load such a plugin and the
+    installers do not install it. It used to be a log line and a load: a
+    plugin written for a newer Sapphire (a newer plugin API) then failed
+    somewhere inside, with nothing saying why."""
+    if not isinstance(manifest, dict):
+        return ''
+    want = str(manifest.get("min_core_version") or manifest.get("min_sapphire_version") or "").strip()
+    if not want:
+        return ''
+    try:
+        have = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except Exception:
+        return ''
+    from core.versions import is_newer
+    return want if is_newer(want, have) else ''
+
+
+def core_too_old_words(name, want) -> str:
+    try:
+        have = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    except Exception:
+        have = '?'
+    return (f"'{name}' needs Sapphire {want} or later, and this is {have}. Update Sapphire first, or use an "
+            f"older version of the plugin.")
+
+
 def core_name_collision(name: str):
     """Why `name` may not be installed into the user band, or None. ONE rule for
     every install door — the REST installer, the store tool. A user
@@ -753,30 +785,6 @@ class PluginLoader:
             return f'"{s}"' if re.search(r'[<>=!~\[\]@ ;]', s) else s
         return "pip install " + " ".join(q(s) for s in missing)
 
-    @staticmethod
-    def _warn_min_core_version(name: str, manifest: dict):
-        """Shout when a plugin declares min_core_version newer than this core.
-
-        A newer plugin on an older core fails at runtime with zero explanation
-        (missing renderer features, absent routes). This turns that mystery
-        into one loud log line. Never blocks the load."""
-        want_raw = str(manifest.get("min_core_version") or "").strip()
-        if not want_raw:
-            return
-        try:
-            have_raw = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        except Exception:
-            return
-        want, have = _version_tuple(want_raw), _version_tuple(have_raw)
-        if want is None or have is None:
-            return
-        if have < want:
-            logger.warning(
-                f"[PLUGINS] VERSION MISMATCH: '{name}' wants Sapphire core >= {want_raw} "
-                f"but this install is {have_raw}. Loading anyway — expect broken settings "
-                f"pages or missing features until the core is updated (git pull)."
-            )
-
     def switched_on(self, name: str) -> bool:
         """Is `name`'s switch on, as far as this loader knows? True when it
         knows nothing (tests, scripts). A plugin module imported while its
@@ -1356,8 +1364,21 @@ class PluginLoader:
                            f"{manifest.get('priority')!r} is not an int — using 50")
             base_priority = 50
 
-        # Version-skew shout — warns loudly, never blocks
-        self._warn_min_core_version(name, manifest)
+        # A plugin written for a newer Sapphire is not loaded (core_too_old):
+        # the same shape as missing dependencies below. It stays switched on,
+        # says why once, and loads by itself after Sapphire is updated.
+        info.pop("needs_core", None)
+        needs = core_too_old(manifest)
+        if needs:
+            info["needs_core"] = needs
+            words = core_too_old_words(name, needs)
+            logger.warning(f"[PLUGINS] NOT LOADED {name}: {words}")
+            err_data = {"plugin": name, "error": f"Needs Sapphire {needs} or later", "hint": words,
+                        "needs_core": needs}
+            self._load_errors.append(err_data)
+            from core.event_bus import publish, Events
+            publish(Events.PLUGIN_LOAD_ERROR, err_data)
+            return True  # stays enabled, not loaded
 
         # Pre-flight dependency check — before any code loads
         missing = self._check_dependencies(manifest)
@@ -3652,6 +3673,7 @@ class PluginLoader:
             "verified_author": info.get("verified_author"),
             "missing_deps": info.get("missing_deps", []),
             "missing_plugins": info.get("missing_plugins", []),
+            "needs_core": info.get("needs_core", ""),       # the Sapphire version it needs, when this one is older: not loaded
             "env": self.get_env_status(name),
         }
 

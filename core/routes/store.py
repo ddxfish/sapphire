@@ -190,7 +190,13 @@ def _install_state(store_version: str, local_version: str) -> str:
 
 
 def _annotate_item(item: dict, install_index: dict[str, dict]) -> dict:
-    """Add installed_state, local_version, local_name fields to an item."""
+    """Add installed_state, local_version, local_name fields to an item, and
+    `needs_sapphire` when the store's version of it asks for a newer Sapphire
+    than this one (it is then never shown as an update: it could not be installed)."""
+    from core.plugin_loader import core_too_old
+    needs = core_too_old(item)
+    if needs:
+        item["needs_sapphire"] = needs
     github_url = (item.get("github_url") or "").strip()
     normalized = _normalize_url(github_url)
     installed = install_index.get(normalized)
@@ -201,7 +207,7 @@ def _annotate_item(item: dict, install_index: dict[str, dict]) -> dict:
         return item
     item["local_version"] = installed.get("version") or None
     item["local_name"] = installed.get("name")
-    item["installed_state"] = _install_state(
+    item["installed_state"] = "current" if needs else _install_state(
         item.get("version") or "",
         installed.get("version") or "",
     )

@@ -676,6 +676,17 @@ def test_the_image_describer_reads_the_stills_in_numbered_grids_for_quality(mv, 
     assert describe.stills(name) == ""
 
 
+def test_the_judge_switched_off_describes_nothing_either(mv, monkeypatch):
+    from core import image_describe
+    from plugins.musicvideo import describe
+    monkeypatch.setattr(image_describe, "engine", lambda: "clip"); mv.conf["judge"] = "eyes"
+    assert describe.who() == ["eyes"]
+    mv.conf["auto_judge"] = False
+    assert describe.who() == []
+    monkeypatch.setattr(image_describe, "engine", lambda: "glm")
+    assert describe.who() == ["glm"]                                           # the describer picked in Settings > Images is its own choice
+
+
 def test_a_describer_that_refuses_pictures_hands_over_to_the_judge(mv, monkeypatch):
     from core import image_describe
     from plugins.musicvideo import describe

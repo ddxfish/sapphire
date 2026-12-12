@@ -189,6 +189,19 @@ class VaultWrongKey(ValueError):
     """GCM tag mismatch: wrong passphrase (or tampered ciphertext)."""
 
 
+class VaultNewer(Exception):
+    """A vault whose header says a newer form than this version writes
+    ("v" above VAULT_FORM). NOT damage: the file is left exactly where it
+    is. It used to read as corrupt, and unlock renamed it aside. (Not a
+    ValueError on purpose: decrypt_bytes turns those into VaultCorrupt.)"""
+
+
+# The header's "v". FROZEN for every reader from 2.18 on: a later Sapphire
+# that changes what is inside a vault file keeps the magic bytes and the
+# header's shape, and raises this number.
+VAULT_FORM = 1
+
+
 # ── crypto (bytes-level) ──
 
 def _derive(passphrase: str, salt: bytes) -> bytes:
@@ -221,6 +234,9 @@ def decrypt_bytes(blob: bytes, passphrase: str):
         hlen = struct.unpack(">I", blob[12:16])[0]
         header = blob[16:16 + hlen]
         hdr = json.loads(header.decode("utf-8"))
+        form = hdr.get("v") if isinstance(hdr, dict) else None
+        if isinstance(form, int) and not isinstance(form, bool) and form > VAULT_FORM:
+            raise VaultNewer(f"vault form {form}; this version reads {VAULT_FORM}")
         salt = bytes.fromhex(hdr["salt"])
         nonce = blob[16 + hlen:28 + hlen]
         ct = blob[28 + hlen:]
@@ -489,6 +505,9 @@ def unlock(passphrase) -> tuple:
     except VaultWrongKey:
         logger.warning("[VAULT] unlock refused — wrong passphrase")
         return False, 'wrong_key'
+    except VaultNewer as e:
+        logger.error(f"[VAULT] unlock refused: the vault was written by a newer Sapphire ({e}). Left as it is.")
+        return False, 'newer'
     except (VaultCorrupt, json.JSONDecodeError, UnicodeDecodeError) as e:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         quarantine = _v().path.with_name(_v().path.name + f".bad-{stamp}")
@@ -812,6 +831,8 @@ def rekey(current, new) -> tuple:
     except VaultWrongKey:
         logger.warning("[VAULT] rekey refused — wrong current passphrase")
         return False, 'wrong_key'
+    except VaultNewer:
+        return False, 'newer'
     except VaultCorrupt:
         return False, 'corrupt'
     new_salt = os.urandom(16)

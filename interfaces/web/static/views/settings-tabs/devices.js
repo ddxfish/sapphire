@@ -170,7 +170,8 @@ async function drawSettings(el) {
     };
     const said = s => !s.on ? 'Switched off: not read, no boards offered from here.'
         : s.error ? `<span style="color:var(--error)">Could not be read: ${esc(s.error)}</span>`
-        : `${s.boards} board${s.boards === 1 ? '' : 's'} offered from here.`;
+        : `${s.boards} board${s.boards === 1 ? '' : 's'} offered from here.`
+            + (s.note ? ` <span class="text-muted">Not offered: ${esc(s.note)}</span>` : '');
     const row = s => `
         <div class="setting-row" style="align-items:center${s.on ? '' : ';opacity:0.6'}">
             <div class="setting-label"><code style="word-break:break-all">${esc(s.source)}</code>

@@ -320,6 +320,12 @@ def _install(slug, plugin_settings=None):
             why = core_name_collision(plugin_name)
             if why:
                 return f"Refusing install: {why}.", False
+            # And the other rule every install door keeps: a plugin written for
+            # a newer Sapphire than this one is not installed (it would not load).
+            from core.plugin_loader import core_too_old, core_too_old_words
+            needs = core_too_old(manifest)
+            if needs:
+                return f"Refusing install: {core_too_old_words(plugin_name, needs)}", False
             dest = USER_PLUGINS_DIR / plugin_name
 
             if dest.exists():

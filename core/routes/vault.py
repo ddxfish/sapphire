@@ -60,6 +60,11 @@ async def vault_unlock(request: Request, _=Depends(require_browser)):
     if code == 'no_vault':
         raise HTTPException(status_code=404,
                             detail="No vault exists — set one up first")
+    if code == 'newer':
+        raise HTTPException(status_code=409,
+                            detail="This vault was written by a newer Sapphire than this one, so it can't be "
+                                   "opened here. It was not touched. Update Sapphire, or restore a backup "
+                                   "made by this version.")
     if code == 'corrupt':
         raise HTTPException(status_code=500,
                             detail="Vault file was corrupt — quarantined as "
@@ -86,6 +91,11 @@ async def vault_rekey(request: Request, _=Depends(require_browser)):
     if code == 'bad_passphrase':
         raise HTTPException(status_code=400,
                             detail="New passphrase must not be empty")
+    if code == 'newer':
+        raise HTTPException(status_code=409,
+                            detail="This vault was written by a newer Sapphire than this one, so it can't be "
+                                   "opened here. It was not touched. Update Sapphire, or restore a backup "
+                                   "made by this version.")
     if code == 'corrupt':
         raise HTTPException(status_code=500,
                             detail="Vault file is corrupt — restore from a "

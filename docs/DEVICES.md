@@ -333,7 +333,9 @@ before it any you add with **+ Board Repo** (`DEVICE_FIRMWARE_SOURCES`, 12 at
 most). A source is a release URL, or a folder on
 Sapphire's computer with an `index.json` (the firmware repository's
 `build.sh` makes one in its `dist` folder). Each row says how many boards it
-offers, or why it could not be read, and has an on/off switch
+offers, or why it could not be read, or why a board of it is not offered (an
+entry in the index may say `"min_sapphire": "2.19.0"`: firmware that needs a
+newer Sapphire than this one is not offered to the flasher or as an update), and has an on/off switch
 (`DEVICE_FIRMWARE_SOURCES_OFF`): a source switched off is not read, and
 Sapphire's own release can be switched off too. **Remove** takes one of yours
 away. Every source that is on is read; a board

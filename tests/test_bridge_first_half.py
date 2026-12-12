@@ -1,0 +1,403 @@
+"""[REGRESSION_GUARD] The bridge's first half (2.18, stops R1 and R2).
+
+R1: a backup leaves the way back's own folder out (the copy a move makes, the
+hold on updates, the journals) and a restore keeps it in place; an archive a
+newer Sapphire made in a form this version does not open is refused before
+anything is staged.
+
+R2: the runner decides nothing about a data folder this version does not
+open. It keeps its own hands off it and starts the app, which refuses; in a
+container the runner then stays up and serves one page that says why, instead
+of being restarted for ever.
+"""
+import json
+import os
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from core import backup, datastamp, layout, refusal_page
+from core import restore as R
+
+ROOT = Path(__file__).parent.parent
+WAY_BACK = "the way back's own files (.rollback/, .restore/)"
+
+
+# ── R1: backups ──
+
+@pytest.mark.parametrize('rel', [
+    '.rollback', '.rollback/hold.json', '.rollback/before-20270301-101500.tar.gz', '.rollback/after-20270301-101500/history/x.db',
+    '.restore', '.restore/1/settings.json', '.swap-journal.json', '.move-journal.json', '.status.json', '.move-refused.json'])
+def test_the_way_backs_own_files_are_never_in_a_backup(rel):
+    assert backup._excluded_why(rel, []) == {'kind': 'always', 'name': WAY_BACK}
+
+
+@pytest.mark.parametrize('rel', ['.stamp.json', 'rollback/notes.md', 'notes/.rollback-plan.md', 'history/.restore'])
+def test_only_those_names_at_the_top(rel):
+    assert backup._excluded_why(rel, []) is None
+
+
+def test_a_restore_keeps_the_way_backs_folder_in_place(tmp_path, monkeypatch):
+    """The hold is about this INSTALL (it was taken back on purpose): a restore neither brings one nor takes one away."""
+    assert WAY_BACK not in R._NOT_KEPT
+    for name, val in (('USER', tmp_path / 'user'), ('USER_OLD', tmp_path / 'user.old'), ('USER_OLD_PREV', tmp_path / 'user.old.prev'),
+                      ('USER_NEW', tmp_path / 'user.new'), ('RESTORE_DIR', tmp_path / 'user_restore'),
+                      ('MARKER', tmp_path / 'user_restore' / 'pending_restore.json'),
+                      ('STAGED', tmp_path / 'user_restore' / 'pending.tar.gz'),
+                      ('RESULT', tmp_path / 'user_restore' / 'last_restore_result.json')):
+        monkeypatch.setattr(R, name, val)
+    from core.plugin_loader import plugin_loader
+    monkeypatch.setattr(backup, '_RULES', [0.0, ()])
+    monkeypatch.setattr(plugin_loader, 'get_all_plugin_info', lambda: [])
+    monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: {})
+    monkeypatch.setattr(backup, '_exclude_patterns_setting', lambda: [])
+    (R.USER / '.rollback').mkdir(parents=True)
+    (R.USER / '.rollback' / 'hold.json').write_text('{"reason": "went back to 2.18"}')
+    (R.USER / 'f.txt').write_text('LIVE')
+    src = tmp_path / 'src' / 'user'
+    src.mkdir(parents=True)
+    (src / 'f.txt').write_text('RESTORED')
+    arc = tmp_path / 'a.tar.gz'
+    with tarfile.open(arc, 'w:gz') as t:
+        t.add(src, arcname='user')
+    assert '.rollback' in R.left_out_now()
+    R.request_restore(arc, trusted=True)
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert (R.USER / 'f.txt').read_text() == 'RESTORED'
+    assert json.loads((R.USER / '.rollback' / 'hold.json').read_text())['reason'] == 'went back to 2.18'
+
+
+# ── R1: an archive from a newer Sapphire ──
+
+def _archive(tmp_path, **files):
+    src = tmp_path / 'made' / 'user'
+    src.mkdir(parents=True, exist_ok=True)
+    (src / 'f.txt').write_text('data')
+    for name, text in files.items():
+        if text is None:
+            (src / name).mkdir()
+        else:
+            (src / name).write_text(text)
+    out = tmp_path / 'archive.tar.gz'
+    with tarfile.open(out, 'w:gz') as t:
+        t.add(src, arcname='user')
+    return out
+
+
+@pytest.mark.parametrize('files, words', [
+    ({'.layout.json': '{"layout": 3, "last_opened": "3.0.0"}'}, 'layout 3'),
+    ({'.layout.json': '{"layout": '}, 'layout marker this version cannot read'),
+    ({'.stamp.json': json.dumps({'version': '2.30.0', 'generation': datastamp.GENERATION + 1})}, 'data generation 2'),
+    ({'.stamp.json': json.dumps({'generation': 9})}, 'data generation 9'),
+])
+def test_a_backup_a_newer_sapphire_made_in_a_newer_form_is_refused(tmp_path, files, words):
+    with pytest.raises(R.NewerBackup, match=words) as e:
+        R.validate_tar(_archive(tmp_path, **files))
+    assert 'Restore it with that version' in str(e.value)
+    if '2.30.0' in json.dumps(files):
+        assert '2.30.0' in str(e.value)
+
+
+def test_a_marker_under_a_name_that_comes_to_the_same_file_is_read_too(tmp_path):
+    src = tmp_path / 'made' / 'user'
+    src.mkdir(parents=True)
+    (src / 'f.txt').write_text('data')
+    stamp = tmp_path / 'stamp.json'
+    stamp.write_text(json.dumps({'version': '2.30.0', 'generation': 2}))
+    for odd in ('user//.stamp.json', 'user/./.stamp.json', 'user/sub/../.stamp.json'):
+        out = tmp_path / 'odd.tar.gz'
+        with tarfile.open(out, 'w:gz') as t:
+            t.add(src, arcname='user')
+            t.add(stamp, arcname=odd)
+        try:
+            R.validate_tar(out)
+        except R.NewerBackup:
+            continue                                    # read and refused
+        except ValueError as e:
+            assert 'unsafe path' in str(e), odd         # or refused as a name no backup has
+            continue
+        raise AssertionError(f'{odd} slipped past the check')
+
+
+def test_a_marker_too_large_to_be_one_is_not_passed_over(tmp_path):
+    """It would be unpacked unread, and the folder would then refuse to start."""
+    with pytest.raises(R.NewerBackup, match='far larger'):
+        R.validate_tar(_archive(tmp_path, **{'.stamp.json': json.dumps({'generation': 2, 'pad': 'x' * 70000})}))
+
+
+@pytest.mark.parametrize('files', [
+    {}, {'.layout.json': '{"layout": 2}'},
+    {'.stamp.json': json.dumps({'version': '2.30.0', 'generation': datastamp.GENERATION, 'highest': '2.30.0'})},   # newer version, same form
+    {'.stamp.json': '{torn'}, {'.stamp.json': '[]'}, {'.stamp.json': None},        # not a stamp: this version writes its own
+])
+def test_every_other_backup_restores_as_before(tmp_path, files):
+    assert 'user' in R.validate_tar(_archive(tmp_path, **files))
+
+
+def test_the_restore_route_says_it_in_the_backups_own_words_and_stages_nothing(tmp_path, monkeypatch):
+    import core.api_fastapi  # noqa: F401
+    from fastapi import HTTPException
+    from core.routes import system
+    monkeypatch.setattr(R, 'RESTORE_DIR', tmp_path / 'user_restore')
+    monkeypatch.setattr(R, 'MARKER', tmp_path / 'user_restore' / 'pending_restore.json')
+    monkeypatch.setattr(R, 'STAGED', tmp_path / 'user_restore' / 'pending.tar.gz')
+    monkeypatch.setattr(system, '_restore_staged', False)
+    arc = _archive(tmp_path, **{'.stamp.json': json.dumps({'version': '2.30.0', 'generation': 2})})
+    with pytest.raises(HTTPException) as e:
+        system._stage_restore_from(arc, '', 'a test', trusted=True)
+    assert e.value.status_code == 409 and e.value.detail.startswith('This backup was made by a newer Sapphire (2.30.0)')
+    assert "isn't a Sapphire backup" not in e.value.detail
+    assert not R.MARKER.exists() and list((tmp_path / 'user_restore').glob('*.tar.gz')) == []
+
+
+# ── R2: the page ──
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def _ask(url, method='GET', ctx=None):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method=method), timeout=5, context=ctx) as r:
+            return r.status, r.read().decode(), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(), dict(e.headers)
+
+
+class _Page:
+    def __init__(self, tmp_path, words):
+        self.port, self.stop, self.said = _free_port(), False, []
+        self.t = threading.Thread(target=refusal_page.serve, daemon=True, kwargs=dict(
+            words=words, user_dir=tmp_path, stop=lambda: self.stop, log=self.said.append, port=self.port, host='127.0.0.1'))
+
+    def __enter__(self):
+        self.t.start()
+        for _ in range(100):
+            if any('Refusal page: answering' in line for line in self.said):
+                return self
+            time.sleep(0.05)
+        raise AssertionError(f'the page never started: {self.said}')
+
+    def __exit__(self, *a):
+        self.stop = True
+        self.t.join(5)
+        assert not self.t.is_alive(), "it ends when it is told to"
+
+
+WORDS = 'This data folder was moved to a newer layout (layout 3) by a newer Sapphire.\n<b>Nothing</b> was touched & "it" stays.'
+
+
+def test_the_page_says_why_on_every_path_as_unavailable(tmp_path, monkeypatch):
+    monkeypatch.delenv('WEB_UI_SSL_ADHOC', raising=False)
+    with _Page(tmp_path, WORDS) as page:
+        base = f'http://127.0.0.1:{page.port}'
+        assert 'http://127.0.0.1' in page.said[-1]
+        for path in ('/', '/login', '/static/app.js', '/anything?x=1'):
+            code, body, headers = _ask(base + path)
+            assert code == 503 and 'Sapphire is not starting' in body and 'layout 3' in body, path
+            assert '&lt;b&gt;Nothing&lt;/b&gt; was touched &amp; &quot;it&quot; stays.' in body and '<b>Nothing' not in body
+            assert headers['Cache-Control'] == 'no-store'
+        code, body, headers = _ask(base + '/api/health')             # the image's health check: unhealthy, with the reason
+        assert code == 503 and json.loads(body) == {'status': 'refused', 'reason': WORDS}
+        assert _ask(base + '/api/chat', 'POST')[0] == 503 and _ask(base + '/', 'HEAD')[:2] == (503, '')
+        # a caller that connects and says nothing holds one thread, never the page
+        idle = socket.create_connection(('127.0.0.1', page.port))
+        assert _ask(base + '/')[0] == 503
+        idle.close()
+
+
+def _certificate(folder):
+    from datetime import datetime, timedelta, timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'localhost')])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1)).sign(key, hashes.SHA256()))
+    (folder / 'ssl').mkdir()
+    (folder / 'ssl' / 'cert.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (folder / 'ssl' / 'key.pem').write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+
+
+def test_the_page_is_served_over_the_installs_own_certificate_when_it_is_there(tmp_path, monkeypatch):
+    monkeypatch.delenv('WEB_UI_SSL_ADHOC', raising=False)
+    _certificate(tmp_path)
+    ctx = ssl._create_unverified_context()
+    with _Page(tmp_path, WORDS) as page:
+        assert 'https://' in page.said[-1]
+        assert _ask(f'https://127.0.0.1:{page.port}/', ctx=ctx)[0] == 503
+        with pytest.raises(Exception):                               # plain HTTP to the TLS port: refused, and nothing breaks
+            _ask(f'http://127.0.0.1:{page.port}/')
+        assert _ask(f'https://127.0.0.1:{page.port}/api/health', ctx=ctx)[0] == 503
+        # a caller that connects and never starts the handshake holds its own thread, never the page
+        idle = socket.create_connection(('127.0.0.1', page.port))
+        assert _ask(f'https://127.0.0.1:{page.port}/', ctx=ctx)[0] == 503
+        idle.close()
+    monkeypatch.setenv('WEB_UI_SSL_ADHOC', 'false')                  # the managed image: plain HTTP, certificate or not
+    with _Page(tmp_path, WORDS) as page:
+        assert _ask(f'http://127.0.0.1:{page.port}/')[0] == 503
+
+
+def test_the_certificate_is_found_where_a_moved_folder_keeps_it_and_a_broken_one_is_said(tmp_path, monkeypatch):
+    """A moved folder is the first thing the page is for, and there the certificate is under system/."""
+    monkeypatch.delenv('WEB_UI_SSL_ADHOC', raising=False)
+    _certificate(tmp_path)
+    (tmp_path / 'system').mkdir()
+    (tmp_path / 'ssl').rename(tmp_path / 'system' / 'ssl')
+    with _Page(tmp_path, WORDS) as page:
+        assert 'https://' in page.said[-1]
+        assert _ask(f'https://127.0.0.1:{page.port}/', ctx=ssl._create_unverified_context())[0] == 503
+    (tmp_path / 'system' / 'ssl' / 'key.pem').write_text('not a key')
+    with _Page(tmp_path, WORDS) as page:
+        assert any('could not be used' in line for line in page.said) and any('plain http' in line for line in page.said)
+        assert _ask(f'http://127.0.0.1:{page.port}/')[0] == 503
+
+
+def test_a_port_that_is_taken_is_said_and_nothing_hangs(tmp_path):
+    with socket.socket() as taken:
+        taken.bind(('127.0.0.1', 0))
+        taken.listen()
+        said = []
+        assert refusal_page.serve('x', tmp_path, log=said.append, port=taken.getsockname()[1], host='127.0.0.1') is False
+        assert 'could not take port' in said[0]
+
+
+def test_the_page_needs_only_the_standard_library():
+    src = (ROOT / 'core' / 'refusal_page.py').read_text(encoding='utf-8')
+    imports = {l.split()[1].split('.')[0] for l in src.splitlines() if l.startswith(('import ', 'from '))}
+    assert imports <= {'html', 'json', 'os', 'ssl', 'time', 'http', 'pathlib'}, imports
+
+
+# ── R2: the real runner, on a stand-in tree ──
+
+def _stand_in(tmp_path, port=None, **marks):
+    app = tmp_path / 'app'
+    (app / 'core').mkdir(parents=True)
+    for name in ('sapphire.py', 'main.py', 'VERSION'):
+        (app / name).write_bytes((ROOT / name).read_bytes())
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py'):
+        (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
+    (app / 'user').mkdir()
+    for name, text in marks.items():
+        (app / 'user' / name).write_text(text)
+    # no PYTHONUNBUFFERED: with no terminal the runner's lines must still reach the log while it stays up
+    env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'HOME': str(tmp_path),
+           'XDG_CONFIG_HOME': str(tmp_path / 'cfg'), 'APPDATA': str(tmp_path / 'cfg'), 'LOCALAPPDATA': str(tmp_path / 'cfg')}
+    for name in ('SAPPHIRE_TEST_BASE', 'SAPPHIRE_DOCKER', 'SAPPHIRE_MANAGED', 'SAPPHIRE_INSTANCE_LOCK', 'WEB_UI_SSL_ADHOC'):
+        env.pop(name, None)
+    # a port that is free either way: a page served where none should be then hangs the run (and fails it)
+    # instead of failing to take a port this machine happens to have in use
+    env.update(WEB_UI_PORT=str(port or _free_port()), WEB_UI_HOST='127.0.0.1')
+    if port:
+        env['SAPPHIRE_DOCKER'] = 'true'
+    return app, env
+
+
+MOVED = {'.layout.json': '{"layout": 3}'}
+NEWER = {'.stamp.json': json.dumps({'version': '2.30.0', 'generation': datastamp.GENERATION + 1})}
+
+
+@pytest.mark.parametrize('marks, words', [(MOVED, 'moved to a newer layout (layout 3)'), (NEWER, 'data generation')])
+def test_the_runner_starts_the_app_which_refuses_and_touches_nothing(tmp_path, marks, words):
+    """A bare install: the runner skips its own steps, the app says why, exit 44, nothing restarted."""
+    app, env = _stand_in(tmp_path, **marks)
+    before = {p.name: p.read_bytes() for p in (app / 'user').iterdir()}
+    r = subprocess.run([sys.executable, 'main.py'], cwd=app, env=env, capture_output=True, text=True, timeout=30)
+    said = r.stdout + r.stderr
+    assert r.returncode == 44, said[-600:]
+    assert words in said and "the runner's own steps" in said and 'Not restarting' in said
+    assert 'apply raised' not in said, "its update and restore steps ran on a folder that is not this version's"
+    assert {p.name: p.read_bytes() for p in (app / 'user').iterdir()} == before
+    assert 'Refusal page' not in said, "that is for a container"
+
+
+def test_in_a_container_a_start_that_failed_for_another_reason_still_ends(tmp_path):
+    """Exit 44 is also a web server that did not come up: the restart policy heals that, a page would only hide it."""
+    app, env = _stand_in(tmp_path, port=_free_port())
+    (app / 'sapphire.py').write_text('import sys\nprint("the web server did not start", flush=True)\nsys.exit(44)\n')
+    r = subprocess.run([sys.executable, 'main.py'], cwd=app, env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 44 and 'Refusal page' not in r.stdout + r.stderr, (r.stdout + r.stderr)[-400:]
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='signals')
+def test_the_reason_is_asked_again_after_the_app_refused(tmp_path):
+    """The folder was this version's when the runner looked, and is not by the time the app refuses (the
+    runner's own restore step put newer data there): the page has the reason, not nothing."""
+    port = _free_port()
+    app, env = _stand_in(tmp_path, port=port)
+    (app / 'sapphire.py').write_text(
+        'import json, sys\n'
+        f'open("user/.stamp.json", "w").write(json.dumps({{"version": "2.30.0", "generation": {datastamp.GENERATION + 1}}}))\n'
+        'sys.exit(44)\n')
+    proc = subprocess.Popen([sys.executable, 'main.py'], cwd=app, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    try:
+        code = body = None
+        for _ in range(100):
+            if proc.poll() is not None:
+                break
+            try:
+                code, body, _h = _ask(f'http://127.0.0.1:{port}/api/health')
+                break
+            except OSError:
+                time.sleep(0.1)
+        assert proc.poll() is None and code == 503 and 'data generation' in body, (proc.poll(), code, body)
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(15) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='signals')
+def test_in_a_container_the_runner_stays_up_and_serves_the_reason(tmp_path):
+    """It used to exit 44 and be started again at once by the restart policy, for ever."""
+    port = _free_port()
+    app, env = _stand_in(tmp_path, port=port, **NEWER)
+    proc = subprocess.Popen([sys.executable, 'main.py'], cwd=app, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    try:
+        code = body = None
+        for _ in range(100):
+            if proc.poll() is not None:
+                break
+            try:
+                code, body, _h = _ask(f'http://127.0.0.1:{port}/api/health')
+                break
+            except OSError:
+                time.sleep(0.1)
+        assert proc.poll() is None, proc.stdout.read()[-600:]
+        assert code == 503 and 'data generation' in json.loads(body)['reason'] and '2.30.0' in body
+        assert 'Sapphire is not starting' in _ask(f'http://127.0.0.1:{port}/')[1]
+        # the reason is on the console WHILE the runner stays up (it used to sit in a buffer until the runner
+        # ended, which now is never): read what is there without waiting for the end
+        os.set_blocking(proc.stdout.fileno(), False)
+        time.sleep(0.5)
+        live = proc.stdout.read() or ''
+        assert 'Refusal page: answering' in live and 'Sapphire Runner starting' in live, live[-300:]
+        os.set_blocking(proc.stdout.fileno(), True)
+        proc.send_signal(signal.SIGTERM)                             # docker stop
+        assert proc.wait(15) == 0
+        said = live + proc.stdout.read()
+        assert 'Refusal page: answering on http://127.0.0.1' in said and said.count('Sapphire Runner starting') == 1
+        assert sorted(p.name for p in (app / 'user').iterdir()) == ['.stamp.json']
+    finally:
+        if proc.poll() is None:
+            proc.kill()

@@ -53,6 +53,7 @@ HOPS = 2                          # releases/latest/download/x: 302 to the tagge
 _lock = threading.Lock()
 _recent = (0.0, None, ())         # (when, {id: board}, the sources they came from)
 _errors = {}                      # {source: why it could not be read}, from the last reading
+_notes = {}                       # {source: why a board of it is not offered}, from the last reading
 SOURCES_MAX = 12
 OWN = 'own'                       # the board id of a file the user gave: never one of the source's
 _own = None                       # that board, until the next file or a restart
@@ -227,6 +228,22 @@ def _json_of(data, what):
     return out
 
 
+def _this_version() -> str:
+    try:
+        return (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+
+
+def _needs_newer(want) -> str:
+    """`want` when it is a version newer than this Sapphire, else ''."""
+    want, have = str(want or '').strip(), _this_version()
+    if not want or not have:
+        return ''
+    from core.versions import is_newer
+    return want if is_newer(want, have) else ''
+
+
 def _board(entry):
     """One board of the index, checked."""
     board_id = str(entry.get('id') or '').strip().lower()
@@ -235,6 +252,14 @@ def _board(entry):
     version = str(entry.get('version') or '').strip()
     if not _VERSION.fullmatch(version):
         raise FirmwareError(f"The index gives {board_id} no usable version.")
+    # `min_sapphire`: the oldest Sapphire this firmware talks to. A board that
+    # asks for a newer one than this is not offered (to the flasher, or as an
+    # update over the air): flashed anyway, the device would speak a protocol
+    # this version does not. FROZEN name: every Sapphire from 2.18 on reads it.
+    needs = _needs_newer(entry.get('min_sapphire'))
+    if needs:
+        raise FirmwareError(f"{board_id} {version} needs Sapphire {needs} or later (this is {_this_version()}). "
+                            f"Update Sapphire to get it.")
     sha = str(entry.get('sha256') or '').lower()
     if not entry.get('file') or not _SHA.fullmatch(sha):
         raise FirmwareError(f"The index gives {board_id} no file with a sha256.")
@@ -264,14 +289,14 @@ def _boards(fresh=False):
     comes from the first. With a source unreachable, boards already in the
     cache are offered from there, so a board can be flashed again offline.
     `error` is set only when nothing could be read at all."""
-    global _recent, _errors
+    global _recent, _errors, _notes
     when, boards, of = _recent
     bases = tuple(sources())
     if not fresh and boards is not None and of == bases and time.monotonic() - when < REMEMBER:
         return boards, None
     if not bases:
         return {}, "No firmware source is switched on (Settings > Devices > Settings)."
-    boards, errors = {}, {}
+    boards, errors, notes = {}, {}, {}
     for base in bases:
         try:
             entries = _json_of(_read(base, 'index.json', TEXT_MAX), 'index').get('boards') or []
@@ -285,6 +310,8 @@ def _boards(fresh=False):
                 raise FirmwareError(bad[0])                # nothing usable here: said, as a source that cannot be read
             for why in bad:
                 logger.warning(f"[DEVICES] firmware index from {base[:80]}: an entry skipped: {why}")
+            if bad:
+                notes[base] = bad[0] + (f" (and {len(bad) - 1} more)" if len(bad) > 1 else '')
             for b in good:
                 boards.setdefault(b['id'], dict(b, source=base))
         except Exception as e:
@@ -293,7 +320,7 @@ def _boards(fresh=False):
     if errors:
         for board_id, b in _cached_boards().items():       # what was fetched before, for what cannot be read now
             boards.setdefault(board_id, dict(b, source=''))
-    _errors = errors
+    _errors, _notes = errors, notes
     if boards:
         _recent = (time.monotonic(), boards, bases)
     failed = len(errors) == len(bases)
@@ -332,6 +359,7 @@ def index():
     boards, error = _boards(fresh=True)
     return {'source': source(), 'official': official(), 'error': error,
             'sources': [{'source': s, 'official': official(s), 'on': s in sources(), 'error': _errors.get(s, ''),
+                         'note': _notes.get(s, ''),       # a board of this source that is not offered, and why
                          'boards': sum(1 for b in boards.values() if b.get('source') == s)} for s in listed()],
             'boards': [dict({k: b[k] for k in ('id', 'name', 'chipFamily', 'version', 'flash', 'parts')},
                             source=b.get('source', ''), official=official(b['source']) if b.get('source') else False)
@@ -341,9 +369,12 @@ def index():
 def board(board_id, fresh=False):
     """One board of the source, or FirmwareError saying why not."""
     boards, error = _boards(fresh=fresh)
-    b = boards.get(str(board_id or '').strip().lower())
+    wanted = str(board_id or '').strip().lower()
+    b = boards.get(wanted)
     if not b:
-        raise FirmwareError(error or f"No firmware for a '{board_id}' in the firmware source.")
+        # a board that IS in a source and is not offered says why (it needs a newer Sapphire)
+        why = next((n for n in _notes.values() if n.lower().startswith(wanted + ' ')), None) if wanted else None
+        raise FirmwareError(error or why or f"No firmware for a '{board_id}' in the firmware source.")
     return b
 
 

@@ -109,6 +109,10 @@ function _installButton(item) {
     if (item.installed_state === 'update_available') {
         return `<button class="store-btn store-btn-update" data-slug="${slug}" data-state="${stateAttr}" data-action="install">Update</button>`;
     }
+    if (item.needs_sapphire) {
+        // Written for a newer Sapphire than this one: the installer would refuse it.
+        return `<button class="store-btn store-btn-install" data-slug="${slug}" data-state="${stateAttr}" disabled title="Update Sapphire to install this plugin">Needs Sapphire ${_esc(item.needs_sapphire)}</button>`;
+    }
     return `<button class="store-btn store-btn-install" data-slug="${slug}" data-state="${stateAttr}" data-action="install">Install</button>`;
 }
 

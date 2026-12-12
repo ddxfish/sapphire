@@ -443,6 +443,14 @@ let _surfaceDefs = [];
 function _depsStripHTML(p) {
     const deps = p.missing_deps || [];
     const extra = p.extra;
+    if (p.needs_core) {
+        // Written for a newer Sapphire: switched on, and not loaded until Sapphire is updated.
+        return `
+            <div class="pm-deps-warning" data-plugin-deps="${_esc(p.name)}">
+                <span class="pm-deps-icon">&#x26A0;</span>
+                <span class="pm-deps-text">Not loaded: needs Sapphire ${_esc(p.needs_core)} or later. Update Sapphire, or install an older version of this plugin.</span>
+            </div>`;
+    }
     if (deps.length) {
         return `
             <div class="pm-deps-warning" data-plugin-deps="${_esc(p.name)}">
@@ -1199,6 +1207,10 @@ export default {
                     btn.classList.add('btn-primary');
                     btn.classList.remove('plugin-update-btn');
                     btn.addEventListener('click', () => _runPluginUpdate(btn, name, result, ctx), { once: true });
+                } else if (result.reason === 'needs_sapphire') {
+                    // A newer version is out, written for a newer Sapphire: not an update this install can take.
+                    ui.showToast(`${name}: v${result.remote_version} needs Sapphire ${result.needs_sapphire} or later. Update Sapphire first.`, 'info', 6000);
+                    resetBtn(`Needs Sapphire ${result.needs_sapphire}`);
                 } else if (result.reason === 'no_source') {
                     // "Up to date" here would be a lie \u2014 we never checked.
                     ui.showToast(`${name}: installed manually \u2014 no update source on record`, 'info');

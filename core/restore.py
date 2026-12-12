@@ -7,6 +7,7 @@
 # user/ is preserved as user.old for rollback; a broken restore never loops.
 import errno
 import json
+import posixpath
 import logging
 import os
 import shutil
@@ -74,6 +75,14 @@ def validate_tar(path):
                      | {f'lpt{i}' for i in range(1, 10)})
     with tarfile.open(path, "r:gz") as t:
         names = t.getnames()
+        from core import datastamp, layout
+        inside = {f"{_ARC}/{layout.MARKER}": "layout", f"{_ARC}/{datastamp.FILE}": "stamp"}   # their names in the archive
+        marks = {}
+        for n in names:         # by what the name comes to on disk: "user//.stamp.json" lands on the same file
+            what = inside.get(posixpath.normpath(n))
+            if what:
+                marks[what] = _small_member(t, n)       # the last one wins, as it does when the archive is unpacked
+    _refuse_newer(marks)
     for n in names:
         if n.startswith("/") or ".." in Path(n).parts:
             raise ValueError(f"unsafe path in archive: {n}")
@@ -103,6 +112,63 @@ def validate_tar(path):
     if "user" not in roots:
         raise ValueError("archive has no top-level user/ folder")
     return roots
+
+
+_ARC = "user"       # the one folder a backup archive holds
+
+
+class NewerBackup(ValueError):
+    """A whole, good backup that a newer Sapphire made in a form this version
+    does not open. Its words are for the person as they are."""
+
+
+def _small_member(tar, name):
+    """The text of one small file of the archive. '' when it is not a plain
+    file (a folder or a link by that name: a restore unpacks no link, so no
+    marker arrives) or is not text. None when it is a file too large to be
+    what it is named: that one WOULD be unpacked, unread."""
+    try:
+        m = tar.getmember(name)
+        if not m.isfile():
+            return ''
+        if m.size > 65536:
+            return None
+        return tar.extractfile(m).read().decode('utf-8-sig')
+    except (KeyError, OSError, ValueError, AttributeError, tarfile.TarError):
+        return ''
+
+
+def _refuse_newer(marks: dict) -> None:
+    """A backup says what made it: the layout marker and the data stamp ride
+    inside it (.layout.json and .stamp.json of its user folder; `marks` holds
+    the text of each that is there). One from a NEWER layout
+    or a newer data generation is refused HERE, before anything is staged:
+    restored, it was swapped in, nothing started (this version refuses such
+    a folder at its start), and the way back was by hand. A higher version
+    alone restores: its files read the same."""
+    from core import datastamp, layout
+    if None in marks.values():
+        raise NewerBackup("This backup holds a layout marker or a data stamp far larger than this version writes. It "
+                          "was not made by this version, and it is not restored.")
+    if "layout" in marks:
+        n = layout.of_text(marks["layout"])
+        if n == layout.UNREADABLE:
+            raise NewerBackup("This backup holds a layout marker this version cannot read: it was made by a newer "
+                              "Sapphire. Restore it with that version.")
+        if n:
+            raise NewerBackup(f"This backup was made by a newer Sapphire, after it moved the data folder to a newer "
+                              f"layout (layout {n}). This version cannot open it. Restore it with that version.")
+    if "stamp" in marks:
+        try:
+            stamp = json.loads(marks["stamp"])
+        except (ValueError, RecursionError):
+            stamp = None
+        gen = datastamp.generation_above(stamp)
+        if gen:
+            who = f" ({stamp.get('version')})" if isinstance(stamp.get('version'), str) else ''
+            raise NewerBackup(f"This backup was made by a newer Sapphire{who} that keeps some of its files in a newer "
+                              f"form (data generation {gen}; this version reads {datastamp.GENERATION}). This version "
+                              f"would misread them. Restore it with that version.")
 
 
 # ── What a backup does not hold, a restore does not touch ───────────────────

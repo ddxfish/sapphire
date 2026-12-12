@@ -362,6 +362,9 @@ Full voice triage lives in VOICE.md's Quick Troubleshooting. The two hottest one
 
 ## Vault / private chat issues
 
+**"This vault was written by a newer Sapphire than this one"**
+- The vault file (`user/prompts/prompt_vault.enc`) was made by a newer version in a form this one cannot open (a backup from a newer install, or a downgrade). It was not touched or renamed. Update Sapphire, or restore a backup made by this version.
+
 **A chat vanished from the dropdown**
 - The vault locked (idle timeout, or someone clicked the padlock). Private chats are hidden while sealed — that's the design, nothing is lost.
 - Click the 🔒 padlock at the top of the chat sidebar and unlock. Everything comes back.
@@ -474,6 +477,10 @@ Full proxy triage lives in NETWORK.md's Quick Troubleshooting. Fail-closed remin
 - An `ask` into a private chat is refused on purpose: private words never leave over MCP.
 
 ## Plugin Issues
+
+**"Needs Sapphire X or later" on a plugin, or the installer refuses it with those words**
+- The plugin says (in its `plugin.json`, `min_core_version`) that it was written for a newer Sapphire than this one. It is not installed, and one already installed is not loaded: on an older Sapphire it would fail somewhere inside with nothing saying why.
+- Update Sapphire and it loads by itself (it stays switched on), or install an older version of the plugin.
 
 **Plugin is enabled but its tools/features are missing**
 - Almost always a signature failure — an unsigned plugin is blocked unless you allow unsigned plugins, and a plugin whose `plugin.sig` matches no known key is always blocked. Sapphire still starts fine, so it looks silent.

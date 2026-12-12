@@ -10,30 +10,6 @@ from pathlib import Path
 
 from core import paths as _paths      # where user/ is: standard library only, touches nothing
 
-# A newer Sapphire may have moved user/ into a layout this version cannot read.
-# Asked FIRST, before the lock (taking it removes an old lock file from user/)
-# and before the first import that creates a folder (the logging import below
-# makes twelve): refuse and leave it exactly as it is. It only reads. Exit 44 =
-# the runner does not restart on it. main.py asks the same thing before its own
-# first core import; this one is for a bare `python sapphire.py` and for a
-# runner older than the check.
-if __name__ == "__main__":
-    from core import layout as _layout
-    _moved = _layout.moved_to(_paths.user())
-    if _moved:
-        print(_layout.refusal(_moved), file=sys.stderr, flush=True)
-        sys.exit(_layout.stop_code(_moved))
-    # And the files inside it: a newer Sapphire that keeps them in a newer
-    # form says so in the folder's stamp. Asked here too because a runner
-    # asks only once, when IT starts, and an update or a restore since then
-    # may have put newer data under it.
-    from core import datastamp as _datastamp
-    _gen = _datastamp.newer_generation(_paths.user())
-    if _gen:
-        print(_datastamp.refusal(_gen, str((_datastamp.read(_paths.user()) or {}).get('version') or '')),
-              file=sys.stderr, flush=True)
-        sys.exit(44)
-
 # One Sapphire per user/ (2026-10-16): a bare `python sapphire.py` takes the
 # instance lock itself; under main.py the runner already holds it and says so
 # ("v2:<pid>"). A runner from before the lock moved (a bare pid) holds only the
@@ -41,6 +17,31 @@ if __name__ == "__main__":
 if __name__ == "__main__" and not os.environ.get('SAPPHIRE_INSTANCE_LOCK', '').startswith('v2:'):
     from core.single_instance import acquire_or_exit as _acquire_or_exit
     _instance_lock = _acquire_or_exit(Path(__file__).parent, who='sapphire.py')
+
+# THE SLOT: every decision about the data folder's layout is made here, by
+# this process (always the code on disk; the runner is whatever was on disk
+# when IT started), with the instance lock held, before the first import that
+# creates a folder (the logging import below makes twelve).
+# A newer Sapphire may have moved user/ into a layout this version cannot
+# read: refuse and leave it as it is. Exit 44 = the runner does not restart on
+# it (in a container it stays up and serves a page that says why). The lock
+# comes first since 2.18: what the slot will do next (taking a moved folder
+# back, on a go-ahead) must never be done by two processes at once. Taking
+# the lock removes an old lock file from user/ and nothing else.
+if __name__ == "__main__":
+    from core import layout as _layout
+    _moved = _layout.moved_to(_paths.user())
+    if _moved:
+        print(_layout.refusal(_moved), file=sys.stderr, flush=True)
+        sys.exit(_layout.stop_code(_moved))
+    # And the files inside it: a newer Sapphire that keeps them in a newer
+    # form says so in the folder's stamp (core/datastamp.py).
+    from core import datastamp as _datastamp
+    _gen = _datastamp.newer_generation(_paths.user())
+    if _gen:
+        print(_datastamp.refusal(_gen, str((_datastamp.read(_paths.user()) or {}).get('version') or '')),
+              file=sys.stderr, flush=True)
+        sys.exit(44)
 
 # Windows: Set event loop policy before ANY asyncio usage (imports like FastAPI trigger it)
 if sys.platform == 'win32':

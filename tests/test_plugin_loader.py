@@ -1286,17 +1286,18 @@ class TestMinCoreVersion:
         assert _version_tuple("garbage") is None
         assert _version_tuple("") is None
 
-    def test_older_core_warns(self, caplog):
+    def test_older_core_is_too_old(self):
+        """Since 2.18 this is a gate, not a log line: tests/test_outside_gates.py."""
+        from core.plugin_loader import core_too_old
         with patch.object(Path, "read_text", return_value="2.9.4\n"):
-            PluginLoader._warn_min_core_version("demo", {"min_core_version": "2.10.1"})
-        assert any("VERSION MISMATCH" in r.message for r in caplog.records)
+            assert core_too_old({"min_core_version": "2.10.1"}) == "2.10.1"
 
-    def test_current_core_silent(self, caplog):
+    def test_current_core_will_do(self):
+        from core.plugin_loader import core_too_old
         with patch.object(Path, "read_text", return_value="2.10.1"):
-            PluginLoader._warn_min_core_version("demo", {"min_core_version": "2.10.1"})
-            PluginLoader._warn_min_core_version("demo", {})
-            PluginLoader._warn_min_core_version("demo", {"min_core_version": "junk"})
-        assert not any("VERSION MISMATCH" in r.message for r in caplog.records)
+            assert core_too_old({"min_core_version": "2.10.1"}) == ""
+            assert core_too_old({}) == ""
+            assert core_too_old({"min_core_version": "junk"}) == ""
 
 
 # =============================================================================

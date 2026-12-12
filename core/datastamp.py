@@ -48,7 +48,13 @@ def newer_generation(user_dir) -> int:
     number). An unreadable stamp is not refused: this version writes the file
     at every start, so a torn one is likelier its own than a newer version's,
     and the layout check has already stopped a folder that was moved."""
-    n = (read(user_dir) or {}).get('generation')
+    return generation_above(read(user_dir))
+
+
+def generation_above(stamp) -> int:
+    """The generation a stamp names when it is above this version's, else 0.
+    Also asked of the stamp inside a backup archive (core/restore.py)."""
+    n = stamp.get('generation') if isinstance(stamp, dict) else None
     if isinstance(n, int) and not isinstance(n, bool) and n > GENERATION:
         return n
     return 0

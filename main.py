@@ -50,13 +50,15 @@ CLEAN_EXIT_CODES = {
 
 def log(msg, color=None):
     """Print with optional color."""
+    # flush: with no terminal (a container, a service) the runner's lines sat
+    # in a buffer until it exited, so a runner that stays up said nothing
     if IS_WINDOWS:
         # Windows doesn't handle ANSI well in all terminals
-        print(f"[Runner] {msg}")
+        print(f"[Runner] {msg}", flush=True)
     else:
         prefix = f"{color}" if color else ""
         suffix = f"{RESET}" if color else ""
-        print(f"{prefix}[Runner] {msg}{suffix}")
+        print(f"{prefix}[Runner] {msg}{suffix}", flush=True)
 
 
 def handle_signal(signum, frame):
@@ -95,15 +97,63 @@ def _wait_for_child(proc):
                 return proc.wait()
 
 
-def run_sapphire():
-    """Run sapphire.py and return its exit code."""
-    global _child_process, _child_started
+def _not_ours() -> str:
+    """Why this version does not open the data folder as it is (a newer
+    Sapphire moved it to a newer layout, or keeps its files in a newer form),
+    in the words for the person; '' when it is ours to open.
 
-    script_path = Path(__file__).parent / "sapphire.py"
+    THE RUNNER DECIDES NOTHING about such a folder. It asks, before every
+    start, only to keep its OWN hands off it: its window below would build
+    the settings object, and a pending restore would swap the whole folder.
+    The app it starts is always the code on disk, and that is what refuses
+    (or, on a go-ahead, takes the folder back). A runner that refused here
+    by itself could never start the app that would have done that: in a
+    container it is the only thing that ever starts. Standard library only."""
+    try:
+        from core import paths as _paths
+        from core import layout as _layout
+        from core import datastamp as _stamp
+        user = _paths.user()
+        moved = _layout.moved_to(user)
+        if moved:
+            return _layout.refusal(moved)
+        gen = _stamp.newer_generation(user)
+        if gen:
+            return _stamp.refusal(gen, str((_stamp.read(user) or {}).get('version') or ''))
+    except Exception as e:
+        return f"The data folder could not be looked at ({type(e).__name__}: {e})."
+    return ''
 
-    if not script_path.exists():
-        log(f"ERROR: sapphire.py not found at {script_path}", RED)
-        return 1
+
+_refusal = ''       # what _not_ours() said before the last start: the refusal page's words
+
+
+def _in_container() -> bool:
+    return bool(os.environ.get('SAPPHIRE_DOCKER') or os.environ.get('SAPPHIRE_MANAGED')) or os.path.exists('/.dockerenv')
+
+
+def _serve_refusal():
+    """In a container, a start that was refused (exit 44) is not left to the
+    restart policy: `restart: unless-stopped` started it again at once, for
+    ever, with the reason scrolling past in a log nobody was reading. The
+    runner stays up instead and answers every request on the web port with
+    one page that says why, as "unavailable" (so the health check reads
+    unhealthy), until the container is stopped."""
+    try:
+        from core import refusal_page
+        from core import paths as _paths
+        refusal_page.serve(_refusal, user_dir=_paths.user(), stop=lambda: _runner_stopping,
+                           log=lambda m: log(m, YELLOW))
+    except Exception as e:
+        log(f"The page that says why could not be served ({type(e).__name__}: {e})", RED)
+
+
+def _prestart():
+    """The runner's own steps before a start: a pending update, a pending
+    restore, a queued GPU install, the integrity check. Not run on a data
+    folder this version does not open (_not_ours). Returns an exit code to
+    stop this start with, or None."""
+    global _child_started
 
     # Apply a pending update BEFORE spawning sapphire.py. This is the only
     # point where no Python process holds files open, so git pull can
@@ -154,6 +204,27 @@ def run_sapphire():
         log_boot_status()
     except Exception as e:
         log(f"Integrity boot check raised: {e}", YELLOW)
+    return None
+
+
+def run_sapphire():
+    """Run sapphire.py and return its exit code."""
+    global _child_process, _child_started, _refusal
+
+    script_path = Path(__file__).parent / "sapphire.py"
+
+    if not script_path.exists():
+        log(f"ERROR: sapphire.py not found at {script_path}", RED)
+        return 1
+
+    _refusal = _not_ours()
+    if _refusal:
+        log("The data folder is not one this version opens, so the runner's own steps (a pending update, a "
+            "restore, a GPU install) are skipped. The app says why:", YELLOW)
+    else:
+        code = _prestart()
+        if code is not None:
+            return code
 
     # A stop that arrived during the window above (Ctrl+C mid-pip) used to be
     # followed by a full boot anyway. Honour it here.
@@ -216,25 +287,9 @@ def main():
     
     log("Sapphire Runner starting", GREEN)
 
-    # A folder a newer Sapphire moved to a layout this version cannot read:
-    # refuse HERE, before anything below looks at user/. The update window's
-    # first import builds the settings object (which writes an example file and
-    # can rewrite settings.json), a pending restore would swap the whole folder,
-    # and taking the lock removes an old lock file. sapphire.py asks again for a
-    # bare run. core.layout is standard library only and only reads.
-    from core import paths as _paths
-    from core.layout import moved_to as _moved_to, refusal as _refusal, stop_code as _stop_code
-    _moved = _moved_to(_paths.user())
-    if _moved:
-        log(_refusal(_moved), RED)
-        sys.exit(_stop_code(_moved))
-    # The same question about the files inside it: a newer Sapphire that keeps
-    # them in a newer form says so in the folder's stamp (core/datastamp.py).
-    from core import datastamp as _stamp
-    _gen = _stamp.newer_generation(_paths.user())
-    if _gen:
-        log(_stamp.refusal(_gen, str((_stamp.read(_paths.user()) or {}).get('version') or '')), RED)
-        sys.exit(44)
+    # A data folder this version does not open (moved by a newer Sapphire, or
+    # kept in a newer form) is NOT refused here any more: see _not_ours(). The
+    # runner keeps its hands off it and starts the app, which decides.
     # Which version THIS runner is. It applies updates and restores with the
     # code it started with, for as long as it lives; its child may be newer
     # after an update, and has to be able to tell.
@@ -282,6 +337,17 @@ def main():
                                       if exit_code == EXIT_ANOTHER_INSTANCE else
                                       "configuration error (web host, port or certificate), or a data folder "
                                       "a newer version moved: see the lines above"), RED)
+            # In a container, a data folder this version does not open is not
+            # left to the restart policy (see _serve_refusal). Asked again NOW:
+            # the runner's own steps before this start may have changed the
+            # folder (a restore), and exit 44 is also a web server that did
+            # not come up, which a restart can heal and a page would only hide.
+            if exit_code == EXIT_CONFIG and _in_container():
+                global _refusal
+                _refusal = _not_ours()
+                if _refusal:
+                    _serve_refusal()        # until the container is stopped
+                    sys.exit(0 if _runner_stopping else exit_code)
             sys.exit(exit_code)
 
         # Restart requested

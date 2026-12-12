@@ -47,9 +47,16 @@ def moved_to(user_dir) -> int:
             pass
         why = f"{type(e).__name__}: {e}"
         return UNSEEN
+    return of_text(raw)
+
+
+def of_text(raw) -> int:
+    """What a layout marker's TEXT says, by the same rule: 0 = a layout this
+    version knows; a higher layout's number; UNREADABLE. Also asked of the
+    marker inside a backup archive, before it is restored (core/restore.py)."""
     try:
         data = json.loads(raw)
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, TypeError):
         return UNREADABLE
     n = data.get('layout') if isinstance(data, dict) else None
     if not isinstance(n, int) or isinstance(n, bool) or n < 1:

@@ -359,6 +359,7 @@ async def list_plugins(request: Request, _=Depends(require_login)):
                 "surfaces": manifest.get("surfaces") if isinstance(manifest.get("surfaces"), list) else None,
                 "surfaces_active": plugin_loader.effective_surfaces(info["name"], manifest),
                 "missing_deps": info.get("missing_deps", []),
+                "needs_core": info.get("needs_core") or "",      # the Sapphire version it needs: switched on, not loaded
                 "extra": _plugin_extra(info["name"]),
                 "essential": manifest.get("essential", False),
                 "env": info.get("env"),
@@ -1307,6 +1308,12 @@ def install_plugin(
         author = manifest.get("author", "unknown")
         if not name or not version or not description:
             raise HTTPException(status_code=400, detail="plugin.json must have name, version, and description")
+        # Written for a newer Sapphire than this one: not installed (the same
+        # rule the loader keeps, core_too_old). Before anything is copied.
+        from core.plugin_loader import core_too_old, core_too_old_words
+        _needs = core_too_old(manifest)
+        if _needs:
+            raise HTTPException(status_code=400, detail=core_too_old_words(str(name)[:60], _needs))
 
         # Sanitize name — block path traversal
         import re
@@ -1610,8 +1617,11 @@ def check_plugin_update(plugin_name: str, _=Depends(require_login)):
             "source_url": source_url,
         }
 
+    from core.plugin_loader import core_too_old
+    needs = core_too_old(remote_manifest)       # the installer would refuse it: never offered as an update
     return {
-        "update_available": is_newer(remote_version, current_version),
+        "update_available": is_newer(remote_version, current_version) and not needs,
+        **({"reason": "needs_sapphire", "needs_sapphire": needs} if needs else {}),
         "current_version": current_version,
         "remote_version": remote_version,
         "remote_author": remote_author,

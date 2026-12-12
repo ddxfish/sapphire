@@ -343,6 +343,8 @@ def _stage_restore_inner(source_path, password: str, source_label: str, trusted:
 
         try:
             roots = restore_mod.validate_tar(tar_path)
+        except restore_mod.NewerBackup as e:
+            raise HTTPException(status_code=409, detail=str(e))     # a good backup, from a newer Sapphire: its own words
         except (ValueError, tarfile.TarError) as e:
             raise HTTPException(status_code=400, detail=f"That file isn't a Sapphire backup, or it's damaged. "
                                                         f"Pick a .sapphirebak file made by Backup Now ({e}).")

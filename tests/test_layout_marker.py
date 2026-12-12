@@ -110,19 +110,30 @@ def test_sapphire_refuses_a_moved_folder_and_creates_nothing(tmp_path):
     assert sorted(p.name for p in user.iterdir()) == [layout.MARKER]
 
 
-def test_the_check_comes_before_the_lock_and_before_the_runners_first_core_import():
-    """Under main.py everything before the child touches user/: the update
-    window's import builds the settings object (an example file, a rewrite of
-    settings.json), a pending restore swaps the folder, and taking the lock
-    removes an old lock file. So the runner asks first, and so does a bare
-    sapphire.py."""
-    runner = (ROOT / 'main.py').read_text(encoding='utf-8')
-    ask = runner.index('from core.layout import')
-    assert ask < runner.index('from core.single_instance import acquire_or_exit')
-    main_body = runner.index('def main(') if 'def main(' in runner else 0
-    assert ask > main_body
+def test_the_app_decides_in_its_slot_and_the_runner_only_keeps_its_hands_off():
+    """Since 2.18 (the bridge): THE RUNNER DECIDES NOTHING about the folder.
+    It is whatever code was on disk when it started; the app it starts is
+    always the code on disk. So the app asks, in ONE slot: after the instance
+    lock (what the slot does next must not be done by two processes at once)
+    and before the first import that touches user/. The runner asks before
+    every start only to skip its own window (the update's import builds the
+    settings object, a pending restore would swap the folder), and starts the
+    app either way. It used to refuse by itself, before its lock: a fresh
+    runner then never started the app that could have taken the folder back,
+    and in a container it is the only thing that ever starts."""
     child = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
-    assert child.index('_layout.moved_to(') < child.index('_acquire_or_exit(Path')
+    assert child.index('_acquire_or_exit(Path') < child.index('_layout.moved_to(') \
+        < child.index('_datastamp.newer_generation(') < child.index('import core.sapphire_logging')
+    runner = (ROOT / 'main.py').read_text(encoding='utf-8')
+    start = runner.index('def run_sapphire(')
+    ask, window, spawn = (runner.index(x, start) for x in ('_refusal = _not_ours()', 'code = _prestart()', 'subprocess.Popen('))
+    assert ask < window < spawn
+    assert 'if _refusal:' in runner[ask:window] and 'else:' in runner[ask:window], "the window is the other branch"
+    body = runner[runner.index('def main('):]
+    assert 'sys.exit(_stop_code' not in runner and '_stamp.refusal(' not in body, "the runner refuses nothing by itself"
+    window_body = runner[runner.index('def _prestart('):start]
+    for step in ('apply_pending_update', 'apply_pending_restore', 'apply_pending_gpu_install', 'log_boot_status'):
+        assert step in window_body and step not in runner[start:], step
 
 
 def test_a_folder_that_cannot_be_looked_at_is_a_failed_start_not_a_newer_versions_folder(tmp_path, monkeypatch):
@@ -143,7 +154,7 @@ def test_a_folder_that_cannot_be_looked_at_is_a_failed_start_not_a_newer_version
     assert layout.stop_code(3) == 44 and layout.stop_code(layout.UNREADABLE) == 44
 
 
-def test_both_callers_take_the_exit_code_from_the_check():
-    for name in ('main.py', 'sapphire.py'):
-        src = (ROOT / name).read_text(encoding='utf-8')
-        assert 'stop_code(_moved)' in src and 'sys.exit(44)' not in src.split('stop_code(_moved)')[0][-400:], name
+def test_the_app_takes_the_exit_code_from_the_check():
+    """The app is the one caller now: the runner refuses nothing by itself (2.18)."""
+    src = (ROOT / 'sapphire.py').read_text(encoding='utf-8')
+    assert 'stop_code(_moved)' in src and 'sys.exit(44)' not in src.split('stop_code(_moved)')[0][-400:]
