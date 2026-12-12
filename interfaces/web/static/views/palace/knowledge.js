@@ -11,7 +11,7 @@ import { listScopes } from '../../shared/scope-api.js';
 import { csrfHeaders, escHtml, escAttr, timeAgo, scopeForChatTab, subscribeMindDomain } from '../../shared/mind-common.js';
 import { showModal, showConfirm } from '../../shared/modal.js';
 import * as ui from '../../ui.js';
-import { API, PALACE_TABS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, describeScopeForDelete, rememberMindScope, recallMindScope, privToggle, bindPrivToggles, writerText } from './common.js';
+import { SPLIT_SWITCHED_ON, API, PALACE_TABS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, describeScopeForDelete, rememberMindScope, recallMindScope, privToggle, bindPrivToggles, writerText } from './common.js';
 import { snapFocus, snapScroll } from '../../shared/dom-guard.js';
 import { wordsOf } from '../../shared/fetch.js';
 import { saveUrl } from '../../shared/download.js';
@@ -249,6 +249,7 @@ async function renderShelf() {
             if (rep.watch_attached) bits.push(`${rep.watch_attached} folder(s) attached`);
             if ((rep.watch_missing || []).length) bits.push(`${rep.watch_missing.length} folder path(s) missing here`);
             ui.showToast(`Library import: ${bits.join(' · ')} — embedding continues in background`, rep.failed ? 'warning' : 'success');
+            if (rep.split_switched_on) ui.showToast(SPLIT_SWITCHED_ON, 'warning');
             render();
         } catch (e) { ui.showToast(`Import failed: ${e.message}`, 'error'); }
     });

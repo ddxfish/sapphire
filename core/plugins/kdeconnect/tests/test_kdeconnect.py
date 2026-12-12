@@ -237,7 +237,7 @@ def test_packet_round_trip():
 
 
 def test_names_and_ids():
-    assert P.clean_name('Sapphire (Smokey)!') == 'Sapphire Smokey'
+    assert P.clean_name('Sapphire (Workshop)!') == 'Sapphire Workshop'
     assert P.clean_name('') == 'Sapphire'
     assert len(P.clean_name('x' * 50)) == 32
     assert P.valid_id(P.new_id()) and not P.valid_id('short') and not P.valid_id('a' * 40)

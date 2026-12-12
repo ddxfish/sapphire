@@ -184,6 +184,7 @@ export function bindTransfer(el, layer, getScope, ui, onDone) {
                 if (r.edges_seeded) bits.push(`${r.edges_seeded} connections`);
                 if (r.arrived_as_history) bits.push(`${r.arrived_as_history} as history`);
                 ui.showToast(`Import: ${bits.join(', ')}`, 'success');
+                if (r.split_switched_on) ui.showToast(SPLIT_SWITCHED_ON, 'warning');
                 if (r.ticks_cleared) ui.showToast(`${r.ticks_cleared} contact(s) had their email or phone changed by this file: "Allow email" / "Allow call" was switched off on them. Tick it again on the card if the new address is right.`, 'warning', 12000);
                 onDone && onDone();
                 return false;   // counts toast above is the feedback — skip the dialog's generic one
@@ -239,6 +240,9 @@ export function writerText(writer) {
 // (how it starts) the mark is recorded and every model still reads the row.
 // The routes answer `split` (is the split on) with every mark.
 export const SPLIT_OFF_NOTE = 'The memory split is off, so every model still reads it. Switch it on in Settings \u203A Behavior.';
+// An import brought rows kept for private models into an install whose split was off: the palace
+// switched it on (palace_tools.split_on_for). A row in the bell, so it is still there after the toast.
+export const SPLIT_SWITCHED_ON = 'Some of what you imported is kept for private models, so the memory split was switched on: cloud models are not shown those memories. Settings \u203A Behavior switches it off again.';
 export function markedToast(ui, on, r, kept = 'Kept for private models only', released = 'Released to every model') {
     if (on && r && r.split === false) ui.showToast(`Marked for private models. ${SPLIT_OFF_NOTE}`, 'info');     // a flash: a warning would be a row in the bell each time
     else ui.showToast(on ? kept : released, 'success');

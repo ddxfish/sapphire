@@ -2190,17 +2190,58 @@ def _apply_writer(cursor, row_id, writer, table='chunks', public=False):
     def word(key, cap):     # a file is untrusted: a name is a short string or nothing
         v = writer.get(key)
         return (v.strip()[:cap] or None) if isinstance(v, str) else None
+    private = 0 if public else int(bool(writer.get('private')))
     cursor.execute(
         f'UPDATE {table} SET wr_model = ?, wr_provider = ?, wr_private = ?, '
         f'origin_name = COALESCE(?, origin_name) WHERE id = ?',
-        (word('model', 200), word('provider', 200),
-         0 if public else int(bool(writer.get('private'))),
-         word('origin', 40), row_id))
+        (word('model', 200), word('provider', 200), private, word('origin', 40), row_id))
+    if private:
+        box = _arrived.get()
+        if box is not None:
+            box.append(row_id)          # an import is counting (arrivals(), below)
     # A file that says which Sapphire wrote the row: her id, or none (a file
     # from before ids). Never this Sapphire's own on another's row.
     oid = word('origin_id', 32)
     if oid or word('origin', 40):
         cursor.execute(f'UPDATE {table} SET origin = ? WHERE id = ?', (oid, row_id))
+
+
+_arrived = ContextVar('mindpalace_private_arrivals', default=None)
+
+
+@contextmanager
+def arrivals():
+    """Around anything that brings rows in from a file (a Mind export, a
+    library zip): yields a list that gets an entry for every row that arrived
+    marked for private models. _apply_writer is the one place such a mark
+    arrives, so it is the one place that counts."""
+    box = []
+    tok = _arrived.set(box)
+    try:
+        yield box
+    finally:
+        _arrived.reset(tok)
+
+
+def split_on_for(box) -> bool:
+    """Rows kept for private models arrived in an install whose memory split
+    is off (how a new install starts). They were hidden where they came from;
+    here every model would read them, with nothing said. So the split is
+    switched ON, and the caller says so: it only ever moves toward private,
+    and one click in Settings > Behavior undoes it. True when it switched.
+    Cannot switch = False and a loud line; the rows are in either way."""
+    if not box or _private_filter_on():
+        return False
+    try:
+        from core.routes.plugins import patch_plugin_settings
+        patch_plugin_settings('mindpalace', {SPLIT_SETTING: True})
+        logger.warning(f"[MINDPALACE] memory split switched ON: {len(box)} imported row(s) are kept for private "
+                       f"models. The switch is in Settings > Behavior.")
+        return True
+    except Exception as e:
+        logger.error(f"[MINDPALACE] {len(box)} imported row(s) are marked for private models and the memory "
+                     f"split is OFF and could not be switched on ({e}): every model reads them")
+        return False
 
 
 def _writers_text(rows) -> str:

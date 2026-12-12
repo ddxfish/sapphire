@@ -7,7 +7,7 @@
     "link.py": "sha256:53589871beb574671eb03adb2c9b4935aa3aa733347984de46f831de8f480a28",
     "plugin.json": "sha256:9a641399b4163151c521c90a89529f94cd740bb048f58447c657de26f486499d",
     "protocol.py": "sha256:2043177d9c5beead9d384b67a0ae5864703743be6ed0ed4d25c93cc6c4577b32",
-    "tests/test_kdeconnect.py": "sha256:08c99d5a87a160f0514f4ffb17ca5f9143b128fe88eb07134ea9e3f62ae95bbf"
+    "tests/test_kdeconnect.py": "sha256:54fe7b47418125b757631451d2fcb99ebedddac998c9479ebab2a23c0de463b7"
   },
-  "signature": "aKTlI0Fnix1V9iPyk4eLdz08iqnvYTOnhzq9bUMDrltwYEX/XIdqZxpdUObu0F10BhZ59431EuWMirVCeOZ3Bg=="
+  "signature": "SzSG6v1W9wG5y7+R2UVpYOLXC7vA5TYVGxpzrz9dbf5oRhRyJSzayhA0P6rAk8WbaYsqQ2Ncwfv8zgnZ+sejDQ=="
 }

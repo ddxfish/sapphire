@@ -2627,6 +2627,18 @@ def _ensure_collection_path(scope, path):
 
 
 def import_scope_zip(scope, zip_path):
+    """_import_scope_zip, and the memory split switched on when documents
+    arrive marked for private models into an install where it is off (the
+    report says so: `split_switched_on`)."""
+    pt = _pt()
+    with pt.arrivals() as came:
+        report, err = _import_scope_zip(scope, zip_path)
+    if not err and isinstance(report, dict) and pt.split_on_for(came):
+        report['split_switched_on'] = True
+    return report, err
+
+
+def _import_scope_zip(scope, zip_path):
     """Import a courier zip into `scope`. Rides import_note/import_file/
     import_image — chunks, embeddings, FTS, thumbs, vision all rebuild
     through the proven pipeline. Deep-copies every file: imported docs own

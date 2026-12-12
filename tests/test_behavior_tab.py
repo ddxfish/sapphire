@@ -109,6 +109,9 @@ def test_the_split_starts_off_by_a_written_false_and_the_pages_say_what_a_mark_m
     common = _src('views/palace/common.js')
     assert "if (on && r && r.split === false)" in common and 'export const SPLIT_OFF_NOTE' in common
     assert 'markedToast(ui, on, r' in _src('views/palace/daily.js')
+    # an import that switched the split on says so, as a row in the bell
+    assert "if (r.split_switched_on) ui.showToast(SPLIT_SWITCHED_ON, 'warning');" in common
+    assert "if (rep.split_switched_on) ui.showToast(SPLIT_SWITCHED_ON, 'warning');" in _src('views/palace/knowledge.js')
     # Mind > Settings draws the same switch from the manifest: never written = ON there too, or saving another
     # setting on that form writes the false
     assert "...(f.key === 'private_model_filter' ? { default: true } : {})" in _src('views/palace/admin.js')

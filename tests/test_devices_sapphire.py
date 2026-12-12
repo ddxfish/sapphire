@@ -144,9 +144,9 @@ def test_tell_does_not_wait_and_an_empty_value_is_explained(far):
 
 
 def test_me_falls_back_to_this_machine_name(far):
-    with patch.object(sap.socket, 'gethostname', return_value='smokey'):
+    with patch.object(sap.socket, 'gethostname', return_value='workshop'):
         sap.run(DEV, 'chat', 'tell', 'hi', dict(CFG, me=''), KEY, None)
-    assert far.calls[-1].kw['json']['params']['arguments']['from'] == 'another Sapphire, smokey'
+    assert far.calls[-1].kw['json']['params']['arguments']['from'] == 'another Sapphire, workshop'
 
 
 def test_a_turn_that_came_in_over_mcp_may_not_ask_back(far):

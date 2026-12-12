@@ -396,6 +396,17 @@ def test_a_stills_workflow_with_no_picture_input_draws_from_words_and_says_what_
     assert mv.jobs.view(name)["cards"]["her"]["fig"]["drafts"] == []
 
 
+def test_every_still_is_told_to_spell_its_lettering_and_old_stills_are_not_redrawn_for_it(mv, tmp_path):
+    from plugins.musicvideo.engine import stills
+    seen = []; f = {"draw": lambda f, p, seed, size, refs: (seen.append(p), b"png")[1], "key": "k"}
+    assert stills.one(f, tmp_path, "a", "A street.", (8, 8), [], 1, (), lambda *_: 0)
+    assert seen == ["A street." + stills.LETTERING] and "correctly spelled" in seen[0]
+    assert mv.lib.read_json(tmp_path / "a.json")["prompt"] == "A street."         # the key is the shot's own words
+    assert not stills.one(f, tmp_path, "a", "A street.", (8, 8), [], 1, (), lambda *_: 0)
+    from plugins.musicvideo import director
+    assert "gibberish" in director.still_look("normal") and "gibberish" not in director.still_look("easy")
+
+
 def test_a_video_workflow_must_start_from_a_picture(mv, monkeypatch):
     from plugins.musicvideo.engine import shoot
     flow = mv.tmp / "p.json"; flow.write_text("{}")

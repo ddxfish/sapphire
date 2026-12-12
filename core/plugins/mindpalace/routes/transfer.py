@@ -147,8 +147,20 @@ def export_data(query=None, **_):
 
 
 def import_data(body=None, **_):
-    """POST transfer/import {scope, expect_layer, data} → summary. Additive,
-    idempotent; imports INTO `scope` regardless of the file's origin scope."""
+    """POST transfer/import {scope, expect_layer, data} → summary (below).
+    Rows that arrive marked for private models into an install whose memory
+    split is off switch it on, and the summary says so (`split_switched_on`)."""
+    pt = _pt()
+    with pt.arrivals() as came:
+        out = _import_data(body=body)
+    if isinstance(out, dict) and out.get('success') and pt.split_on_for(came):
+        out['split_switched_on'] = True
+    return out
+
+
+def _import_data(body=None, **_):
+    """Additive, idempotent; imports INTO `scope` regardless of the file's
+    origin scope."""
     pt = _pt()
     if not pt._ensure_db():
         return {'error': 'mind database unavailable'}, 500

@@ -1485,3 +1485,91 @@ def test_a_mark_made_while_the_split_is_off_says_so(palace, monkeypatch):
     monkeypatch.setattr(pt, '_private_filter_on', lambda: False)
     assert browse.set_private(cid=cid, body={'private': True}) == {'success': True, 'private': True, 'split': False}
     assert _fact(private=True)['split'] is False
+
+
+# ─── Private rows that ARRIVE where the split is off switch it on (Krem 2026-12-12) ─────────────
+# A new install starts with the split off. Rows brought in from an install where they were hidden
+# would be read by every model here, with nothing said.
+
+def _export_of(text, provider, layer='events'):
+    turn(provider, 'qwen3' if provider == LOCAL else 'opus')
+    _save(text)
+    turn(None)
+    return transfer.export_data(query={'scope': 's', 'layer': layer})
+
+
+def test_private_rows_arriving_where_the_split_is_off_switch_it_on(split):
+    data = _export_of('a private row leaves home', LOCAL)
+    split.write('{"private_model_filter": false}')
+    out = transfer.import_data(body={'scope': 'dst', 'data': data, 'expect_layer': 'events'})
+    assert out.get('success') and out['imported'] == 1 and out['split_switched_on'] is True, out
+    assert split.read() == {'private_model_filter': True}
+    turn(CLOUD)
+    assert 'leaves home' not in pt._search_memory('private row', 'dst')[0]
+
+
+def test_public_rows_arriving_leave_the_split_as_it_is(split):
+    data = _export_of('the weather was grey', CLOUD)
+    split.write('{"private_model_filter": false}')
+    out = transfer.import_data(body={'scope': 'dst', 'data': data, 'expect_layer': 'events'})
+    assert out.get('success') and out['imported'] == 1 and 'split_switched_on' not in out, out
+    assert split.read() == {'private_model_filter': False}
+
+
+def test_private_rows_arriving_where_the_split_is_on_say_nothing(split):
+    data = _export_of('a private row leaves home', LOCAL)
+    split.write('{"private_model_filter": true}')
+    out = transfer.import_data(body={'scope': 'dst', 'data': data, 'expect_layer': 'events'})
+    assert out.get('success') and 'split_switched_on' not in out, out
+
+
+def test_an_import_that_is_refused_switches_nothing(split):
+    data = _export_of('a private row leaves home', LOCAL)
+    split.write('{"private_model_filter": false}')
+    out = transfer.import_data(body={'scope': '', 'data': data})
+    assert out[1] == 400 and split.read() == {'private_model_filter': False}
+
+
+def test_a_private_document_arriving_in_a_library_zip_switches_the_split_on(split, tmp_path):
+    turn(LOCAL, 'qwen3')
+    msg, ok = pt._save_memory('the lab results came back fine', 's', layer='knowledge', label='lab results')
+    assert ok, msg
+    turn(None)
+    report, err = library.export_scope_zip('s', tmp_path / 'lib.zip')
+    assert not err, err
+    split.write('{"private_model_filter": false}')
+    report, err = library.import_scope_zip('dst', tmp_path / 'lib.zip')
+    assert not err and report['imported'] == 1 and report['split_switched_on'] is True, (report, err)
+    assert split.read() == {'private_model_filter': True}
+    turn(CLOUD)
+    assert 'lab results' not in library.catalog_text('dst')[0]
+
+
+def test_a_private_day_arriving_switches_the_split_on(split, monkeypatch):
+    """The daily layer has its own import (tools/daily.py import_days): the same seam counts it."""
+    with pt._get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("INSERT INTO chunks (layer, scope, content, created, updated) VALUES ('events', 's', 'x', ?, ?)",
+                    (pt._now(), pt._now()))
+        cid = cur.lastrowid
+        with pt.arrivals() as came:
+            pt._apply_writer(cur, cid, {'model': 'qwen3', 'provider': LOCAL, 'private': True})
+            pt._apply_writer(cur, cid, {'model': 'opus', 'provider': CLOUD})
+        conn.commit()
+    assert came == [cid]
+    with pt._get_connection() as conn:                      # outside an import nothing is counted
+        pt._apply_writer(conn.cursor(), cid, {'model': 'qwen3', 'provider': LOCAL, 'private': True})
+    assert came == [cid]
+    src = (PLUGIN / 'tools' / 'daily.py').read_text(encoding='utf-8')
+    assert 'pt._apply_writer(cur, cid, c.get(\'writer\'))' in src, "the daily import no longer goes through the seam"
+
+
+def test_a_switch_that_cannot_be_written_is_said_loudly_and_the_import_stands(split, monkeypatch, caplog):
+    data = _export_of('a private row leaves home', LOCAL)
+    split.write('{"private_model_filter": false}')
+    from core.routes import plugins as routes
+    monkeypatch.setattr(routes, 'patch_plugin_settings', lambda *a: (_ for _ in ()).throw(OSError('disk full')))
+    with caplog.at_level('ERROR'):
+        out = transfer.import_data(body={'scope': 'dst', 'data': data, 'expect_layer': 'events'})
+    assert out.get('success') and 'split_switched_on' not in out
+    assert any('could not be switched on' in r.message for r in caplog.records)
