@@ -987,3 +987,68 @@ def test_work_a_key_set_up_on_a_chat_made_private_since_is_refused_in_honest_wor
             cadence.run_turn(NAME, 'tick', source='cadence')
     assert rig.take() == [] and [e for e in rig.take_events() if NAME in json.dumps(e, default=str)] == []
     assert ex._resolve_target_chat({'chat_target': NAME}) == NAME, "the person's own task runs there"
+
+
+# ── found by the pre-release hunt (2.18): doors the sweep above does not drive ──
+
+from pathlib import Path          # noqa: E402
+
+ROOT = Path(__file__).parent.parent
+
+def test_the_mcp_door_never_tells_a_key_that_a_chat_is_private():
+    """An ask or tell over MCP comes from a persona's API key. A private chat's name used to answer
+    "The chat 'X' is private" (and "is private now" when it turned private while the ask waited)."""
+    import types
+    from core import mcp_server as M
+    made = []
+
+    class Store:
+        def get_settings_for(self, name):
+            return {'private_chat': True} if name == 'journal' else ({} if name in made else None)
+
+        def create_chat(self, name):
+            pass                                        # a sealed chat's name is taken: nothing is made
+
+    system = types.SimpleNamespace(llm_chat=types.SimpleNamespace(session_manager=Store()))
+    said = {}
+    for name in ('journal', 'sealed-away'):             # private and open in the vault; sealed in the locked vault
+        with pytest.raises(ValueError) as e:
+            M._item(system, name, 'hello', 'a client', 'somewhere')
+        said[name] = str(e.value).replace(name, 'X')
+        assert 'private' not in str(e.value).lower()
+    assert said['journal'] == said['sealed-away'], "the two are told apart"
+    src = Path(M.__file__).read_text()
+    assert 'is private now' not in src and 'is private;' not in src
+    guest = (Path(M.__file__).parent / 'room_guest.py').read_text()
+    assert "is private\")" not in guest and "private now'" not in guest, "the inviting key is told a lobby or a room's chat is private"
+
+
+def test_a_plugins_own_key_is_a_key_to_the_wall():
+    """Door 'plugin-key': no token record stands behind it, so it has no caller id, and it passed every
+    wall as the person at their own screen."""
+    from core import acting
+    from core.chat import history
+    with acting.as_(acting.ONE, 'plugin-key'):
+        assert history._key_acting() is True
+    with acting.as_(acting.ONE, 'browser'):
+        assert history._key_acting() is False
+
+
+def test_a_room_started_by_a_key_does_not_keep_the_keys_door_for_the_persons_lines():
+    src = (ROOT / 'core' / 'rooms.py').read_text()
+    start = src[src.index('rt.running = True'):src.index('_publish_state(rt)', src.index('rt.running = True'))]
+    assert 'acting.spawn(target=_loop' not in start and "acting.as_(who, 'room')" in start
+
+
+def test_an_agent_of_a_private_chat_that_fails_leaves_no_row_a_key_can_read():
+    src = (ROOT / 'core' / 'agents' / 'engine.py').read_text()
+    row = src[src.index('_notify(f"Agent {agent.name} {status}"'):]
+    row = row[:row.index('except Exception')]
+    assert 'kept=bool(' in row and '_chat_private(agent.chat)' in row
+
+
+def test_remote_pictures_go_off_the_moment_a_chat_is_made_private():
+    src = (ROOT / 'interfaces' / 'web' / 'static' / 'api.js').read_text()
+    fn = src[src.index('export const updateChatSettings'):]
+    fn = fn[:fn.index('export const toggleSpice')]
+    assert 'settings.private_chat === true) remoteImages(false)' in fn

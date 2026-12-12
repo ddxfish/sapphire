@@ -74,3 +74,11 @@ def test_a_digit_that_is_not_a_plain_one_and_a_number_too_long_do_not_raise():
     assert parse_version('2\u00b2.1') == (2, 1)
     assert parse_version('1.' + '9' * 5000) is None
     assert is_newer('1.' + '9' * 5000, '1.0') is False
+
+
+def test_a_clean_version_is_digits_and_dots_and_nothing_else():
+    from core.versions import is_clean
+    for good in ('2.18.0', 'v3.0.0', '3', '2.18', '1.2.3.4.5.6'):
+        assert is_clean(good), good
+    for bad in ('>=3.0.0', '^3.0.0', '~3', '3.x', '3.0.0-rc1', '', ' ', '3..0', '.3', '2\u00b2', '1.2.3.4.5.6.7', '1' * 10, None, 3, 3.0, True):
+        assert not is_clean(bad), bad

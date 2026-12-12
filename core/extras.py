@@ -217,6 +217,34 @@ def describe(name):
             'installed': _installed(spec)}
 
 
+def _plugin_may(spec) -> None:
+    """Packages are installed only for a plugin that is allowed to load here.
+    Its manifest names what pip fetches and runs, so a plugin the loader holds
+    back (not verified, or written for a newer Sapphire) gets none through
+    ANY door: the plugin card's button and the optional-sets route both end
+    in start()."""
+    plugin = spec.get('plugin')
+    if not plugin:
+        return
+    try:
+        from core.plugin_loader import plugin_loader
+        info = plugin_loader.get_plugin_info(plugin) or {}
+    except Exception:
+        return
+    if info.get('needs_core'):
+        raise ExtraError(f"'{plugin}' needs Sapphire {info['needs_core']} or later, so its packages are not installed "
+                         f"under this one. Update Sapphire first.")
+    unsigned_ok = False
+    try:
+        import config
+        unsigned_ok = info.get('verify_tier') == 'unsigned' and getattr(config, 'ALLOW_UNSIGNED_PLUGINS', False)
+    except Exception:
+        pass
+    if info and not info.get('verified') and not unsigned_ok:
+        raise ExtraError(f"'{plugin}' is not verified ({info.get('verify_msg') or 'unsigned'}), so Sapphire won't "
+                         f"install packages for it. Settings > Plugins shows how to allow or fix it.")
+
+
 def start(name):
     """Install one set in the background. Returns its state."""
     global _job
@@ -225,6 +253,7 @@ def start(name):
         raise ExtraError(f"There is no optional set called '{name}'.")
     if _managed():
         raise ExtraError("This Sapphire is hosted: its environment is not yours to change.")
+    _plugin_may(spec)
     with _lock:
         if _job and _job['state'] == 'running':
             raise ExtraError(f"'{_job['name']}' is being installed. Wait for it.")

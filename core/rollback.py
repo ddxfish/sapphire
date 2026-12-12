@@ -144,8 +144,15 @@ def _gone(path) -> None:
 
 
 def _link(path) -> bool:
+    """A symlink, or a Windows junction (not seen by is_symlink, and Path.is_junction is only there from
+    Python 3.12): the name under its resolved parent is the thing itself, unless the thing is a link."""
     path = Path(path)
-    return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+    if path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction()):
+        return True
+    try:
+        return os.path.normcase(str(path.resolve())) != os.path.normcase(str(path.parent.resolve() / path.name))
+    except OSError:
+        return False
 
 
 def planted(user, stamp=None) -> str:

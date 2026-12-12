@@ -144,7 +144,9 @@ class MCPBridge:
                 await session.initialize()
                 self._session = session
                 self._connected = True
-                logger.info(f"[MCP] HTTP connected: {url}")
+                # (the host only: a hosted server's address often carries its secret in the path)
+                from urllib.parse import urlsplit
+                logger.info(f"[MCP] HTTP connected: {urlsplit(str(url)).scheme}://{urlsplit(str(url)).hostname}")
                 self._ready.set()
                 await self._stop.wait()
 

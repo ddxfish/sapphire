@@ -321,12 +321,40 @@ Daemons survive hot-reload — `stop()` is called before unload, then `start()` 
 
 ---
 
+## Threads: who the work is for
+
+Every turn, tool call and request in Sapphire is done for someone, and a new thread starts with nobody. Today an install has one person and nothing is refused, but work that reaches a turn, a tool or a person's data with nobody acting is logged (`nobody is acting at ...`), and a later Sapphire with more than one person will refuse it. Start your threads with `core.acting` and your plugin is ready for that day:
+
+```python
+from core import acting
+
+# In a tool or a route (someone asked for this): the thread acts as whoever is acting now.
+acting.spawn(_render, args=(job,), name="my-plugin-render").start()
+
+# In a daemon's start(): the house's own loop, acting as nobody.
+_thread = acting.house(_run, name="my-daemon")
+_thread.start()
+
+# Inside that loop, when one item is somebody's (a message on an account, a reading from a device):
+with acting.unless_someone(acting.account_owner("my-plugin", account), "my-plugin"):
+    plugin_loader.emit_daemon_event("my_source", payload)
+```
+
+- `acting.spawn(target, args=(), kwargs=None, name=None, daemon=True)` and `acting.house(...)` return a `threading.Thread` that is not started yet. `acting.spawn_timer(interval, fn)` and `acting.house_timer(interval, fn)` are the `threading.Timer` forms.
+- Only who is acting is carried into the thread. The memory scope, the private flag and the tool context are not: pass what the thread needs as arguments.
+- `acting.as_(person, door)` acts as someone for a block; `acting.unless_someone(person, door)` does so only when nobody is acting yet (a place reached both from a request and from your own loop). The owner helpers say whose a thing is: `account_owner(plugin, account)`, `device_owner(row)`, `task_owner(task)`, `chat_owner(chat)`. On a one-person install they all answer that person.
+- `acting.by_token()` is true when an API key is the caller, not the person at their own screen and not a turn of hers. A route that returns a person's data to the app's own pages should check it before answering a key.
+- Never save what `acting.person()` returns: it is not an id yet and refuses to be written to JSON or a database.
+
+A plain `threading.Thread` still works in 2.18. It is the thread that will stop working first.
+
 ## Firing one task of your own
 
 `emit_daemon_event` hands an event to every task listening to a source. To fire ONE task you own (a clock inside your daemon reaching a task's own time), use `plugin_loader.fire_task(task_id, payload, plugin="<your name>")`: it skips the message filter, refuses a realtime rule, and routes the answer to your reply handler. `plugin_loader.tasks_for_source(source)` lists the tasks on one of your sources; `tasks_matching(source, event)` those whose filter passes.
 
 ## Reference for AI
 
+THREADS (core.acting): a new thread has nobody acting. `acting.spawn(target, args=(), kwargs=None, name=None, daemon=True)` = a Thread (not started) acting as whoever acts NOW (a tool, a route); `acting.house(...)` = the house's loop, nobody acting (a daemon's start()); `spawn_timer` / `house_timer(interval, fn)` likewise. Only the person is carried (not scope, not the private flag, not the tool context). In a house loop, per item: `with acting.unless_someone(acting.account_owner(plugin, account), '<door>'):` (also `device_owner(row)`, `task_owner(task)`, `chat_owner(chat)`; `as_(person, door)` sets it outright). `acting.by_token()` = an API key is calling. 2.18: one person, nothing refused, a "nobody is acting at ..." log line marks a spot to fix; never store `acting.person()`.
 DAEMON SYSTEM:
 - Plugin declares `capabilities.daemon` with `entry` (module path) and `event_sources` (what events it emits)
 - Module exports `start(plugin_loader, settings)` and `stop()`; optional `on_settings_saved(settings)` runs after each settings save (full effective dict) — else values read in start() stay frozen until reload

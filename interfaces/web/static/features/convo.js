@@ -21,7 +21,15 @@ export const getConvo = () => state.getConvo();
 
 const isOurs = (c) => c.enabled && (c.source === 'local' || c.source === 'browser');
 
+let _switching = null;     // one switch at a time: a second click waits for the first one's answer
+
 async function setLocal(enabled) {
+    while (_switching) await _switching.catch(() => {});
+    _switching = _setLocal(enabled);
+    try { return await _switching; } finally { _switching = null; }
+}
+
+async function _setLocal(enabled) {
     const res = await fetch('/api/runtime/true-speech', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },

@@ -170,9 +170,11 @@ def test_ask_and_tell_refuse_a_private_chat(world):
     world.chats['vault-talk'] = {'private_chat': True}
     with patch('core.cadence.run_turn') as run_turn:
         out = mcp.handle(world.system, rpc('tools/call', name='ask', arguments={'text': 'hi', 'chat': 'vault-talk'}))
-        assert out['result']['isError'] is True and 'private' in out['result']['content'][0]['text']
+        assert out['result']['isError'] is True and 'could not be made' in out['result']['content'][0]['text'] \
+            and 'private' not in out['result']['content'][0]['text']     # to a key, never said to be private (2.18)
         out = mcp.handle(world.system, rpc('tools/call', name='tell', arguments={'text': 'hi', 'chat': 'vault-talk'}))
-        assert out['result']['isError'] is True and 'private' in out['result']['content'][0]['text']
+        assert out['result']['isError'] is True and 'could not be made' in out['result']['content'][0]['text'] \
+            and 'private' not in out['result']['content'][0]['text']     # to a key, never said to be private (2.18)
     run_turn.assert_not_called()
 
 

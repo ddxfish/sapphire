@@ -165,6 +165,14 @@ def ro_uri(path) -> str:
     return 'file://' + quote(s, safe='/:') + '?mode=ro'
 
 
+def rw_uri(path) -> str:
+    """The `file:` URI that opens a SQLite store that IS THERE, read-write, and
+    never makes one: sqlite3.connect(rw_uri(p), uri=True) raises
+    OperationalError for a file that is missing, where a plain connect
+    silently makes an empty one under the name."""
+    return ro_uri(path)[:-len('mode=ro')] + 'mode=rw'
+
+
 DB_SIDECARS = ('-wal', '-shm', '-journal')
 
 

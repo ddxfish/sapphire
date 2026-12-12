@@ -141,6 +141,13 @@ def _privacy_why(rel: str):
     # a real archive, 2026-12-09). A token is a working credential by its name.
     if base.lower().endswith('.token'):
         return 'keys and tokens'
+    # worker_door/<plugin>/clients.json: the bearer key of every worker client that was paired. Working
+    # credentials in a plain file; after a restore the live file is kept, or a client is paired again.
+    if rel.startswith('worker_door/') and base == 'clients.json':
+        return 'keys and tokens'
+    # (.socks_config, the proxy's login in plain text from before the credential store, still rides in
+    #  backups: core/setup.py reads it live and nothing moves it into the store yet, so leaving it out
+    #  lost the proxy's login on a restore to another machine.)
     # .instance.lock - where the instance lock lived before 2026-10-27. A
     # runner from before then still holds it (byte-locked on Windows) until
     # it is fully restarted: runtime state, never data (hunt 20).
@@ -262,6 +269,55 @@ def _media_rule(plugin, entry, band=None):
 
 
 _RULES = [0.0, ()]          # (when read, the rules): asked once per file of a backup, read from the manifests every 2 s
+_left_alone = set()         # resolved paths of databases a store CLOSED after a failed check: read, never written
+
+
+def leave_alone(db_path) -> None:
+    """A store closed this database after it failed its check and told the
+    person "nothing was changed". An ordinary connection folds the journal
+    into the file as it closes, so until the store says otherwise the backup
+    only READS it: no checkpoint, no VACUUM, a read-only snapshot.
+
+    And the nightly backups STOP, as they do for a database that fails the
+    health check: a backup made now holds a damaged file or (the file being
+    missing) none at all, looks complete, and rotated as usual would age out
+    the last backups that still hold what was in it. That is a fact on the
+    disk (`health/CLOSED_<name>.flag`), not in this process: a restart, the
+    likeliest thing a person does next, must not end it."""
+    _left_alone.add(str(Path(db_path).resolve()))
+    flag = _closed_flag(db_path)
+    if flag is not None:
+        try:
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            if not flag.exists():
+                flag.write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {Path(db_path).name} is closed or missing; "
+                                f"backups wait until it opens again (this file is removed then)\n", encoding='utf-8')
+        except OSError as e:
+            logger.error(f"The backup hold for {Path(db_path).name} could not be written ({e})")
+
+
+def touch_again(db_path) -> None:
+    """The store opened its database (again): backups go on."""
+    _left_alone.discard(str(Path(db_path).resolve()))
+    flag = _closed_flag(db_path)
+    if flag is not None:
+        try:
+            flag.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _closed_flag(db_path):
+    """The flag for a database of THIS install's data folder; None for any other path."""
+    try:
+        Path(db_path).resolve().relative_to(paths.user().resolve())
+    except (ValueError, OSError):
+        return None
+    return paths.user('health', f'CLOSED_{Path(db_path).name}.flag')
+
+
+def _hands_off(db_path) -> bool:
+    return str(Path(db_path).resolve()) in _left_alone
 
 
 def _media_rules() -> list:
@@ -534,7 +590,8 @@ class Backup:
             logger.critical(
                 f"Sapphire Health: {len(sentinels)} corruption sentinel(s) active "
                 f"— SKIPPING backup create + rotate to preserve last-known-good. "
-                f"Clear {paths.user('health', base=self.base_dir)}/CORRUPT_*.flag after fixing."
+                f"Clear {paths.user('health', base=self.base_dir)}/CORRUPT_*.flag after fixing "
+                f"(a CLOSED_*.flag goes by itself when that store opens again)."
             )
             return f"HALTED: {len(sentinels)} corruption sentinel(s) active"
 
@@ -566,6 +623,14 @@ class Backup:
 
             # Rotate INSIDE the lock — otherwise a manual trigger between
             # create and rotate can race.
+            # ... and while a store has CLOSED its database or reports it MISSING (the Mind Palace): a
+            # backup made now holds a damaged memory file or none at all, and looks complete. Rotated as
+            # usual, such backups would age out the last ones that still hold her memory.
+            closed = sorted(Path(p).name for p in _left_alone)
+            if closed:
+                logger.error(f"Backups are being KEPT, none rotated out: {', '.join(closed)} is closed or missing, "
+                             f"and the older backups are the ones that hold it")
+                incomplete.append('a store is closed or missing')
             self.rotate_backups(hold=bool(incomplete))
             # What this run produced — the scheduler ships the newest tier of
             # it to the backup targets (devices, paths) after the lock drops.
@@ -740,7 +805,9 @@ class Backup:
             user_root = self.user_dir.resolve()
             with tarfile.open(partial, "w:gz") as tar:
                 tar.inodes = _NoLinks()
-                tar.add(self.user_dir, arcname="user", filter=_counting_filter)
+                # (the folder itself, not the name it has: a data folder that is a LINK to a bigger disk was
+                #  added as a link, which the filter drops, and the backup then held the databases and no file)
+                tar.add(user_root, arcname="user", filter=_counting_filter)
                 # Snapshots ride in at the live DBs' arcnames (no -wal needed —
                 # snapshots are complete, checkpointed copies).
                 for _db, _snap in snapshots.items():
@@ -865,6 +932,8 @@ class Backup:
         """
         failed = set()
         for db_path in self._user_dbs():
+            if _hands_off(db_path):
+                continue
             try:
                 conn = sqlite3.connect(str(db_path), timeout=10.0)
                 # busy_timeout for the checkpoint itself — better to wait
@@ -921,7 +990,11 @@ class Backup:
             snap = staging_dir / f"{len(snapshots) + len(failed)}_{db_path.name}"
             src = dst = None
             try:
-                src = sqlite3.connect(str(db_path), timeout=10.0)
+                if _hands_off(db_path):     # a store closed it: copied as it is, journal and all, never written
+                    from core.fs_utils import ro_uri
+                    src = sqlite3.connect(ro_uri(db_path), uri=True, timeout=10.0)
+                else:
+                    src = sqlite3.connect(str(db_path), timeout=10.0)
                 src.execute("PRAGMA busy_timeout=10000")
                 dst = sqlite3.connect(str(snap))
                 src.backup(dst)
@@ -965,7 +1038,11 @@ class Backup:
         corrupt = []
         for db_path in self._user_dbs():
             try:
-                conn = sqlite3.connect(str(db_path), timeout=15)
+                if _hands_off(db_path):     # checked, and the sentinel written, without a byte of it changing
+                    from core.fs_utils import ro_uri
+                    conn = sqlite3.connect(ro_uri(db_path), uri=True, timeout=15)
+                else:
+                    conn = sqlite3.connect(str(db_path), timeout=15)
             except Exception as e:
                 logger.debug(f"Housekeeping: cannot open {db_path.name}: {e}")
                 continue
@@ -983,7 +1060,7 @@ class Backup:
                     continue
                 else:
                     logger.debug(f"Housekeeping: {db_path.name} integrity_check OK")
-                if is_weekly:
+                if is_weekly and not _hands_off(db_path):
                     # VACUUM cannot run inside a transaction. Python sqlite3's
                     # default isolation mode auto-begins one after any SELECT
                     # (like the PRAGMA above), so `conn.execute("VACUUM")` here
@@ -1064,7 +1141,7 @@ class Backup:
         if not sentinel_dir.exists():
             return []
         try:
-            return [f.name for f in sentinel_dir.glob("CORRUPT_*.flag")]
+            return [f.name for f in (*sentinel_dir.glob("CORRUPT_*.flag"), *sentinel_dir.glob("CLOSED_*.flag"))]
         except Exception:
             return []
 
@@ -1179,7 +1256,10 @@ class Backup:
         tier: retain existing, never purge). The selection is the pure
         `select_doomed`, shared with every remote target. hold=True (the run
         just made an incomplete backup) keeps every archive: a DB that fails
-        to copy each night must never age out the last ones that hold it."""
+        to copy each night must never age out the last ones that hold it.
+        Held too while a store is closed or a health flag stands, whoever
+        asks: "Back up now" and a device's manual backup come through here."""
+        hold = hold or bool(_left_alone) or bool(self._active_corruption_sentinels())
         if hold:
             logger.error("Rotation held: the new backup is incomplete, so no older backup is deleted")
             self._sweep_stale_tmp()

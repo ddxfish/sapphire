@@ -593,7 +593,7 @@ class ToolCallingEngine:
         """
         tool_call_id = f"call_{uuid.uuid4().hex[:8]}"
         function_name = function_call_data["function_call"]["name"]
-        function_args = function_call_data["function_call"]["arguments"]
+        function_args = function_call_data["function_call"].get("arguments") or {}      # a call written with no arguments at all
         # Loop guard: count this attempt toward the per-turn total.
         self.function_manager.bump_loop_count(loop_counts, function_name)
 

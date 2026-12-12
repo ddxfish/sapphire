@@ -69,7 +69,9 @@ def _key_acting() -> bool:
         who = acting.who()
         if who is not None and who.door == 'house':
             return False
-        return acting.by_token() or token_perms.caller_id() is not None
+        # 'plugin-key': a plugin's own bearer key (core/routes/plugins.py). No token record stands behind
+        # it, so no caller id either, and it used to pass every wall here as the person at their screen.
+        return acting.by_token() or (who is not None and who.door == 'plugin-key') or token_perms.caller_id() is not None
     except Exception as e:
         logger.warning(f"could not tell whether an API key is acting, private chats are kept: {type(e).__name__}")
         return True

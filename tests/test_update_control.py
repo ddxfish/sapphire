@@ -72,6 +72,13 @@ def _check(b):
     (_pointer({'version': '3.0.0', 'commit': 'abc12'}), 'names no commit'),
     (_pointer({'version': '3.0.0', 'commit': SHA_A, 'from': 'soon'}), "'from'"),
     (_pointer({'version': '2.18.4', 'commit': SHA_A}, {'version': '3.0.0'}), 'names no commit'),
+    # read leniently, each of these let an install through a gate it was written to be
+    (_pointer({'version': '3.0.0', 'commit': SHA_A, 'from': '>=2.18.4'}), "'from'"),
+    (_pointer({'version': '3.0.0', 'commit': SHA_A, 'from': '2.18.x'}), "'from'"),
+    (_pointer({'version': '^3.0.0', 'commit': SHA_A}), 'no version'),
+    (_pointer({'version': '2.19.0', 'commit': SHA_A, 'major': 1}), "'major' that is not true or false"),
+    (_pointer({'version': '2.19.0', 'commit': SHA_A, 'major': 'true'}), "'major' that is not true or false"),
+    (_pointer({'version': '2.19.0', 'commit': SHA_A, 'data_change': None}), "'data_change' that is not true or false"),
 ])
 def test_a_pointer_that_cannot_be_obeyed_whole_is_not_obeyed_in_part(text, why):
     with pytest.raises(ValueError, match=why):
@@ -81,7 +88,7 @@ def test_a_pointer_that_cannot_be_obeyed_whole_is_not_obeyed_in_part(text, why):
 def test_an_empty_pointer_and_unknown_keys_are_fine():
     assert upd.parse_pointer(_pointer()) == []
     got = upd.parse_pointer(json.dumps({'format': 1, '_readme': 'x', 'later': {'a': 1}, 'releases': [
-        {'version': 'v3.0.0', 'commit': SHA_A.upper(), 'major': 'yes', 'something_new': 5}]}))
+        {'version': 'v3.0.0', 'commit': SHA_A.upper(), 'something_new': 5}]}))
     assert got == [{'version': 'v3.0.0', 'commit': SHA_A, 'from': '0', 'major': False, 'data_change': False, 'note': ''}]
 
 
@@ -164,10 +171,68 @@ def test_a_major_version_is_offered_and_never_pushed(box):
     assert ok is False and 'major version' in msg and not upd.PENDING_UPDATE_FILE.exists()
 
 
-def test_a_higher_first_number_is_a_major_version_even_with_no_entry(box):
-    box.u.current_version, box.head = '2.18.4', '3.0.0'
+def test_a_major_version_is_never_offered_by_the_branch_head_alone(box):
+    """VERSION pushed a moment before its pointer entry, an entry removed later, a pointer minutes stale:
+    the head used to offer 3.0.0 to any 2.18 that typed its name, past the release it must come from."""
+    box.u.current_version, box.head = '2.18.0', '3.0.0'
     s = _check(box)
-    assert s['available'] is False and s['major_available'] is True and s['pinned'] is False
+    assert s['available'] is False and s['major_available'] is False
+    assert 'has no entry for it' in s['pointer_problem'] and '3.0.0' in s['pointer_problem']
+    ok, msg = box.u.do_update(accept_major='3.0.0')
+    assert ok is False and not upd.PENDING_UPDATE_FILE.exists()
+    box.head = '2.18.1'                                 # an ordinary release still needs no entry
+    assert _check(box)['available'] is True
+
+
+def test_an_ordinary_release_comes_before_a_major_one():
+    """Both in reach: the newest alone was the major, which is only taken by name, so someone who did not
+    take it was never offered the ordinary one."""
+    both = upd.parse_pointer(_pointer({'version': '3.0.0', 'commit': SHA_A, 'from': '2.18.0', 'major': True},
+                                      {'version': '2.18.5', 'commit': SHA_B},
+                                      {'version': '4.0.0', 'commit': SHA_A, 'from': '2.18.0'}))
+    assert upd.choose(both, '2.18.4')[0]['version'] == '2.18.5'
+    assert upd.choose(both, '2.18.5')[0]['version'] == '4.0.0', "nothing ordinary is left: the newest major"
+
+
+def test_the_commit_is_the_version_offered_however_the_pointer_writes_it(box, monkeypatch):
+    box.head = '2.18.6'
+    box.pointer = _pointer({'version': 'v2.18.4', 'commit': 'd' * 64})      # (and a SHA-256 name)
+    _backup_ok(monkeypatch)
+    monkeypatch.setattr(upd, '_run_git', _git(box, version_at='2.18.4'))
+    ok, msg = box.u.do_update()
+    assert ok is True, msg
+    assert json.loads(upd.PENDING_UPDATE_FILE.read_text())['target_sha'] == 'd' * 64
+
+
+def test_the_check_that_was_switched_off_is_not_run_by_opening_a_page(box, monkeypatch):
+    import core.api_fastapi  # noqa: F401  (before core.routes)
+    from core.routes import system as sr
+    from core.settings_manager import settings
+    monkeypatch.setattr(upd, 'updater', box.u)
+    ran = []
+    monkeypatch.setattr(box.u, 'check_for_update_async', lambda: ran.append(1))
+    real = settings.get
+    monkeypatch.setattr(settings, 'get', lambda k, d=None: False if k == 'UPDATE_CHECK_ENABLED' else real(k, d))
+    asyncio.run(sr.check_for_update(_req(), True))
+    assert ran == [], "the only unprompted call out, and the switch for it did nothing here"
+    monkeypatch.setattr(settings, 'get', lambda k, d=None: True if k == 'UPDATE_CHECK_ENABLED' else real(k, d))
+    asyncio.run(sr.check_for_update(_req(), True))
+    assert ran == [1]
+
+
+def test_a_dependency_install_that_was_stopped_is_not_one_that_failed():
+    """A launcher Stop reaches every process of the console, pip included. Read as a pip failure, the update
+    was rolled back (a reset and a second pip run) minutes into the stop. The marker stays instead."""
+    src = Path(upd.__file__).read_text()
+    step = src[src.index('timeout=PIP_TIMEOUT'):]
+    assert step.index('if pip.returncode in _STOPPED:') < step.index('if pip.returncode != 0:')
+    stopped = step[step.index('if pip.returncode in _STOPPED:'):step.index('if pip.returncode != 0:')]
+    assert '_rollback_after_pip' not in stopped and '_clear_pending' not in stopped and 'return' in stopped
+    assert {-2, -15, 3221225786} <= set(upd._STOPPED)
+
+
+def test_pip_is_given_time_for_a_heavier_list_on_a_slow_line():
+    assert upd.PIP_TIMEOUT >= 1800 and 'timeout=PIP_TIMEOUT' in Path(upd.__file__).read_text()
 
 
 def test_an_install_too_old_for_what_is_out_is_offered_nothing(box):
@@ -481,7 +546,7 @@ def _stand_in_app(tmp_path):
     (app / 'core').mkdir(parents=True)
     for name in ('sapphire.py', 'main.py', 'VERSION'):
         (app / name).write_bytes((ROOT / name).read_bytes())
-    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py', 'rollback.py', 'fs_utils.py'):
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py', 'rollback.py', 'fs_utils.py', 'restore.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     (app / 'user').mkdir()
     env = {**os.environ, 'SAPPHIRE_INSTANCE_LOCK': 'v2:1', 'PYTHONDONTWRITEBYTECODE': '1',

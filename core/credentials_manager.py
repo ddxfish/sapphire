@@ -363,11 +363,41 @@ class CredentialsManager:
         with self._lock:
             if not self.corrupt_error:
                 return "Your saved keys can be read again. Nothing was changed."
+            # Looked at again NOW. "Can't be read" is also a scanner's lock or a disk that was not there
+            # for a moment at start: the file is then whole, an unchanged file is not looked at twice by
+            # itself, and this button used to write an empty store over every key in it.
+            try:
+                with open(self._path, 'r', encoding='utf-8-sig') as f:
+                    loaded = json.load(f)
+            except FileNotFoundError:
+                loaded = None                   # gone: nothing to lose by starting fresh
+            except OSError as e:
+                raise RuntimeError(f"The file still cannot be READ ({e}). That is not a damaged file: it may be whole. "
+                                   f"It was not replaced. Close whatever holds it open, or check the disk, and try again.")
+            except ValueError:
+                loaded = False                  # read whole, and it does not parse: damaged
+            if isinstance(loaded, dict):
+                self._credentials, self._seen, self.corrupt_error = loaded, file_sig(self._path), None
+                try:
+                    self._ensure_schema()
+                except Exception as e:
+                    logger.error(f"Credentials read again, but the schema pass failed (file left as it is): {e}")
+                return "Your saved keys can be read again, and were. Nothing was changed."
+            kept = ''
+            if loaded is not None:              # damaged (or not an object): never replaced without a copy of it
+                try:
+                    from datetime import datetime
+                    import shutil
+                    copy = self._path.with_suffix(f".json.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+                    shutil.copy2(self._path, copy)
+                    kept = copy.name
+                except Exception as e:
+                    raise RuntimeError(f"No copy of the damaged file could be kept ({e}), so it was not replaced.")
             self.corrupt_error = None
             self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)
             if not self._save():
                 raise RuntimeError("could not write a fresh credentials file")
-        return f"Started fresh. Your old file is kept beside it as {self._path.name}.corrupt.<date>."
+        return ("Started fresh." + (f" Your old file is kept beside it as {kept}." if kept else " There was no old file."))
 
     def _deep_copy(self, d: dict) -> dict:
         """Deep copy a nested dict."""

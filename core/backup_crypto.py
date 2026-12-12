@@ -158,13 +158,25 @@ def seal(src_path, dst_path, password: str):
     if not password:
         raise ValueError("Backup password not set")
     dst = Path(dst_path)
+    # Written under another name and given its own only once it is whole, verified and on the disk: a
+    # kill or a power cut in the middle used to leave a cut-off file under the backup's real name,
+    # listed and rotated as if it were one.
+    tmp = dst.with_name(dst.name + '.partial')
     try:
-        encrypt_file(src_path, dst, password)
-        err = verify_ciphertext(dst)
+        encrypt_file(src_path, tmp, password)
+        err = verify_ciphertext(tmp)
+        if not err:
+            try:
+                with open(tmp, 'r+b') as f:
+                    os.fsync(f.fileno())
+            except OSError:
+                pass
+            from core.fs_utils import replace_with_retry
+            replace_with_retry(tmp, dst, attempts=20, delay=0.25)   # Windows: a scanner may have the new file open
     except Exception as e:
-        dst.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise ValueError(f"Encryption failed: {e}")
     if err:
-        dst.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise ValueError(err)
     return dst

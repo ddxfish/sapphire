@@ -16,12 +16,15 @@ Standard library only: it runs before anything else is imported. The file's
 name and its `layout` number are frozen; nothing else about it is, yet.
 """
 import json
+import os
 from pathlib import Path
 
 KNOWN = 2
 MARKER = '.layout.json'
+MOVE_JOURNAL = '.move-journal.json'     # a newer Sapphire's, while it moves the folder (it turns the marker LAST)
 UNREADABLE = -1
 UNSEEN = -2
+HALF = -3
 why = ''        # the system's own words when the marker could not be looked for
 
 
@@ -30,10 +33,15 @@ def moved_to(user_dir) -> int:
     no marker, or it names a layout this version knows; UNREADABLE when a
     marker is there and is not a whole layout number; UNSEEN when the folder
     could not be looked at (a mount that dropped, no permission): nothing says
-    a newer version was here, and nothing says it was not. Anything but 0 =
-    do not start; stop_code() says which of them is worth another try."""
+    a newer version was here, and nothing says it was not. HALF when a newer
+    version's move is under way or was cut short: its journal is there, and
+    the marker still names this layout because the move turns it last.
+    Anything but 0 = do not start; stop_code() says which of them is worth
+    another try."""
     global why
     marker = Path(user_dir) / MARKER
+    if os.path.lexists(str(Path(user_dir) / MOVE_JOURNAL)):
+        return HALF
     try:
         raw = marker.read_text(encoding='utf-8-sig')
     except FileNotFoundError:
@@ -79,6 +87,11 @@ def refusal(n: int) -> str:
                 f"Not starting: without user/{MARKER} this version cannot tell whether a newer Sapphire "
                 f"moved the folder.\nNothing was touched. Check that the folder is there and readable by "
                 f"this user; the start is tried again.")
+    if n == HALF:
+        return (f"A newer Sapphire began moving this data folder to a newer layout and did not finish: its journal "
+                f"(user/{MOVE_JOURNAL}) is still there.\nOpened now, the folder would be half in one layout and half "
+                f"in the other, so this version is not starting and has not touched it.\n"
+                f"Start the newer version again and let it finish the move or undo it.")
     if n == UNREADABLE:
         return (f"This data folder has a layout marker (user/{MARKER}) that this version cannot read.\n"
                 f"Only a newer Sapphire writes that file, most likely while it was moving the folder.\n"
@@ -87,6 +100,7 @@ def refusal(n: int) -> str:
             f"This version cannot open it, and it has not touched it.\n"
             f"Start the newer version again. Or, to come back to this version for good: stop Sapphire, run\n"
             f"    python tools/rollback.py\n"
-            f"in Sapphire's folder (Docker: docker compose run --rm sapphire python tools/rollback.py), and start "
+            f"in Sapphire's folder (Windows: double-click tools\\rollback.bat; Docker: docker compose stop, then "
+            f"docker compose run --rm sapphire python tools/rollback.py), and start "
             f"it again.\nThe tool checks the copy the newer version kept of the folder as it was, and says what "
             f"comes back and what does not, before anything is changed.")

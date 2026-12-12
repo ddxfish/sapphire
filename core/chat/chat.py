@@ -682,7 +682,7 @@ class LLMChat:
         # Inject custom context if present (LONG-LIVED character info — stays
         # in system prompt where caching it is fine and the AI treats it as
         # part of "who I am"). Per-turn ephemera goes through ghost instead.
-        custom_ctx = chat_settings.get('custom_context', '').strip()
+        custom_ctx = str(chat_settings.get('custom_context') or '').strip()     # (a stored null broke every turn of that chat)
         if custom_ctx:
             context_parts.append(custom_ctx)
 
@@ -709,7 +709,10 @@ class LLMChat:
                                      surface=_surface_for(chat_settings))
             hook_runner.fire("prompt_inject", inject_event)
 
-        # Combine all static context into main prompt
+        # Combine all static context into main prompt. A plugin's prompt_inject may have appended
+        # something that is not text (a helper that returned None on one branch): joined as it was, that
+        # one value failed EVERY turn in every chat until the plugin was switched off.
+        context_parts = [p if isinstance(p, str) else str(p) for p in context_parts if p is not None]
         if context_parts:
             prompt = f"{prompt}\n\n{chr(10).join(context_parts)}"
 

@@ -312,3 +312,119 @@ def test_the_whole_file_writers_flush_before_the_rename(rel):
     src = (Path(__file__).parent.parent / rel).read_text(encoding='utf-8')
     at = src.index('flush_to_disk(f)')
     assert 0 < src.index('replace_with_retry(', at) - at < 200, "the flush comes right before the rename"
+
+
+# ── found by the pre-release hunt (2.18): three more stores with the same old pattern ──
+
+def test_start_fresh_never_empties_a_key_file_that_was_only_unreadable_for_a_moment(tmp_path):
+    """A scanner's lock or a disk that was away at start: the file is whole. The notice's "Start fresh"
+    button wrote an empty store over every API key in it, and said a copy was kept (the copy had failed
+    for the same reason the read did)."""
+    import builtins
+    from unittest.mock import patch
+    good = '{"llm": {"claude": {"api_key": "sk-keep-me"}}}'
+    f = tmp_path / 'credentials.json'
+    f.write_text(good, encoding='utf-8')
+    real_open = builtins.open
+    held = {'on': True}
+
+    def locked(path, *a, **k):
+        if held['on'] and str(path) == str(f):
+            raise PermissionError(13, 'The process cannot access the file because another process has locked it')
+        return real_open(path, *a, **k)
+    with patch('core.credentials_manager.CREDENTIALS_FILE', f), patch('core.credentials_manager.CONFIG_DIR', tmp_path), \
+            patch('shutil.copy2', side_effect=PermissionError(13, 'locked')):
+        from core.credentials_manager import CredentialsManager
+        with patch('builtins.open', locked):
+            cm = CredentialsManager()
+            assert cm.corrupt_error and not list(tmp_path.glob('credentials.json.corrupt.*'))
+            with pytest.raises(RuntimeError, match='still cannot be READ'):
+                cm.start_fresh()                        # still locked: not replaced
+            assert f.read_text(encoding='utf-8') == good
+        held['on'] = False                              # the lock passed; the file never changed
+        said = cm.start_fresh()
+        # (every look at the manager stays INSIDE the patch: outside it, its path is the real key file)
+        assert 'read again' in said
+        assert json.loads(f.read_text(encoding='utf-8'))['llm']['claude']['api_key'] == 'sk-keep-me', "every key was written over"
+        assert cm.corrupt_error is None and cm._held['llm']['claude']['api_key'] == 'sk-keep-me'
+
+
+def test_a_damaged_key_file_is_not_replaced_without_a_copy_of_it(tmp_path):
+    from unittest.mock import patch
+    bad = '{"llm": {"claude": {"api_key": "sk-half",'
+    f = tmp_path / 'credentials.json'
+    f.write_text(bad, encoding='utf-8')
+    with patch('core.credentials_manager.CREDENTIALS_FILE', f), patch('core.credentials_manager.CONFIG_DIR', tmp_path):
+        from core.credentials_manager import CredentialsManager
+        cm = CredentialsManager()
+        with patch('shutil.copy2', side_effect=OSError(28, 'No space left on device')):
+            with pytest.raises(RuntimeError, match='No copy of the damaged file could be kept'):
+                cm.start_fresh()
+        assert f.read_text(encoding='utf-8') == bad
+
+
+def test_a_token_file_that_could_not_be_read_is_not_written_over_by_the_next_token(tmp_path, monkeypatch):
+    """Unreadable at start = no tokens loaded, and the next token made was saved as the ONLY one in the file."""
+    import builtins
+    import core.api_tokens as mod
+    f = tmp_path / 'api_tokens.json'
+    monkeypatch.setattr(mod, 'API_TOKENS_FILE', f)
+    first = mod.ApiTokensManager()
+    kept = first.create('the-bridge')
+    whole = f.read_bytes()
+    real_open, held = builtins.open, {'on': True}
+
+    def locked(path, *a, **k):
+        if held['on'] and str(path) == str(f):
+            raise PermissionError(13, 'locked by another process')
+        return real_open(path, *a, **k)
+    monkeypatch.setattr(builtins, 'open', locked)
+    m = mod.ApiTokensManager()
+    assert m._unread and m._tokens == []
+    with pytest.raises(RuntimeError, match='persist'):
+        m.create('a-new-one')
+    assert f.read_bytes() == whole, "the file was written over with one token"
+    held['on'] = False                                  # readable again, unchanged: it is asked again by itself
+    m._retry_at = 0.0
+    assert m.verify(mod.secret_of(kept)) is not None
+    assert not m._unread and m.create('a-new-one') and len(json.loads(f.read_text())['tokens']) == 2
+
+
+def test_switches_that_could_not_be_read_do_not_bring_back_what_the_person_switched_off():
+    """plugins.json unreadable used to read as "nothing switched off": every default-on plugin loaded,
+    the bots and camera tools the person had turned off among them."""
+    from core.plugin_loader import PluginLoader
+    pl_ = PluginLoader.__new__(PluginLoader)
+    bot = {'default_enabled': True}
+    mind = {'default_enabled': True, 'essential': 'memory'}
+    pl_._switches_unread = False
+    assert pl_._on_by_default('telegram', bot, []) is True and pl_._on_by_default('telegram', bot, ['telegram']) is False
+    pl_._switches_unread = True
+    assert pl_._on_by_default('telegram', bot, []) is False, "what was switched off is not known: not on a guess"
+    assert pl_._on_by_default('mindpalace', mind, []) is True, "she is not left without what she cannot run without"
+    assert pl_._on_by_default('opt-in', {}, []) is False
+
+
+def test_a_plugins_saved_state_that_could_not_be_read_is_said_where_the_person_looks(tmp_path, monkeypatch):
+    """Paired devices, a bot's account, a trust list: read as EMPTY for the whole run, with one log line.
+    The Devices page then offered "Add device" for devices that were all still in the file."""
+    from core import fs_utils, notify
+    import core.plugin_loader as pl
+    f = tmp_path / 'devices.json'
+    f.write_text('{"rows": {"kitchen": {}}}')
+    said, tries = [], []
+    monkeypatch.setattr(notify, 'notify', lambda title, level='info', body='', **k: said.append((k.get('key'), title, body)))
+    monkeypatch.setattr(pl, 'PLUGIN_STATE_DIR', tmp_path, raising=False)
+
+    def locked(path, *a, **k):
+        tries.append(1)
+        raise PermissionError(13, 'locked by a scanner')
+    monkeypatch.setattr(fs_utils, 'read_json', locked)
+    import time
+    monkeypatch.setattr(time, 'sleep', lambda s: None)
+    st = pl.PluginState.__new__(pl.PluginState)
+    st._name, st._path = 'devices', f
+    assert st._load() == {} and st._unread
+    assert len(tries) == 5, "asked once and given up on: a scanner's lock passes in a moment"
+    assert [k for k, *_ in said] == ['plugin-state-unread:devices'] and 'not lost' in said[0][2]
+    assert f.read_text() == '{"rows": {"kitchen": {}}}'

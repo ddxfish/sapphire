@@ -311,7 +311,7 @@ def _chat_ready(system, chat):
         sm.create_chat(name)
         logger.info(f"[MCP] made the chat '{name}' for a client")
         if sm.get_settings_for(name) is None:
-            raise ValueError(f"The chat '{name}' could not be made.")
+            raise ValueError(_NO_SUCH.format(name=name))
     return name
 
 
@@ -322,6 +322,9 @@ def _line(who, where):
     where = ' '.join(str(where or '').split())[:60]
     return (f"[This is from {who}" + (f" at {where}" if where else '')
             + ". Answer in your message; no tool is needed to reply.]")
+
+
+_NO_SUCH = "The chat '{name}' could not be made."
 
 
 def _private(system, name):
@@ -342,7 +345,10 @@ def _item(system, chat, text, who, where):
     a room (core/rooms.py) keeps the words alone as a line from `who`."""
     name = _chat_ready(system, chat)
     if _private(system, name):
-        raise ValueError(f"The chat '{name}' is private; it does not take messages over MCP.")
+        # The caller is an API key, and to a key a private chat does not exist: it is never TOLD one
+        # is private (or that one was made private while it waited). The same words as a name that
+        # could not be made, which is what a chat sealed in the locked vault answers too.
+        raise ValueError(_NO_SUCH.format(name=name))
     return name, _line(who, where), str(text)[:TEXT_MAX]
 
 
@@ -376,7 +382,7 @@ def ask(system, args, where='', persona=None):
             # would leave over the network (2026-10-07)
             reply = inbox.ask(name, body, source=f"mcp:{where or 'client'}", header_line=head,
                               who=str(who or ''), timeout=ASK_WAIT, on_event=seen,
-                              gate=lambda: f"The chat '{name}' is private now." if _private(system, name) else '')
+                              gate=lambda: _NO_SUCH.format(name=name) if _private(system, name) else '')
         except inbox.InboxRefused as e:
             raise ValueError(str(e))
         except TimeoutError:
@@ -405,7 +411,7 @@ def tell(system, args, where='', persona=None):
     try:
         inbox.tell(name, body, source=f"mcp:{where or 'client'}", header_line=head,
                    who=str(who or ''), coalesce=False,
-                   gate=lambda: f"The chat '{name}' is private now." if _private(system, name) else '')
+                   gate=lambda: _NO_SUCH.format(name=name) if _private(system, name) else '')
     except inbox.InboxRefused as e:
         raise ValueError(str(e))
     finally:

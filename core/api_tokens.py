@@ -15,6 +15,7 @@ Tokens:
 Storage: ~/.config/sapphire/api_tokens.json (alongside credentials.json + secret_key).
 """
 import json
+import time
 import logging
 import os
 import secrets
@@ -72,6 +73,8 @@ class ApiTokensManager:
 
     def __init__(self):
         self._tokens: List[dict] = []
+        self._unread = ''           # why the file could not be read and nothing is saved over it ('' = it was read)
+        self._retry_at = 0.0
         self._load()
         sweep_temps(API_TOKENS_FILE)
         # Taking the lock re-reads the file when another Sapphire under this
@@ -86,8 +89,12 @@ class ApiTokensManager:
         """With the lock just taken: follow the file if it changed on disk.
         One that cannot be read changes nothing here."""
         sig = file_sig(API_TOKENS_FILE)
-        if sig is None or sig == self._seen:
+        if sig is None or (sig == self._seen and not self._unread):
             return                  # a missing file changes nothing here: the next save writes what is loaded
+        if sig == self._seen:       # not read yet (a lock, a mount that was away): asked again, not on every use
+            if time.monotonic() < self._retry_at:
+                return
+            self._retry_at = time.monotonic() + 5
         try:
             with open(API_TOKENS_FILE, 'r', encoding='utf-8-sig') as f:
                 data = json.load(f)
@@ -101,8 +108,10 @@ class ApiTokensManager:
             self._copy_aside()
             self._seen = sig
             return
+        was, self._unread = self._unread, ''
         self._tokens, self._seen = tokens, sig
-        logger.info(f"api_tokens.json was changed by another process: {len(tokens)} token(s) re-read")
+        logger.info(f"api_tokens.json {'can be read again' if was else 'was changed by another process'}: "
+                    f"{len(tokens)} token(s) re-read")
 
     def _load(self):
         self._seen = file_sig(API_TOKENS_FILE)      # before the read: a write in between is re-read later
@@ -122,11 +131,17 @@ class ApiTokensManager:
                 logger.error(f"api_tokens.json has unexpected shape; ignoring")
                 self._tokens = []
             logger.info(f"Loaded {len(self._tokens)} API token(s) from {API_TOKENS_FILE}")
+        except OSError as e:
+            # Could not be READ (a scanner's lock, a mount that is away): the file may be whole. Nothing
+            # is saved over it: the next token made used to be written as the ONLY token in the file.
+            logger.critical(f"api_tokens.json cannot be read ({e}): no API key works until it can, and nothing is saved over it")
+            self._unread = f"{type(e).__name__}: {e}"
+            self._tokens = []
         except Exception as e:
             logger.critical(f"api_tokens.json corrupted: {e}")
-            self._copy_aside()
+            if not self._copy_aside():
+                self._unread = f"damaged, and no copy of it could be kept ({e})"
             self._tokens = []
-            # Don't auto-save defaults here — we don't want to clobber on read err
 
     def _copy_aside(self):
         """Keep the unreadable file beside the real one (same pattern
@@ -136,12 +151,18 @@ class ApiTokensManager:
             backup = API_TOKENS_FILE.with_suffix(f'.json.corrupt.{ts}')
             shutil.copy2(API_TOKENS_FILE, backup)
             logger.critical(f"Corrupt api_tokens backed up to {backup}")
+            return True
         except Exception as backup_err:
             logger.error(f"Could not back up corrupt api_tokens: {backup_err}")
+            return False
 
     def _save(self) -> bool:
         """Atomic write. Same pattern as credentials_manager._save()."""
         with self._lock:
+            if self._unread:
+                logger.error(f"api_tokens.json could not be read ({self._unread}), so nothing is saved over it. "
+                             f"Restart Sapphire once the file can be read.")
+                return False
             try:
                 # The file's OWN parent, not the import-time CONFIG_DIR: a
                 # test that patches API_TOKENS_FILE alone must not mkdir

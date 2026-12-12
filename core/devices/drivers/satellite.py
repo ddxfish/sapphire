@@ -376,6 +376,7 @@ OLD_AGAIN_S = 600
 _skew = {}                    # board url -> its clock minus ours, ms
 _old = {}                     # key id -> when it last refused a signed call as a board from before
 _signed = None                # key ids of boards that answered signed (SIGNED_FILE)
+_signed_unread = False        # the file is there and could not be read: every board is taken for one that signs
 
 
 def _key_id(key):
@@ -383,14 +384,25 @@ def _key_id(key):
 
 
 def _signed_ids():
-    global _signed
+    global _signed, _signed_unread
     if _signed is None:
         try:
             import json
             _signed = set(json.loads(SIGNED_FILE.read_text()))
-        except (OSError, ValueError, TypeError):
+        except FileNotFoundError:
             _signed = set()
+        except (OSError, ValueError, TypeError) as e:
+            # There, and it cannot be read. Read as "no board signs", the next mark was saved as the ONLY
+            # one and every other board could be asked for the key in the clear again. Until a restart
+            # finds the file readable: every board is one that signs, and the file is not written.
+            _signed, _signed_unread = set(), True
+            logger.error(f"[DEVICES] the list of boards that sign ({SIGNED_FILE.name}) could not be read ({e}): no "
+                         f"board is sent the key in the clear this run, and the file is left as it is")
     return _signed
+
+
+def _signs(kid) -> bool:
+    return kid in _signed_ids() or _signed_unread
 
 
 def _mark_signed(kid):
@@ -399,6 +411,8 @@ def _mark_signed(kid):
         if kid in ids:
             return
         ids.add(kid)
+        if _signed_unread:
+            return                      # kept for this run; never written over a list that could not be read
         import json
         tmp = SIGNED_FILE.with_suffix('.tmp')
         try:
@@ -443,7 +457,7 @@ def _call(method, path, config, secrets, timeout=QUICK, headers=None, keep=False
         base = f"{u.scheme}://{u.hostname}:{int(port)}"
     where = urlsplit(base).netloc or base
     kid = _key_id(key)
-    known = kid in _signed_ids()
+    known = _signs(kid)
     old = not known and time.time() - _old.get(kid, 0) < OLD_AGAIN_S
 
     def send(auth):

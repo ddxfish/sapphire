@@ -53,13 +53,21 @@ def log(msg, color=None):
     """Print with optional color."""
     # flush: with no terminal (a container, a service) the runner's lines sat
     # in a buffer until it exited, so a runner that stays up said nothing
-    if IS_WINDOWS:
-        # Windows doesn't handle ANSI well in all terminals
-        print(f"[Runner] {msg}", flush=True)
-    else:
-        prefix = f"{color}" if color else ""
-        suffix = f"{RESET}" if color else ""
-        print(f"{prefix}[Runner] {msg}{suffix}", flush=True)
+    try:
+        if IS_WINDOWS:
+            # Windows doesn't handle ANSI well in all terminals
+            print(f"[Runner] {msg}", flush=True)
+        else:
+            prefix = f"{color}" if color else ""
+            suffix = f"{RESET}" if color else ""
+            print(f"{prefix}[Runner] {msg}{suffix}", flush=True)
+    except Exception:
+        # A console that cannot show a character (a file name, on a cp1252 pipe) must not end what was
+        # being said about: the restore's keep step raised here and was re-run at every start.
+        try:
+            print("[Runner] " + str(msg).encode('ascii', 'backslashreplace').decode('ascii'), flush=True)
+        except Exception:
+            pass
 
 
 def handle_signal(signum, frame):
@@ -154,12 +162,50 @@ def _serve_refusal():
         log(f"The page that says why could not be served ({type(e).__name__}: {e})", RED)
 
 
+def _version_on_disk() -> str:
+    try:
+        return (Path(__file__).parent / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+
+
+def _start_again_on_new_code():
+    """After its own steps: if the code on disk is now another version (an
+    update was just applied, or pulled by hand), this runner is OLD code in
+    memory and would stay so for as long as the service runs, applying later
+    updates and restores, and judging the data folder, by rules the new
+    version may have changed. So it replaces itself with the runner on disk,
+    in the same process (the same pid: systemd, Docker and a terminal see no
+    change). Not on Windows: there this is a new process, which the launcher
+    and the job that ties the children to the runner would lose. Whatever goes
+    wrong, the runner carries on as it always did."""
+    mine, disk = os.environ.get('SAPPHIRE_RUNNER_VERSION', ''), _version_on_disk()
+    if IS_WINDOWS or _runner_stopping or not disk or mine in ('', '?') or disk == mine:
+        return
+    log(f"The code is now Sapphire {disk} and this runner is {mine}: starting the runner again on the new code", YELLOW)
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    except Exception as e:
+        log(f"The runner could not start itself again ({type(e).__name__}: {e}); it goes on as it is", RED)
+
+
 def _prestart():
     """The runner's own steps before a start: a pending update, a pending
     restore, a queued GPU install, the integrity check. Not run on a data
     folder this version does not open (_not_ours). Returns an exit code to
     stop this start with, or None."""
     global _child_started
+
+    # The runner's own downloads (git fetch, pip, the GPU wheels) go where the app's go. Only the app
+    # applied the proxy setting, so with "SOCKS for everything" on the update was fetched from the
+    # person's own address, minutes after the app had checked for it through the proxy.
+    try:
+        from core.socks_proxy import apply_proxy_env
+        apply_proxy_env()
+    except Exception as e:
+        log(f"The proxy setting could not be read for the runner's own downloads ({type(e).__name__}: {e})", YELLOW)
 
     # Apply a pending update BEFORE spawning sapphire.py. This is the only
     # point where no Python process holds files open, so git pull can
@@ -177,14 +223,19 @@ def _prestart():
     # holds user/ open before sapphire.py spawns (the instance lock lives in
     # the config dir for exactly this reason). Preserves the old user/ as
     # user.old for rollback; a broken restore never loops.
+    if _runner_stopping:
+        return None                     # a stop that came during the update: nothing more is begun
     _stranded = ''
     try:
         from core.restore import apply_pending_restore
         apply_pending_restore(log=lambda m: log(m, YELLOW))
+    except Exception as e:
+        log(f"Pending-restore apply raised: {e}", RED)
+    try:                                # asked whatever the step above did, or failed to do
         from core.restore import stranded
         _stranded = stranded()
     except Exception as e:
-        log(f"Pending-restore apply raised: {e}", RED)
+        log(f"The data folder could not be looked at after the restore step: {e}", RED)
     if _stranded:
         # The data folder is set aside and nothing is under its name: a start
         # now would make an empty one there. Counted as a failed start, so it
@@ -192,6 +243,8 @@ def _prestart():
         log(_stranded, RED)
         _child_started = 0.0
         return 1
+    if _runner_stopping:
+        return None                     # (a queued GPU install can take three quarters of an hour)
 
     # A queued GPU torch install runs in this same window: nothing holds torch's
     # DLLs before sapphire.py spawns, the only time pip can swap them on Windows.
@@ -223,14 +276,21 @@ def run_sapphire():
         log(f"ERROR: sapphire.py not found at {script_path}", RED)
         return 1
 
+    _start_again_on_new_code()          # (the code changed under a runner that could not replace itself before)
     _refusal = _not_ours()
     if _refusal:
         log("The data folder is not one this version opens, so the runner's own steps (a pending update, a "
             "restore, a GPU install) are skipped. The app decides what to do with it:", YELLOW)
+        mine, disk = os.environ.get('SAPPHIRE_RUNNER_VERSION', ''), _version_on_disk()
+        if disk and mine not in ('', '?', disk):
+            # This runner is the code it was started with; the app it starts is the code on disk.
+            log(f"(This runner is Sapphire {mine} and the code is now {disk}: its own look at the folder may be "
+                f"out of date. If the app starts normally, stop Sapphire completely and start it again.)", YELLOW)
     else:
         code = _prestart()
         if code is not None:
             return code
+        _start_again_on_new_code()
 
     # A stop that arrived during the window above (Ctrl+C mid-pip) used to be
     # followed by a full boot anyway. Honour it here.
@@ -323,7 +383,8 @@ def main():
     backoff_seconds = 2
     
     while True:
-        _runner_stopping = False
+        # (_runner_stopping is never put back to False here: every path that sees it ends the runner,
+        #  and a stop that arrived between two starts was lost to that reset)
         exit_code = run_sapphire()
         
         # Check if runner itself was signaled to stop

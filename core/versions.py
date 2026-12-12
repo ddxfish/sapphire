@@ -35,6 +35,32 @@ def parse_version(v):
     return tuple(parts) if any_digits else None
 
 
+def is_clean(v) -> bool:
+    """A version and nothing else: up to six numbers with dots between, an
+    optional leading v. What a GATE may be built on. The lenient parser
+    above reads '>=3.0.0' as 0.0.0, so a minimum written that way let
+    everything through."""
+    if not isinstance(v, str):
+        return False
+    s = v.strip()
+    if s[:1] in ('v', 'V'):
+        s = s[1:]
+    parts = s.split('.')
+    return 1 <= len(parts) <= 6 and all(1 <= len(p) <= 9 and all(ch in '0123456789' for ch in p) for p in parts)
+
+
+def minimum(v) -> str:
+    """The version inside a MINIMUM as people write one ('>=3.0.0', '^3.0',
+    '3.x' are all "3 or later"), or '' when there is no version in it."""
+    if not isinstance(v, str):
+        return ''
+    s = v.strip().lstrip('>=^~ ').strip()
+    for tail in ('.x', '.X', '.*', '+'):
+        if s.endswith(tail):
+            s = s[:-len(tail)]
+    return s if is_clean(s) else ''
+
+
 def is_newer(remote, local):
     """True only when BOTH versions parse and remote > local.
 

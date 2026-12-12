@@ -251,6 +251,7 @@ def test_the_embedder_loads_once_and_a_second_caller_does_not_wait():
     import threading
     from core.embeddings import LocalEmbedder
     e = LocalEmbedder()
+    e._load_lock = threading.Lock()    # its own: the class's one is shared with any embedder another test left loading
     started, release, calls = threading.Event(), threading.Event(), []
 
     def slow_load():

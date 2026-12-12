@@ -195,3 +195,41 @@ def test_roundtrip(settings, tmp_path):
     assert ok
     out, ok = run('run_command', {'command': 'cat a/b.txt'}, settings)
     assert ok and 'thread here' in out
+
+
+def test_her_file_tools_do_not_reach_the_way_back_from_an_update(settings, tmp_path, monkeypatch):
+    """user/.rollback holds a copy of the whole data folder, the hold on updates and the go-ahead that makes
+    the next start swap the folder. With the sandbox off (or the working dir set to the data folder) her
+    read, write and list tools reached it like any other path."""
+    from core import paths
+    data = tmp_path / 'data'
+    (data / '.rollback').mkdir(parents=True)
+    (data / '.rollback' / 'hold.json').write_text('{"reason": "went back"}')
+    (data / 'notes').mkdir()
+    (data / 'notes' / 'a.txt').write_text('an ordinary file')
+    monkeypatch.setattr(paths, 'user', lambda *parts, base=None: data.joinpath(*parts))
+    for sandbox, wd in ((False, tmp_path), (True, data)):
+        s = dict(settings, sandbox=sandbox, working_dir=str(wd))
+        for name, args in (('read_file', {'path': str(data / '.rollback' / 'hold.json')}),
+                           ('write_file', {'path': str(data / '.rollback' / 'go-ahead.json'), 'content': '{}'}),
+                           ('list_files', {'path': str(data / '.rollback')}),
+                           ('write_file', {'path': str(data / '.layout.json'), 'content': '{"layout": 2}'})):
+            if name not in getattr(harness, 'TOOLS_BY_NAME', {name: 1}):
+                continue
+            out, ok = run(name, args, s)
+            assert not ok and "Sapphire's own files" in out, (sandbox, name, out)
+        assert not (data / '.rollback' / 'go-ahead.json').exists() and not (data / '.layout.json').exists()
+        out, ok = run('read_file', {'path': str(data / 'notes' / 'a.txt')}, s)
+        assert ok and 'an ordinary file' in out, out
+
+
+def test_the_proxys_login_is_not_in_what_her_commands_can_print(monkeypatch):
+    """Sapphire stamps the proxy into the environment as socks5://user:pass@host for every child. `env` or
+    `echo $ALL_PROXY` put the login in the chat and sent it to the model."""
+    for name in ('ALL_PROXY', 'HTTPS_PROXY', 'http_proxy'):
+        monkeypatch.setenv(name, 'socks5://vpn-user:vpn-pass@10.8.0.1:1080')
+    monkeypatch.setenv('NO_PROXY', 'localhost,192.168.0.0/16')
+    env = harness._scrubbed_env()
+    for name in ('ALL_PROXY', 'HTTPS_PROXY', 'http_proxy'):
+        assert env[name] == 'socks5://10.8.0.1:1080', env[name]
+    assert 'vpn-pass' not in ' '.join(env.values()) and env['NO_PROXY'] == 'localhost,192.168.0.0/16'

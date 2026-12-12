@@ -126,7 +126,9 @@ function showWhy(state) {
 function showClosed(closed, self) {
     container.innerHTML = `<div class="view-placeholder">
         <h2>\u{1F9E0} Her memory is closed</h2>
-        <p style="font-size:var(--font-sm);max-width:640px">The memory file <b>${esc(closed.file)}</b> did not pass its integrity check when it was opened, and it could not be repaired safely. Nothing was changed, moved or deleted. She has no memory until you choose.</p>
+        ${closed.missing
+            ? `<p style="font-size:var(--font-sm);max-width:640px">The memory file <b>${esc(closed.file)}</b> is not where it is kept: it was moved or lost, or its disk is not there. Nothing was made in its place. She has no memory until you choose.</p>`
+            : `<p style="font-size:var(--font-sm);max-width:640px">The memory file <b>${esc(closed.file)}</b> did not pass its integrity check when it was opened, and it could not be repaired safely. Nothing was changed, moved or deleted. She has no memory until you choose.</p>`}
         <p style="color:var(--text-muted);font-size:var(--font-sm);max-width:640px">The check said: ${esc(closed.closed)}</p>
         <p style="color:var(--text-muted);font-size:var(--font-sm);max-width:640px"><b>Restore a backup</b> in Settings › Backup (the safest). <b>Check again</b> if you put a good file back, or the disk or share was having a bad moment. <b>Start empty</b> keeps this file beside the new one, but she starts with no memories.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">

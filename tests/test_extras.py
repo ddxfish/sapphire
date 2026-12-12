@@ -112,7 +112,7 @@ def test_pip_that_lies_is_caught():
 # ── plugin sets: `plugin:<name>` built from a plugin's own manifest (2026-10-08) ──
 
 def _loader_with(manifest, name='demo'):
-    info = {'name': name, 'manifest': manifest, 'path': '/x'}
+    info = {'name': name, 'manifest': manifest, 'path': '/x', 'verified': True}     # (packages only for a plugin allowed to load)
     return types.SimpleNamespace(get_plugin_info=lambda n: info if n == name else None,
                                  reload_plugin=lambda n: None)
 

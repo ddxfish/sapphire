@@ -777,6 +777,14 @@ class ContinuityExecutor:
 
                     if getattr(ctx, "cancelled", False):
                         result["cancelled"] = True   # response is "" — nothing below fires
+                    elif not response and getattr(ctx, "degraded_reason", None):
+                        # The run ended with no answer (only thinking, out of room, every tool call
+                        # refused). The lane with a chat says so; this one, with no chat, reported
+                        # success and delivered nothing: a person writing to her bot was simply ignored.
+                        result["degraded"] = ctx.degraded_reason
+                        publish(Events.CONTINUITY_TASK_ERROR, {
+                            "task": task.get("name", "Unknown"), "task_id": task.get("id"),
+                            "error": ctx.degraded_reason})
 
                     # P3-T5 (background/ephemeral path — no target chat): the
                     # run's own privacy (above) decides every delivery.

@@ -637,9 +637,10 @@ class ExecutionContext:
         from core.chat import stream_brain
         _image_sink = self.session_manager if stream_brain.get_override() else None
 
-        _rounds = self.task_settings.get("max_tool_rounds") or config.MAX_TOOL_ITERATIONS
+        from core.chat.chat_streaming import _whole
+        _rounds = _whole(self.task_settings.get("max_tool_rounds") or config.MAX_TOOL_ITERATIONS, 10)
         max_iterations = max(1, _rounds)
-        _parallel = self.task_settings.get("max_parallel_tools") or config.MAX_PARALLEL_TOOLS
+        _parallel = _whole(self.task_settings.get("max_parallel_tools") or config.MAX_PARALLEL_TOOLS, 3)
         max_parallel = max(1, _parallel)
         # Before 2026-09-26 a task's 0 meant NO limit, so every default-created
         # task shipped its whole chat: Discord Chat reached 271k tokens a turn

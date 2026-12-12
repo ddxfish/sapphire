@@ -130,7 +130,7 @@ def test_a_leftover_temp_name_does_not_take_the_id_out_of_a_backup(tmp_path):
     assert kept[f'user/{person.FILE}'].isreg() and kept[f'user/{person.FILE}'].size > 0
     assert 'user/person-id.4242.a1b2c3.tmp' not in kept
     src = (ROOT / 'core' / 'backup.py').read_text(encoding='utf-8')
-    assert src.index('tar.inodes = _NoLinks()') < src.index('tar.add(self.user_dir')
+    assert src.index('tar.inodes = _NoLinks()') < src.index('tar.add(user_root')
     assert pid
 
 

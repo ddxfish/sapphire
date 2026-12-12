@@ -177,6 +177,9 @@ def _setting(settings, key):
     return DEFAULTS[key] if val is None or val == '' else val
 
 
+_HERS_NOT = ('.rollback', '.restore', '.layout.json', '.stamp.json', '.status.json', '.swap-journal.json', '.move-journal.json')
+
+
 def _workdir(settings):
     raw = str(_setting(settings, 'working_dir'))
     wd = Path(os.path.expanduser(raw))
@@ -201,6 +204,16 @@ def _resolve(settings, path_str=None):
     if not p.is_absolute():
         p = wd / p
     p = Path(os.path.normpath(str(p)))
+    # Sapphire's own files at the top of the data folder: the way back from an update (its copy of the
+    # whole folder, the hold on updates, the go-ahead that makes the next start swap the folder), the
+    # layout marker and the version stamp. Not files to work on, sandbox or no sandbox.
+    try:
+        top = p.relative_to(paths.user(base=_ROOT)).parts[:1]
+    except ValueError:
+        top = ()
+    if top and top[0] in _HERS_NOT:
+        raise HarnessError(f"{path_str} is one of Sapphire's own files (it keeps the way back from an update), "
+                           f"not a file to read or change from here.")
     if _setting(settings, 'sandbox'):
         if p != wd and wd not in p.parents:
             raise HarnessError(
@@ -423,9 +436,16 @@ _SECRET_MARKERS = ('API_KEY', 'ACCESS_KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'CRED
 def _scrubbed_env():
     """Child env minus credentials — command output lands in chat history,
     and SSH_AUTH_SOCK would let any ssh command authenticate as the user."""
-    return {k: v for k, v in os.environ.items()
-            if k != 'SSH_AUTH_SOCK'
-            and not any(m in k for m in _SECRET_MARKERS)}
+    env = {k: v for k, v in os.environ.items()
+           if k != 'SSH_AUTH_SOCK'
+           and not any(m in k for m in _SECRET_MARKERS)}
+    # The proxy's own login rides in these as socks5://user:pass@host (core/socks_proxy.py stamps
+    # them for every child). An `env` or `echo $ALL_PROXY` put it in the chat and sent it to the
+    # model. The address stays, so a command still goes through the proxy or not at all.
+    for k in list(env):
+        if k.upper() in ('ALL_PROXY', 'HTTPS_PROXY', 'HTTP_PROXY'):
+            env[k] = re.sub(r'(://)[^/@]*@', r'\1', env[k])
+    return env
 
 
 def _kill_tree(proc, graceful=False):

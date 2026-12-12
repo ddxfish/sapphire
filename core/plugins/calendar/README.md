@@ -64,7 +64,7 @@ A change made here to an iCloud, Fastmail, Nextcloud or other CalDAV event is ma
 
 ### Your own Google client (advanced)
 
-Easy Connect needs no Google Console. To use your own OAuth client instead, open Accounts > + Add account > "Use your own Google client", save its client ID and secret, and add this redirect URI to the client in Google Cloud Console:
+Easy Connect needs no Google Console. It works through a small relay server run by the Sapphire project (`oauth.sapphireblue.dev`): the relay finishes the sign-in with Google for you and renews your access about once an hour, so your Google sign-in tokens pass through that server for as long as you use Easy Connect. Whoever runs it could read and change the calendars you approved. If you would rather that only your own machine and Google ever hold them, use your own Google client. To do that, open Accounts > + Add account > "Use your own Google client", save its client ID and secret, and add this redirect URI to the client in Google Cloud Console:
 
 ```
 https://<your Sapphire address>/api/plugin/calendar/callback

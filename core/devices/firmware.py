@@ -240,8 +240,9 @@ def _needs_newer(want) -> str:
     want, have = str(want or '').strip(), _this_version()
     if not want or not have:
         return ''
-    from core.versions import is_newer
-    return want if is_newer(want, have) else ''
+    from core.versions import is_newer, minimum
+    want = minimum(want)                # ">=3.0.0" is "3.0.0 or later"; no version in it stops nothing
+    return want if want and is_newer(want, have) else ''
 
 
 def _board(entry):

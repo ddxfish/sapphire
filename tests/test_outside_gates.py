@@ -263,3 +263,38 @@ def test_firmware_cached_by_a_newer_sapphire_is_not_offered_from_the_cache(tmp_p
     assert firmware._cached_boards() == {}
     (home / firmware.MARK).write_text(json.dumps(BOARD))
     assert list(firmware._cached_boards()) == ['cyd28']
+
+
+# ── found by the pre-release hunt: a minimum that is not a version let everything through ──
+
+@pytest.mark.parametrize('written, means', [('>=99.0.0', '99.0.0'), ('^99.0', '99.0'), ('99.x', '99'), ('~ 99.1', '99.1'),
+                                             ('>=2.13.0', ''), ('the next one', ''), ('>=', '')])
+def test_a_minimum_written_the_way_people_write_one_is_held_to(written, means):
+    """The lenient parser read '>=99.0.0' as 0.0.0: the plugin loaded, the firmware was offered."""
+    assert pl.core_too_old({'min_core_version': written}) == means
+    from core.devices import firmware
+    assert firmware._needs_newer(written) == means
+
+
+def test_packages_are_not_installed_for_a_plugin_the_loader_holds_back(monkeypatch):
+    """Two doors install a plugin's packages; one of them checked nothing."""
+    from core import extras
+    monkeypatch.setattr(pl.plugin_loader, 'get_plugin_info', lambda name: {'verified': True, 'needs_core': '99.0.0'})
+    with pytest.raises(extras.ExtraError, match='needs Sapphire 99.0.0'):
+        extras._plugin_may({'plugin': 'held-back'})
+    monkeypatch.setattr(pl.plugin_loader, 'get_plugin_info', lambda name: {'verified': False, 'verify_tier': 'tampered', 'verify_msg': 'hash mismatch'})
+    with pytest.raises(extras.ExtraError, match='not verified'):
+        extras._plugin_may({'plugin': 'tampered'})
+    monkeypatch.setattr(pl.plugin_loader, 'get_plugin_info', lambda name: {'verified': True})
+    extras._plugin_may({'plugin': 'fine'})
+    extras._plugin_may({'label': 'a core set'})
+    # and through the door itself: nothing is begun for one that is held back
+    import types
+    info = {'name': 'held', 'path': '/x', 'verified': True, 'needs_core': '99.0.0',
+            'manifest': {'pip_dependencies': ['a-package-nobody-has>=1']}}
+    monkeypatch.setattr(pl, 'plugin_loader', types.SimpleNamespace(get_plugin_info=lambda n: info if n == 'held' else None,
+                                                                   reload_plugin=lambda n: None))
+    monkeypatch.setattr(extras, '_job', None)
+    with pytest.raises(extras.ExtraError, match='needs Sapphire 99.0.0'):
+        extras.start('plugin:held')
+    assert extras._job is None, "a job was begun"

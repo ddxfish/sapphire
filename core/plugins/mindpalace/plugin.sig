@@ -6,7 +6,7 @@
     "hooks/chat_vaulted.py": "sha256:866fb3f432f6406e704764bc81537c9e72404b0f37523f65cfcba88a5164f4f2",
     "hooks/ready.py": "sha256:1a1379c1ff05c86fd6347c4bb9d0cd86775c7a105668e01d4bac22cea1c11519",
     "plugin.json": "sha256:435fecdcc1d03b860f91642ea801fdd220c59363e9008abbe2f282d7f863b4ad",
-    "routes/browse.py": "sha256:b4c8b0871e470b50c5b4f26cc868016ff4199c49a8fb985f4498690c24a282d8",
+    "routes/browse.py": "sha256:17599c97c4643c050d0ac8dba5767e007ef6adefd6087b37ffc0c7553699e9f0",
     "routes/daily_routes.py": "sha256:214377f0f48b2b235d9ef227431be509a1d78775221fb38d1ff972a695e921d5",
     "routes/goals_routes.py": "sha256:31db18b91276de79ac6253774dd41d209e8adf5a07a61371742ff24df55c032b",
     "routes/import_routes.py": "sha256:46a3766ade9843c30ad2569b29a9b795753f21cce16b1643ee515de39fc4a9b9",
@@ -28,7 +28,7 @@
     "tests/test_engine_switch.py": "sha256:11beca373a140314e88eb0014ab2e06c215126c0fac794d4b8ef783f3b9d68eb",
     "tests/test_geonames.py": "sha256:e12a63a71b7d869cab315ef8e622bef3ae2ccb514879ece2bac43ee140fd8836",
     "tests/test_handles.py": "sha256:ea5a02e37d40a2b14a797651543dde82643024729b75ee890217c9a298c4296a",
-    "tests/test_ids_and_trash_clock.py": "sha256:d6990131f805617712b7345cd098ca5cf4a89eb6df479d5c8b7cc04dddda99c7",
+    "tests/test_ids_and_trash_clock.py": "sha256:d790a6aad2dd7a9903cfc651c21ef113c59ad8e5f0a7ce76d04b88fa1e05c667",
     "tests/test_kept_near.py": "sha256:7e3461709a294e88d8c1b1dccbf225ccd10c678791748696e671a57300b15f7c",
     "tests/test_keyed_containment.py": "sha256:121585fe7bc474b9c645c75df6fd18afbeb02e6383908f0082c988836ab3e7d2",
     "tests/test_librarian_drain.py": "sha256:24bfebd8ab3175abc7a2a4995e5e48c528c47e37029e4426ba28fef95b226ff9",
@@ -54,7 +54,7 @@
     "tests/test_mindpalace_templates.py": "sha256:3feb501e85e16b5b784803dde6a7d729ad7bbe29076091c1911db9ac3fbd62e1",
     "tests/test_mindpalace_transfer.py": "sha256:ad344135e102f0b2272c71bdc32f94eb05ca03cb70574d485d4ebcae5e18b3cc",
     "tests/test_mindpalace_upgrade.py": "sha256:8a5e2b4f799c6afc5d2823fc7ee9f8e89aefa45d7d76c4a2b216a25fa28fd089",
-    "tests/test_open_path.py": "sha256:4d10020986115ddf26479fcafe3243421f98f3a5f2211130bee58d94aee22a9c",
+    "tests/test_open_path.py": "sha256:7b8afc393885ad72428f27971f2e49d270de5255a02f6acd3d4dae646175ac39",
     "tests/test_palace_ids.py": "sha256:cbb3feb7f4be372d91153ee04baaabf6659c781e7975894856b2e23076c61ea5",
     "tests/test_private_model.py": "sha256:dbd47bc32d54750d80638e5a5349e63f8030624ce6718905c833dc2c03118f62",
     "tests/test_prompt_audit.py": "sha256:0aea0b265f6cd5c87539abd976143a0a3ea7787879b040f11af510bcf7effbe7",
@@ -81,10 +81,10 @@
     "tools/ledger.py": "sha256:376010e98ec8512fa2dd134fa32d806ea7484a47410ec3cb0fe80513ae6c725b",
     "tools/librarian.py": "sha256:694ef5597718d3a84dcff3481147c83627425c9157c58f9bfe0dfa99bfa7e5ad",
     "tools/librarian_tools.py": "sha256:9878dc471f241c63916ba3a3e8b4c03d0524292076f71b1a914fa6de05744565",
-    "tools/library.py": "sha256:772e33813a59c0462a7b797a3ed5b5a3a9944b083ada10be5662c2efb524b77e",
+    "tools/library.py": "sha256:3af82adad909c42fd8556c9480b7042c8fc5db4f0bbbd45f6bef90f81174e4e3",
     "tools/library_tools.py": "sha256:8eeb153bfaefde028889ff522a74e574e93e6b1b58a346cf9b49318df161509b",
     "tools/metadata.py": "sha256:aca3d89acc0625e43a4a0621982cd6c977c1b73ef7751891a988105e5f69aa8a",
-    "tools/palace_tools.py": "sha256:f3d387b302faf369198618953bf43b2e0105bf43d95428088a3e6919158de523",
+    "tools/palace_tools.py": "sha256:773cb11108093922720119912d6e2903af00a293c3ff8088143a4e3cf69f9496",
     "tools/prompt_audit.py": "sha256:1f7a1bf73ef8e128e48141e35c5aea9e6bd83125036d009d2c96eb9c1d514f62",
     "tools/self_tools.py": "sha256:64a0e539cca255688355ce82805a6e31433f1b7d93bff4ce3a24348d2fc36f83",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
@@ -93,5 +93,5 @@
     "tools/trash.py": "sha256:b3ac999a1025bcb08eb2db33cbaea262e2baf80d8abb85af5159335358150a54",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "IKOTy1S5vK1iD6PPLvywngZazgtOLJcT0UbQpwPe0hybNM7Q5I/FL/ITLVGtH4VvLe7Irt1jVbVWmApPWJdzCQ=="
+  "signature": "xL7GNgD8YS350LJdwzxG8BunYRipZI8ye9qDOHrfqvH99H6mUUnwKmwoJPZBOHrO5bfzXFbdP3rrQzEXekmoAw=="
 }

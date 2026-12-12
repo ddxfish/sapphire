@@ -436,7 +436,7 @@ def test_a_doors_own_gate_is_asked_again_when_the_item_is_about_to_run(fast, mon
 def test_the_mcp_door_regates_privacy_at_run_time():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / 'core' / 'mcp_server.py').read_text(encoding='utf-8')
-    assert src.count("gate=lambda: f\"The chat '{name}' is private now.\" if _private(system, name) else ''") == 2
+    assert src.count("gate=lambda: _NO_SUCH.format(name=name) if _private(system, name) else ''") == 2
 
 
 def test_privacy_rolls_downhill_a_message_queued_while_private_never_runs_public(fast, monkeypatch):

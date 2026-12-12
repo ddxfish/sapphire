@@ -186,8 +186,11 @@ def core_too_old(manifest) -> str:
         have = (PROJECT_ROOT / "VERSION").read_text(encoding="utf-8").strip()
     except Exception:
         return ''
-    from core.versions import is_newer
-    return want if is_newer(want, have) else ''
+    from core.versions import is_newer, minimum
+    # ">=3.0.0", "3.x": the lenient parser read these as 0.0.0 and the plugin loaded. They mean
+    # "3 or later" and are held to it; something with no version in it still stops nothing.
+    want = minimum(want)
+    return want if want and is_newer(want, have) else ''
 
 
 def core_too_old_words(name, want) -> str:
@@ -243,7 +246,19 @@ class PluginState:
         self._unread = None
         if self._path.exists():
             try:
-                data = read_json(self._path)
+                try:
+                    data = read_json(self._path)
+                except OSError:
+                    import time                 # a scanner's lock passes in a moment; a run without the
+                    for _ in range(4):          # paired devices or the bots' accounts is a high price
+                        time.sleep(0.4)
+                        try:
+                            data = read_json(self._path)
+                            break
+                        except OSError:
+                            continue
+                    else:
+                        raise
                 if not isinstance(data, dict):
                     raise ValueError(f"holds a {type(data).__name__}, not an object")
                 return data
@@ -251,6 +266,16 @@ class PluginState:
                 self._unread = f"{type(e).__name__}: {e}"
                 logger.error(f"[PLUGIN-STATE] The state file of '{self._name}' could not be read ({self._unread}). "
                              f"It is left as it is and nothing is saved over it. Restart Sapphire once the disk is back.")
+                try:                            # said where the person looks: what this file holds (paired
+                    from core import notify     # devices, a bot's account) reads as EMPTY until a restart
+                    notify.notify(f"'{self._name}' could not read what it had saved", 'warning',
+                                  f"The saved state of '{self._name}' ({self._path.name}) could not be read when "
+                                  f"Sapphire started ({self._unread}). It is not lost: the file is left as it is "
+                                  f"and nothing is saved over it. Until Sapphire is restarted, what it holds "
+                                  f"(paired devices, accounts, lists) shows as empty and cannot be changed.",
+                                  source=self._name, key=f"plugin-state-unread:{self._name}")
+                except Exception:
+                    pass
             except ValueError as e:
                 # Quarantine the corrupted file before returning empty dict —
                 # otherwise the next save() silently overwrites whatever was
@@ -710,9 +735,7 @@ class PluginLoader:
                 continue
 
             # Enabled if user enabled it, OR manifest default_enabled AND user didn't explicitly disable it
-            is_enabled = (name in enabled_list) or (
-                manifest.get("default_enabled", False) and name not in disabled_list
-            )
+            is_enabled = (name in enabled_list) or self._on_by_default(name, manifest, disabled_list)
 
             # Verify signature on discovery (before any code loads)
             verified, verify_msg, verify_meta = verify_plugin(child)
@@ -847,7 +870,17 @@ class PluginLoader:
             return None if there else False
         if info.get("enabled") or name in self._get_enabled_list():
             return True
-        return bool((info.get("manifest") or {}).get("default_enabled")) and name not in self._get_disabled_list()
+        return self._on_by_default(name, info.get("manifest") or {}, self._get_disabled_list())
+
+    def _on_by_default(self, name, manifest, disabled_list) -> bool:
+        """A plugin the person never switched: on when its manifest says so. When
+        the file of switches could not be READ this run, which default-on
+        plugins the person had switched OFF is not known: a bot back online or
+        a camera tool back in her hands on a guess is worse than a run without
+        them, so only what she cannot run without (`essential`) is on."""
+        if not manifest.get("default_enabled", False) or name in disabled_list:
+            return False
+        return not getattr(self, '_switches_unread', False) or bool(manifest.get("essential"))
 
     def _read_plugins_json(self, key: str) -> list:
         """Read a list from user/webui/plugins.json; no file = the defaults. A
@@ -859,7 +892,24 @@ class PluginLoader:
             return []
         try:
             from core.fs_utils import read_json
-            data = read_json(path)
+            try:
+                data = read_json(path)
+            except OSError:
+                # a scanner's lock at start passes in a moment; a run on the defaults (or, now, on the
+                # essential plugins alone) is a high price for not asking again
+                if getattr(self, '_switches_unread', False):
+                    raise
+                import time
+                for _ in range(5):
+                    time.sleep(0.4)
+                    try:
+                        data = read_json(path)
+                        break
+                    except OSError:
+                        continue
+                else:
+                    raise
+            self._switches_unread = False
             value = data.get(key, [])
             if not isinstance(value, list):
                 logger.warning(f"[PLUGINS] {path.name}: '{key}' is not a list, ignored")
@@ -868,8 +918,21 @@ class PluginLoader:
         except OSError as e:
             # Could not be READ: not a damaged file. It stays where it is (it
             # used to be renamed aside, and the next toggle made a fresh one).
-            logger.error(f"[PLUGINS] {path.name} could not be read ({type(e).__name__}: {e}): left as it is; "
-                         f"the plugins you switched on or off read as the defaults until it can be read")
+            if not getattr(self, '_switches_unread', False):
+                logger.error(f"[PLUGINS] {path.name} could not be read ({type(e).__name__}: {e}): left as it is. "
+                             f"Which plugins you switched off is not known this run, so only the essential ones "
+                             f"are loaded until it can be read")
+                try:
+                    from core.event_bus import publish, Events
+                    publish(Events.PLUGIN_LOAD_ERROR, {
+                        "plugin": "plugins.json",
+                        "error": "The file of plugin switches could not be read: only essential plugins are loaded "
+                                 "until it can be (restart Sapphire then)",
+                    })
+                except Exception:
+                    pass
+            self._switches_unread = True
+            return []
         except Exception as e:
             from datetime import datetime
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -3112,9 +3175,7 @@ class PluginLoader:
                         continue
 
                     verified, verify_msg, verify_meta = verify_plugin(child)
-                    is_enabled = (name in enabled_list) or (
-                        manifest.get("default_enabled", False) and name not in disabled_list
-                    )
+                    is_enabled = (name in enabled_list) or self._on_by_default(name, manifest, disabled_list)
 
                     try:
                         mtime = manifest_path.stat().st_mtime

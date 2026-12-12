@@ -108,6 +108,21 @@ def ask(yes: bool) -> int:
         print(rollback.half_done(USER))
         print("Start Sapphire to finish it.")
         return 1
+    # Only with Sapphire STOPPED. The go-ahead makes the next start swap the whole data folder, and it
+    # must be a person's: whatever runs INSIDE a running Sapphire (her own shell tool, a plugin) can
+    # never hold this lock, because the runner that started it does.
+    lock = _lock()
+    if not lock:
+        raise Refused("A Sapphire is running on this data folder (in a container: the page that says why it did "
+                      "not start counts). Stop it first, then run this again.\n"
+                      "Docker: docker compose stop, then docker compose run --rm sapphire python tools/rollback.py")
+    try:
+        return _ask(yes)
+    finally:
+        lock.release()
+
+
+def _ask(yes: bool) -> int:
     m = rollback.check(USER, version())
     stamp, newer = m['stamp'], m.get('moved_by') or 'the newer version'
     print(f"""
@@ -127,13 +142,8 @@ The copy is whole. Going back means:
             print("Nothing was changed.")
             return 1
     rollback.give(USER, stamp, by='tools/rollback.py')
-    lock = _lock()
-    if lock:
-        lock.release()
     print("The go-ahead is given, and is good for an hour.")
-    print("Start Sapphire now: it takes the folder back before it opens it." if lock else
-          "A Sapphire is running on this folder (in a container, the page that says why it did not start): "
-          "stop it and start it again; it takes the folder back before it opens it.")
+    print("Start Sapphire now: it takes the folder back before it opens it.")
     print(f"To change your mind before that: {rollback.TOOL} --abort")
     return 0
 
@@ -192,7 +202,8 @@ def _typed(question) -> str:
 
 
 def _git(*args, timeout=120):
-    r = subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(['git', '-C', str(ROOT), *args], capture_output=True, text=True, encoding='utf-8',
+                       errors='replace', timeout=timeout)
     return r.returncode, (r.stdout or '').strip(), (r.stderr or '').strip()
 
 

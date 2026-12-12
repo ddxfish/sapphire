@@ -87,7 +87,8 @@ def status(query=None, **_):
     if not pt._ensure_db():
         state = pt.store_state()
         if state.get('closed'):
-            return {'error': 'her memory is closed: its file failed its check', 'closed': state}, 503
+            return {'error': 'her memory is closed: its file ' + ('is missing' if state.get('missing') else 'failed its check'),
+                    'closed': state}, 503
         return {'error': 'mind database unavailable'}, 500
     scope = (query or {}).get('scope')
     with pt._get_connection() as conn:

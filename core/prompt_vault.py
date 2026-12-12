@@ -198,7 +198,8 @@ class VaultNewer(Exception):
 
 # The header's "v". FROZEN for every reader from 2.18 on: a later Sapphire
 # that changes what is inside a vault file keeps the magic bytes and the
-# header's shape, and raises this number.
+# header's shape, and raises this number (a JSON integer, always: "2" or 2.0
+# would be read by this version as its own form).
 VAULT_FORM = 1
 
 
@@ -488,8 +489,13 @@ def setup(passphrase) -> tuple:
 
 
 def unlock(passphrase) -> tuple:
-    """(ok, code) — code '' | 'no_vault' | 'wrong_key' | 'corrupt'.
+    """(ok, code) — code '' | 'no_vault' | 'wrong_key' | 'corrupt' | 'newer' | 'sealing'.
     Corrupt files are quarantined (renamed .bad-<stamp>), never swallowed."""
+    if _v().sealing:
+        # A lock is under way: it tells the private turns to stop and waits up to STOP_WAIT_S for
+        # them, with the key still there. "Already unlocked" was the answer in that window: a yes
+        # that the lock then undid a few seconds later.
+        return False, 'sealing'
     if vault_unlocked():
         touch()
         return True, ''

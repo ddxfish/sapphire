@@ -2941,6 +2941,14 @@ def _trash_sweep(conn, state=None):
     files go and the ledger line is written only once the removal is real."""
     from datetime import timedelta
     from plugins.mindpalace.tools import trash
+    try:
+        # While her memory is closed nothing leaves the trash for good: the ledger line that must go
+        # with it cannot be written, and what links a document to her memories cannot be read.
+        from plugins.mindpalace.tools import palace_tools
+        if palace_tools.store_state().get('closed'):
+            return {}
+    except Exception:
+        pass
     now, cur = datetime.now(timezone.utc), conn.cursor()
     has_rows = cur.execute('SELECT 1 FROM documents_trash LIMIT 1').fetchone() is not None
     until = trash.hold_until(_lib_meta(cur, trash.SWEPT), _lib_meta(cur, trash.HOLD), has_rows, now,

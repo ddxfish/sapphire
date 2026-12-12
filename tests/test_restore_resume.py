@@ -379,3 +379,48 @@ def test_the_runner_does_not_start_the_app_on_a_data_folder_that_is_set_aside():
         'apply_pending_restore(log=', '_stranded = stranded()', 'if _stranded:', '_child_process = subprocess.Popen('))
     assert apply < ask < stop < spawn
     assert 'return 1' in runner[stop:spawn], "a failed start: tried again, then given up"
+
+
+# ── found by the pre-release walk of the start (2.18): a start WITHOUT the runner in the middle of a restore ──
+
+@pytest.mark.skipif(os.name != 'posix', reason='inode identity')
+def test_a_folder_made_while_the_real_one_was_set_aside_is_not_taken_for_it(env, monkeypatch):
+    """Killed between "live folder set aside" and "restored folder in". A bare `python sapphire.py` then
+    opened the missing folder as a new install. The next runner start took that empty folder for the live
+    one: the REAL data went on to user.old.prev, one restore from deletion."""
+    _rules(monkeypatch)
+    _tree(R.USER, {'f.txt': 'LIVE', 'models/big.bin': 'a model no backup holds'})
+    _tree(R.USER_OLD_PREV, {'f.txt': 'TWO RESTORES AGO'})
+    live = R._ident(R.USER)
+    R.USER.rename(R.USER_OLD)                           # the first half of the swap was done ...
+    _tree(R.USER_NEW / 'user', {'f.txt': 'RESTORED'})   # ... the restored copy still waits
+    R.RESTORE_DIR.mkdir()
+    R._journal().write_text(json.dumps({'source': 'b.tar.gz', 'keep': ['models'], 'ts': 't', 'live': live,
+                                        'had_old': False, 'had_prev': True, 'staged': ''}))
+    assert R.stranded()
+    _tree(R.USER, {'logs/sapphire.log': 'a start without the runner made this'})
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert (R.USER / 'f.txt').read_text() == 'RESTORED'
+    assert (R.USER / 'models' / 'big.bin').read_text() == 'a model no backup holds', "the keep step read the empty folder"
+    assert (R.USER_OLD / 'f.txt').read_text() == 'LIVE', "the real data is not the rollback point any more"
+    assert (R.USER_OLD_PREV / 'f.txt').read_text() == 'TWO RESTORES AGO', "an older rollback point was pushed out"
+    strays = list(env.glob('user.stray.*'))
+    assert len(strays) == 1 and (strays[0] / 'logs' / 'sapphire.log').exists(), "the folder made meanwhile is kept, beside"
+
+
+def test_a_restore_asked_for_days_ago_and_never_applied_is_not_applied_now(env, monkeypatch):
+    """Started without its runner for a week, then with it: an old backup used to be swapped over
+    everything made since."""
+    _rules(monkeypatch)
+    _tree(R.USER, {'f.txt': 'A WEEK OF NEW CHATS'})
+    R.request_restore(_backup(env, 'old', 'OLD'), source='old.tar.gz', trusted=True)
+    stale = time.time() - R.REQUEST_LIFE - 60
+    os.utime(R.MARKER, (stale, stale))
+    said = []
+    assert R.apply_pending_restore(said.append) is False
+    assert (R.USER / 'f.txt').read_text() == 'A WEEK OF NEW CHATS' and not R.USER_OLD.exists()
+    assert not R.MARKER.exists() and not R.STAGED.exists(), "the whole backup in the clear was left on disk"
+    assert 'more than a day ago' in (R.read_restore_result() or {}).get('error', '')
+    # and one asked for an hour ago is applied as ever
+    R.request_restore(_backup(env, 'new', 'FRESH'), source='new.tar.gz', trusted=True)
+    assert R.apply_pending_restore(lambda m: None) is True and (R.USER / 'f.txt').read_text() == 'FRESH'

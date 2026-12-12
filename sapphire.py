@@ -41,6 +41,14 @@ if __name__ == "__main__":
     _stop = _rollback.in_the_slot(_paths.user(), _version, log=_rollback.to_console)
     if _stop is not None:
         sys.exit(_stop)
+    # A restore that was stopped with the data folder set aside: there is no
+    # folder under its name, and the first import below would make an empty
+    # one (the runner asks this too; a start WITHOUT the runner did not).
+    from core import restore as _restore
+    _stranded = _restore.stranded()
+    if _stranded:
+        _rollback.to_console(_stranded)
+        sys.exit(1)
     from core import layout as _layout
     _moved = _layout.moved_to(_paths.user())
     if _moved:
@@ -816,7 +824,26 @@ class VoiceChatSystem:
                 logger.info("Wakeword stopped")
             return True
 
+    # ONE start or stop of conversation mode at a time. "Is it on?" and "it is on now" were half a
+    # second apart (the wake word is stopped and the mic opened in between), so two starts (a double
+    # click, two tabs, the boot's resume racing a click) each opened a microphone and the second
+    # overwrote the first: an orphaned mic that went on hearing, and her answering, with the mode shown
+    # OFF, until a restart. A re-entrant lock: a start that fails restores the wake word under it.
+    _conv_lock = threading.RLock()
+
     def enter_conversation_mode(self, acquire_audio):
+        with self._conv_lock:
+            return self._enter_conversation_mode(acquire_audio)
+
+    def enter_conversation_mode_external(self, acquire_audio, source_label="browser"):
+        with self._conv_lock:
+            return self._enter_conversation_mode_external(acquire_audio, source_label)
+
+    def exit_conversation_mode(self):
+        with self._conv_lock:
+            return self._exit_conversation_mode()
+
+    def _enter_conversation_mode(self, acquire_audio):
         """Fail-safe handoff INTO conversation mode (v3 Rollout 1 — SAFETY CRITICAL).
 
         Acquire + verify conversation audio BEFORE committing; on ANY failure the
@@ -878,7 +905,7 @@ class VoiceChatSystem:
         logger.info("[CONV] conversation mode ON — wakeword suppressed")
         return True
 
-    def enter_conversation_mode_external(self, acquire_audio, source_label="browser"):
+    def _enter_conversation_mode_external(self, acquire_audio, source_label="browser"):
         """Fail-safe handoff into the OPERATOR's external conversation mode (browser
         mic — their own audio transport, not the server mic). Phone calls do NOT come
         through here anymore: they run as manager external sessions (Phase II), never
@@ -928,7 +955,7 @@ class VoiceChatSystem:
         logger.info(f"[CONV] {source_label} conversation mode ON")
         return True
 
-    def exit_conversation_mode(self):
+    def _exit_conversation_mode(self):
         """Tear down conversation audio and restore the wakeword pipeline.
         Idempotent and fail-safe — always tries to leave wakeword listening."""
         from core.event_bus import publish, Events

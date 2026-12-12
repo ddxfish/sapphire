@@ -77,6 +77,9 @@ class PalaceStore:
         self.ready = False                      # opened, checked, tables in place
         self.checked = False                    # the integrity check passed this run: a failed SETUP does not run it again
         self.closed = None                      # what a failed check said: closed until the person acts (never tried again by itself)
+        self.missing = False                    # closed because the file is NOT THERE (and this install has had one)
+        self.orphaned = False                   # ... and its journal was: that journal is no other file's
+        self.may_create = False                 # the person said START EMPTY: the one time a missing file may be made anew
         self.repair_tried = False               # one repair, one copy, per look
         self.retry_at = 0.0                     # a busy file is not asked again before this (time.monotonic())
         self.swept_at = None                    # (stopwatch, clock) of this process's last trash sweep (trash.vouch)
@@ -534,7 +537,13 @@ class PalaceClosed(sqlite3.OperationalError):
 
 
 def not_open_words() -> str:
-    why = _store().closed
+    st = _store()
+    why = st.closed
+    if why and st.missing:
+        return ("Memory is closed: the memory file is not where it is kept (it was moved, lost, or its disk is not "
+                "there), and it is waiting for the user to put it back or restore a backup (the Mind page says "
+                "how). Your memories are NOT gone and you do not have an empty memory: nothing can be read or "
+                "saved until then. Not your error: tell the user, and do not retry.")
     if why:
         return ("Memory is closed: the memory file failed its integrity check when it was opened, and it is "
                 "waiting for the user to restore a backup or repair it (the Mind page says how). Nothing can be "
@@ -549,7 +558,22 @@ def _get_connection():
     # just failed its check, or one whose tables were never brought in step.
     if not _ensure_db():
         raise PalaceClosed(not_open_words())
-    conn = sqlite3.connect(_get_db_path(), timeout=10)
+    # Never MAKES the file: a plain connect to a file that went missing while
+    # the app ran (a hand at work, a dropped mount) left an empty one under its
+    # name, which passed the check at the next start as an empty memory.
+    from core.fs_utils import rw_uri
+    path = _get_db_path()
+    try:
+        conn = sqlite3.connect(rw_uri(path), uri=True, timeout=10)
+    except sqlite3.OperationalError:
+        if Path(path).exists():
+            raise
+        st = _store()
+        with st.lock:
+            if st.ready:
+                st.ready = st.checked = False
+                _close(st, ["the memory file disappeared while Sapphire was running"], missing=True)
+        raise PalaceClosed(not_open_words())
     try:
         conn.execute("PRAGMA busy_timeout=10000")
         yield conn
@@ -634,6 +658,44 @@ def _repairable(said) -> bool:
     return bool(said) and all(_INDEX_DAMAGE.match(line) for line in said)
 
 
+MAY_HAVE_LOST_ROWS = 'an index holds more entries than her memories: rows may be missing, so nothing was rebuilt'
+
+
+def _index_holds_more(db_path, said) -> bool:
+    """Whether an index the check named holds MORE entries than the table it
+    is derived from (or that cannot be told). An index out of step is ours to
+    rebuild only when the rows are all there. When the TABLE lost rows (an
+    older page came back after a lost write) the check says the very same
+    "wrong # of entries", the index is then the only trace of what is
+    missing, and a rebuild would erase it. Read-only."""
+    from core.fs_utils import ro_uri
+    try:
+        conn = sqlite3.connect(ro_uri(db_path), uri=True, timeout=10)
+        try:
+            for line in said:
+                m = re.match(r'^(?:row \d+ missing from|wrong # of entries in) index (\S+)$', line)
+                if m:
+                    row = conn.execute("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?",
+                                       (m.group(1),)).fetchone()
+                    if not row:
+                        return True
+                    # (the filter is what makes SQLite walk THIS index: a bare COUNT(*) is answered from
+                    #  whichever index is smallest, named or not)
+                    through = conn.execute(f'SELECT COUNT(*) FROM "{row[0]}" INDEXED BY "{m.group(1)}" '
+                                           f'WHERE +rowid IS NOT NULL').fetchone()[0]
+                    rows = conn.execute(f'SELECT COUNT(*) FROM "{row[0]}" NOT INDEXED').fetchone()[0]
+                else:                       # the search index: one docsize row per memory it holds
+                    through = conn.execute('SELECT COUNT(*) FROM chunks_fts_docsize').fetchone()[0]
+                    rows = conn.execute('SELECT COUNT(*) FROM chunks NOT INDEXED').fetchone()[0]
+                if through > rows:
+                    return True
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return True
+    return False
+
+
 def _repair(db_path, said) -> list:
     """Rebuild the indexes of a file whose check named index damage only.
     A whole copy is taken first (no copy, no repair). Returns what the check
@@ -683,11 +745,33 @@ def _say(key, title, level, body):
         logger.error(f"[MINDPALACE] could not post the notice '{title}': {e}")
 
 
-def _close(st, said):
+def _born(db_path) -> Path:
+    """A small file beside the memory file, made when a palace is first made
+    (or first opened by a version that knows the rule): THIS INSTALL HAS HAD A
+    MEMORY. With it there, a memory file that is missing is never made anew
+    by itself. It rides in every backup beside the file."""
+    return db_path.with_name(db_path.name + '.born')
+
+
+def _close(st, said, missing=False):
     """The check failed and nothing more may be tried without the person.
     The file is NOT moved and NOT written. Said once: `closed` is a latch,
     the check does not run again by itself (it used to run on every call)."""
     st.closed = '; '.join(said[:5]) or 'unreadable'
+    st.missing = missing
+    try:                                    # the nightly backup folds a journal into a file it opens: not this one
+        from core import backup
+        backup.leave_alone(st.path)
+    except Exception:
+        pass
+    if missing:
+        logger.error(f"[MINDPALACE] the memory file is MISSING and nothing is made in its place: {st.closed}")
+        _say('mindpalace:closed', "Her memory is closed: its file is missing", 'critical',
+             f"The Mind Palace database '{st.path.name}' is not where it is kept, and this install has had one. "
+             f"Nothing was made in its place: an empty memory is never started by itself. She has no memory until "
+             f"you choose. Put the file back or restore a backup (Settings > Backup), then press Check again on the "
+             f"Mind page; or start an empty memory there.")
+        return
     logger.error(f"[MINDPALACE] the memory file failed its check and is CLOSED until the person acts: {st.closed}")
     _say('mindpalace:closed', "Her memory is closed: its file failed its check", 'critical',
          f"The Mind Palace database '{st.path.name}' did not pass its integrity check when it was opened, and it "
@@ -699,7 +783,7 @@ def _close(st, said):
 def store_state() -> dict:
     """For the Mind page: is her memory open, and if not, why."""
     st = _store()
-    return {'open': bool(st.ready), 'closed': st.closed, 'file': st.path.name}
+    return {'open': bool(st.ready), 'closed': st.closed, 'file': st.path.name, 'missing': bool(st.missing)}
 
 
 def store_check_again() -> dict:
@@ -708,9 +792,29 @@ def store_check_again() -> dict:
     st = _store()
     with st.lock:
         if not st.ready:
+            if st.orphaned and st.path.exists():
+                # A file was put back beside the journal of the one that went missing. SQLite would
+                # replay that journal into whatever file has the name now: a backup's file would come
+                # out a mix of two. The journal is kept, under another name.
+                left = [s for s in ('-wal', '-journal') if st.path.with_name(st.path.name + s).exists()]
+                if left:
+                    kept = _set_journal_aside(st.path)
+                    if kept is None:
+                        return {**store_state(), 'error': 'The journal left beside the file could not be moved out of '
+                                                          'the way (it may be held open). Stop Sapphire and move it by hand.'}
+                    _say('mindpalace:journal', "A journal was set aside", 'warning',
+                         f"A memory file was put back where one had gone missing. The journal that was left there "
+                         f"({', '.join(st.path.name + s for s in left)}) belonged to the file that went missing, so it "
+                         f"was not applied to this one. It is kept as '{kept.name}'.")
             st.closed = None
+            st.missing = st.orphaned = False
             st.repair_tried = False             # (a repair that had no room for its copy may have it now)
             st.retry_at = 0.0
+            try:
+                from core import backup
+                backup.touch_again(st.path)
+            except Exception:
+                pass
     _ensure_db()
     return store_state()
 
@@ -723,19 +827,34 @@ def store_start_empty() -> dict:
     with st.lock:
         if st.ready or not st.closed:
             return {**store_state(), 'error': 'Her memory is not closed: there is nothing to start over.'}
-        target = _set_aside(st.path) if st.path.exists() else _set_journal_aside(st.path)
-        if target is None:
+        if st.path.exists():
+            target = _set_aside(st.path)
+            moved = target is not None
+        else:                                   # the file is missing: its journal, when one is there, is kept
+            journal = any(st.path.with_name(st.path.name + s).exists() for s in ('-wal', '-journal', '-shm'))
+            target = _set_journal_aside(st.path) if journal else None
+            moved = target is not None or not journal
+        if not moved:
             return {**store_state(), 'error': 'The file could not be moved (it may be held open). Stop Sapphire and move it by hand.'}
+        kept = target.name if target is not None else ''
         was, st.closed, st.checked = st.closed, None, False
+        st.missing = st.orphaned = False
+        st.may_create = True                    # the person's word: the one time a missing file is made anew
+        try:
+            from core import backup
+            backup.touch_again(st.path)
+        except Exception:
+            pass
     if _ensure_db():
         with suppress(Exception):
             from plugins.mindpalace.tools import ledger as _lg
             with _get_connection() as conn:
                 _lg.record('default', 'user', 'maintenance', cursor=conn.cursor(),
-                           summary=f"memory started empty: the file that failed its check is kept as '{target.name}'")
+                           summary=(f"memory started empty: the file that failed its check is kept as '{kept}'" if kept
+                                    else "memory started empty: the file that was here before is missing"))
                 conn.commit()
-    logger.error(f"[MINDPALACE] an EMPTY memory was started on the person's word; the old file is {target.name} ({was})")
-    return {**store_state(), 'kept': target.name}
+    logger.error(f"[MINDPALACE] an EMPTY memory was started on the person's word; the old file is {kept or 'missing'} ({was})")
+    return {**store_state(), 'kept': kept}
 
 
 def _setup_fts(cursor):
@@ -807,7 +926,15 @@ def _ensure_db():
                 # its place, with nobody told.
                 orphans = [s for s in ('-wal', '-journal') if db_path.with_name(db_path.name + s).exists()]
                 if orphans:
-                    _close(st, [f"the memory file is missing, but its journal ({', '.join(db_path.name + s for s in orphans)}) is there"])
+                    st.orphaned = True
+                    _close(st, [f"the memory file is missing, but its journal ({', '.join(db_path.name + s for s in orphans)}) is there"],
+                           missing=True)
+                    return False
+                # ... and with no journal either, when this install HAS HAD a memory (a file moved or
+                # lost by hand, a restore half done, a disk that is not there): it used to be made anew,
+                # empty, with nobody told, and she then wrote into it.
+                if _born(db_path).exists() and not st.may_create:
+                    _close(st, ["the memory file is missing, and this install has had one"], missing=True)
                     return False
 
             if db_path.exists() and not st.checked:
@@ -816,8 +943,11 @@ def _ensure_db():
                     if said != ['ok']:
                         logger.error(f"[MINDPALACE] Integrity check failed: {'; '.join(said[:5])}")
                         if _repairable(said) and not st.repair_tried:
-                            st.repair_tried = True
-                            said = _repair(db_path, said)
+                            if _index_holds_more(db_path, said):
+                                said = said + [MAY_HAVE_LOST_ROWS]
+                            else:
+                                st.repair_tried = True
+                                said = _repair(db_path, said)
                 except sqlite3.OperationalError as e:
                     # Locked, busy, unreadable is not corruption (another process still
                     # holds it): the file is left alone and asked again in a few seconds
@@ -1171,6 +1301,13 @@ def _ensure_db():
             conn.close()
 
             st.ready = True
+            st.may_create = False
+            with suppress(Exception):           # her memory is open: a hold on the backups from a time it was not, ends
+                from core import backup
+                backup.touch_again(db_path)
+            with suppress(Exception):           # this install has a memory: a missing file is never made anew from here on
+                if not _born(db_path).exists():
+                    _born(db_path).write_text(json.dumps({'at': _now()}), encoding='utf-8')
             st.next_sweep = time.monotonic() + 600      # the open swept this file; the library's soon after
             logger.info(f"[MINDPALACE] Mind database ready at {db_path} "
                         f"({len(LAYERS)} layers, FTS5 + embeddings)")
@@ -2095,6 +2232,8 @@ def status_summary(scope=None):
            'current': None}
     try:
         if not _ensure_db():
+            # CLOSED is not EMPTY: counts of zero read to her as "I have no memories".
+            out['closed'] = not_open_words()
             return out
         dark_sql, dark_params = _dark_clause('c')
         with _get_connection() as conn:

@@ -34,6 +34,7 @@ class ConversationManager:
         # ears (and can run local/browser mode concurrently). session_id -> record.
         self.external = {}
         self._external_lock = threading.Lock()     # slot-cap check races endpoint threads
+        self._start_lock = threading.Lock()        # one start at a time: the second finds the mode on and builds nothing
         self._parked = None                        # browser source waiting out BROWSER_GRACE_S
         self._park_timer = None
         self._park_lock = threading.RLock()        # WS loop, the timer, and stop() all touch it
@@ -196,19 +197,20 @@ class ConversationManager:
 
     def start_local(self):
         """Enter true speech mode on the local mic. Returns True if active."""
-        if self.active:
-            return True
-        if self._refuse_without_stt():
-            return False
-        self.driver = self._build_driver()
-        gate = self._build_gate()
+        with self._start_lock:                      # (a second start used to put its own driver over the running one's)
+            if self.active:
+                return True
+            if self._refuse_without_stt():
+                return False
+            self.driver = self._build_driver()
+            gate = self._build_gate()
 
-        def acquire():
-            return self._source_factory(self.driver, gate)
+            def acquire():
+                return self._source_factory(self.driver, gate)
 
-        ok = self.system.enter_conversation_mode(acquire)
-        logger.info(f"[CONV] start_local -> {'ON' if ok else 'failed (wakeword intact)'}")
-        return ok
+            ok = self.system.enter_conversation_mode(acquire)
+            logger.info(f"[CONV] start_local -> {'ON' if ok else 'failed (wakeword intact)'}")
+            return ok
 
     def start_browser(self, send_fn):
         """Enter true speech mode fed by a connected browser WS (v3 browser endpoint).

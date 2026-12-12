@@ -146,9 +146,12 @@ def test_a_memory_file_made_new_beside_her_library_numbers_above_it(palace, tmp_
     library_routes.delete_document(did=trashed, query={'scope': 'default'})
     (lib.sources_dir() / '9000').mkdir()                      # a folder a document left behind long ago
     top = max(live, trashed, 9000)
-    for suffix in ('', '-wal', '-shm'):                         # her memory file is gone: a new one is made
+    for suffix in ('', '-wal', '-shm'):                         # her memory file is gone ...
         (tmp_path / f'mind.db{suffix}').unlink(missing_ok=True)
     _new_run(monkeypatch)
+    # ... and a new one is made on the person's word only (never by itself: test_open_path.py)
+    assert not pt._ensure_db() and pt.store_state()['missing']
+    assert pt.store_start_empty()['open'] is True
     first = _memory('the first memory of the new file')
     assert first > top, f"memory {first} took a number the library has ({top})"
     doc = _note('New', 'a new document')

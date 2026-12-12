@@ -793,12 +793,17 @@ export const editMessage = (role, timestamp, newContent) =>
 export const getChatSettings = (chatName) => 
   fetchWithTimeout(`/api/chats/${encodeURIComponent(chatName)}/settings`, {}, 10000);
 
-export const updateChatSettings = (chatName, settings) =>
-  fetchWithTimeout(`/api/chats/${encodeURIComponent(chatName)}/settings`, {
+export const updateChatSettings = (chatName, settings) => {
+  // A chat being made private: remote pictures go off NOW, not at the next repaint of its history.
+  // Until then a reply streaming into it drew `![](https://...)` as a live image, and the address
+  // can carry the chat's words. (The next history paint sets this again for whatever chat is shown.)
+  if (settings && settings.private_chat === true) remoteImages(false);
+  return fetchWithTimeout(`/api/chats/${encodeURIComponent(chatName)}/settings`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ settings })
   }, 10000);
+};
 
 export const toggleSpice = async (chatName, enabled) => {
   return updateChatSettings(chatName, { spice_enabled: enabled });

@@ -25,7 +25,7 @@ from core import net
 
 from core.github_files import fetch_github_file, fetch_github_file_state
 from core.fs_utils import write_whole
-from core.versions import is_newer, parse_version
+from core.versions import is_clean, is_newer, parse_version
 from core import paths
 from core import acting
 
@@ -75,6 +75,13 @@ _MIN_FREE_MB = 200
 # code for ever. Never raise `format` on a branch old installs watch (they
 # stop updating); add keys, which are ignored, or a second file.
 POINTER_FILE = 'release.json'
+# FROZEN TOO, for the same reason: the runner applies an update with the code it STARTED with (a runner
+# that could not replace itself: Windows), so a later version's do_update is read by this version's
+# apply_pending_update. The marker (user/pending_update.json) keeps its keys: branch, target_sha (the exact
+# commit; without one the branch head is merged), from_sha, requested_at, from_version, to_version. And pip
+# gets this long, whatever a later requirements.txt asks of a slow line:
+PIP_TIMEOUT = 1800
+_STOPPED = (-2, -15, 130, 143, 3221225786)      # SIGINT, SIGTERM (as a signal or 128+n), Windows CTRL_C / CTRL_BREAK
 POINTER_FORMAT = 1
 # The hold lives in the folder the way back keeps its own files in
 # (tmp/v3/ROLLBACK.md): it is about this INSTALL (it was taken back on
@@ -82,7 +89,7 @@ POINTER_FORMAT = 1
 # or take one away.
 HOLD_FILE = paths.user('.rollback', 'hold.json')
 CHOICE_FILE = paths.user('update_choice.json')
-_SHA = re.compile(r'[0-9a-f]{7,40}')
+_SHA = re.compile(r'[0-9a-f]{7,64}')        # (64: a repository that moves to SHA-256 objects)
 
 
 def _vkey(v):
@@ -119,12 +126,17 @@ def parse_pointer(text) -> list:
         if not isinstance(r, dict):
             raise ValueError("a release in it is not an object")
         version, commit, frm = r.get('version'), r.get('commit'), r.get('from', '0')
-        if not isinstance(version, str) or parse_version(version) is None:
+        # STRICT: a version here is digits and dots. Read leniently, "from": ">=2.18.4" was 0.18.4 (every
+        # install could reach the release) and "major": 1 was not a major at all.
+        if not is_clean(version):
             raise ValueError("a release in it has no version")
         if not isinstance(commit, str) or not _SHA.fullmatch(commit.strip().lower()):
             raise ValueError(f"release {version} names no commit")
-        if not isinstance(frm, str) or parse_version(frm) is None:
+        if not is_clean(frm):
             raise ValueError(f"release {version} has a 'from' that is not a version")
+        for flag in ('major', 'data_change'):
+            if flag in r and not isinstance(r[flag], bool):
+                raise ValueError(f"release {version} has a '{flag}' that is not true or false")
         out.append({'version': version.strip(), 'commit': commit.strip().lower(), 'from': frm.strip(),
                     'major': r.get('major') is True, 'data_change': r.get('data_change') is True,
                     'note': str(r.get('note') or '')[:300]})
@@ -137,8 +149,11 @@ def choose(releases, current):
     holds newer releases and none of them takes an install this old."""
     newer = [r for r in releases if is_newer(r['version'], current)]
     reachable = [r for r in newer if not is_newer(r['from'], current)]
-    if reachable:
-        return max(reachable, key=lambda r: _vkey(r['version'])), ''
+    # An ordinary release comes before a major one: with 2.18.5 and 3.0.0 both in reach, the newest alone
+    # was 3.0.0, which is only ever taken by name, and someone who did not take it was never offered 2.18.5.
+    ordinary = [r for r in reachable if not (r['major'] or _major(r['version']) > _major(current))]
+    if ordinary or reachable:
+        return max(ordinary or reachable, key=lambda r: _vkey(r['version'])), ''
     if newer:
         first = min(newer, key=lambda r: _vkey(r['from']))
         return None, (f"Sapphire {first['version']} is out, and it can only be reached from version {first['from']} "
@@ -497,15 +512,22 @@ def apply_pending_update():
                 errors='replace',
                 stdin=subprocess.DEVNULL,
                 env=pip_env,
-                timeout=300,
+                timeout=PIP_TIMEOUT,
             )
+            if pip.returncode in _STOPPED:
+                # Not a failure: Sapphire is being stopped (a launcher Stop reaches every process of the
+                # console; systemd signals the whole service) and pip died with it. Read as a failure, the
+                # update was rolled back, minutes into the stop. The marker stays: the code is at its
+                # target, and the next start goes straight on to this step.
+                print("[update] the dependency install was interrupted by a stop: it is finished at the next start")
+                return
             if pip.returncode != 0:
                 err = (pip.stderr or '').strip() or (pip.stdout or '').strip() or 'unknown'
                 _rollback_after_pip(f"Update failed at dependency install: {err}.")
                 _clear_pending()
                 return
         except subprocess.TimeoutExpired:
-            _rollback_after_pip("pip install timed out after 300s.")
+            _rollback_after_pip(f"pip install timed out after {PIP_TIMEOUT} seconds.")
             _clear_pending()
             return
         except Exception as e:
@@ -691,11 +713,19 @@ class Updater:
                     self._offer['major'] = offer['major'] or _major(offer['version']) > _major(self.current_version)
                     self._target_sha = offer['commit']
                     self.latest_version = offer['version']
+                elif is_newer(head, self.current_version) and _major(head) > _major(self.current_version):
+                    # A MAJOR version is offered through a pointer entry and never through the branch head:
+                    # the entry is what says which version it may be reached from and that it changes the
+                    # data. The head alone (VERSION pushed a moment before its pointer, an entry removed
+                    # later, a pointer minutes stale) used to offer it to any install that typed its name.
+                    self.pointer_problem = (f"Sapphire {head} is on '{br}', a new major version, and the release "
+                                            f"pointer has no entry for it. A major version is only offered by its entry")
+                    logger.warning(f"Nothing is offered as an update: {self.pointer_problem}")
+                    self._offer, self._target_sha = None, None
                 elif is_newer(head, self.current_version):
-                    # nothing in the pointer for this install: the branch head, as always. A
-                    # higher first number is still a major version, said or not.
+                    # nothing in the pointer for this install: the branch head, as always (never a major: above)
                     self._offer = {'version': head, 'commit': None, 'data_change': False, 'note': '',
-                                   'major': _major(head) > _major(self.current_version)}
+                                   'major': False}
                     # Record the target SHA at check time so pre-flight can
                     # refuse if upstream moves before the user clicks Update.
                     self._target_sha = self._fetch_remote_sha(br)
@@ -949,7 +979,7 @@ class Updater:
             return None, f"Sapphire couldn't check the release it was offered ({e}). Try again."
         found = said.stdout.strip() if said.returncode == 0 else '?'
         want = offer.get('version') or self.current_version
-        if found != want:
+        if parse_version(found) is None or _vkey(found) != _vkey(want):     # ("v3.0.0" and "3.0" are 3.0.0)
             if pinned:
                 return None, (f"The release pointer offers {want}, but the commit it names is version {found}. "
                               "Nothing was changed.")

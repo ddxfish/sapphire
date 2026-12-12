@@ -231,7 +231,6 @@ REFUSALS = [
     ('carry into the way back', lambda u: _manifest(u, carry=[{'from': 'system/models', 'to': '.rollback/hold.json'}]), 'never swapped'),
     ('carry that is not a list', lambda u: _manifest(u, carry='all'), 'not a list'),
     ('stays with a path', lambda u: _manifest(u, stays=['a/b']), 'not a plain name'),
-    ('a move half done', lambda u: (u / R.MOVE_JOURNAL).write_text('{}'), 'move of this data folder is not finished'),
     ('a copy in a newer layout', lambda u: _newer_inside(u, {'.layout.json': b'{"layout": 4}'}), 'cannot be used'),
     ('a copy in a newer form', lambda u: _newer_inside(u, {'.stamp.json': json.dumps(
         {'version': '2.30.0', 'generation': datastamp.GENERATION + 1}).encode()}), 'cannot be used'),
@@ -864,6 +863,90 @@ def test_a_going_back_that_is_stuck_stops_the_start_even_when_the_marker_says_th
     assert sorted(p.name for p in user.iterdir()) == sorted([*{k.split('/')[0] for k in OLD}, R.JOURNAL, R.STATUS])
 
 
+def test_a_move_cut_short_is_not_opened_though_the_marker_still_says_this_layout(tmp_path):
+    """The newer version turns the layout marker LAST. Killed mid-move, it leaves this version's layout
+    number and its own journal: opened then, the folder is half in each layout."""
+    app, env = _stand_in(tmp_path)
+    user = app / 'user'
+    _write(user, {**OLD, 'system/plugins/x/state.json': b'{}'})
+    (user / layout.MARKER).write_text('{"layout": 2, "person_id": "abc"}')
+    (user / layout.MOVE_JOURNAL).write_text('{"entries": []}')
+    assert layout.moved_to(user) == layout.HALF and layout.stop_code(layout.HALF) == 44
+    before = _tree(user)
+    r = subprocess.run([sys.executable, 'main.py'], cwd=app, env=env, capture_output=True, text=True, timeout=60)
+    said = r.stdout + r.stderr
+    assert r.returncode == 44 and 'did not finish' in said and "the runner's own steps" in said, said[-600:]
+    assert _tree(user) == before
+    # asked to go back from it: the tool says the same, and a go-ahead already there is not acted on
+    with pytest.raises(R.Refused, match='is not finished'):
+        R.check(user, VERSION, log=lambda m: None)
+    (user / R.DIR).mkdir()
+    R.give(user, STAMP, 'a test')
+    assert R.in_the_slot(user, VERSION, lambda m: pytest.fail(m)) is None and _tree(user).keys() >= before.keys()
+    (user / layout.MOVE_JOURNAL).unlink()
+    assert layout.moved_to(user) == 0
+
+
+def test_a_start_without_the_runner_does_not_make_an_empty_folder_under_a_restore_half_done(tmp_path):
+    app, env = _stand_in(tmp_path, SAPPHIRE_INSTANCE_LOCK='v2:1')
+    _write(app / 'user.old', OLD)                       # the live folder, set aside by a restore that was killed
+    (app / 'user_restore').mkdir()
+    (app / 'user_restore' / 'swap.json').write_text('{"ts": "t"}')
+    r = subprocess.run([sys.executable, 'sapphire.py'], cwd=app, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and 'set aside as user.old' in r.stderr, r.stderr[-400:]
+    assert not (app / 'user').exists(), "an empty data folder was made where the real one belongs"
+    assert 'core.sapphire_logging' not in r.stderr
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='exec keeps the process only on POSIX')
+def test_the_runner_replaces_itself_when_the_code_on_disk_is_a_newer_version(tmp_path):
+    """A runner is the code it was started with, for as long as the service lives. After an update it
+    applied the NEXT update, and judged the data folder, by the old version's rules."""
+    app, env = _stand_in(tmp_path)
+    (app / 'user').mkdir()
+    (app / 'sapphire.py').write_text(
+        'import os, sys\n'
+        'print("CHILD under runner", os.environ.get("SAPPHIRE_RUNNER_VERSION"), "pid", os.getppid(), flush=True)\n'
+        'if not os.path.exists("updated"):\n'
+        '    open("updated", "w").close()\n'
+        '    open("VERSION", "w").write("2.18.1")\n'      # what the runner's own update step does, in effect
+        '    sys.exit(42)\n'
+        'sys.exit(0)\n')
+    r = subprocess.run([sys.executable, 'main.py'], cwd=app, env=env, capture_output=True, text=True, timeout=60)
+    said = r.stdout + r.stderr
+    assert r.returncode == 0, said[-600:]
+    kids = [l.split() for l in said.splitlines() if l.startswith('CHILD')]
+    assert [k[3] for k in kids] == ['2.18.0', '2.18.1'], said[-600:]
+    assert kids[0][5] == kids[1][5], "the runner became another process: a service manager would have lost it"
+    assert said.count('Sapphire Runner starting') == 2 and 'starting the runner again on the new code' in said
+
+
+def test_a_stop_during_the_runners_own_steps_begins_nothing_more(monkeypatch):
+    """Ctrl+C during pip used to be followed by the restore and a GPU install (up to 45 minutes) before the stop."""
+    sys.path.insert(0, str(ROOT))
+    import main as runner
+    from core import updater, restore, gpu_install
+    monkeypatch.setattr(updater, 'apply_pending_update', lambda: setattr(runner, '_runner_stopping', True))
+    monkeypatch.setattr(restore, 'apply_pending_restore', lambda **k: pytest.fail('the restore step was begun after a stop'))
+    monkeypatch.setattr(gpu_install, 'apply_pending', lambda **k: pytest.fail('the GPU step was begun after a stop'))
+    monkeypatch.setattr(runner, '_runner_stopping', False)
+    try:
+        assert runner._prestart() is None
+    finally:
+        runner._runner_stopping = False
+    src = (ROOT / 'main.py').read_text()
+    loop = src[src.index('    while True:'):]
+    assert '_runner_stopping = False' not in loop, "a stop that arrives between two starts is lost to that reset"
+
+
+def test_the_runners_own_downloads_go_through_the_proxy_the_app_uses():
+    """Only the app applied the proxy setting. With "SOCKS for everything" on, the runner's git fetch, pip
+    and the GPU wheels went out from the person's own address."""
+    src = (ROOT / 'main.py').read_text()
+    pre = src[src.index('def _prestart():'):src.index('def run_sapphire():')]
+    assert pre.index('apply_proxy_env()') < pre.index('apply_pending_update()') < pre.index('apply_pending_gpu_install')
+
+
 def test_the_runner_keeps_its_hands_off_a_folder_that_is_half_way_back(tmp_path):
     """The layout marker is this version's again a moment before the journal goes: the runner's own steps
     (a restore would swap the whole folder) must still wait."""
@@ -942,6 +1025,45 @@ def test_the_tool_checks_then_asks_then_gives_the_go_ahead(tmp_path):
     after = _tree(user)
     after.pop(f'{R.DIR}/{R.GO_AHEAD}')
     assert after == before, "the tool changed more than the go-ahead"
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='signals')
+def test_a_go_ahead_is_given_only_with_sapphire_stopped(tmp_path):
+    """The go-ahead makes the next start swap the whole data folder. Her own shell tool runs inside a
+    running Sapphire and could run this tool with --yes: the go-ahead read exactly like the person's.
+    Whatever runs inside a running Sapphire can never hold the instance lock: its runner does."""
+    app, env = _stand_in(tmp_path)
+    user = _moved(app, go=False)
+    before = _tree(user)
+    holder = subprocess.Popen([sys.executable, '-c',
+                               'import sys, time\nsys.path.insert(0, ".")\n'
+                               'from core.single_instance import InstanceLock\n'
+                               'from pathlib import Path\n'
+                               'l = InstanceLock(Path("."))\nassert l.acquire()\nprint("held", flush=True)\ntime.sleep(60)\n'],
+                              cwd=app, env=env, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == 'held'
+        r = _tool(app, env, '--yes')
+        assert r.returncode == 1 and 'Stop it first' in r.stdout, r.stdout + r.stderr
+        assert _tree(user) == before and R.go_ahead(user) is None
+        assert _tool(app, env, '--status').returncode == 0, "saying what is there needs no lock"
+    finally:
+        holder.kill()
+        holder.wait()
+    r = _tool(app, env, '--yes')
+    assert r.returncode == 0 and R.go_ahead(user)['stamp'] == STAMP
+
+
+def test_the_runners_own_lines_never_end_what_they_were_about(monkeypatch):
+    """A file name the console cannot show (a cp1252 pipe under the launcher) raised inside the restore's
+    keep step, which was then re-run, and raised again, at every start."""
+    sys.path.insert(0, str(ROOT))
+    import main as runner
+    out = io.BytesIO()
+    monkeypatch.setattr(sys, 'stdout', io.TextIOWrapper(out, encoding='cp1252', errors='strict'))
+    runner.log("could not keep 'notes/\u0444\u0430\u0439\u043b.txt' in place")
+    sys.stdout.flush()
+    assert b'could not keep' in out.getvalue() and b'\\u0444' in out.getvalue()
 
 
 def test_the_tool_refuses_a_bad_copy_and_gives_no_go_ahead(tmp_path):

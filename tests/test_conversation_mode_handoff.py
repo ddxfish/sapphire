@@ -39,8 +39,11 @@ def _fake_system():
     s.wake_word_recorder.start_recording.return_value = True
     # the real settled reopen calls start_recording (hunt 21)
     s.wake_word_recorder.start_recording_settled.side_effect = lambda *a: s.wake_word_recorder.start_recording()
-    s.enter_conversation_mode = VoiceChatSystem.enter_conversation_mode.__get__(s)
-    s.exit_conversation_mode = VoiceChatSystem.exit_conversation_mode.__get__(s)
+    import threading
+    s._conv_lock = threading.RLock()
+    for name in ('enter_conversation_mode', 'exit_conversation_mode', '_enter_conversation_mode', '_exit_conversation_mode',
+                 'enter_conversation_mode_external', '_enter_conversation_mode_external'):
+        setattr(s, name, getattr(VoiceChatSystem, name).__get__(s))
     s._restore_wakeword = VoiceChatSystem._restore_wakeword.__get__(s)
     return s
 
@@ -150,3 +153,51 @@ def test_a_mic_that_stops_answering_ends_conversation_mode_and_says_so(monkeypat
     m._mic_lost("device unplugged")
     m.stop.assert_called_once()
     assert rows == [("Conversation mode stopped: the microphone stopped answering", 'conversation-mic-lost')]
+
+
+def test_two_starts_at_once_open_one_microphone():
+    """A double click, two tabs, the boot's resume racing a click: "is it on?" and "it is on now" were half
+    a second apart. Each start opened a mic and the second overwrote the first: an orphan that went on
+    hearing, and her answering, with the mode shown OFF, until a restart."""
+    import threading
+    import time
+    s = _fake_system()
+    opened, gate = [], threading.Barrier(2)
+
+    def acquire():
+        opened.append(MagicMock())
+        time.sleep(0.3)                                 # the mic takes a moment to open
+        return opened[-1]
+
+    def start():
+        gate.wait()
+        s.enter_conversation_mode(acquire)
+    threads = [threading.Thread(target=start) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(opened) == 1, f"{len(opened)} microphones were opened"
+    assert s.conversation_mode_enabled is True and s.conversation_session is opened[0]
+    s.exit_conversation_mode()
+    opened[0].close.assert_called_once()
+    assert s.conversation_mode_enabled is False
+
+
+def test_an_off_that_lands_during_a_start_is_not_lost():
+    import threading
+    import time
+    s = _fake_system()
+    session, opening = MagicMock(), threading.Event()
+
+    def acquire():
+        opening.set()
+        time.sleep(0.3)
+        return session
+    t = threading.Thread(target=lambda: s.enter_conversation_mode(acquire))
+    t.start()
+    assert opening.wait(5)
+    s.exit_conversation_mode()                          # clicked Off while the mic was still opening
+    t.join(10)
+    assert s.conversation_mode_enabled is False, "the Off did nothing and the start then switched it on"
+    session.close.assert_called_once()

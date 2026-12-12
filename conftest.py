@@ -640,6 +640,19 @@ def pytest_pyfunc_call(pyfuncitem):
 
 
 @pytest.fixture(autouse=True)
+def _no_database_stays_closed_for_the_next_test():
+    """core/backup keeps, for the process, the databases a store CLOSED after a failed check (the Mind
+    Palace's file): while one is there, no backup is rotated out. A palace test that closed its own temp
+    file left it in that set, and every later test of the same worker found rotation held (a backup test
+    that passed alone and failed in the suite, 2026-12-12)."""
+    yield
+    import sys
+    backup = sys.modules.get('core.backup')
+    if backup is not None:
+        getattr(backup, '_left_alone', set()).clear()
+
+
+@pytest.fixture(autouse=True)
 def _what_a_test_registered_ends_with_it():
     """Two of the app's registries are one object for the process, and a test
     that loads a plugin files things on them that outlive it:

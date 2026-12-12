@@ -16,7 +16,6 @@ if not defined PY (
     pause
     exit /b 2
 )
-cd /d "%ROOT%"
-"%PY%" tools\rollback.py %*
+"%PY%" "%~dp0rollback.py" %*
 echo.
 pause

@@ -15,7 +15,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from core.fs_utils import replace_with_retry, rmtree_robust, sync_dir, write_whole
+from core.fs_utils import DB_SIDECARS, replace_with_retry, rmtree_robust, sync_dir, write_whole
 from core import paths
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ USER_OLD_PREV = paths.beside("user.old.prev")
 # surfaced to the UI on reconnect. Lives in user_restore/ (survives the swap,
 # gitignored, never in a backup).
 RESULT = RESTORE_DIR / "last_restore_result.json"
+REQUEST_LIFE = 24 * 3600        # a restore that was asked for and not applied within a day is not applied later
 
 
 def _write_result(ok: bool, source: str = "", error: str = "", kept: int = 0, left: int = 0, not_kept=()):
@@ -245,6 +246,12 @@ def _keep_in_place(rels, old_user: Path, new_user: Path, log=print) -> dict:
 
     def merge(src: Path, dst: Path, rel: str):
         if not os.path.lexists(dst):
+            # A database's journal is that database's. The live -wal moved in beside the ARCHIVE's copy of
+            # the database would be replayed into it at the next open: it stays with the one it belongs to.
+            for suffix in DB_SIDECARS:
+                if src.name.endswith(suffix) and os.path.lexists(dst.with_name(dst.name[:-len(suffix)])):
+                    out['left'] += 1
+                    return
             dst.parent.mkdir(parents=True, exist_ok=True)
             replace_with_retry(src, dst, attempts=5, delay=0.2)
             out['kept'] += 1
@@ -359,6 +366,21 @@ def config_name() -> str:
         return CONFIG
 
 
+def _is_a_link(folder) -> bool:
+    """Whether the folder ITSELF is a link to somewhere else: a symlink, or on
+    Windows a junction (which needs no admin, so it is what people use to put
+    the data on another drive, and which os.path.islink does not see before
+    Python 3.12). Asked by resolving: the folder's own name under its
+    resolved parent is the folder, unless the folder is a link."""
+    try:
+        p = Path(folder)
+        if os.path.islink(p):
+            return True
+        return os.path.normcase(str(p.resolve())) != os.path.normcase(str(p.parent.resolve() / p.name))
+    except OSError:
+        return False
+
+
 def cannot_swap() -> str:
     """Why an in-app restore cannot work on this install, or ''. A folder
     that is itself a mount point (the data volume of a container, mounted AT
@@ -367,6 +389,10 @@ def cannot_swap() -> str:
     copy of their whole backup. Said before anything is staged."""
     import os
     try:
+        if _is_a_link(USER):
+            return ("The data folder is a link to another place on this install. The swap would replace the link, "
+                    "not the folder it points to. Restore by hand with Sapphire stopped: see \"Restoring by hand\" "
+                    "in the Backups documentation.")
         if os.path.ismount(USER):
             return ("The data folder is a mounted volume on this install (a container's data volume), and a mounted "
                     "folder cannot be swapped while it is in use. Restore by hand with the container stopped: see "
@@ -524,7 +550,17 @@ def _swap(j: dict) -> None:
         if USER.exists() and not (j.get('live') and _ident(USER) == j.get('live')):
             return                              # the restored folder is in place: all of it was done
         raise ValueError("the restored copy (user.new) is gone, so there is nothing to swap in")
-    if USER.exists():
+    live = j.get('live')
+    if USER.exists() and live and _ident(USER) != live and _ident(USER_OLD) == live:
+        # The live folder WAS set aside (user.old is it), and the folder under
+        # its name is one made since: a start without the runner, which opens
+        # a missing folder as a new install. Taken for the live one, the real
+        # data went on to user.old.prev, one restore from deletion. It is not
+        # the live folder: it is kept, beside, and the last rename goes ahead.
+        stray = USER.with_name(f"{USER.name}.stray.{time.strftime('%Y%m%d_%H%M%S')}")
+        logger.error(f"[Restore] a data folder was made while the real one was set aside; it is kept as {stray.name}")
+        replace_with_retry(USER, stray, attempts=20, delay=0.25)
+    elif USER.exists():
         # Not yet set aside, so a user.old that is there is the rollback
         # point of the restore BEFORE this one: it moves to .prev (and the
         # one before it goes), so restoring twice does not lose the first.
@@ -590,11 +626,16 @@ def _finish_swap(j: dict, log=print):
         _fail(j.get("staged"), source, e, log)
         return False
     sync_dir(USER.parent)
-    shutil.rmtree(_gone(), ignore_errors=True)      # the swap is done: the oldest rollback point goes now
+    try:                                # the swap is done: the oldest rollback point goes now
+        if _gone().exists():
+            rmtree_robust(_gone())      # (read-only files on Windows: a plain rmtree left the old data there)
+    except Exception:
+        pass
     shutil.rmtree(USER_NEW, ignore_errors=True)
     _drop(j.get("staged") or STAGED)        # the whole backup in plaintext: nothing reads it again
     _drop(MARKER)
     stats = _keep_in_place(j.get("keep"), USER_OLD, USER, log)
+    _keep_the_folders_id(log)
     log("[Restore] applied — what it replaced is in user.old (delete it once you're happy)"
         + (f"; {stats['kept']} folder(s) and file(s) that backups never hold stayed in place" if stats['kept'] else "")
         + (f"; {stats['left']} that this backup also holds were restored from it (the newer copies are in user.old)" if stats['left'] else "")
@@ -602,6 +643,23 @@ def _finish_swap(j: dict, log=print):
     _write_result(True, source, kept=stats['kept'], left=stats['left'], not_kept=stats['failed'])
     _drop(_journal())
     return True
+
+
+def _keep_the_folders_id(log=print) -> None:
+    """An archive made before data folders had an id (person-id.json: before
+    2.17) holds none. Restored, the folder would get a NEW id at the next
+    start, and every key and token the credential store keeps under the old
+    one (everything entered since the upgrade) would read as unset. The live
+    folder's id is kept: copied, so the folder set aside keeps its own."""
+    try:
+        from core import person
+        mine, was = USER / person.FILE, USER_OLD / person.FILE
+        if not mine.exists() and was.is_file():
+            shutil.copy2(was, mine)
+            log("[Restore] this backup is from before data folders had an id: this folder keeps the one it has, "
+                "so the keys saved since stay readable")
+    except Exception as e:
+        log(f"[Restore] the folder's id could not be kept ({e}): saved plugin keys may need entering again")
 
 
 def _fail(staged, source, e, log):
@@ -640,9 +698,27 @@ def stranded() -> str:
     return ''
 
 
+def _sweep_staging() -> None:
+    """What a restore request that was killed left in user_restore/: the WHOLE
+    backup, decrypted, as `staging.<id>.tar.gz` or `upload.<id>.tmp` (the
+    route's own clean-up never ran), and a staged archive that no request
+    names. Asked by the runner before the app is started, when no request can
+    be in the middle of being made. Nothing else ever looked in that folder."""
+    try:
+        for p in RESTORE_DIR.iterdir():
+            name = p.name
+            if (name.startswith('staging.') and name.endswith('.tar.gz')) or (name.startswith('upload.') and name.endswith('.tmp')):
+                _drop(p)
+        if STAGED.exists() and not MARKER.exists() and not _journal().exists():
+            _drop(STAGED)
+    except OSError:
+        pass
+
+
 def apply_pending_restore(log=print):
     """Called by main.py before spawning sapphire.py. No-op without a marker.
     Returns True (applied) / False (failed, rolled back) / None (nothing to do)."""
+    _sweep_staging()
     if _journal().exists():
         j = _read(_journal()) or {}
         asked = _read(MARKER) if MARKER.exists() else None
@@ -683,6 +759,21 @@ def apply_pending_restore(log=print):
         _finish_keep(log)
         return True
     _finish_keep(log)                   # an older restore's keep step, before this one sets its folder aside
+    # Asked for more than a day ago and never applied: Sapphire was started
+    # without its runner, or not at all. It is not applied now, over everything
+    # made since. (An update marker has always run out the same way.)
+    try:
+        age = time.time() - MARKER.stat().st_mtime
+    except OSError:
+        age = 0
+    if age > REQUEST_LIFE:
+        log("[Restore] the restore was asked for more than a day ago and never applied: it is not applied now")
+        _drop(staged)
+        _drop(MARKER)
+        _write_result(False, source, "This restore was asked for more than a day ago and was never applied "
+                                     "(Sapphire was not restarted in between). Nothing was restored. Ask again "
+                                     "from Settings > Backup.")
+        return False
     if not staged.exists():
         log("[Restore] staged backup missing — aborting")
         _drop(MARKER)

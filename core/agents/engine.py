@@ -602,7 +602,9 @@ class AgentManager:
                 _notify(f"Agent {agent.name} {status}", 'error',
                         self._failure_words(agent, status, 300),
                         source='agents', key=f"agent:{agent.id}", go={'view': 'chat'},
-                        owner=getattr(agent, 'person', None))      # the person's row, not the house's
+                        owner=getattr(agent, 'person', None),      # the person's row, not the house's
+                        # an agent of a private chat (its name is her words from that chat): never shown to an API key
+                        kept=bool(getattr(agent, 'privacy', False) or (agent.chat and self._chat_private(agent.chat))))
             except Exception as e:
                 logger.debug(f"[AGENTS] notification for {agent.name} not posted: {e}")
         if not self._hidden(agent.chat):

@@ -318,7 +318,7 @@ def _stand_in(tmp_path, port=None, **marks):
     for name in ('sapphire.py', 'main.py', 'VERSION'):
         (app / name).write_bytes((ROOT / name).read_bytes())
     for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'datastamp.py', 'versions.py', 'refusal_page.py',
-                 'rollback.py', 'fs_utils.py'):
+                 'rollback.py', 'fs_utils.py', 'restore.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     (app / 'user').mkdir()
     for name, text in marks.items():
@@ -427,3 +427,137 @@ def test_in_a_container_the_runner_stays_up_and_serves_the_reason(tmp_path):
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+# ── found by the pre-release hunt (2.18): what a restore leaves, links, journals ──
+
+def _restore_paths(tmp_path, monkeypatch):
+    for name, val in (('USER', tmp_path / 'user'), ('USER_OLD', tmp_path / 'user.old'), ('USER_OLD_PREV', tmp_path / 'user.old.prev'),
+                      ('USER_NEW', tmp_path / 'user.new'), ('RESTORE_DIR', tmp_path / 'user_restore'),
+                      ('MARKER', tmp_path / 'user_restore' / 'pending_restore.json'),
+                      ('STAGED', tmp_path / 'user_restore' / 'pending.tar.gz'),
+                      ('RESULT', tmp_path / 'user_restore' / 'last_restore_result.json')):
+        monkeypatch.setattr(R, name, val)
+
+
+def test_a_whole_backup_left_in_the_clear_by_a_killed_request_is_removed_at_the_next_start(tmp_path, monkeypatch):
+    """A sealed backup is decrypted into user_restore/ before it is checked. Killed there, the plain copy
+    stayed for good: nothing ever looked in that folder."""
+    _restore_paths(tmp_path, monkeypatch)
+    R.USER.mkdir()
+    R.RESTORE_DIR.mkdir()
+    for name in ('staging.3f9a.tar.gz', 'upload.77c1.tmp', 'pending.tar.gz'):
+        (R.RESTORE_DIR / name).write_bytes(b'every chat, in the clear')
+    (R.RESTORE_DIR / 'last_restore_result.json').write_text('{"ok": true}')
+    assert R.apply_pending_restore(lambda m: None) is None
+    assert sorted(p.name for p in R.RESTORE_DIR.iterdir()) == ['last_restore_result.json']
+
+
+def test_a_data_folder_that_is_a_link_is_not_swapped(tmp_path, monkeypatch):
+    _restore_paths(tmp_path, monkeypatch)
+    (tmp_path / 'bigdisk').mkdir()
+    R.USER.symlink_to(tmp_path / 'bigdisk')
+    assert 'is a link' in R.cannot_swap()
+
+
+def test_a_journal_is_not_moved_in_beside_another_database(tmp_path):
+    """The keep step merges a folder both sides hold. The live -wal landed beside the ARCHIVE's database,
+    and SQLite replays a journal into whatever file has the name."""
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    for rel, text in (('history/chats.db', 'LIVE'), ('history/chats.db-wal', 'the live journal'),
+                      ('history/chats.db-shm', 'x'), ('history/made-since.txt', 'kept'),
+                      ('history/lonely.db-wal', 'no database of this name in the archive')):
+        (old / rel).parent.mkdir(parents=True, exist_ok=True)
+        (old / rel).write_text(text)
+    (new / 'history').mkdir(parents=True)
+    (new / 'history' / 'chats.db').write_text('FROM THE ARCHIVE')
+    out = R._keep_in_place(['history'], old, new, log=lambda m: None)
+    assert sorted(p.name for p in (new / 'history').iterdir()) == ['chats.db', 'lonely.db-wal', 'made-since.txt']
+    assert (old / 'history' / 'chats.db-wal').read_text() == 'the live journal' and out['failed'] == []
+
+
+def test_paired_worker_keys_stay_out_of_backups():
+    assert backup._privacy_why('worker_door/flashhead/clients.json') == 'keys and tokens'
+    # (.socks_config still rides: nothing moves the proxy's login into the credential store yet, and left
+    #  out it was lost on a restore to another machine)
+    for rel in ('worker_door/flashhead/seen.json', 'notes/clients.json', '.socks_config'):
+        assert backup._privacy_why(rel) is None, rel
+
+
+def test_a_backup_from_before_folders_had_an_id_does_not_cost_the_folder_its_id(tmp_path, monkeypatch):
+    """The credential store keeps plugin keys and tokens under the data folder's id. An archive made on
+    2.16.9 holds no id file: restored, the folder got a NEW id at the next start and every key entered
+    since the upgrade read as unset."""
+    from core import person
+    _restore_paths(tmp_path, monkeypatch)
+    from core.plugin_loader import plugin_loader
+    monkeypatch.setattr(backup, '_RULES', [0.0, ()])
+    monkeypatch.setattr(plugin_loader, 'get_all_plugin_info', lambda: [])
+    monkeypatch.setattr(plugin_loader, 'get_plugin_settings', lambda name: {})
+    monkeypatch.setattr(backup, '_exclude_patterns_setting', lambda: [])
+    R.USER.mkdir()
+    (R.USER / person.FILE).write_text('{"id": "the-live-one"}')
+    src = tmp_path / 'src' / 'user'
+    src.mkdir(parents=True)
+    (src / 'f.txt').write_text('FROM 2.16.9')
+    arc = tmp_path / 'old.tar.gz'
+    with tarfile.open(arc, 'w:gz') as t:
+        t.add(src, arcname='user')
+    R.request_restore(arc, trusted=True)
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert (R.USER / 'f.txt').read_text() == 'FROM 2.16.9'
+    assert (R.USER / person.FILE).read_text() == '{"id": "the-live-one"}', "the folder would be given a new id"
+    assert (R.USER_OLD / person.FILE).read_text() == '{"id": "the-live-one"}', "copied, not taken from the folder set aside"
+    # an archive that HAS an id keeps its own (a backup of another install, or of this one)
+    (src / person.FILE).write_text('{"id": "the-archives"}')
+    with tarfile.open(arc, 'w:gz') as t:
+        t.add(src, arcname='user')
+    R.request_restore(arc, trusted=True)
+    assert R.apply_pending_restore(lambda m: None) is True
+    assert (R.USER / person.FILE).read_text() == '{"id": "the-archives"}'
+
+
+def test_backups_are_not_rotated_out_while_her_memory_is_closed_or_missing(monkeypatch):
+    """A missing memory file fails no copy: the nightly backup looks complete, and rotated as usual it ages
+    out the last backups that still hold her memory (and the copies on devices and offsite with them)."""
+    src = Path(backup.__file__).read_text()
+    run = src[src.index('    def run_scheduled'):src.index('    def create_backup')]
+    assert run.index('closed = sorted(Path(p).name for p in _left_alone)') < run.index('self.rotate_backups(hold=bool(incomplete))')
+    assert "incomplete.append('a store is closed or missing')" in run
+    assert run.index("incomplete.append('a store is closed or missing')") < run.index('self.last_scheduled_incomplete = bool(incomplete)'), \
+        "the copies on devices and offsite rotate by the same word"
+
+
+def test_a_sealed_backup_has_its_name_only_when_it_is_whole(tmp_path, monkeypatch):
+    from core import backup_crypto as C
+    plain = tmp_path / 'b.tar.gz'
+    plain.write_bytes(b'x' * 5000)
+    sealed = tmp_path / 'b.sapphirebak'
+
+    def cut_off(src, dst, password):
+        Path(dst).write_bytes(b'half a seal')
+        raise OSError('killed here, in effect')
+    monkeypatch.setattr(C, 'encrypt_file', cut_off)
+    with pytest.raises(ValueError):
+        C.seal(plain, sealed, 'a password')
+    assert not sealed.exists() and [q.name for q in tmp_path.iterdir() if q.is_file()] == ['b.tar.gz'], \
+        "a cut-off file under the backup's own name"
+    monkeypatch.undo()
+    assert C.seal(plain, sealed, 'a password') == sealed
+    assert C.verify_ciphertext(sealed) in (None, '') and not (tmp_path / 'b.sapphirebak.partial').exists()
+
+
+def test_boards_are_not_sent_the_key_in_the_clear_when_the_list_of_those_that_sign_cannot_be_read(tmp_path, monkeypatch):
+    from core.devices.drivers import satellite as S
+    f = tmp_path / 'device_signed.json'
+    f.write_text('["aaaa", "bbbb"')                     # damaged
+    monkeypatch.setattr(S, 'SIGNED_FILE', f)
+    monkeypatch.setattr(S, '_signed', None)
+    monkeypatch.setattr(S, '_signed_unread', False)
+    assert S._signs('never-seen') is True, "an unreadable list read as: no board signs"
+    S._mark_signed('cccc')
+    assert f.read_text() == '["aaaa", "bbbb"', "one mark was saved as the only one"
+    f.unlink()
+    monkeypatch.setattr(S, '_signed', None)
+    monkeypatch.setattr(S, '_signed_unread', False)
+    assert S._signs('never-seen') is False              # no file at all: a new install, nothing signs yet

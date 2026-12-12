@@ -158,11 +158,11 @@ def decide(system, inv, text):
     # A private lobby's words stay on this machine (the door's ruling for ask,
     # 2026-10-06): checked now, and again the moment the turn is about to run.
     if _private(system, chat):
-        _unavailable(f"the lobby chat '{chat}' is private")
+        _unavailable('her lobby does not take invitations')         # (never "private", never its name: the asker is a key)
     try:
         return inbox.turn(chat, lambda: _turn(system, chat, text, chat_brain(system, chat)),
                           source=f"mcp:{inv['where'] or 'client'}", lane='later', timeout=INVITE_WAIT,
-                          gate=lambda: 'the lobby chat is private now' if _private(system, chat) else '')
+                          gate=lambda: 'her lobby does not take invitations' if _private(system, chat) else '')
     except inbox.InboxRefused as e:
         _unavailable(str(e))
     except TimeoutError:
@@ -531,7 +531,7 @@ def join(args):
             return ("Declined: you already sit in that room here, invited through another API key, and this "
                     "invitation came through a different one. The host is told."), True
     if again and bool((sm.get_settings_for(name) or {}).get('private_chat')):
-        inv['decision'] = {'joined': False, 'reason': 'the chat for that room here is private now'}
+        inv['decision'] = {'joined': False, 'reason': 'that room cannot be joined here any more'}
         return (f"Declined: the chat for that room here, '{name}', has been made private, and a room's chat "
                 "cannot be. The host is told.", True)
     ok = sm.set_named_chat_settings(name, st) if again else sm.create_chat(name, settings=st)

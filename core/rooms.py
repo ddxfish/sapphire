@@ -1414,7 +1414,16 @@ def start(chat, rounds=None, by_key=False):
         rt.rounds_run = 0
         rt.stop_flag.clear()
         rt.user_turn.clear()
-        rt.thread = acting.spawn(target=_loop, args=(rt,), daemon=True, name=f"room-{chat[:24]}")
+        # The loop outlives the request that pressed Go and serves everyone who speaks in the room after
+        # it. It acts as the same person, through the ROOM's door: started with acting.spawn it kept the
+        # starter's door for its whole run, and a room an API key started treated the person's own lines
+        # as a key's (each item carries its own key, or none: token_perms.as_caller(rt.key) below).
+        who = acting.person()
+
+        def _as_the_room():
+            with acting.as_(who, 'room'):
+                _loop(rt)
+        rt.thread = acting.house(target=_as_the_room, daemon=True, name=f"room-{chat[:24]}")
         rt.thread.start()
     _publish_state(rt)
     return state(chat)

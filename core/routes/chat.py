@@ -920,6 +920,8 @@ async def get_unified_status(request: Request, _=Depends(require_login), system=
         is_streaming = system.llm_chat.any_streaming() if hasattr(system.llm_chat, 'any_streaming') else False
 
         raw_messages = system.llm_chat.session_manager.get_messages()
+        if system.llm_chat.session_manager.pointer_sealed():
+            raw_messages = []       # locked with the pointer still on a private chat: not its size either
         message_count = len(raw_messages)
         # Thinking is not sent to the model (history.get_messages_for_llm), so
         # it doesn't count - /api/history agreed already; this route added it.
@@ -2135,6 +2137,15 @@ async def activate_chat(chat_name: str, request: Request, _=Depends(require_logi
             return {"status": "success", "active_chat": chat_name,
                     "settings": _backfill_persona_visuals(settings)}
         else:
+            _sm = system.llm_chat.session_manager
+            if _sm.pointer_sealed() is True:
+                # locked while a private reply would not stop: the move out of that chat lands when it ends
+                raise HTTPException(status_code=409, detail=(
+                    "The vault locked while a private reply was still being stopped. You are moved out of "
+                    "that chat as soon as it ends, and chats can be switched again then."))
+            if getattr(_sm, '_is_streaming', False) is True:
+                raise HTTPException(status_code=409, detail=(
+                    "A reply is still being written in the open chat. Wait for it or press Stop, then switch."))
             raise HTTPException(status_code=400, detail=f"Cannot switch to: {chat_name}")
     except HTTPException:
         raise

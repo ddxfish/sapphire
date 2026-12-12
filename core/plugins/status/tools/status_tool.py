@@ -174,6 +174,9 @@ def execute(function_name, arguments, config=None):
         engine = mind.get("engine")
         if not engine:
             lines.append("Mind: no memory plugin loaded")
+        elif mind.get("closed"):
+            # her memory is not open: never the counts of an empty one
+            lines.append(f"Mind: {mind.get('engine_label') or engine} | NOT OPEN. {mind['closed']}")
         else:
             scopes = mind.get("scopes") or {}
             scope_str = ", ".join(f"{k} ({v})" for k, v in sorted(scopes.items())) or "none"

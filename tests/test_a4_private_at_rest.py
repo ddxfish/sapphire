@@ -282,7 +282,9 @@ def test_the_other_failure_writers_of_a_task_ask_too():
     assert "private = not isinstance(e, TaskRefused) and self._private_run(task, result)" in src      # its chat could not be resolved
     plugin = src[src.index("Plugin task '{task.get('name')}' failed"):][:400]
     assert 'exc_info=log_safe.exc(e, private=private)' in plugin and 'result["errors"].append(shown)' in plugin
-    assert src.count('publish(Events.CONTINUITY_TASK_ERROR') == 7
+    # (the 8th, 2.18: a task with no chat that ended with no answer says so; its words are the engine's own
+    #  reason, as on the lane with a chat, never her text)
+    assert src.count('publish(Events.CONTINUITY_TASK_ERROR') == 8
 
 
 def test_the_drainers_hand_is_empty_the_moment_a_run_is_over():
@@ -374,7 +376,8 @@ def test_the_history_answer_says_whether_the_chat_is_private_and_the_page_obeys(
     # used to switch them back on over a private chat: the re-check scout)
     apijs = (ROOT / 'interfaces/web/static/api.js').read_text(encoding='utf-8')
     assert "const isPrivate = response?.private !== false;" in apijs and "if (isPrivate) remoteImages(false);" in apijs
-    assert apijs.count('remoteImages(') == 1, "the shared fetch never opens them"
+    # (the second: a chat being made private closes them at once, api.updateChatSettings)
+    assert apijs.count('remoteImages(') == 2 == apijs.count('remoteImages(false)'), "the shared fetch never opens them"
     chatjs = (ROOT / 'interfaces/web/static/chat.js').read_text(encoding='utf-8')
     paint = chatjs[chatjs.index('await api.fetchHistoryFull();'):]
     assert paint.index('if (seq !== _histPaintSeq)') < paint.index('returnedChat !== expectedChat') \

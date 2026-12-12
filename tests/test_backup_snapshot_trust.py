@@ -184,3 +184,100 @@ def test_a_store_set_aside_as_damaged_rides_in_the_backup(mgr, monkeypatch):
         names = set(tar.getnames())
     assert "user/plugin_state/devices.json.bad-20261201T101500" in names
     assert not any('.tmp.' in n or '.token' in n or 'tasks.json.bad' in n for n in names), names
+
+
+# ── a store that closed its database after a failed check: the backup reads it, never writes it ──
+
+def test_a_database_its_store_closed_is_read_by_the_backup_and_never_written(mgr, tmp_path, monkeypatch):
+    """The Mind Palace tells the person "nothing was changed" when her memory file fails its check. An
+    ordinary connection folds the journal into the file as it closes: the nightly backup's checkpoint and
+    health check did exactly that at 3 am."""
+    import hashlib
+    import core.backup as B
+    monkeypatch.setattr(B, '_left_alone', set())
+    db = mgr.user_dir / 'memory' / 'mind.db'
+    db.parent.mkdir()
+    keep = sqlite3.connect(db)
+    keep.execute('PRAGMA journal_mode=WAL')
+    keep.execute('CREATE TABLE t (x)')
+    keep.execute("INSERT INTO t VALUES ('in the journal, not yet in the file')")
+    keep.commit()
+    # an unclean stop: the file and its journal as they are while a connection still holds them
+    for suffix in ('', '-wal'):
+        (tmp_path / f'left{suffix}').write_bytes(db.with_name(db.name + suffix).read_bytes())
+    keep.close()
+    for suffix in ('', '-wal'):
+        db.with_name(db.name + suffix).write_bytes((tmp_path / f'left{suffix}').read_bytes())
+    db.with_name(db.name + '-shm').unlink(missing_ok=True)
+    sha = lambda: [hashlib.sha256(db.with_name(db.name + s).read_bytes()).hexdigest() for s in ('', '-wal')]
+    before = sha()
+    assert len((db.with_name(db.name + '-wal')).read_bytes()) > 0
+
+    B.leave_alone(db)
+    assert mgr._checkpoint_databases() == set()
+    assert sha() == before, "the checkpoint step wrote to it"
+    mgr._db_housekeeping(is_weekly=True)
+    assert sha() == before, "the health check wrote to it"
+    staging = tmp_path / 'staging'
+    staging.mkdir()
+    snaps, failed = mgr._snapshot_databases(staging)
+    assert sha() == before, "the backup wrote to a database its store had closed"
+    assert not failed and len(snaps) == 1
+    got = sqlite3.connect(list(snaps.values())[0])
+    assert got.execute('SELECT x FROM t').fetchall() == [('in the journal, not yet in the file',)], "the copy holds what the journal held"
+    got.close()
+
+    B.touch_again(db)
+    mgr._checkpoint_databases()
+    wal = db.with_name(db.name + '-wal')
+    assert not wal.exists() or sha() != before, "the control: an ordinary database is checkpointed as before"
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='symlinks')
+def test_a_data_folder_that_is_a_link_is_backed_up_whole(mgr, tmp_path):
+    """user/ moved to a bigger disk and linked back: the walk added the LINK, the filter dropped it, and the
+    backup held the databases and not one ordinary file, with "Backup created"."""
+    import shutil
+    real = tmp_path / 'bigdisk' / 'sapphire-data'
+    real.parent.mkdir()
+    shutil.rmtree(mgr.user_dir)
+    real.mkdir()
+    mgr.user_dir.symlink_to(real)
+    (real / 'personas').mkdir()
+    (real / 'personas' / 'me.json').write_text('{"name": "me"}')
+    (real / 'settings.json').write_text('{}')
+    filename = mgr.create_backup("manual")
+    assert filename
+    with tarfile.open(mgr.backup_dir / filename) as t:
+        names = t.getnames()
+    assert 'user/personas/me.json' in names and 'user/settings.json' in names, names
+
+
+def test_the_backups_wait_on_the_disk_while_her_memory_is_closed_or_missing(mgr, tmp_path, monkeypatch):
+    """A missing memory file fails no copy: the nightly backup looks complete and, rotated, ages out the last
+    ones that hold her memory. Holding only the rotation filled the disk (a full archive a night), ended at
+    a restart (it lived in memory) and was passed by "Back up now". So it is a flag on the disk that stops
+    the scheduled run, as a failed health check does, and holds every rotation."""
+    import core.backup as B
+    from core import paths
+    monkeypatch.setattr(B, '_left_alone', set())
+    monkeypatch.setattr(paths, 'user', lambda *parts, base=None: mgr.user_dir.joinpath(*parts))
+    gone = mgr.user_dir / 'memory' / 'mind.db'                  # not there: the "missing" case
+    B.leave_alone(gone)
+    flag = mgr.user_dir / 'health' / 'CLOSED_mind.db.flag'
+    assert flag.is_file()
+    assert 'CLOSED_mind.db.flag' in mgr._active_corruption_sentinels()
+    assert str(mgr.run_scheduled()).startswith('HALTED'), "a backup without her memory was made and rotated"
+    assert not list(mgr.backup_dir.glob('sapphire_*')), "an archive was made"
+    # a restart: the process forgets, the disk does not
+    monkeypatch.setattr(B, '_left_alone', set())
+    assert str(mgr.run_scheduled()).startswith('HALTED')
+    src = Path(B.__file__).read_text()
+    rot = src[src.index('    def rotate_backups'):]
+    assert rot.index('hold = hold or bool(_left_alone) or bool(self._active_corruption_sentinels())') < rot.index('if hold:')
+    # her memory opens again: the backups go on
+    B.touch_again(gone)
+    assert not flag.exists() and mgr._active_corruption_sentinels() == []
+    # a database outside this install's data folder (a test's file) never writes a flag here
+    B.leave_alone(tmp_path / 'elsewhere' / 'mind.db')
+    assert not flag.exists()

@@ -137,3 +137,37 @@ def test_a_seal_stops_a_task_through_its_chat_hold():
     hold.cancel_flag = True                 # what the lease's stop sets
     assert cancel_check() is True
     system.llm_chat.end_stream.assert_called_once_with("sid", "secret")
+
+
+# ── the lock race, the small pieces (2.18): what the stuck state no longer says or pretends ──
+
+from pathlib import Path          # noqa: E402
+
+def test_an_unlock_while_the_vault_is_locking_is_not_a_yes_that_is_then_undone(open_vault):
+    """lock() tells the private turns to stop and waits up to 15 s with the key still there. An Unlock in
+    that window was answered "already unlocked", and the lock then sealed it a few seconds later."""
+    from core import prompt_vault as pv
+    pv._v().sealing = True
+    try:
+        assert pv.unlock('any passphrase at all') == (False, 'sealing')
+    finally:
+        pv._v().sealing = False
+    assert pv.unlock('x')[0] is True, "the control: not locking, already open"
+    src = (Path(__file__).parent.parent / 'core' / 'routes' / 'vault.py').read_text()
+    route = src[src.index('async def vault_unlock'):]
+    assert route.index("if code == 'sealing':") < route.index('await asyncio.sleep(_FAIL_DELAY_S)'), \
+        "not a wrong guess: no delay, and its own words"
+    assert 'status_code=409' in route[route.index("if code == 'sealing':"):route.index('await asyncio.sleep(_FAIL_DELAY_S)')]
+
+
+def test_the_stuck_private_chat_gives_neither_its_size_nor_a_bare_refusal():
+    """Locked, with a private reply that would not stop still holding the open chat: the status answer gave
+    its message and token counts, and a chat switch said only "Cannot switch to: x"."""
+    src = (Path(__file__).parent.parent / 'core' / 'routes' / 'chat.py').read_text()
+    status = src[src.index('raw_messages = system.llm_chat.session_manager.get_messages()'):]
+    assert status.index('if system.llm_chat.session_manager.pointer_sealed():') < status.index('message_count = len(raw_messages)')
+    assert 'raw_messages = []' in status[:status.index('message_count = len(raw_messages)')]
+    switch = src[src.index('if system.llm_chat.switch_chat(chat_name):'):]
+    switch = switch[:switch.index('except HTTPException')]
+    assert switch.index('if _sm.pointer_sealed() is True:') < switch.index('Cannot switch to')
+    assert 'moved out of' in switch and 'press Stop' in switch

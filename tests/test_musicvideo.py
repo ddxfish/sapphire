@@ -607,9 +607,10 @@ def test_what_a_job_needs_depends_on_how_far_it_goes(mv, monkeypatch):
 
 def test_the_judge_the_ai_and_a_person_each_keep_their_own_note_on_a_shot(mv, monkeypatch):
     from core import image_describe
-    name = new(mv); mv.conf["judge"] = "eyes"; asked = []
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; asked = []
 
     def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
         asked.append(prompt); bad = "close-up" in prompt
         return ('{"ok": false, "why": "the face changed by frame 6"}' if bad else 'Looks right. {"ok": true, "why": ""}'), "Eyes", ""
     monkeypatch.setattr(image_describe, "ask", ask)
@@ -624,6 +625,144 @@ def test_the_judge_the_ai_and_a_person_each_keep_their_own_note_on_a_shot(mv, mo
     assert len(asked) == n + 1 and set(mv.jobs.state(name)["notes"]["verse"]) == {"ai"} and "person" in mv.jobs.state(name)["notes"]["chorus"]
     mv.conf["auto_judge"] = False; run(mv, name, shots_again=["verse"])
     assert len(asked) == n + 1
+
+
+def test_the_judge_level_sets_what_it_looks_for_and_how_many_frames_and_it_can_look_again(mv, monkeypatch):
+    from core import image_describe
+    d = mv.director; name = new(mv); mv.conf["judge"] = "eyes"; asked = []
+    assert d.frames("easy", 50) == 8 and d.frames("normal", 6) == 8 and d.frames("normal", 30) == 10 and d.frames("normal", 90) == 12 and d.frames("picky", 90) == 16
+    assert "fingers" in d.look("picky") and "fingers" not in d.look("normal") and "camera moved in" not in d.look("easy")
+    reply = ['{"ok": true, "why": ""}']
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
+        asked.append(prompt); return reply[0], "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    run(mv, name)
+    said = next(a for a in asked if "a grown woman (a blue dress)" in a)                 # who she is, written out; and that she sings
+    assert "{her}" not in said and "sings in this take" in said and "minor" not in said
+    with pytest.raises(mv.lib.Wrong, match="nothing for the judge"): mv.jobs.queue(new(mv), "judge")
+    mv.conf["judge_level"] = "picky"; reply[0] = '{"ok": false, "minor": true, "why": "six fingers in frame 3"}'; n = len(asked)
+    st = run(mv, name, "judge")                                                          # every take again, at the new level
+    assert len(asked) == 2 * n and '"minor": true when' in asked[-1] and "fingers" in asked[-1]
+    assert st["notes"]["verse"]["ai"]["minor"] is True and "flagged" in st["text"]
+    reply[0] = "I think it looks lovely!"; st = run(mv, name, "judge")                  # an answer that cannot be read is said, not lost
+    assert "could not be read" in st["judge_note"] and not any("ai" in v for v in st["notes"].values())
+    mv.conf["judge"] = ""
+    with pytest.raises(mv.lib.Wrong, match="No judge"): mv.jobs.queue(name, "judge")
+
+
+def test_a_shot_the_judge_flags_is_filmed_again_up_to_the_budget(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 2; seen = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
+        bad = "close shot of a clock" in prompt; seen.append(bad)
+        return ('{"ok": false, "why": "the clock melts"}' if bad and seen.count(True) < 3 else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name)
+    assert seen.count(True) == 3 and st["notes"]["cut"]["ai"]["ok"] is True                   # the clock cutaway: flagged, filmed again twice, fine the third time
+    assert any("Filmed again" in x and "cut" in x for x in st["makers"])
+    runs = len(mv.c.runs); seen.clear(); mv.conf["judge_redo"] = 0
+    st = run(mv, name, shots_again=["cut"])                                                    # 0: only flagged
+    assert seen.count(True) == 1 and st["notes"]["cut"]["ai"]["ok"] is False and not any("Filmed again" in x for x in st.get("makers") or [])
+    plan_ = mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")
+    assert mv.jobs._flagged_by_judge(name, plan_) == ["cut"]
+    mv.jobs.verdict(name, "cut", True)                                                            # a person said fine: never filmed again for the judge
+    assert mv.jobs._flagged_by_judge(name, plan_) == []
+
+
+def test_the_lyrics_go_on_screen_as_a_track_burned_in_or_not_at_all(mv):
+    import subprocess
+    from plugins.musicvideo.engine import captions, spec
+    subs = lambda f: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "s", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(f)], capture_output=True, text=True).stdout.split()
+    name = new(mv); run(mv, name); vd = mv.lib.video_dir(name)
+    srt = (vd / f"{name}.srt").read_text()
+    assert "One two three four five" in srt and " --> " in srt and (vd / f"{name}.vtt").read_text().startswith("WEBVTT")
+    assert subs(mv.lib.final(name)) == ["mov_text"] and mv.jobs.view(name)["video"]["vtt"]           # the default: a track to switch on
+    for mode, track, kept in (("burned", [], True), ("off", [], False)):
+        text, r = mv.jobs.read(name); d = spec.raw(text); d["captions"] = mode; mv.jobs.save(name, data=d, was=r)
+        assert spec.load(name)["captions"] == mode and spec.raw(spec.path(name).read_text())["captions"] == mode
+        runs = len(mv.c.runs); run(mv, name)
+        assert len(mv.c.runs) == runs and subs(mv.lib.final(name)) == track and (vd / f"{name}.srt").exists() is kept      # only the finished file is made again
+    assert captions.cues([{"text": "a", "start": 1.0, "end": 1.0}, {"text": "b", "start": 2.0, "end": 3.0}], 10) == [(1.8, 4.2, "b")]
+    with pytest.raises(mv.lib.Wrong, match="captions:"): spec.parse(FILE.replace("film: Plain", "captions: loud\nfilm: Plain"), name)
+    assert spec.parse(FILE.replace("film: Plain", "captions: off\nfilm: Plain"), name)["captions"] == "off"            # YAML's bare off
+
+
+def test_the_judge_picks_the_best_draft_of_each_still_and_draws_again_one_with_none(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; asked = []
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 2))                    # two drafts of each still
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" not in prompt: return '{"ok": true, "why": ""}', "Eyes", ""
+        asked.append(prompt); bad = "clock" in prompt and sum("clock" in a for a in asked) == 1
+        return ('{"best": 1, "ok": false, "why": "the clock melts in both"}' if bad else '{"best": 2, "ok": true, "why": "sharp"}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name, "stills"); pk = mv.jobs.picks(name)
+    assert pk["verse"] == 2 and pk["chorus"] == 2 and pk["cut"] == 2                     # its best, and the clock drawn again then picked
+    assert sum("clock" in a for a in asked) == 2 and st["stills_judged"]["cut"]["ok"] is True
+    assert "a grown woman (a blue dress)" in next(a for a in asked if "verse" in a or "medium shot" in a.lower())
+    assert mv.jobs.view(name)["shots"]["verse"]["still_note"] == {"ok": True, "best": 2, "why": "sharp"}
+    mv.jobs.pick(name, "verse", 1); n = len(asked)                                      # a person's pick: kept, and nothing asked again for drafts it saw
+    run(mv, name, "stills")
+    assert mv.jobs.picks(name)["verse"] == 1 and len(asked) == n
+
+
+def test_a_song_brought_gets_its_look_and_shots_written_around_its_words(mv, monkeypatch):
+    heard = "[Verse]\nOne two three four five\nSix seven eight nine ten\n\n[Chorus]\nRed green blue and gold\nStay with me tonight\n"
+    monkeypatch.setattr(mv.jobs.song, "transcribe", lambda f, ears="turbo", log=print, cancel=None: {"lyrics": heard, "lang": "en", "ears": ears, "words": WORDS, "secs": 20.0})
+    asked = []
+    good = """title: Something the model made up
+song:
+  lyrics: |
+    [Verse]
+    Words the model changed
+film: Warm dusk light, photorealistic
+cast:
+  singer:
+    who: a grown woman with short dark hair
+    look: a yellow raincoat
+places:
+  pier: a wooden pier at dusk
+shots:
+  - name: open
+    at: Verse
+    frame: "A medium shot: {singer} stands on {pier}, facing the camera."
+    action: She sings, the wind in her hair.
+  - name: gull
+    at: Six seven
+    cutaway: 3
+    frame: "A gull on a post of {pier}. No people."
+    action: It flaps once.
+  - name: loud
+    at: Chorus
+    shot: wide
+    frame: "A wide shot: {singer} small at the end of {pier}."
+    action: She sings and spreads her arms.
+"""
+    def ask(messages):
+        asked.append(messages)
+        return "```yaml\n" + (good.replace("{pier}.", "{dock}.") if len(asked) == 1 else good) + "```"      # the first has a mistake: shown it, fixed
+    monkeypatch.setattr(mv.director, "_ask", ask)
+    f = mv.tmp / "Pier_Song.flac"; subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(f)], check=True)
+    with pytest.raises(mv.lib.Wrong, match="no picture named"): mv.jobs.from_song(f.name, f.read_bytes(), "", "turbo", {"idea": "", "picture": "nobody_here"})
+    name = mv.jobs.from_song(f.name, f.read_bytes(), "", "turbo", {"idea": "a pier at dusk", "picture": ""})
+    job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    try: mv.jobs._run(job)
+    finally: mv.jobs._now[0] = None
+    st = mv.jobs.state(name)
+    d = mv.jobs.spec.raw(mv.jobs.read(name)[0])
+    assert d["title"] == "Pier Song" and d["song"]["lyrics"].strip() == heard.strip() and d["song"]["file"] is True        # the song is theirs, as it was
+    assert [x["name"] for x in d["shots"]] == ["open", "gull", "loud"] and "3 shots are written" in st["text"] and len(asked) == 2
+    said = asked[0][1]["content"]
+    assert "a pier at dusk" in said and "- [Verse] 0:04 to" in said and "is not in cast or places" in asked[1][-1]["content"]
+    assert mv.jobs.problems(name, mv.jobs.read(name)[0]) == ""
+    with pytest.raises(mv.lib.Wrong, match="has shots already"): mv.jobs.write_rest(name)
+    loud = mv.jobs.song.loudness(f)
+    assert len(loud) == 4 and all(-30 < v < 0 for v in loud)                                            # 20 s, a value every 5 s
 
 
 def test_after_the_song_she_is_told_where_every_shot_landed(mv):
@@ -701,7 +840,7 @@ def test_a_describer_that_refuses_pictures_hands_over_to_the_judge(mv, monkeypat
         asked.append(key)
         return ("", key, "failed (400 Invalid image)") if key == "blind" else ("1: fine. Worst: none", "Eyes", "")
     monkeypatch.setattr(image_describe, "ask", ask)
-    name = new(mv); run(mv, name, "stills"); words = describe.stills(name)
+    name = new(mv); run(mv, name, "stills"); asked.clear(); words = describe.stills(name)      # the still judge looked first: not counted here
     assert asked == ["blind", "eyes"] and "describer (eyes) saw (blind (failed (400 Invalid image)) could not read" in words and "could not read pictures 1" not in words
 
 
@@ -1173,13 +1312,12 @@ def test_the_guide_and_the_judge_words_can_be_rewritten_and_put_back(mv, monkeyp
     assert d.texts()["guide"]["own"] is False and d.guide().startswith("# Making a music video")
     d.texts_save("guide", "# My way\nAlways a wide shot first.\n")
     assert d.guide().startswith("# My way") and d.texts()["guide"]["own"] and not d.texts()["guide"]["stale"]
-    d.texts_save("judge", "Flag any shot with a hat.")
-    asked = mv.jobs.JUDGE("A close-up.", "no red")
-    assert "Flag any shot with a hat." in asked and "no red" in asked and asked.rstrip().endswith('"at most 20 words, naming the frame"}')
-    monkeypatch.setitem(d.TEXTS, "judge", ("_judge.txt", lambda: "a newer built-in"))      # an update changed the built-in one
-    assert d.texts()["judge"]["stale"]
+    assert "Also flag:" not in mv.jobs.JUDGE(8, "x", "y", None, "")
+    d.texts_save("judge", "any shot with a hat.")
+    asked = mv.jobs.JUDGE(8, "A close-up.", "She waves.", True, "no red")
+    assert "Also flag: any shot with a hat." in asked and "no red" in asked and "sings in this take" in asked and asked.rstrip().endswith('"at most 20 words, naming the frame"}')
     d.texts_save("judge", ""); d.texts_save("guide", d.TEXTS["guide"][1]())
-    assert not d.texts()["judge"]["own"] and not d.texts()["guide"]["own"] and "a newer built-in" in mv.jobs.JUDGE("x", "")
+    assert not d.texts()["judge"]["own"] and not d.texts()["guide"]["own"] and "Also flag:" not in mv.jobs.JUDGE(8, "x", "y", None, "")
 
 
 def test_lyrics_are_written_out_of_what_was_heard_with_marks_from_what_repeats_and_pauses(mv):

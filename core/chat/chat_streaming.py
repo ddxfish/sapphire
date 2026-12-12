@@ -21,6 +21,17 @@ from core.tts.stream_pump import StreamingTTSPump
 logger = logging.getLogger(__name__)
 
 
+def _whole(value, default):
+    """A count from the settings as a whole number above zero. Saved as "10" or 10.5 (a hand-edited file,
+    a typed 5.5), it was handed to range() and to a slice, and every turn on every lane failed until the
+    setting was fixed by hand."""
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return default
+    return n if n > 0 else default
+
+
 PRIVATE_GATE_WORDS = ("🔒 Private mode is on, but this chat isn't private, so nothing "
                       "was sent. Pick a private chat or make this one private. "
                       "To talk here, lock the vault.")
@@ -1142,7 +1153,7 @@ class StreamingChat:
             finish = None          # how the last LLM call ended (finish_reason); rides on the row and on `final`
             cut_streak, cut_stop = 0, False   # tool-call rounds cut at max_tokens, in a row
 
-            for iteration in range(config.MAX_TOOL_ITERATIONS):
+            for iteration in range(_whole(config.MAX_TOOL_ITERATIONS, 10)):
                 if self.cancel_flag:
                     logger.info(f"[STOP] [STREAMING] Cancelled at iteration {iteration + 1}")
                     break
@@ -1247,7 +1258,7 @@ class StreamingChat:
                             # Early UI hint: show accordion as soon as we know the tool name
                             # Only for indices within MAX_PARALLEL_TOOLS — excess tools won't execute
                             tc = tool_calls[idx]
-                            if idx not in tool_pending_sent and tc["function"]["name"] and idx < config.MAX_PARALLEL_TOOLS:
+                            if idx not in tool_pending_sent and tc["function"]["name"] and idx < _whole(config.MAX_PARALLEL_TOOLS, 3):
                                 tool_pending_sent.add(idx)
                                 yield {"type": "tool_pending", "name": tc["function"]["name"], "index": idx}
                         
@@ -1362,7 +1373,7 @@ class StreamingChat:
                 if tool_calls and any(tc.get("id") and tc.get("function", {}).get("name") for tc in tool_calls):
                     logger.info(f"[TOOL] Processing {len(tool_calls)} tool call(s)")
                     
-                    tool_calls_to_execute = tool_calls[:config.MAX_PARALLEL_TOOLS]
+                    tool_calls_to_execute = tool_calls[:_whole(config.MAX_PARALLEL_TOOLS, 3)]
                     
                     # Combine prefill with current content for history
                     full_content = prefill + current_content if inline_prefill else current_content

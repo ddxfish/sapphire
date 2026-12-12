@@ -135,6 +135,7 @@ Local backup rotation
 Backup folder choice
 Sealed backups option
 One-click restore
+Restore resumes
 Login API tokens
 Encrypted credentials
 Keys download
@@ -152,6 +153,11 @@ Apps menu pins
 ### System
 Settings hot reload
 Auto-updater
+Release-pointer updates
+Major-update opt-in
+Update hold
+Newer-data refusal
+Go-back tool
 Docker
 REST API
 MCP server

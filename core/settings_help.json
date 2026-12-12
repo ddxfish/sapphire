@@ -442,7 +442,7 @@
   },
   "UPDATE_CHECK_ENABLED": {
     "short": "Check GitHub for updates daily",
-    "long": "When enabled, Sapphire checks GitHub once a day for a newer release. Turn off to stop the only unprompted outbound call the core app makes. A toggle takes effect within a day; restart applies it immediately."
+    "long": "When enabled, Sapphire checks GitHub once a day for a newer release. Turn off to stop this check (nothing is asked of GitHub until you press Check now). The plugin store's daily look at its own listing and the refresh of the plugin signing keys are separate: see NETWORK.md. A toggle takes effect within a day; restart applies it immediately."
   },
   "AI_TOOLSET_SWITCH_ENABLED": {
     "short": "Let the AI switch its own toolset",

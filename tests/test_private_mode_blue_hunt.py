@@ -1167,8 +1167,8 @@ def test_a_private_tasks_rows_in_the_notification_center_are_not_a_keys(monkeypa
     assert made == [('Task "write in the diary" failed', True), ('Task "water the plants" failed', False),
                     ('Task "Chat Save" failed', False), ('Task "write in the diary" cancelled', True)]
     src = (ROOT / 'core/continuity/executor.py').read_text(encoding='utf-8')
-    assert src.count('"task": task.get("name", "Unknown"), "task_id": task.get("id"),') == 7, "every error the executor reports says which task"
-    assert src.count('publish(Events.CONTINUITY_TASK_ERROR') == 7
+    assert src.count('"task": task.get("name", "Unknown"), "task_id": task.get("id"),') == 8, "every error the executor reports says which task"   # (the 8th: a task with no chat that ended with no answer, 2.18)
+    assert src.count('publish(Events.CONTINUITY_TASK_ERROR') == 8      # (2.18: + a task with no chat that ended with no answer)
 
 
 def test_a_kept_row_is_not_listed_counted_or_sent_to_a_key(monkeypatch, tmp_path):

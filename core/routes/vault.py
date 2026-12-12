@@ -56,6 +56,10 @@ async def vault_unlock(request: Request, _=Depends(require_browser)):
     ok, code = prompt_vault.unlock(data.get('key') or '')
     if ok:
         return {"status": "success", "vault": prompt_vault.vault_status()}
+    if code == 'sealing':
+        raise HTTPException(status_code=409,
+                            detail="The vault is locking right now: a private reply is being stopped first. "
+                                   "Try again in a few seconds.")
     await asyncio.sleep(_FAIL_DELAY_S)   # constant failure delay
     if code == 'no_vault':
         raise HTTPException(status_code=404,

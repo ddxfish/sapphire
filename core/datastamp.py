@@ -9,7 +9,9 @@ backup can tell a file set aside before then from one set aside since.
 Written at every start, once the folder has been opened by this version. It
 rides in every backup, so an archive says what made it.
 
-GENERATION is the number that matters. A release that changes a stored format
+GENERATION is the number that matters. FROZEN: it is a JSON integer, always
+(a version that wrote "2" or 2.0 would be opened by this one as its own).
+A release that changes a stored format
 in a way an older Sapphire would misread or trim (the vault's contents, a chat
 store's shape, a settings map) raises it. A Sapphire that finds a HIGHER
 generation than its own does not start: it would read newer data with older

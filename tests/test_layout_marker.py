@@ -79,7 +79,7 @@ def test_the_check_needs_only_the_standard_library():
     """It runs before anything else is imported."""
     src = (ROOT / 'core' / 'layout.py').read_text(encoding='utf-8')
     imports = [l.split()[1].split('.')[0] for l in src.splitlines() if l.startswith(('import ', 'from '))]
-    assert set(imports) <= {'json', 'pathlib'}
+    assert set(imports) <= {'json', 'os', 'pathlib'}
 
 
 def test_sapphire_refuses_a_moved_folder_and_creates_nothing(tmp_path):
@@ -89,7 +89,7 @@ def test_sapphire_refuses_a_moved_folder_and_creates_nothing(tmp_path):
     app = tmp_path / 'app'
     (app / 'core').mkdir(parents=True)
     (app / 'sapphire.py').write_bytes((ROOT / 'sapphire.py').read_bytes())
-    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'rollback.py', 'fs_utils.py', 'versions.py'):
+    for name in ('layout.py', 'paths.py', 'single_instance.py', 'setup.py', 'rollback.py', 'fs_utils.py', 'restore.py', 'versions.py'):
         (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
     user = app / 'user'
     user.mkdir()

@@ -126,7 +126,7 @@ def test_a_sound_file_opens_and_nothing_is_said(palace):
     _with_her_rows()
     assert pt._ensure_db() and _rows() == ROWS
     assert pt.said == []
-    assert not [n for n in _beside('mind.db*') if n not in ('mind.db', 'mind.db-shm', 'mind.db-wal')], "no copy, nothing set aside"
+    assert not [n for n in _beside('mind.db*') if n not in ('mind.db', 'mind.db-shm', 'mind.db-wal', 'mind.db.born')], "no copy, nothing set aside"
 
 
 def test_an_index_out_of_step_is_rebuilt_and_every_row_is_kept(palace):
@@ -335,6 +335,132 @@ def test_a_new_install_with_no_file_and_no_journal_just_starts(palace):
 
 # ── the person's two acts ──
 
+def test_a_missing_memory_file_is_never_made_anew_by_itself_once_there_has_been_one(palace):
+    """Moved or lost by hand, a restore half done, a disk that is not there: with no journal beside it the file
+    used to be made anew, empty, with nobody told, and she then wrote into it."""
+    _with_her_rows()
+    assert pt._born(_db()).exists(), "nothing says this install has had a memory"
+    aside = _db().with_name('moved-away.db')
+    _db().rename(aside)
+    for suffix in ('-wal', '-shm'):
+        _db().with_name(_db().name + suffix).unlink(missing_ok=True)
+    assert pt._ensure_db() is False
+    state = pt.store_state()
+    assert state['closed'] and state['missing'] is True and not _db().exists(), "an empty memory was made in its place"
+    assert [k for k, *_ in pt.said] == ['mindpalace:closed'] and 'is missing' in pt.said[0][2]
+    assert 'NOT gone' in pt.not_open_words() and 'integrity' not in pt.not_open_words()
+    with pytest.raises(pt.PalaceClosed, match='NOT gone'):
+        with pt._get_connection():
+            pass
+    assert not _db().exists()
+    # "Check again" with nothing put back makes nothing either (it used to skip the typed START EMPTY)
+    assert pt.store_check_again()['open'] is False and not _db().exists()
+    aside.rename(_db())
+    assert pt.store_check_again()['open'] is True and _rows() == ROWS
+
+
+def test_a_file_that_goes_missing_while_she_runs_is_not_made_anew_under_her(palace):
+    """A plain connect made a 0-byte file under the name; at the next start it passed the check as an empty memory."""
+    _with_her_rows()
+    assert pt._ensure_db()
+    _db().rename(_db().with_name('pulled-out.db'))
+    for suffix in ('-wal', '-shm'):
+        _db().with_name(_db().name + suffix).unlink(missing_ok=True)
+    with pytest.raises(pt.PalaceClosed, match='NOT gone'):
+        with pt._get_connection() as conn:
+            conn.execute("INSERT INTO chunks (layer, scope, content, created, updated) VALUES ('events', 'default', 'x', '1', '1')")
+    assert not _db().exists(), "a new file was made under the missing one's name"
+    assert pt.store_state()['missing'] is True
+
+
+def test_start_empty_on_a_missing_file_is_still_the_persons_word(palace):
+    _with_her_rows()
+    _db().unlink()
+    for suffix in ('-wal', '-shm'):
+        _db().with_name(_db().name + suffix).unlink(missing_ok=True)
+    assert pt._ensure_db() is False and not _db().exists()
+    done = pt.store_start_empty()
+    assert done['open'] is True and done['kept'] == '' and _db().exists() and _rows() == []
+    # the leave to make a file was for that one file: it goes missing again, and nothing is made by itself
+    pt._store().ready = False
+    _db().unlink()
+    for suffix in ('-wal', '-shm'):
+        _db().with_name(_db().name + suffix).unlink(missing_ok=True)
+    assert pt._ensure_db() is False and not _db().exists(), "the one-time leave to make a file did not end with that file"
+
+
+def test_a_file_put_back_beside_the_lost_ones_journal_does_not_get_that_journal(palace):
+    """SQLite replays a journal into whatever file has the name. Check again sets it aside, kept."""
+    _with_her_rows()
+    good = _db().with_name('from-a-backup.db')
+    good.write_bytes(_db().read_bytes())
+    _db().unlink()
+    wal = _db().with_name(_db().name + '-wal')
+    wal.write_bytes(b'the journal of the file that went missing')
+    assert pt._ensure_db() is False and pt.store_state()['missing']
+    good.rename(_db())
+    assert pt.store_check_again()['open'] is True and _rows() == ROWS
+    kept = list(_db().parent.glob('mind.db.orphaned.*-wal'))
+    assert len(kept) == 1 and kept[0].read_bytes() == b'the journal of the file that went missing'
+    assert any(k == 'mindpalace:journal' for k, *_ in pt.said)
+
+
+def _an_index_that_holds_a_row_her_memories_do_not():
+    """The other way round from _index_out_of_step: a row GONE from the table, still in the label index.
+    What a lost write of a table page looks like. The check says only "wrong # of entries"."""
+    conn = sqlite3.connect(_db())
+    entry = conn.execute("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE name = 'idx_chunks_label'").fetchone()
+    conn.execute('PRAGMA writable_schema = ON')
+    conn.execute("DELETE FROM sqlite_master WHERE name = 'idx_chunks_label'")
+    conn.commit()
+    conn.close()
+    conn = sqlite3.connect(_db())
+    conn.execute("DELETE FROM chunks WHERE id = (SELECT MAX(id) FROM chunks)")
+    conn.commit()
+    conn.close()
+    conn = sqlite3.connect(_db())
+    conn.execute('PRAGMA writable_schema = ON')
+    conn.execute('INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES (?, ?, ?, ?, ?)', entry)
+    conn.commit()
+    conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    conn.close()
+    said = pt._integrity(_db())
+    assert said != ['ok'] and pt._repairable(said), said
+
+
+def test_an_index_that_holds_more_than_her_memories_is_not_rebuilt_over(palace):
+    """The index is then the only trace of rows that are missing: a rebuild erased it and said
+    "No memory was changed"."""
+    _with_her_rows()
+    _an_index_that_holds_a_row_her_memories_do_not()
+    before = _sha(_db())
+    assert pt._ensure_db() is False
+    assert pt.MAY_HAVE_LOST_ROWS in pt.store_state()['closed']
+    assert _sha(_db()) == before and not _beside('mind.db.before-repair.*')
+    assert [k for k, *_ in pt.said] == ['mindpalace:closed']
+
+
+def test_an_index_out_of_step_the_other_way_is_still_rebuilt(palace):
+    _with_her_rows()
+    _index_out_of_step()
+    assert pt._index_holds_more(_db(), pt._integrity(_db())) is False
+    assert pt._ensure_db() is True
+
+
+def test_closed_is_never_told_to_her_as_empty(palace):
+    _with_her_rows()
+    _a_page_overwritten()
+    assert pt._ensure_db() is False
+    summary = pt.status_summary('default')
+    assert 'Memory is closed' in summary.get('closed', ''), "she is told scopes: none, memory off"
+
+
+def test_nothing_leaves_the_librarys_trash_while_her_memory_is_closed(palace, monkeypatch):
+    from plugins.mindpalace.tools import library
+    monkeypatch.setattr(pt, 'store_state', lambda: {'open': False, 'closed': 'a page is damaged'})
+    assert library._trash_sweep(None) == {}
+
+
 def test_check_again_opens_a_good_file_put_back(palace):
     _with_her_rows()
     good = _db().read_bytes()
@@ -344,7 +470,7 @@ def test_check_again_opens_a_good_file_put_back(palace):
     assert pt.store_check_again()['open'] is False, "still the damaged file: still closed"
     _db().write_bytes(good)
     state = pt.store_check_again()
-    assert state == {'open': True, 'closed': None, 'file': 'mind.db'} and _rows() == ROWS
+    assert state == {'open': True, 'closed': None, 'file': 'mind.db', 'missing': False} and _rows() == ROWS
 
 
 def test_start_empty_is_the_persons_word_and_keeps_the_old_file_whole(palace):

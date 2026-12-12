@@ -1087,7 +1087,10 @@ async def check_for_update(request: Request, _=Depends(require_login)):
         # freezes chat/voice WS for its duration (2026-08-06 hunt, C3).
         status = await asyncio.to_thread(updater.check_for_update, True)
     else:
-        updater.check_for_update_async()
+        # Every page load comes through here. With the check switched off the person was promised no
+        # unprompted call to GitHub: only Check now (force) asks then.
+        if settings.get('UPDATE_CHECK_ENABLED', True):
+            updater.check_for_update_async()
         status = updater.status()
     status['docker'] = settings.is_docker()
     status['managed'] = settings.is_managed()
