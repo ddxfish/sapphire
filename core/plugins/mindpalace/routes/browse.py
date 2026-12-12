@@ -299,7 +299,8 @@ def _search_rows(pt, cur, search, where, params, limit, offset):
 @_page_read      # a WRITE, and still a stranger's when an API key calls it: its receipt named private cards
 def create_chunk(body=None, **_):
     """Add from the UI. body: content, scope, layer, entity, label, favorite,
-    private_key. Funnels through _save_memory so caps, entity upsert, metadata
+    private_key, private (true = kept for private models from its first
+    moment: the "local models only" tick). Funnels through _save_memory so caps, entity upsert, metadata
     stamping, and edge seeding all apply (tool_context is unset on this thread
     → meta is honestly thinner: no chat/persona/model, added_by='user').
     layer='knowledge' lands whole in the Library (v3) — it chunks for itself."""
@@ -319,15 +320,21 @@ def create_chunk(body=None, **_):
             and len(content) > pt.MAX_CHUNK_LENGTH):
         return {'error': f'Max {pt.MAX_CHUNK_LENGTH} chars — long reference '
                          f'text belongs in the Library (layer: knowledge)'}, 400
+    private = b.get('private', False)
+    if not isinstance(private, bool):
+        return {'error': 'private must be true or false'}, 400
+    if private and (b.get('layer') or '').strip().lower() == 'knowledge':
+        # a library document takes its mark on its own row (Mind > Library)
+        return {'error': 'A library document is marked for private models on its row in the Library.'}, 400
     kw = dict(layer=b.get('layer'), entity=b.get('entity'),
               label=b.get('label'), favorite=bool(b.get('favorite')),
-              private_key=b.get('private_key'))
+              private_key=b.get('private_key'), private=private)
     # Knowledge no longer splits here — _save_memory reroutes layer='knowledge'
     # whole into the Library, which chunks for itself (v3, 2026-07-17).
     msg, ok = pt._save_memory(content, scope, **kw)
     if not ok:
         return {'error': msg}, 400
-    return {'success': True, 'message': msg}
+    return {'success': True, 'message': msg, 'private': private, 'split': pt._private_filter_on()}
 
 
 def create_entity(body=None, **_):
@@ -467,7 +474,7 @@ def set_private(cid=None, body=None, **_):
                             + pt._ledger_preview(row[2], row[3])))
         conn.commit()
     _publish(row[0], row[1], 'update')
-    return {'success': True, 'private': private}
+    return {'success': True, 'private': private, 'split': pt._private_filter_on()}
 
 
 def set_entity_private(eid=None, body=None, **_):
@@ -509,7 +516,7 @@ def set_entity_private(eid=None, body=None, **_):
                             else f'released entity "{row[0]}" to every model'))
         conn.commit()
     _publish('entities', row[1], 'update')
-    return {'success': True, 'private': private}
+    return {'success': True, 'private': private, 'split': pt._private_filter_on()}
 
 
 @_page_read
@@ -592,6 +599,7 @@ def entity_detail(eid=None, **_):
         'mentioned_in': [{'id': m[0], 'layer': m[1], 'content': m[2],
                           'created': m[3], 'weight': m[4]} for m in mentions],
         'days': [{'day': d[0], 'source': d[1], 'scope': d[2]} for d in days],
+        'split': pt._private_filter_on(),       # is the memory split on: what "local models only" means right now
     }
 
 

@@ -280,8 +280,13 @@ recents say how many matched and who wrote them, nothing else:
   writer, so a private row stays private on the Sapphire that imports it.
   Private fields arriving on a person who is already here and public make
   that person private.
-- `private_model_filter` (Settings > Memories, default on) turns the read
-  gate off for this Sapphire. The marks are still recorded.
+- `private_model_filter` (Settings > Memories and Settings > Behavior) is the
+  read gate's switch. It starts OFF since 2.18: every model reads every row,
+  and the marks are still recorded, so switching it on covers earlier rows
+  too. Only a `false` written in the settings file is off (never an absent
+  key: the setting has no manifest default on purpose). An install that
+  never wrote it gets it written once at start (`settle_split`): `true` when
+  its memory already holds private-model rows, `false` when it holds none.
 
 It is a filter over metadata, not a vault. mind.db is not encrypted, the app
 shows every row, what she said aloud about a private memory stays in the

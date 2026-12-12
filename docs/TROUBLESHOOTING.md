@@ -191,7 +191,11 @@ You'll need to re-run setup and reconfigure settings.
 **"Another Sapphire is already running on this user/" / "Port 8073 is already taken"**
 - One Sapphire per `user/` folder: a second `python main.py` stops at once instead of booting a twin. The line names the holder; stop that one first (launcher Stop, Task Manager, `systemctl --user stop sapphire`).
 - Port held by another app: Linux `ss -tlnp | grep 8073`, Windows `netstat -ano | findstr 8073`. Stop it, or change `WEB_UI_PORT` in `user/settings.json`.
-- The runner then logs `Not restarting: …` and exits 43 (another instance or the port) or 44 (bad web host, port or certificate). It never retries those — fix the cause, then start again.
+- The runner then logs `Not restarting: …` and exits 43 (another instance or the port) or 44 (bad web host, port or certificate, or a data folder this version cannot use). It never retries those — fix the cause, then start again.
+
+**"Sapphire cannot make files in its data folder" (it does not start)**
+- The account that starts Sapphire cannot write to `user/`. The line names the reason the system gave (permission denied, a read-only disk, a full disk) and, when they differ, the user id Sapphire runs as and the one the folder belongs to. Nothing was changed.
+- Usual cause: Sapphire was started once as root or administrator, or (Docker) the data folders were made by Docker as root; see [DOCKER.md](DOCKER.md). Give the folder back to your account, then start again.
 
 **"This data folder was last used by a newer Sapphire … data generation N" (it does not start)**
 - A newer version of Sapphire ran on this `user/` folder and keeps some of its files in a newer form. This version would misread them, so it stops before touching anything (exit 44, never retried).

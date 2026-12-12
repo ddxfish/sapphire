@@ -577,7 +577,10 @@ function formFields(key) {
     const tabs = SUBS.find(s => s.key === key)?.tabs || [];
     return schema
         .filter(f => tabs.includes(String(f.tab || 'General')) && !f.key.startsWith('librarian_pass_') && !f.experimental)
-        .map(f => ({ ...f, hidden: false, tab: undefined }));
+        // The memory split has no manifest default on purpose (a default is seeded into a missing settings
+        // file). Never written = ON, as the palace reads it (only a written false is off): shown unticked,
+        // saving any OTHER setting on this form wrote that false, with no question asked.
+        .map(f => ({ ...f, hidden: false, tab: undefined, ...(f.key === 'private_model_filter' ? { default: true } : {}) }));
 }
 
 function formBoxHtml(key) {

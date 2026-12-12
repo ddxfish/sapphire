@@ -19,6 +19,17 @@ def plugins_ready(event):
         reason = meta.get('reason')
         if reason not in (None, 'scan') and not (reason == 'toggle' and meta.get('plugin') == 'mindpalace'):
             return
+    except Exception:
+        return
+    # The memory split starts off since 2.18. An install from before, which
+    # never wrote the switch down, gets it written now: kept on when its
+    # memory holds private-model rows (tools/palace_tools.py settle_split).
+    try:
+        from plugins.mindpalace.tools import palace_tools
+        palace_tools.settle_split()
+    except Exception as e:
+        logger.warning(f"[mindpalace] the memory split's switch was not settled at plugins_ready: {e}")
+    try:
         import config
         from plugins.mindpalace.tools import import_tools
         import_tools.nudge_if_pending(config)

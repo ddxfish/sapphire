@@ -189,7 +189,7 @@ def set_day_private(body=None, **_):
                             else f"released the day {source[4:14]} to every model"))
         conn.commit()
     _publish(scope, 'update')
-    return {'success': True, 'private': private}
+    return {'success': True, 'private': private, 'split': pt._private_filter_on()}
 
 
 _ISO_DAY = re.compile(r'\d{4}-\d{2}-\d{2}')

@@ -9498,6 +9498,11 @@ input.palace-select { cursor: text; padding-right: 8px; min-width: 16ch; }
 }
 .palace-addfact-form textarea:focus { outline: none; border-color: #c39df5; }
 .palace-addfact-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.palace-addfact-priv { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 0.85rem; cursor: pointer; }
+.palace-addfact-splitoff { margin-top: 4px; font-size: 0.75rem; color: var(--warning, #d9822b); }
+.palace-addfact-local { margin-left: 6px; }
+/* a private person's facts are all private with them: the second button would say nothing new */
+.palace-ent-modal.is-private-ent .palace-addfact-local, .palace-ent-modal.is-private-ent .palace-addfact-priv { display: none; }
 
 /* ── Self view (L0) — the self sheet. Visually distinct: section cards in a
       responsive grid, live dashboard up top, autosave textareas.

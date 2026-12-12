@@ -189,6 +189,33 @@ def _installed(spec):
         return False
 
 
+def _see_user_site() -> bool:
+    """Put the account's own package folder on this process's path when pip
+    has just made it. True when the path grew.
+
+    pip, run as an account that cannot write the interpreter's own
+    site-packages (a system Python: Docker's image, a bare Linux install),
+    installs into the user site folder instead. The interpreter puts that
+    folder on the path at start only when it is there, so on the first such
+    install the new packages could not be found until a restart, and an
+    install that had worked was reported as failed. Added the way the
+    interpreter would have (its .pth files too)."""
+    import site
+    try:
+        folder = site.getusersitepackages() if site.ENABLE_USER_SITE else ''
+        if not folder or not os.path.isdir(folder) or folder in sys.path:
+            return False
+        site.addsitedir(folder)
+        return folder in sys.path
+    except Exception as e:
+        logger.debug(f"[EXTRAS] the user site folder could not be added: {e}")
+        return False
+
+
+CONTAINER_NOTE = ("Installed inside this container: a new container (docker compose pull, or down and up) "
+                  "starts without it. Press Install again then.")
+
+
 def status():
     """Every set: {name: {label, note, installed, restart, job}}. `job` is
     the install in flight or the last one, when it was for that set."""
@@ -333,13 +360,18 @@ def _install(job, spec):
                 raise ExtraError("pip took too long and was stopped.")
         if code:
             raise ExtraError(f"pip failed (exit {code}). The log is user/logs/{log_path.name}.")
-        if not _installed(spec):
+        if not _installed(spec) and not (_see_user_site() and _installed(spec)):
             raise ExtraError("pip finished, but the packages still cannot be found. The log may say why.")
+        # In a container the packages are in the container, not in the image
+        # or on a mounted folder: say so where the person is looking.
+        note = CONTAINER_NOTE if paths.in_container() else ''
         with _lock:
             job.update(state='done', installed=True)
-        logger.info(f"[EXTRAS] installed '{job['name']}'")
+            if note:
+                job['lines'].append(note)
+        logger.info(f"[EXTRAS] installed '{job['name']}'" + (f". {note}" if note else ''))
         if job.get('nid'):
-            notify.finish(job['nid'], title=f"{spec['label']}: installed")
+            notify.finish(job['nid'], title=f"{spec['label']}: installed", body=note or None)
         if spec.get('after'):
             globals()[spec['after']]()
         if spec.get('plugin'):

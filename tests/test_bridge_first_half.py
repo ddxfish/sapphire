@@ -561,3 +561,112 @@ def test_boards_are_not_sent_the_key_in_the_clear_when_the_list_of_those_that_si
     monkeypatch.setattr(S, '_signed', None)
     monkeypatch.setattr(S, '_signed_unread', False)
     assert S._signs('never-seen') is False              # no file at all: a new install, nothing signs yet
+
+
+# ── A data folder that cannot be written (the Docker session, 2026-12-12) ──
+# `docker compose up` with the three folders not made first: Docker makes them as root, the app runs as
+# user id 1000, and the start died five times on "No such file: user/logs/sapphire.log", then for ever.
+
+def _cannot_write_here(folder):
+    """A folder this test's own user cannot write (never true for root, or on Windows)."""
+    folder.chmod(0o555)
+    return not os.access(folder, os.W_OK)
+
+
+def _logging_stand_in(tmp_path, port=None):
+    app, env = _stand_in(tmp_path, port=port)
+    for name in ('sapphire_logging.py', 'redact.py'):
+        (app / 'core' / name).write_bytes((ROOT / 'core' / name).read_bytes())
+    env.pop('PYTEST_CURRENT_TEST', None)        # the child is an app, not a test: it opens its log file
+    return app, env
+
+
+def test_unwritable_says_nothing_about_a_folder_it_can_write_or_one_that_is_not_there(tmp_path):
+    from core import paths
+    folder = tmp_path / 'data'           # (tmp_path itself is not empty: a suite fixture keeps a folder in it)
+    folder.mkdir()
+    assert paths.unwritable(folder) == ''
+    assert list(folder.iterdir()) == [], "the attempt left a file behind"
+    assert paths.unwritable(tmp_path / 'not-made-yet') == ''
+    assert not (tmp_path / 'not-made-yet').exists(), "asking made the folder (a stranded restore has none on purpose)"
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='permission bits')
+def test_unwritable_gives_the_os_reason_and_the_two_ids(tmp_path, monkeypatch):
+    from core import paths
+    folder = tmp_path / 'user'
+    folder.mkdir()
+    if not _cannot_write_here(folder):
+        pytest.skip('this account writes everywhere')
+    try:
+        monkeypatch.setattr(paths, 'in_container', lambda: False)
+        monkeypatch.setattr(paths.os, 'getuid', lambda: folder.stat().st_uid + 1)
+        bare = paths.unwritable(folder)
+        assert bare.startswith(f'Sapphire cannot make files in its data folder ({folder}): Permission denied.')
+        assert f'belongs to user id {folder.stat().st_uid}' in bare and 'docker' not in bare.lower()
+        assert bare.endswith('Nothing was changed.')
+        monkeypatch.setattr(paths, 'in_container', lambda: True)
+        boxed = paths.unwritable(folder)
+        me = folder.stat().st_uid + 1
+        assert f'sudo chown -R {me}:{me} sapphire-data sapphire-backups sapphire-config' in boxed
+        assert 'docker compose restart' in boxed
+        boxed.encode('cp1252')
+    finally:
+        folder.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='permission bits')
+def test_a_data_folder_that_cannot_be_written_is_one_refusal_in_words(tmp_path):
+    """A bare install: no traceback, no five restarts, exit 44."""
+    app, env = _logging_stand_in(tmp_path)
+    if not _cannot_write_here(app / 'user'):
+        pytest.skip('this account writes everywhere')
+    try:
+        r = subprocess.run([sys.executable, 'main.py'], cwd=app, env=env, capture_output=True, text=True, timeout=60)
+    finally:
+        (app / 'user').chmod(0o755)
+    said = r.stdout + r.stderr
+    assert r.returncode == 44, said[-800:]
+    assert 'Sapphire cannot make files in its data folder' in said and 'Permission denied' in said
+    assert 'Traceback' not in said and 'Crashed' not in said and 'Restarting in' not in said, said[-800:]
+    assert 'Not restarting' in said and 'Refusal page' not in said
+    assert list((app / 'user').iterdir()) == []
+
+
+def test_a_start_that_fails_on_its_log_for_another_reason_is_still_a_crash(tmp_path):
+    """The folder CAN be written, so nothing is refused in its name: an OSError at the logging import that
+    the question cannot explain is raised as before."""
+    app, env = _logging_stand_in(tmp_path)
+    (app / 'core' / 'sapphire_logging.py').write_text('raise OSError(5, "the disk said no")\n')
+    env['SAPPHIRE_INSTANCE_LOCK'] = 'v2:1'      # the app alone, as the runner's child
+    r = subprocess.run([sys.executable, 'sapphire.py'], cwd=app, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and 'the disk said no' in r.stderr and 'cannot make files' not in r.stderr, r.stderr[-600:]
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='signals, permission bits')
+def test_in_a_container_a_folder_that_cannot_be_written_is_a_page_not_a_restart_loop(tmp_path):
+    port = _free_port()
+    app, env = _logging_stand_in(tmp_path, port=port)
+    if not _cannot_write_here(app / 'user'):
+        pytest.skip('this account writes everywhere')
+    proc = subprocess.Popen([sys.executable, 'main.py'], cwd=app, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    try:
+        code = body = None
+        for _ in range(150):
+            if proc.poll() is not None:
+                break
+            try:
+                code, body, _h = _ask(f'http://127.0.0.1:{port}/api/health')
+                break
+            except OSError:
+                time.sleep(0.1)
+        assert proc.poll() is None, proc.stdout.read()[-800:]
+        reason = json.loads(body)['reason']
+        assert code == 503 and 'cannot make files in its data folder' in reason and 'sudo chown -R' in reason, body
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(15) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        (app / 'user').chmod(0o755)

@@ -198,3 +198,65 @@ def test_the_page_asks_for_a_set_by_name_so_plugin_sets_install():
     with patch.object(pl, 'plugin_loader', _loader_with({'extra': {'label': 'Big', 'pip': ['bigthing>=2'], 'modules': ['bigthing']}})):
         d = extras.describe('plugin:demo')
     assert set(d) >= {'label', 'note', 'restart', 'installed'} and d['label'] == 'Big'
+
+
+# ── pip fell back to the user site folder (the Docker session, 2026-12-12) ──
+
+@pytest.fixture
+def user_site(tmp_path):
+    """A user site folder that is not there yet, as on a first install under a system Python."""
+    import site
+    import sys
+    folder = tmp_path / 'home' / '.local' / 'site-packages'
+    before = list(sys.path)
+    with patch.object(site, 'getusersitepackages', lambda: str(folder)), patch.object(site, 'ENABLE_USER_SITE', True):
+        yield folder
+    sys.path[:] = before
+    sys.modules.pop('d2_only_in_the_user_site', None)
+    importlib.invalidate_caches()
+
+
+def _install_into(folder, code=0, container=False):
+    def popen(cmd, **kw):
+        folder.mkdir(parents=True)                                  # pip makes the folder and puts the package in it
+        (folder / 'd2_only_in_the_user_site.py').write_text('HERE = True\n')
+        return FakePip(['Defaulting to user installation because normal site-packages is not writeable\n',
+                        'Successfully installed d2-0.1\n'], code)
+    one = {'label': 'A test set', 'file': 'install/requirements-flash.txt', 'modules': ('d2_only_in_the_user_site',),
+           'note': '', 'restart': False}
+    with patch.dict(extras.EXTRAS, {'d2': one}), patch.object(extras.subprocess, 'Popen', popen), \
+            patch.object(extras.paths, 'in_container', lambda: container):
+        assert extras.start('d2')['state'] == 'running'
+        for _ in range(300):
+            if extras.state('d2')['state'] != 'running':
+                break
+            time.sleep(0.01)
+        return extras.state('d2')
+
+
+def test_an_install_that_landed_in_the_user_site_folder_is_found_without_a_restart(user_site):
+    """It was reported as failed ("the packages still cannot be found") although pip had installed them:
+    the folder did not exist when this process started, so it was not on its path."""
+    import sys
+    assert str(user_site) not in sys.path
+    st = _install_into(user_site)
+    assert st['state'] == 'done' and st['installed'] is True, st
+    assert str(user_site) in sys.path
+    import d2_only_in_the_user_site
+    assert d2_only_in_the_user_site.HERE
+    assert extras.CONTAINER_NOTE not in st['lines']
+
+
+def test_in_a_container_the_person_is_told_it_lasts_only_as_long_as_the_container(user_site):
+    st = _install_into(user_site, container=True)
+    assert st['state'] == 'done' and st['lines'][-1] == extras.CONTAINER_NOTE
+    extras.CONTAINER_NOTE.encode('cp1252')
+
+
+def test_the_user_site_folder_is_not_looked_at_when_the_account_has_none(user_site):
+    """An environment with the user site switched off (a venv): nothing is added, and pip that lies is still caught."""
+    import site
+    import sys
+    with patch.object(site, 'ENABLE_USER_SITE', False):
+        st = _install_into(user_site)
+    assert st['state'] == 'failed' and 'still cannot be found' in st['error'] and str(user_site) not in sys.path

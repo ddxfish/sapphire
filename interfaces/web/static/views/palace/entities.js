@@ -9,7 +9,7 @@ import { listScopes } from '../../shared/scope-api.js';
 import { escHtml, escAttr, timeAgo, scopeForChatTab, subscribeMindDomain } from '../../shared/mind-common.js';
 import { setupModalClose } from '../../shared/modal.js';
 import * as ui from '../../ui.js';
-import { PALACE_TABS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, labelChip, keyPill, metaPanel, privToggle, bindPrivToggles, describeScopeForDelete, transferButtons, bindTransfer, rememberMindScope, recallMindScope } from './common.js';
+import { SPLIT_OFF_NOTE, PALACE_TABS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, labelChip, keyPill, metaPanel, privToggle, bindPrivToggles, describeScopeForDelete, transferButtons, bindTransfer, rememberMindScope, recallMindScope } from './common.js';
 import { snapFocus, snapScroll } from '../../shared/dom-guard.js';
 
 const SCOPE_KEY = 'memory_scope';
@@ -296,9 +296,15 @@ async function showEntityModal(eid) {
                     </div>`).join('') || '<div class="mind-empty">No entries yet</div>'}
                 <div class="palace-tier-section">
                     <button class="mind-btn" id="pal-ent-addfact">+ Add fact</button>
+                    <button class="mind-btn palace-addfact-local" id="pal-ent-addlocal" title="A fact only your local (private) models are shown. Cloud models are told one more exists, not what it says.">+ Add local-only fact \u{1F3E0}</button>
                     <div class="palace-addfact-form" hidden>
                         <textarea id="pal-ent-facttext" rows="3" maxlength="512"
                                   placeholder="New fact about ${escHtml(ent.name)} (max 512 chars) — commits with Save below"></textarea>
+                        <label class="palace-addfact-priv">
+                            <input type="checkbox" id="pal-ent-factpriv">
+                            <span>\u{1F3E0} Local models only: not shown to a cloud model</span>
+                        </label>
+                        ${data.split === false ? `<div class="palace-addfact-splitoff">${escHtml(SPLIT_OFF_NOTE)}</div>` : ''}
                         <div class="palace-addfact-actions">
                             <button class="mind-btn-sm" id="pal-ent-factcancel">Cancel</button>
                         </div>
@@ -406,10 +412,18 @@ async function showEntityModal(eid) {
             if (factText) {
                 // entity by NAME — after a rename the old name would mint a
                 // fresh entity, so the fact follows the new name.
-                await palaceSend('chunks', 'POST', {
+                const localOnly = overlay.querySelector('#pal-ent-factpriv').checked;
+                const r = await palaceSend('chunks', 'POST', {
                     content: factText, scope: ent.scope, layer: 'entities',
                     entity: newName || ent.name,
+                    ...(localOnly ? { private: true } : {}),
                 });
+                if (localOnly && r && r.split === false) {
+                    ui.showToast(`Saved, marked for private models. ${SPLIT_OFF_NOTE}`, 'info');
+                    overlay.remove();
+                    renderEntities();
+                    return;
+                }
             }
             ui.showToast('Saved', 'success');
             overlay.remove();
@@ -419,18 +433,27 @@ async function showEntityModal(eid) {
 
     // + Add fact: inline form, not a JS prompt (Krem, 2026-07-11 — big-text
     // entry always gets a real textarea).
+    // "+ Add local-only fact" is the same form with its tick set: a fact kept
+    // for private models from its first moment (a fact added plain was public
+    // until the card was saved, reopened and its house button found).
     const factForm = overlay.querySelector('.palace-addfact-form');
     const factBtn = overlay.querySelector('#pal-ent-addfact');
-    factBtn.addEventListener('click', () => {
+    const localBtn = overlay.querySelector('#pal-ent-addlocal');
+    const factPriv = overlay.querySelector('#pal-ent-factpriv');
+    const openFact = (localOnly) => {
+        factPriv.checked = localOnly;
         factForm.hidden = false;
-        factBtn.hidden = true;
+        factBtn.hidden = localBtn.hidden = true;
         overlay.querySelector('#pal-ent-facttext').focus();
-    });
+    };
+    factBtn.addEventListener('click', () => openFact(false));
+    localBtn.addEventListener('click', () => openFact(true));
     overlay.querySelector('#pal-ent-factcancel').addEventListener('click', () => {
         // Clear on cancel — hidden text must not silently ride the footer Save.
         overlay.querySelector('#pal-ent-facttext').value = '';
+        factPriv.checked = false;
         factForm.hidden = true;
-        factBtn.hidden = false;
+        factBtn.hidden = localBtn.hidden = false;
     });
 
     // Fact ✕ deletes IN PLACE (no modal re-render — a re-render from the

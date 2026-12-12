@@ -1897,15 +1897,119 @@ def _read_by_others() -> bool:
         return True
 
 
+SPLIT_SETTING = 'private_model_filter'
+
+
+def _settings_file():
+    """Where the loader keeps this plugin's settings (core/plugin_loader.py get_plugin_settings)."""
+    return paths.user('webui', 'plugins', 'mindpalace.json')
+
+
+def _split_stored():
+    """The memory split's switch as the settings FILE holds it: True, False,
+    or None when no yes or no was ever written there. Raises when the file is
+    there and cannot be read. Read from the file, not through the loader's
+    merged view: that view cannot tell "never written" from the manifest
+    default, and answers a file it cannot read with the defaults."""
+    path = _settings_file()
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError('not a settings object')
+    said = data.get(SPLIT_SETTING)
+    return said if isinstance(said, bool) else None
+
+
 def _private_filter_on() -> bool:
-    """private_model_filter (default ON). Off = every model reads every row on
-    THIS Sapphire; rows are still stamped. Unreadable setting = on."""
+    """The memory split (private_model_filter). Off = every model reads every
+    row on THIS Sapphire; rows are still stamped, so switching it on later
+    also covers what was written before.
+
+    ONLY AN EXPLICIT `false` IN THE FILE TURNS IT OFF. Never written, a file
+    that cannot be read, anything that is not a yes or a no: ON. Since 2.18
+    the switch STARTS off, and that is done by WRITING the `false`, never by
+    reading an absence as one. Two hands write it: the person's (Settings >
+    Behavior, Mind > Settings) and settle_split() at start, which writes
+    `false` only for a memory that holds nothing kept for private models.
+    The setting has NO default in the manifest on purpose: a default is
+    seeded into a settings file that is missing (a reset, a restore) and
+    would have switched the split off over rows that are kept."""
     try:
-        from core.plugin_loader import plugin_loader
-        return plugin_loader.get_plugin_settings('mindpalace').get(
-            'private_model_filter', True) is not False
+        return _split_stored() is not False
     except Exception:
         return True
+
+
+def _holds_private_rows() -> bool:
+    """Is anything here kept for private models: a memory, a person, a day, a
+    goal, something in the trash, a library document, or a ledger line about
+    one (the ledger quotes what it records and is never pruned: a private
+    memory deleted for good months ago is still quoted there, and the ledger's
+    tail is in her wake sheet)? Raises when it cannot be asked (her memory is
+    closed)."""
+    if not _ensure_db():
+        raise RuntimeError('her memory is not open')
+    with _get_connection() as conn:
+        cur = conn.cursor()
+        if cur.execute('SELECT 1 FROM chunks WHERE wr_private = 1 LIMIT 1').fetchone():
+            return True
+        if cur.execute('SELECT 1 FROM entities WHERE wr_private = 1 LIMIT 1').fetchone():
+            return True
+        if cur.execute('SELECT 1 FROM ledger WHERE wr_private = 1 LIMIT 1').fetchone():
+            return True
+        if cur.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks_trash'").fetchone():
+            have = {r[1] for r in cur.execute('PRAGMA table_info(chunks_trash)').fetchall()}
+            marks = [f'COALESCE({c}, 0) = 1' for c in ('wr_private', 'entity_private') if c in have]
+            if marks and cur.execute(f"SELECT 1 FROM chunks_trash WHERE {' OR '.join(marks)} LIMIT 1").fetchone():
+                return True
+    from plugins.mindpalace.tools import library
+    if library.get_db_path().exists():          # never made here: a library that is not there holds nothing
+        with library.get_connection() as conn:
+            for table in ('documents', 'documents_trash'):
+                have = {r[1] for r in conn.execute(f'PRAGMA table_info({table})').fetchall()}
+                if 'wr_private' in have and conn.execute(
+                        f'SELECT 1 FROM {table} WHERE wr_private = 1 LIMIT 1').fetchone():
+                    return True
+    return False
+
+
+def settle_split():
+    """Write the memory split's switch down for an install that never had a
+    yes or a no in its file, once, at start (hooks/ready.py).
+
+    Before 2.18 the split was on unless switched off, so such an install has
+    it ON today. It keeps it (`true`) when its memory holds anything kept for
+    private models; an install that holds nothing of the kind (a new one,
+    too) gets the starting point (`false`): nothing is there to show. A
+    memory that cannot be asked (closed, damaged) is kept ON, written down,
+    so the switch on the page never shows off over a split that is on. A
+    settings file that cannot be read or written = nothing is written, the
+    split stays on, and the next start asks again.
+    Returns True / False for what it wrote, None when it wrote nothing."""
+    try:
+        if _split_stored() is not None:
+            return None
+        found = []
+
+        @acting.each('boot')                    # each person's own memory is asked, as them
+        def look():
+            found.append(_holds_private_rows())
+        try:
+            look()
+            keep = any(found)
+        except Exception as e:
+            logger.warning(f"[MINDPALACE] memory split: her memory could not be asked ({e}); kept on")
+            keep = True
+        from core.routes.plugins import patch_plugin_settings
+        patch_plugin_settings('mindpalace', {SPLIT_SETTING: keep})
+        logger.info("[MINDPALACE] memory split: " + (
+            "kept ON (this memory already holds private-model rows; the switch is in Settings > Behavior)" if keep
+            else "starts OFF (nothing here is kept for private models; the switch is in Settings > Behavior)"))
+        return keep
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] memory split: its switch could not be written down ({e}); it stays ON")
+        return None
 
 
 def reader_private() -> bool:
@@ -2920,7 +3024,10 @@ SELECT_CHUNK = ('SELECT c.id, c.content, c.created, c.label, c.layer, e.name '
 def _save_memory(content: str, scope: str, layer: str = None, entity: str = None,
                  label: str = None, favorite: bool = False, private_key: str = None,
                  chunk_index: int = None, added_by: str = None, meta_extra: dict = None,
-                 source: str = None, when: str = None) -> tuple:
+                 source: str = None, when: str = None, private: bool = False) -> tuple:
+    # private: the person, in the app, keeps this row for private models from
+    # its first moment (the "local models only" tick on a card). It can only
+    # mark: False leaves the stamp to the writer's provider, as ever.
     # added_by/meta_extra/source are the layer_api seam (plugin-authored
     # writes): provenance marker, custom meta fields, and the sync
     # reconciliation key (chunks.source = e.g. a vault note path).
@@ -3129,7 +3236,7 @@ def _save_memory(content: str, scope: str, layer: str = None, entity: str = None
                  embedding_blob, embedding_provider, embedding_dim, chunk_index, source)
             )
             chunk_id = cursor.lastrowid
-            _stamp_writer(cursor, chunk_id)
+            _stamp_writer(cursor, chunk_id, private=True if private is True else None)
             if mention_ids:
                 try:
                     md.seed_edges(cursor, chunk_id, mention_ids, now)

@@ -292,8 +292,7 @@
         "key": "private_model_filter",
         "type": "boolean",
         "label": "Keep private-model memories from cloud models",
-        "default": true,
-        "help": "Every memory records which model wrote it, whether that model was a private one (the 'Local / private server' box on the model in Settings > LLM) and which Sapphire wrote it. On: a memory written under a private model, or one you marked on the Memories page, is not shown to a model that is not private; she is told how many matched and who wrote them, nothing more. Off: every model reads every memory on this Sapphire (the marks are still recorded). A filter, not a vault: memories are not encrypted, what she said aloud about one stays in the chat, and the self sheet is always shown.",
+        "help": "Off (how it starts): every model reads every memory. Every memory records which model wrote it, whether that model was a private one (the 'Local / private server' box on the model in Settings > LLM) and which Sapphire wrote it. On: a memory written under a private model, or one you marked on the Memories page, is not shown to a model that is not private; she is told how many matched and who wrote them, nothing more. The marks are recorded either way, so switching this on later also covers what was written before, and switching it off shows it all again. A filter, not a vault: memories are not encrypted, what she said aloud about one stays in the chat, and the self sheet is always shown.",
         "tab": "Memories"
       },
       {

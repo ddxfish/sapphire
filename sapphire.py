@@ -94,7 +94,20 @@ if sys.platform == 'win32':
     os.environ.setdefault("HF_HOME", str(_paths.user("models", "hf")))
 
 # CRITICAL: Import logging setup FIRST before any core modules
-import core.sapphire_logging
+try:
+    import core.sapphire_logging
+except OSError:
+    # The first things a start makes are the log folder and the log. A data
+    # folder that cannot be written (in Docker: a mount Docker made as root
+    # because the folders were not there) ended here in a traceback about a
+    # missing log file, five times, and in a container for ever. Asked only
+    # now that the start HAS failed (core/paths.py unwritable): words and exit
+    # 44, which the runner does not restart on and a container shows as a page.
+    _why = _paths.unwritable() if __name__ == "__main__" else ''
+    if not _why:
+        raise
+    print(_why, file=sys.stderr, flush=True)
+    sys.exit(44)
 import logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

@@ -91,3 +91,24 @@ def test_one_key_sent_leaves_the_palaces_other_settings_alone(tmp_path, monkeypa
     merged = routes.patch_plugin_settings('mindpalace', {'private_model_filter': False})
     assert merged == {'daily_enabled': False, 'librarian_enabled': True, 'private_model_filter': False}
     assert json.loads((tmp_path / 'mindpalace.json').read_text(encoding='utf-8')) == merged
+
+
+def test_the_split_starts_off_by_a_written_false_and_the_pages_say_what_a_mark_means():
+    """2.18: the switch starts off. The palace reads only a written `false` as off (its own tests hold
+    that); here, the pages: the tab says both states, a card can add a fact that is private from its
+    first moment, and a mark made while the split is off says that every model still reads the row."""
+    tab = _src('views/settings-tabs/behavior.js')
+    assert 'Off: every model reads every memory.' in tab
+    manifest = json.loads((ROOT / 'core/plugins/mindpalace/plugin.json').read_text(encoding='utf-8'))
+    field = next(f for f in manifest['capabilities']['settings'] if f.get('key') == 'private_model_filter')
+    assert 'default' not in field, "a default is seeded into a missing settings file: it would write the split off"
+    card = _src('views/palace/entities.js')
+    assert 'id="pal-ent-addlocal"' in card and 'id="pal-ent-factpriv"' in card
+    assert "...(localOnly ? { private: true } : {})," in card         # sent only when ticked
+    assert "factPriv.checked = false;" in card                         # Cancel clears the tick with the text
+    common = _src('views/palace/common.js')
+    assert "if (on && r && r.split === false)" in common and 'export const SPLIT_OFF_NOTE' in common
+    assert 'markedToast(ui, on, r' in _src('views/palace/daily.js')
+    # Mind > Settings draws the same switch from the manifest: never written = ON there too, or saving another
+    # setting on that form writes the false
+    assert "...(f.key === 'private_model_filter' ? { default: true } : {})" in _src('views/palace/admin.js')

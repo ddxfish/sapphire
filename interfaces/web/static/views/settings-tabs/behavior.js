@@ -30,7 +30,7 @@ export default {
                 <div class="setting-row">
                     <div class="setting-label">
                         <div class="setting-label-row"><label for="behavior-split">${escapeHtml(split.label || 'Memory split')}</label></div>
-                        <div class="setting-help" id="behavior-split-note">A memory written under a model you marked private is not shown to a cloud model. Saves at once. Also in Mind › Settings.</div>
+                        <div class="setting-help" id="behavior-split-note">Off: every model reads every memory. On: a memory written under a model you marked private, or one you marked \u{1F3E0} yourself, is not shown to a cloud model, the ones from before today too. Saves at once. Also in Mind › Settings.</div>
                         ${split.help ? `<details class="setting-help"><summary style="cursor:pointer">More</summary>${escapeHtml(split.help)}</details>` : ''}
                     </div>
                     <div class="setting-input">
@@ -46,7 +46,7 @@ export default {
         const box = el.querySelector('#behavior-split');
         if (!box) return;
         try {
-            box.checked = (await pluginsAPI.getSettings(PALACE))[SPLIT] !== false;   // the palace's own reading: on unless false
+            box.checked = (await pluginsAPI.getSettings(PALACE))[SPLIT] !== false;   // the palace's own reading: on unless false (it starts off by a written false, palace_tools.settle_split)
             box.disabled = false;
         } catch {
             const note = el.querySelector('#behavior-split-note');

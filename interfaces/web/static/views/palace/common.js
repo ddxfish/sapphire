@@ -235,6 +235,15 @@ export function writerText(writer) {
         .filter(Boolean).join(' ');
 }
 
+// What to say when something was just marked: with the memory split off
+// (how it starts) the mark is recorded and every model still reads the row.
+// The routes answer `split` (is the split on) with every mark.
+export const SPLIT_OFF_NOTE = 'The memory split is off, so every model still reads it. Switch it on in Settings \u203A Behavior.';
+export function markedToast(ui, on, r, kept = 'Kept for private models only', released = 'Released to every model') {
+    if (on && r && r.split === false) ui.showToast(`Marked for private models. ${SPLIT_OFF_NOTE}`, 'info');     // a flash: a warning would be a row in the bell each time
+    else ui.showToast(on ? kept : released, 'success');
+}
+
 function privTitle(on) {
     return on ? 'Private models only: not shown to a cloud model. Click to release it to every model.'
               : 'Shown to every model. Click to keep it for private models only.';
@@ -249,11 +258,11 @@ export function bindPrivToggles(el, ui, onChange) {
             const on = !btn.classList.contains('is-priv');
             const path = { entity: 'entities', doc: 'library/documents' }[btn.dataset.kind] || 'chunks';
             try {
-                await palaceSend(`${path}/${btn.dataset.id}/private`, 'POST', { private: on });
+                const r = await palaceSend(`${path}/${btn.dataset.id}/private`, 'POST', { private: on });
                 btn.classList.toggle('is-priv', on);
                 btn.setAttribute('aria-pressed', on);
                 btn.title = privTitle(on);
-                ui.showToast(on ? 'Kept for private models only' : 'Released to every model', 'success');
+                markedToast(ui, on, r);
             } catch (e) { ui.showToast(`Could not change it: ${e.message}`, 'error'); return; }
             if (onChange) await onChange();
         });

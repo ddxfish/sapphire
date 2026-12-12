@@ -8,7 +8,8 @@
 #   43 = Another Sapphire is running (instance lock or web port held) - not restarted
 #   44 = Configuration error (web host, port or certificate), or a data folder a
 #        newer version moved (core/layout.py) that nobody asked to be taken
-#        back (core/rollback.py) - not restarted
+#        back (core/rollback.py), or one that cannot be written
+#        (core/paths.py unwritable) - not restarted
 #   *  = Crash/error
 #
 # Signal exit codes (treated as clean shutdown):
@@ -137,6 +138,17 @@ def _not_ours() -> str:
     except Exception as e:
         return f"The data folder could not be looked at ({type(e).__name__}: {e})."
     return ''
+
+
+def _cannot_write() -> str:
+    """Why the data folder cannot be written, '' when it can (core/paths.py).
+    Asked only after the app has ended with 44: the app decided, this is the
+    reason for the page. Standard library only."""
+    try:
+        from core import paths as _paths
+        return _paths.unwritable()
+    except Exception:
+        return ''
 
 
 _refusal = ''       # what _not_ours() said before the last start: the refusal page's words
@@ -403,7 +415,8 @@ def main():
             log("Not restarting: " + ("another Sapphire holds the instance lock or the web port"
                                       if exit_code == EXIT_ANOTHER_INSTANCE else
                                       "configuration error (web host, port or certificate), or a data folder "
-                                      "a newer version moved: see the lines above"), RED)
+                                      "this version cannot use (a newer version moved it, or it cannot be "
+                                      "written): see the lines above"), RED)
             # In a container, a data folder this version does not open is not
             # left to the restart policy (see _serve_refusal). Asked again NOW:
             # the runner's own steps before this start may have changed the
@@ -411,7 +424,7 @@ def main():
             # not come up, which a restart can heal and a page would only hide.
             if exit_code == EXIT_CONFIG and _in_container():
                 global _refusal
-                _refusal = _not_ours()
+                _refusal = _not_ours() or _cannot_write()
                 if _refusal:
                     _serve_refusal()        # until the container is stopped
                     sys.exit(0 if _runner_stopping else exit_code)

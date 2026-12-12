@@ -66,6 +66,52 @@ def data_base() -> Path:
     return _base
 
 
+def in_container() -> bool:
+    """A Docker or hosted image: the three signs the runner reads (main.py _in_container)."""
+    return bool(os.environ.get('SAPPHIRE_DOCKER') or os.environ.get('SAPPHIRE_MANAGED')) or os.path.exists('/.dockerenv')
+
+
+def unwritable(folder=None) -> str:
+    """Why this Sapphire cannot make a file in its data folder, in words for
+    the person; '' when it can, or when the folder is not there (a first start
+    makes it).
+
+    A real attempt, not a reading of permission bits: those lie on network
+    mounts and under ACLs, and a wrong "no" would refuse a start that works.
+    So it is asked only AFTER a start has already failed on the folder
+    (sapphire.py at the logging import; the runner, for the page it serves in
+    a container), never before one. The file it makes has no name and is gone
+    when the call returns."""
+    folder = Path(folder) if folder is not None else user()
+    if not folder.is_dir():
+        return ''
+    try:
+        import tempfile
+        with tempfile.TemporaryFile(dir=folder):
+            return ''
+    except OSError as e:
+        why = e.strerror or type(e).__name__
+    lines = [f"Sapphire cannot make files in its data folder ({folder}): {why}."]
+    me = owner = None
+    try:
+        me, owner = os.getuid(), folder.stat().st_uid
+    except (AttributeError, OSError):
+        pass                                # Windows has no user ids; a folder that cannot be asked
+    if me is not None and me != owner:
+        lines.append(f"It runs as user id {me}, and the folder belongs to user id {owner}.")
+    if in_container():
+        own = me if me is not None else 1000
+        lines.append("In Docker, the three folders beside docker-compose.yml must belong to the id it runs as "
+                     "(Docker makes them as root when they were not there). On the host, in that folder:\n"
+                     f"    sudo chown -R {own}:{own} sapphire-data sapphire-backups sapphire-config\n"
+                     "    docker compose restart")
+    else:
+        lines.append("Give the folder back to the account that starts Sapphire (it may have been started once as "
+                     "root or administrator), or free space on a full disk. Then start Sapphire again.")
+    lines.append("Nothing was changed.")
+    return '\n'.join(lines)
+
+
 # Fixed at import like every other module's constants, and kept under these
 # names: 37 files import them.
 USER_PLUGINS_DIR = Path(_base, 'user', 'plugins')

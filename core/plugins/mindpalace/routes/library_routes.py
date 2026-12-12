@@ -292,7 +292,7 @@ def set_document_private(did=None, body=None, **_):
     ok, err = _lib().set_document_private(did, private)
     if not ok:
         return {'error': err}, (404 if err == 'Not found' else 400)
-    return {'success': True, 'private': private}
+    return {'success': True, 'private': private, 'split': _pt()._private_filter_on()}
 
 
 def delete_document(did=None, query=None, **_):

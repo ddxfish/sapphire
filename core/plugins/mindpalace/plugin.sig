@@ -2,15 +2,15 @@
   "plugin": "mindpalace",
   "version": "1.3.0",
   "files": {
-    "README.md": "sha256:a0c2328476d751ac92b692c94feb7cb4fa6f849c49762ce87b24779e364bf280",
+    "README.md": "sha256:c47491f8148b14db994eca69c44a761277ca5ad4f2f4de440c168c6d38a8b00a",
     "hooks/chat_vaulted.py": "sha256:866fb3f432f6406e704764bc81537c9e72404b0f37523f65cfcba88a5164f4f2",
-    "hooks/ready.py": "sha256:1a1379c1ff05c86fd6347c4bb9d0cd86775c7a105668e01d4bac22cea1c11519",
-    "plugin.json": "sha256:435fecdcc1d03b860f91642ea801fdd220c59363e9008abbe2f282d7f863b4ad",
-    "routes/browse.py": "sha256:17599c97c4643c050d0ac8dba5767e007ef6adefd6087b37ffc0c7553699e9f0",
-    "routes/daily_routes.py": "sha256:214377f0f48b2b235d9ef227431be509a1d78775221fb38d1ff972a695e921d5",
+    "hooks/ready.py": "sha256:7208e0222d53f4da0afe9f84905f12030e27e95645041db0df5edfb32bcfa67b",
+    "plugin.json": "sha256:26d9b472f6812122aec581669a2f5e3a7ff4c7e2d7dfd72cbc5240f33b21c288",
+    "routes/browse.py": "sha256:569066b1fa1928c27cccc1cc8dace03a38354a88efeb9ba14246c606975752f6",
+    "routes/daily_routes.py": "sha256:b7c1d158162ac1a8ec8b77eb23dd1692791b68c9d2c8ed05e372881c6243af1f",
     "routes/goals_routes.py": "sha256:31db18b91276de79ac6253774dd41d209e8adf5a07a61371742ff24df55c032b",
     "routes/import_routes.py": "sha256:46a3766ade9843c30ad2569b29a9b795753f21cce16b1643ee515de39fc4a9b9",
-    "routes/library_routes.py": "sha256:9fcd94204923f79538d23c14fc01a0d25a58feced965dab3d5cf337cc697409c",
+    "routes/library_routes.py": "sha256:10e81f6bb02454a3f96cf53bf1d9f4a2bfb4a83754017f753b217a6c3816d841",
     "routes/scopes.py": "sha256:f77a46d88c3bc9deca311067903ddd0b15477f7e7ba9f7f2cc7a0df8cb986e32",
     "routes/self_routes.py": "sha256:5a2d016e905356cb9267ea206e7c1695f25ee273ecbe8430e5fc6dfccd555380",
     "routes/transfer.py": "sha256:790ad61a422a9cb0a465b00c58f0bb9f97f6402af57ff39edee26818fa92af65",
@@ -56,7 +56,7 @@
     "tests/test_mindpalace_upgrade.py": "sha256:8a5e2b4f799c6afc5d2823fc7ee9f8e89aefa45d7d76c4a2b216a25fa28fd089",
     "tests/test_open_path.py": "sha256:7b8afc393885ad72428f27971f2e49d270de5255a02f6acd3d4dae646175ac39",
     "tests/test_palace_ids.py": "sha256:cbb3feb7f4be372d91153ee04baaabf6659c781e7975894856b2e23076c61ea5",
-    "tests/test_private_model.py": "sha256:dbd47bc32d54750d80638e5a5349e63f8030624ce6718905c833dc2c03118f62",
+    "tests/test_private_model.py": "sha256:56c055721bae2ca0b805f4bcf25f5f023e4030e1e1dba15033c711c6a56adac5",
     "tests/test_prompt_audit.py": "sha256:0aea0b265f6cd5c87539abd976143a0a3ea7787879b040f11af510bcf7effbe7",
     "tests/test_recurring_dates.py": "sha256:1d0a8284e58663dc23b0b065e4009df9b5fd68748b3e8a0c4ec096ade0848ff3",
     "tests/test_relative_gate.py": "sha256:d88a55dc278605b3d131d1c47b0cee5dd1693be1a06d9db225ee2d2c8d11f895",
@@ -84,7 +84,7 @@
     "tools/library.py": "sha256:3af82adad909c42fd8556c9480b7042c8fc5db4f0bbbd45f6bef90f81174e4e3",
     "tools/library_tools.py": "sha256:8eeb153bfaefde028889ff522a74e574e93e6b1b58a346cf9b49318df161509b",
     "tools/metadata.py": "sha256:aca3d89acc0625e43a4a0621982cd6c977c1b73ef7751891a988105e5f69aa8a",
-    "tools/palace_tools.py": "sha256:773cb11108093922720119912d6e2903af00a293c3ff8088143a4e3cf69f9496",
+    "tools/palace_tools.py": "sha256:d164434bc5e81fe90b824a4ccd21ac9ffff41d706bbc5285b5415a47ebe7bbb8",
     "tools/prompt_audit.py": "sha256:1f7a1bf73ef8e128e48141e35c5aea9e6bd83125036d009d2c96eb9c1d514f62",
     "tools/self_tools.py": "sha256:64a0e539cca255688355ce82805a6e31433f1b7d93bff4ce3a24348d2fc36f83",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
@@ -93,5 +93,5 @@
     "tools/trash.py": "sha256:b3ac999a1025bcb08eb2db33cbaea262e2baf80d8abb85af5159335358150a54",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "xL7GNgD8YS350LJdwzxG8BunYRipZI8ye9qDOHrfqvH99H6mUUnwKmwoJPZBOHrO5bfzXFbdP3rrQzEXekmoAw=="
+  "signature": "2Kx0V3+ZQ7ifMBpSg4MEekY8tiCmGyj3hhhMKdMVTui9NjJH4vIiCJDjWcYsM2F2QJ33DXpu6ABklIWCPv6uCQ=="
 }

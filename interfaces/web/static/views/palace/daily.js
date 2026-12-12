@@ -20,7 +20,7 @@ import { escHtml, escAttr, scopeForChatTab, subscribeMindDomain } from '../../sh
 import { showConfirm, setupModalClose } from '../../shared/modal.js';
 import { fetchWithTimeout } from '../../shared/fetch.js';
 import * as ui from '../../ui.js';
-import { PALACE_TABS, PLUGIN_LAYERS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, describeScopeForDelete, transferButtons, bindTransfer, rememberMindScope, recallMindScope, writerText } from './common.js';
+import { markedToast, PALACE_TABS, PLUGIN_LAYERS, refreshPalaceTabs, SCOPE_ENDPOINT, palaceGet, palaceSend, describeScopeForDelete, transferButtons, bindTransfer, rememberMindScope, recallMindScope, writerText } from './common.js';
 
 const LAYER = 'daily';
 const PAGE = 20;
@@ -227,8 +227,8 @@ function paint(list, forScope) {
         card.querySelector('.pal-day-priv')?.addEventListener('click', async (ev) => {
             const on = !ev.currentTarget.classList.contains('is-priv');
             try {
-                await palaceSend('days/private', 'POST', { scope: forScope, source, private: on });
-                ui.showToast(on ? 'Day kept for private models only' : 'Day released to every model', 'success');
+                const r = await palaceSend('days/private', 'POST', { scope: forScope, source, private: on });
+                markedToast(ui, on, r, 'Day kept for private models only', 'Day released to every model');
             } catch (e) { ui.showToast(`Could not change it: ${e.message}`, 'error'); }
             load(false);
         });

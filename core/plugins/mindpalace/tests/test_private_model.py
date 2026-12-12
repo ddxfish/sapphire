@@ -8,6 +8,7 @@ Package-path imports on purpose (never re-import a plugin module in a test).
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -384,7 +385,7 @@ def test_the_switch_needs_a_real_answer(palace):
         assert browse.set_private(cid=a, body=body)[1] == 400, body
         assert browse.set_entity_private(eid=1, body=body)[1] == 400, body
     assert _row(a)[2] == 1
-    assert browse.set_private(cid=a, body={'private': False}) == {'success': True, 'private': False}
+    assert browse.set_private(cid=a, body={'private': False}) == {'success': True, 'private': False, 'split': True}
     assert _row(a)[2] == 0
 
 
@@ -551,14 +552,6 @@ def test_private_fields_arriving_on_a_public_person_make_them_private(palace):
     assert _ent('Dr Lee', 'dst')[3] == 1
 
 
-def test_only_an_explicit_off_turns_the_filter_off(palace, monkeypatch):
-    from core.plugin_loader import plugin_loader
-    for stored, on in ((None, True), (0, True), ('', True), (True, True), (False, False)):
-        monkeypatch.setattr(plugin_loader, 'get_plugin_settings',
-                            lambda name, v=stored: {'private_model_filter': v})
-        assert _REAL_FILTER_ON() is on, stored
-
-
 def test_the_notice_names_a_model_not_a_path(palace):
     note = pt._hidden_note([('/home/someone/models/qwen3-32b.gguf', 'Sapphire-Purple')])
     assert 'qwen3-32b.gguf' in note and 'someone' not in note
@@ -620,7 +613,7 @@ def test_the_house_switch_on_a_library_document(palace):
         assert library_routes.set_document_private(did=doc_id, body=body)[1] == 400
     assert library_routes.set_document_private(did=99999, body={'private': True})[1] == 404
     assert library_routes.set_document_private(did=doc_id, body={'private': True}) \
-        == {'success': True, 'private': True}
+        == {'success': True, 'private': True, 'split': True}
     assert 'lab results' in json.dumps(library.catalog_data('s'))        # the app shows every document
     assert '"private": true' in json.dumps(library.catalog_data('s'))    # and says which are marked
     turn(CLOUD)
@@ -1291,3 +1284,204 @@ def test_the_contact_book_answers_for_the_model_that_will_read_the_name(palace):
     assert names() == ['Pat']                    # Auto may land anywhere
     fm.tool_context.set({'chat': 'call', 'channel': 'phone', 'provider': LOCAL})
     assert names() == ['Dr Lee', 'Pat']
+
+
+# ─── The memory split starts OFF (2.18), and nothing that was kept is shown for it ────────────────
+# Before, it was on unless switched off, and an install that never touched the switch has no value
+# in its settings file. Read as "off by default", every such install would have shown its
+# private-model rows to cloud models the day it updated.
+
+@pytest.fixture
+def split(palace, tmp_path, monkeypatch):
+    """The real reader and the real settle, on a settings file of this test's own."""
+    f = tmp_path / 'webui' / 'plugins' / 'mindpalace.json'
+    monkeypatch.setattr(pt, '_settings_file', lambda: f)
+    monkeypatch.setattr(pt, '_private_filter_on', _REAL_FILTER_ON)
+    import core.api_fastapi  # noqa: F401  (the routes import through it)
+    from core.routes import plugins as routes
+
+    def patch_settings(name, patch):
+        assert name == 'mindpalace'
+        held = json.loads(f.read_text(encoding='utf-8')) if f.exists() else {}
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({**held, **patch}), encoding='utf-8')
+        return {**held, **patch}
+    monkeypatch.setattr(routes, 'patch_plugin_settings', patch_settings)
+
+    def write(text):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding='utf-8')
+    return SimpleNamespace(file=f, write=write, read=lambda: json.loads(f.read_text(encoding='utf-8')))
+
+
+@pytest.mark.parametrize('held, on', [
+    (None, True),                                           # no file at all
+    ('{}', True), ('{"daily_enabled": true}', True),        # a file from before the switch existed
+    ('{"private_model_filter": true}', True),
+    ('{"private_model_filter": false}', False),             # the ONE way it is off
+    ('{"private_model_filter": 0}', True), ('{"private_model_filter": ""}', True),
+    ('{"private_model_filter": null}', True), ('{"private_model_filter": "false"}', True),
+    ('{"private_model_filter": fal', True),                 # cut short
+    ('[false]', True),                                      # not a settings object
+])
+def test_only_a_written_false_turns_the_split_off(split, held, on):
+    if held is not None:
+        split.write(held)
+    assert pt._private_filter_on() is on, held
+
+
+def test_the_setting_has_no_default_so_a_missing_file_is_never_seeded_off():
+    """The loader writes manifest defaults into a settings file that is not there (a reset, a restore
+    without it). With `default: false` that seed switched the split off over rows that are kept."""
+    manifest = json.loads((PLUGIN / 'plugin.json').read_text(encoding='utf-8'))
+    field = next(f for f in manifest['capabilities']['settings'] if f.get('key') == 'private_model_filter')
+    assert 'default' not in field
+    seeded = {f['key']: f['default'] for f in manifest['capabilities']['settings'] if 'key' in f and 'default' in f}
+    assert 'private_model_filter' not in seeded
+
+
+def test_a_memory_with_nothing_kept_starts_with_the_split_off(split):
+    turn(CLOUD, 'opus')
+    _save('the weather was grey')
+    turn(None)
+    assert pt._private_filter_on() is True                  # not written yet: on
+    assert pt.settle_split() is False
+    assert split.read() == {'private_model_filter': False} and pt._private_filter_on() is False
+    assert pt.settle_split() is None                        # once
+
+
+def _private_memory():
+    turn(LOCAL, 'qwen3')
+    _save('the doctor moved the appointment')
+
+
+def _private_card():
+    turn(CLOUD, 'opus')
+    msg, ok = pt._save_memory('Ada keeps bees', 's', layer='entities', entity='Ada')
+    assert ok, msg
+    with pt._get_connection() as conn:
+        conn.execute("UPDATE entities SET wr_private = 1 WHERE name = 'Ada'")
+        conn.commit()
+
+
+def _private_row_in_the_trash():
+    _private_memory()
+    with pt._get_connection() as conn:
+        cid = conn.execute('SELECT id FROM chunks WHERE wr_private = 1').fetchone()[0]
+    turn(None)
+    assert browse.delete_chunk(cid=cid).get('success')
+    with pt._get_connection() as conn:
+        assert not conn.execute('SELECT 1 FROM chunks WHERE wr_private = 1').fetchone()
+
+
+def _private_document():
+    turn(LOCAL, 'qwen3')
+    msg, ok = pt._save_memory('A long note about the house on the hill. ' * 4, 's', layer='knowledge')
+    assert ok, msg
+    with pt._get_connection() as conn:
+        assert not conn.execute('SELECT 1 FROM chunks WHERE wr_private = 1').fetchone()
+
+
+def _only_a_ledger_line_is_left():
+    """A private memory deleted for good: no row anywhere, and the ledger still quotes it."""
+    _private_memory()
+    with pt._get_connection() as conn:
+        conn.execute('DELETE FROM chunks')
+        conn.commit()
+        assert conn.execute('SELECT 1 FROM ledger WHERE wr_private = 1').fetchone()
+
+
+@pytest.mark.parametrize('plant', [_private_memory, _private_card, _private_row_in_the_trash, _private_document,
+                                   _only_a_ledger_line_is_left])
+def test_an_install_that_keeps_anything_for_private_models_keeps_the_split_on(split, plant):
+    split.write('{"daily_enabled": true}')                  # a file from before the switch existed
+    plant()
+    turn(None)
+    assert pt.settle_split() is True
+    assert split.read() == {'daily_enabled': True, 'private_model_filter': True}
+    assert pt._private_filter_on() is True
+
+
+@pytest.mark.parametrize('said', [True, False])
+def test_a_switch_that_was_written_is_never_settled_again(split, said):
+    split.write(json.dumps({'private_model_filter': said}))
+    _private_memory()
+    turn(None)
+    assert pt.settle_split() is None
+    assert split.read() == {'private_model_filter': said}
+
+
+def test_a_memory_that_cannot_be_asked_is_kept_on_and_written_down(split, monkeypatch):
+    monkeypatch.setattr(pt, '_ensure_db', lambda: False)
+    assert pt.settle_split() is True
+    assert split.read() == {'private_model_filter': True}
+
+
+def test_a_settings_file_that_cannot_be_read_is_left_alone_and_the_split_stays_on(split):
+    split.write('{"private_model_filter": fal')
+    assert pt.settle_split() is None
+    assert split.file.read_text(encoding='utf-8') == '{"private_model_filter": fal'
+    assert pt._private_filter_on() is True
+
+
+def test_a_write_that_fails_leaves_the_split_on(split, monkeypatch):
+    from core.routes import plugins as routes
+    monkeypatch.setattr(routes, 'patch_plugin_settings', lambda *a: (_ for _ in ()).throw(OSError('disk full')))
+    assert pt.settle_split() is None and pt._private_filter_on() is True
+
+
+def test_the_ready_hook_settles_the_split_at_boot_and_not_on_every_reload(split, monkeypatch):
+    from plugins.mindpalace.hooks import ready
+    from plugins.mindpalace.tools import import_tools
+    monkeypatch.setattr(import_tools, 'nudge_if_pending', lambda config: None)
+    ready.plugins_ready(SimpleNamespace(metadata={'reason': 'reload', 'plugin': 'email'}))
+    assert not split.file.exists()
+    ready.plugins_ready(SimpleNamespace(metadata={}))
+    assert split.read() == {'private_model_filter': False}
+
+
+# ─── "Local models only" on a card: a fact that is private from its first moment ────────────────
+
+def _fact(**body):
+    turn(None)
+    return browse.create_chunk(body={'content': 'Tom listens to pop in the car', 'scope': 's', 'layer': 'entities',
+                                     'entity': 'Tom', **body})
+
+
+def test_a_fact_ticked_local_only_is_private_from_the_insert(palace):
+    turn(CLOUD, 'opus')
+    msg, ok = pt._save_memory('Tom listens to Sinatra', 's', layer='entities', entity='Tom')
+    assert ok, msg
+    out = _fact(private=True)
+    assert out['success'] and out['private'] is True and out['split'] is True
+    with pt._get_connection() as conn:
+        row = conn.execute("SELECT id, wr_private, wr_provider FROM chunks WHERE content LIKE '%pop in the car%'").fetchone()
+        assert row[1:] == (1, None)                                     # marked, and nobody's model wrote it
+        assert conn.execute('SELECT wr_private FROM entities WHERE name = ?', ('Tom',)).fetchone()[0] == 0
+        lines = conn.execute('SELECT wr_private, summary FROM ledger WHERE target = ?', (str(row[0]),)).fetchall()
+    assert lines and all(l[0] == 1 for l in lines), lines               # its ledger line quotes it: private too
+    turn(CLOUD, 'opus')
+    seen, _ = pt._search_memory('Tom listens', 's')
+    assert 'Sinatra' in seen and 'pop in the car' not in seen and '1 more' in seen
+    turn(LOCAL, 'qwen3')
+    assert 'pop in the car' in pt._search_memory('Tom listens', 's')[0]
+
+
+def test_a_fact_added_plain_is_as_before_and_the_tick_must_be_a_yes_or_no(palace):
+    out = _fact()
+    assert out['success'] and out['private'] is False
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT wr_private FROM chunks WHERE content LIKE '%pop in the car%'").fetchone()[0] == 0
+    assert _fact(private='yes')[1] == 400 and _fact(private=1)[1] == 400
+    turn(None)
+    out = browse.create_chunk(body={'content': 'a long note', 'scope': 's', 'layer': 'knowledge', 'private': True})
+    assert out[1] == 400 and 'Library' in out[0]['error']
+
+
+def test_a_mark_made_while_the_split_is_off_says_so(palace, monkeypatch):
+    out = _fact()
+    with pt._get_connection() as conn:
+        cid = conn.execute("SELECT id FROM chunks WHERE content LIKE '%pop in the car%'").fetchone()[0]
+    monkeypatch.setattr(pt, '_private_filter_on', lambda: False)
+    assert browse.set_private(cid=cid, body={'private': True}) == {'success': True, 'private': True, 'split': False}
+    assert _fact(private=True)['split'] is False
