@@ -14,7 +14,9 @@ claude/
 infra/
 .claude/
 __pycache__/
+**/__pycache__/
 *.pyc
+**/*.pyc
 *.db
 *.log
 .git/

@@ -63,6 +63,14 @@ RUN pip install --no-cache-dir \
 FROM deps AS models
 
 ENV HF_HOME=/app/models
+# Same default the app sets for itself at start: the classic download path.
+# The newer one (xet) needs a second server, and a build dies when it cannot be reached.
+ENV HF_HUB_DISABLE_XET=1
+
+# The app runs as `sapphire`, so each download hands its files over in its own
+# layer (only the files not handed over yet: a chown copies a file into the
+# layer that runs it). A `chown -R /app` after the code is copied put every
+# model into the code layer, and each release downloaded the models again.
 
 # Download Nomic embeddings (ONNX quantized, ~70MB)
 RUN python -c "\
@@ -70,19 +78,25 @@ from huggingface_hub import hf_hub_download; \
 from transformers import AutoTokenizer; \
 AutoTokenizer.from_pretrained('nomic-ai/nomic-embed-text-v1.5', trust_remote_code=True); \
 hf_hub_download('nomic-ai/nomic-embed-text-v1.5', 'onnx/model_quantized.onnx'); \
-print('Nomic embeddings cached')"
+print('Nomic embeddings cached')" && \
+    find /app/models ! -user sapphire -exec chown -h sapphire:sapphire {} +
 
 # Download Faster Whisper base.en model (~140MB)
 RUN python -c "\
 from faster_whisper import WhisperModel; \
 WhisperModel('base.en', device='cpu', compute_type='int8'); \
-print('Whisper base.en cached')"
+print('Whisper base.en cached')" && \
+    find /app/models ! -user sapphire -exec chown -h sapphire:sapphire {} +
 
-# Pre-load Kokoro model (downloads on first KPipeline init, ~500MB)
+# Pre-load Kokoro model (downloads on first KPipeline init, ~500MB) and the
+# default voice (core/tts/kokoro_files.py DEFAULT_VOICE), so her first line needs no download
 RUN python -c "\
 from kokoro import KPipeline; \
+from huggingface_hub import hf_hub_download; \
 KPipeline(lang_code='a'); \
-print('Kokoro model cached')"
+hf_hub_download('hexgrad/Kokoro-82M', 'voices/af_heart.pt'); \
+print('Kokoro model cached')" && \
+    find /app/models ! -user sapphire -exec chown -h sapphire:sapphire {} +
 
 # ============================================================
 # Stage 4: Final image — copy code (changes often, small layer)
@@ -100,10 +114,11 @@ ENV WEB_UI_HOST=0.0.0.0
 ENV WEB_UI_PORT=8073
 
 # Copy application code
-COPY . /app
+COPY --chown=sapphire:sapphire . /app
 
-# Create mount point directories (bind mounts override these)
-RUN mkdir -p /app/user /app/user_backups && chown -R sapphire:sapphire /app
+# Create mount point directories (bind mounts override these). No `chown -R`
+# here: the code arrives owned (COPY --chown) and the models were handed over above.
+RUN mkdir -p /app/user /app/user_backups && chown sapphire:sapphire /app /app/user /app/user_backups
 
 # Switch to non-root
 USER sapphire
