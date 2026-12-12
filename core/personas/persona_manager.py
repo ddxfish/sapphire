@@ -4,7 +4,7 @@ import json
 import shutil
 import threading
 from pathlib import Path
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, flush_to_disk
 from core import paths
 from core import layers
 
@@ -102,16 +102,38 @@ class PersonaManager:
         restore of built-ins from the Backup UI.
         """
         user_path = self.USER_DIR / "personas.json"
+        self._unread = None
 
         if user_path.exists():
             # User file is authoritative — no re-seeding on boot
             try:
-                with open(user_path, 'r', encoding='utf-8-sig') as f:
-                    data = json.load(f)
+                from core.fs_utils import read_json
+                data = read_json(user_path)
                 self._personas = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
                 self._scopes_stated = bool(data.get(self._STATED))
                 logger.info(f"Loaded {len(self._personas)} personas")
                 return
+            except OSError as e:
+                # Could not be READ (a mount that dropped, a lock, a disk
+                # error): not a damaged file. It used to be renamed aside like
+                # one and the shipped personas saved in its place. Now it is
+                # left alone: the shipped ones are shown for this run, and
+                # nothing is saved over it (_save_to_user) until Sapphire is
+                # started again and can read it.
+                self._unread = f"{type(e).__name__}: {e}"
+                logger.error(f"[PERSONA] personas.json could not be read ({self._unread}): left as it is, "
+                             f"showing the shipped personas, saving nothing until it can be read")
+                try:
+                    from core.event_bus import publish, Events
+                    from core import acting
+                    publish(Events.CONTINUITY_TASK_ERROR, owner=acting.EVERYONE, data={
+                        "task": "Personas",
+                        "error": "Your personas could not be read from the disk, so the ones that ship with "
+                                 "Sapphire are shown. Your file was not touched and nothing is saved over it: "
+                                 "a change to a persona is not kept. Restart Sapphire once the disk is back.",
+                    })
+                except Exception:
+                    pass
             except Exception as e:
                 # 2026-04-22 fix D1 — pre-fix, `self._personas = {}` ran here
                 # and the next persona create/update/delete saved the empty
@@ -158,7 +180,9 @@ class PersonaManager:
         for persona in self._personas.values():
             self._seed_avatar(persona.get('avatar'))
 
-        if self._personas:
+        if self._personas and self._unread:
+            logger.info(f"Showing {len(self._personas)} shipped personas while the person's file cannot be read")
+        elif self._personas:
             self._scopes_stated = True      # a fresh seed has nothing older to keep
             self._save_to_user()
             logger.info(f"First run — seeded {len(self._personas)} personas from defaults")
@@ -181,6 +205,15 @@ class PersonaManager:
     def _save_to_user(self) -> bool:
         """Save all personas to user file."""
         user_path = self.USER_DIR / "personas.json"
+        if getattr(self, '_unread', None):
+            # What is in memory is the shipped set, not the person's: writing
+            # it would replace their file with it. Memory is NOT loaded again
+            # here: every caller undoes its own change after a refused save,
+            # against the dict it changed (a reload under it put the shipped
+            # record over the person's own, or raised).
+            logger.error(f"[PERSONA] Not saved: personas.json could not be read when Sapphire started "
+                         f"({self._unread}). Restart Sapphire once the disk is back.")
+            return False
         try:
             self.USER_DIR.mkdir(parents=True, exist_ok=True)
             data = {"_comment": "Your personas"}
@@ -190,6 +223,7 @@ class PersonaManager:
             tmp_path = user_path.with_suffix('.tmp')
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
+                flush_to_disk(f)                # on the disk before the rename: a power cut left the name on an empty file
             replace_with_retry(tmp_path, user_path)
             self._beneath.saved(self._personas)
             logger.debug(f"Saved {len(self._personas)} personas")

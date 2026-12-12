@@ -47,13 +47,18 @@ Sapphire checks GitHub for new versions automatically (every 24 hours, starting 
 - Shows your current version vs latest available
 - The widget's **Actions** menu has **Check now** and **Force pull (git)**. Force pull is the update: preflight checks + automatic pre-update backup, then a *deferred* `git pull` + `pip install -r requirements.txt` applied by the runner on restart
 - After updating, Sapphire restarts itself
+- **skip it** beside an offered version: no bell and no badge for that version. The next release is offered as usual, and **offer it again** takes the skip back
+- **A major version** (3.0 after 2.x) is never pushed: no badge, a quiet bell row, and the widget names it. It is installed only when you choose Force pull and type its version number
+- **Updates on hold**: shown with the reason and a **lift the hold** link. A hold is set when Sapphire was taken back to an earlier version on purpose, so the update you came back from is not offered again by itself
+- **No update offered**, with a reason: Sapphire could not read what the release is (see below). Nothing is installed on a guess
 
 ### How Updates Work
 
 1. Reads your local `VERSION` file
-2. Checks the same file on GitHub for your current branch
-3. Compares versions — if remote is newer, the version pill says "vX available" (no button appears: use Actions → Force pull)
-4. On update: preflight + backup → writes a pending-update marker and restarts → the runner (`main.py`) applies `git pull` + `pip install` *before* relaunching Sapphire
+2. Checks the same file on GitHub for your current branch, and the release pointer beside it (`release.json`)
+3. The pointer can name the exact release this version should go to next (a release that has to be passed through first, a major version). When it names none, the newest version on the branch is the offer, as always. If the pointer is missing or cannot be read, nothing is offered and the widget says why
+4. If there is an offer, the version pill says "vX available" (no button appears: use Actions → Force pull)
+5. On update: the offer is asked for again first, then preflight + backup → writes a pending-update marker and restarts → the runner (`main.py`) applies `git pull` + `pip install` *before* relaunching Sapphire
 
 ### Special Cases
 
@@ -126,7 +131,11 @@ WIDGET API:
 UPDATES:
 - Auto-checks GitHub every 24 hours
 - GET /api/system/update-check - check for updates
-- POST /api/system/update - run update (preflight + backup + deferred git pull/pip on restart)
+- POST /api/system/update - run update (preflight + backup + deferred git pull/pip on restart); browser only; for a major version the body is {accept_major: "<its version, as the person typed it>"} (a yes to 3.0.0 does not install 3.1.0). The commit that is merged must BE the version offered (or, with nothing on offer, the one already running): a branch that moved on since the check is refused
+- THE OFFER (2.18): release.json on the branch (the release pointer, core/updater.py) + VERSION. status fields: available (an ordinary release), major_available (a major one: never `available`, taken only by name), latest, note, data_change, pinned (the pointer named the commit), skipped, hold {reason, by}, pointer_problem, too_old, runner_version. A pointer that is absent, unfetchable or unreadable = nothing offered + pointer_problem; no entry for this version = the branch head as always
+- POST /api/system/update-skip {version} / DELETE /api/system/update-skip - skip the offered version / take it back
+- DELETE /api/system/update-hold - lift a hold (browser only). A hold is user/.rollback/hold.json {reason, by, at}: nothing offered, scheduled or applied while it is there
+- user/.stamp.json = the version and data generation that last ran on this data folder (core/datastamp.py); it rides in backups. A higher generation than this version reads = it does not start (exit 44, the reason on the console); a higher version alone is one notification
 - Docker/fork/no-git cases handled with appropriate instructions; auto-update only runs on the `main` branch (any other branch, e.g. `dev`, is blocked — pull manually)
 
 METRICS API:

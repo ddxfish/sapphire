@@ -23,6 +23,15 @@ def fetch_github_file(repo, branch, path, timeout=10):
     `repo` is 'owner/name'. Tries the contents API (always fresh), then
     raw.githubusercontent (may lag pushes by a few minutes).
     """
+    return fetch_github_file_state(repo, branch, path, timeout)[0]
+
+
+def fetch_github_file_state(repo, branch, path, timeout=10):
+    """(text, state). state: 'ok'; 'absent' = GitHub answered that the branch
+    has no such file; 'failed' = it could not be asked (no network, a rate
+    limit, an outage). The two used to be one None, and a caller that must
+    not act on a file it could not read has to tell them apart."""
+    absent = False
     try:
         resp = net.get(
             _API_URL.format(repo=repo, path=path, branch=branch),
@@ -30,15 +39,19 @@ def fetch_github_file(repo, branch, path, timeout=10):
             timeout=timeout,
         )
         if resp.status_code == 200:
-            return resp.text
-        if resp.status_code != 404:
+            return resp.text, 'ok'
+        if resp.status_code == 404:
+            absent = True               # the contents API reads the current commit: this is the answer
+        else:
             logger.debug(f"contents API HTTP {resp.status_code} for {repo}/{path}@{branch}")
     except Exception as e:
         logger.debug(f"contents API fetch failed for {repo}/{path}@{branch}: {e}")
     try:
         resp = net.get(_RAW_URL.format(repo=repo, branch=branch, path=path), timeout=timeout)
         if resp.status_code == 200:
-            return resp.text
+            return resp.text, 'ok'
+        if resp.status_code == 404:
+            absent = True
     except Exception as e:
         logger.debug(f"raw fetch failed for {repo}/{path}@{branch}: {e}")
-    return None
+    return None, ('absent' if absent else 'failed')

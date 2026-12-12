@@ -23,6 +23,16 @@ if __name__ == "__main__":
     if _moved:
         print(_layout.refusal(_moved), file=sys.stderr, flush=True)
         sys.exit(_layout.stop_code(_moved))
+    # And the files inside it: a newer Sapphire that keeps them in a newer
+    # form says so in the folder's stamp. Asked here too because a runner
+    # asks only once, when IT starts, and an update or a restore since then
+    # may have put newer data under it.
+    from core import datastamp as _datastamp
+    _gen = _datastamp.newer_generation(_paths.user())
+    if _gen:
+        print(_datastamp.refusal(_gen, str((_datastamp.read(_paths.user()) or {}).get('version') or '')),
+              file=sys.stderr, flush=True)
+        sys.exit(44)
 
 # One Sapphire per user/ (2026-10-16): a bare `python sapphire.py` takes the
 # instance lock itself; under main.py the runner already holds it and says so
@@ -111,6 +121,19 @@ _person.ensure()
 from core.migration import run_all as run_migrations
 run_migrations()
 
+# The folder is now opened by this version: say so in its stamp
+# (core/datastamp.py). What ran on it before is read first: an older Sapphire
+# on data a newer one has used is said once, further down, when there is a
+# place to say it.
+from core import datastamp as _datastamp_w
+try:
+    _this_version = (Path(__file__).parent / 'VERSION').read_text(encoding='utf-8').strip()
+except OSError:
+    _this_version = ''
+_data_seen_newer = _datastamp_w.newer_version(_paths.user(), _this_version) if _this_version else ''
+if _this_version and not _datastamp_w.write(_paths.user(), _this_version):
+    logger.warning("The data folder's version stamp (user/.stamp.json) could not be written")
+
 # Wrap all further imports to catch errors
 try:
     from core.stt import AudioRecorder as WhisperRecorder
@@ -133,6 +156,23 @@ except Exception as e:
 # an old settings.json has to be read out by that store before any migration
 # rewrites the file.
 settings.persist_boot()
+
+# An older Sapphire on data a newer one has used (a downgrade by hand, a newer
+# backup restored): said once per pair of versions. It is only said: a newer
+# version whose files this one cannot read is refused before this line
+# (core/datastamp.py), so what is here reads the same in both.
+if _data_seen_newer:
+    logger.warning(f"This data was last used by Sapphire {_data_seen_newer}; this is {_this_version}")
+    try:
+        from core import notify as _notify_stamp
+        _notify_stamp.notify(
+            f"This data was used by a newer Sapphire ({_data_seen_newer})", 'warning',
+            f"This is version {_this_version}. Your data was last used by {_data_seen_newer}. It opens the same in "
+            f"both, but anything only the newer version knows about is not shown or used here. Updating puts it back.",
+            source='core', key=f"older-code:{_this_version}:{_data_seen_newer}", once=True,
+            go={'view': 'settings', 'tab': 'dashboard'})
+    except Exception as _e:
+        logger.debug(f"older-code notice not posted: {_e}")
 
 # Proxy env — stamped BEFORE anything spawns or dials out. Fail-closed:
 # SOCKS on + broken proxy = loud request failures, never silent direct

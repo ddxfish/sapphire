@@ -48,25 +48,74 @@ def test_with_a_secret_it_is_the_secret_that_decides():
 
 @pytest.mark.parametrize('rel', [
     'settings.json.tmp', 'webui/plugins.tmp', 'documents/0f3a9c.tmp',
-    'webui/plugins.json.bad-20261201T101500', 'prompts/prompt_vault.enc.bad-20261201-101500',
+    # a set-aside copy of a file that is itself left out stays out with it
+    'webui/plugins/mcp_client.json.bad-20261201T101500', 'sapphire-health.token.bad-20261201-101500',
+    'browser/Default/Preferences.bad-20261201-101500',
     # the names the writers build, copied from their format strings
     'plugin_state/x.json.tmp.48213.7f3a2c1d5e10',        # core/plugin_loader.py PluginState._save
     'webui/plugins/mcp_client.tmp.48213.7f3a2c1d5e10',   # a temp copy of outbound tokens (plugin settings save)
     'webui/plugins/social.json.tmp.48213',               # social and calendar oauth state
     'remembrance/state.tmp.48213',
 ])
-def test_what_the_writers_really_leave_is_still_left_out(rel):
-    from core.backup import _privacy_excluded
-    assert _privacy_excluded(rel) is True
+def test_what_the_writers_really_leave_is_still_left_out(rel, monkeypatch):
+    from core import backup
+    monkeypatch.setattr(backup, '_secrets_left', '20261101000000')
+    assert backup._privacy_excluded(rel) is True
 
 
 @pytest.mark.parametrize('rel', [
     'notes/plan.tmp.txt', 'notes/the.bad-guys.md', 'my.tmp.folder/keep.txt', 'x.bad-ideas/keep.md',
     'history/sapphire_history.db', 'template.tmpl',
+    # a file set aside as damaged is the only whole copy of that store: it rides in the backup (2.18)
+    'webui/plugins.json.bad-20261201T101500', 'prompts/prompt_vault.enc.bad-20261201-101500',
+    'plugin_state/devices.json.bad-20261201T101500', 'continuity/tasks.json.bad-20261201-101500',
 ])
-def test_a_persons_own_file_is_not_mistaken_for_one(rel):
-    from core.backup import _privacy_excluded
-    assert _privacy_excluded(rel) is False
+def test_a_persons_own_file_is_not_mistaken_for_one(rel, monkeypatch):
+    from core import backup
+    monkeypatch.setattr(backup, '_secrets_left', '20261101000000')      # secrets left the data folder on 2026-10-31
+    assert backup._privacy_excluded(rel) is False
+
+
+@pytest.mark.parametrize('since, rel', [
+    ('20261215000000', 'plugin_state/devices.json.bad-20261201T101500'),     # set aside BEFORE: it can hold a token from then
+    ('20261215000000', 'continuity/tasks.json.bad-20261214-235959'),
+    (None, 'plugin_state/devices.json.bad-20261201T101500'),                 # not known when: every one stays out
+    ('20261101000000', 'plugin_state/devices.json.bad-123'),                 # not a stamp the writers make
+])
+def test_a_store_set_aside_before_secrets_left_the_folder_stays_out(since, rel, monkeypatch, tmp_path):
+    from core import backup
+    monkeypatch.setattr(backup, '_secrets_left', since)
+    monkeypatch.setattr(backup.paths, 'user', lambda *a, **k: tmp_path.joinpath(*a))     # no stamp there
+    assert backup._excluded_why(rel, [])['name'].startswith('stores set aside as damaged before 2.18')
+
+
+def test_a_file_the_person_keeps_out_by_name_stays_out_as_a_set_aside_copy(monkeypatch):
+    """Their pattern does not match the longer name; the copy follows the file it was for every rule."""
+    from core import backup
+    monkeypatch.setattr(backup, '_secrets_left', '20261101000000')
+    copy = 'plugin_state/bitcoin.json.bad-20261201T101500'
+    assert backup._excluded_why(copy, []) is None
+    for pat in ('plugin_state/bitcoin.json', 'plugin_state', 'plugin_state/*.json', '*.bad-*'):
+        assert backup._excluded_why(copy, [pat]) == {'kind': 'pattern', 'name': pat}, pat
+    assert backup._excluded_why('models/hf/x.bin.bad-20261201T101500', [])['kind'] == 'cache'
+    assert backup._excluded_why(copy, ['plugin_state/other.json']) is None
+
+
+def test_the_day_secrets_left_is_read_from_the_stamp_once_it_is_known(monkeypatch, tmp_path):
+    from core import backup, datastamp
+    monkeypatch.setattr(backup, '_secrets_left', None)
+    monkeypatch.setattr(backup.paths, 'user', lambda *a, **k: tmp_path.joinpath(*a))
+    assert backup._since_secrets_left() == '' and backup._secrets_left is None, "asked again until there is a stamp"
+    import json
+    datastamp.write(tmp_path, '2.18.0')
+    stamp = datastamp.read(tmp_path)
+    assert stamp['first'] == stamp['at']
+    (tmp_path / datastamp.FILE).write_text(json.dumps({**stamp, 'first': '2026-12-01T09:30:00'}))
+    datastamp.write(tmp_path, '2.18.1')
+    assert datastamp.read(tmp_path)['first'] == '2026-12-01T09:30:00', "kept for ever"
+    assert backup._since_secrets_left() == '20261202093000', "a day later: set-aside names stamped in UTC are covered"
+    assert backup._privacy_excluded('plugin_state/x.json.bad-20261202T093001') is False
+    assert backup._privacy_excluded('plugin_state/x.json.bad-20261202T092959') is True
 
 
 # ── a restore that fails at boot leaves no plaintext archive behind ──

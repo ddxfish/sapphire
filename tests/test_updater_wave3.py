@@ -17,6 +17,23 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_pointer_no_hold(tmp_path, monkeypatch):
+    """These tests are about what they name. The release pointer, the hold and
+    the skipped version (2.18, tests/test_update_control.py) are kept out:
+    the offer is not asked for again over the network, and the hold and the
+    choice are read from an empty folder, not from this install's."""
+    import core.updater as upd
+    monkeypatch.setattr(upd, 'HOLD_FILE', tmp_path / 'no_hold.json')
+    monkeypatch.setattr(upd, 'CHOICE_FILE', tmp_path / 'no_choice.json')
+    monkeypatch.setattr(upd.Updater, '_fresh_offer', lambda self: '')
+
+    def landing(self, offer):               # the branch head, as these tests' own stand-in git gives it
+        rev = upd._run_git(['rev-parse', f'origin/{self.branch}'], timeout=5)
+        return (rev.stdout.strip().lower() if rev.returncode == 0 else '') or None, ''
+    monkeypatch.setattr(upd.Updater, '_landing', landing)
+
+
 @pytest.fixture
 def backup_mgr(tmp_path, monkeypatch):
     import config

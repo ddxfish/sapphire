@@ -57,6 +57,8 @@ BROWSER_ONLY = {
     ('POST', '/api/plugins/install'),
     ('POST', '/api/system/update'),
     ('POST', '/api/system/integrity/repair'),
+    # lifting a hold lets updates through again: the person's own act (2.18)
+    ('DELETE', '/api/system/update-hold'),
     # the folder it serves from is a plugin setting a token can change, so a
     # token could point it anywhere and read any file (hunt, 2026-12-01)
     ('GET', '/workspace/{project}/{path:path}'),

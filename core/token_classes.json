@@ -304,6 +304,8 @@
   "POST /api/system/shutdown": "system",
   "GET /api/system/status": "read",
   "DELETE /api/system/update": "system",
+  "DELETE /api/system/update-skip": "system",
+  "POST /api/system/update-skip": "system",
   "GET /api/system/update-check": "read",
   "GET /api/themes": "read",
   "GET /api/tool-image/{image_id}": "read",

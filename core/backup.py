@@ -66,15 +66,41 @@ def select_doomed(names, keep):
 
 
 # Privacy floor — ALWAYS excluded from backups, regardless of user settings:
-#  - `.bad-<ts>` quarantined corrupted-state files (may hold stale OAuth/session
-#    strings) — `*.bad-<timestamp>` from PluginState._load.
 #  - `.tmp` / `.tmp.<pid>` in-flight atomic-rename files (possibly-truncated JSON).
+#  - `x.bad-<stamp>` (a store set aside as damaged) only when it was set aside
+#    BEFORE secrets left the data folder: until 2.18 a plugin's state, its
+#    settings and tasks.json could hold tokens and webhook secrets in plain
+#    text, and so can a copy of one from then. One set aside SINCE is the only
+#    whole copy of that store (a device registry, a send ledger, plugins.json,
+#    the vault) and rides in the backup, by the rule of the file it was: kept
+#    where that file is kept, left out where it is not (2.18; it used to be
+#    left out of every archive).
 #  - `*_mcp_key.json` (inbound MCP bearer keys) + `mcp_client.json` (outbound
 #    bearer tokens) — plaintext live credentials; backups land on RAID + offsite,
 #    and these are re-issuable in the plugin/MCP admin UI. Witch-hunt findings
 #    C5 (2026-04-21) + MCP C1 (2026-05-07).
 _TEMP_NAME = re.compile(r'\.tmp(\.[0-9a-f]+)*$')      # x.tmp, x.json.tmp.<pid>, x.tmp.<pid>.<hex>
 _QUARANTINE_NAME = re.compile(r'\.bad-[0-9T-]+$')      # x.bad-<timestamp>
+
+
+_secrets_left = None
+
+
+def _since_secrets_left() -> str:
+    """'YYYYMMDDHHMMSS': a store set aside after this holds no secret in
+    plain text. It is a day after a version that keeps secrets in the
+    encrypted store first ran on this data folder (the stamp's `first`; the
+    day covers set-aside names stamped in UTC). '' while that is not known:
+    then every set-aside copy stays out. Asked until known."""
+    global _secrets_left
+    if _secrets_left is None:
+        try:
+            from core import datastamp
+            first = time.strptime((datastamp.read(paths.user()) or {})['first'], '%Y-%m-%dT%H:%M:%S')
+            _secrets_left = time.strftime('%Y%m%d%H%M%S', time.localtime(time.mktime(first) + 86400))
+        except Exception:
+            return ''
+    return _secrets_left
 
 
 def _privacy_excluded(rel: str) -> bool:
@@ -88,9 +114,15 @@ def _privacy_why(rel: str):
     # old test was "'.tmp.' or '.bad-' anywhere in the path", which silently left
     # out a person's plan.tmp.txt, the.bad-guys.md, and everything under a
     # folder named like either (2026-12-01).
-    base = rel.rsplit('/', 1)[-1]
-    if _QUARANTINE_NAME.search(base) or _TEMP_NAME.search(base):
+    if _TEMP_NAME.search(rel.rsplit('/', 1)[-1]):
         return 'half-written and set-aside files'
+    aside = _QUARANTINE_NAME.search(rel)
+    if aside:
+        when, since = re.sub(r'\D', '', aside.group(0)), _since_secrets_left()
+        if not since or len(when) != 14 or when < since:
+            return 'stores set aside as damaged before 2.18 (they can hold keys from then)'
+        rel = rel[:aside.start()]           # set aside since: it follows the rule of the file it was (a key stays out)
+    base = rel.rsplit('/', 1)[-1]
     if rel.endswith('_mcp_key.json') or rel.endswith('mcp_client.json'):
         return 'keys and tokens'
     # sapphire-health.token — bearer API token minted for the health-check
@@ -340,6 +372,10 @@ def _excluded_why(rel: str, user_patterns=None):
     lists what is left out from the same rule that leaves it out."""
     if _privacy_excluded(rel):          # asked by its own name: the one question "is this on the privacy floor"
         return {'kind': 'always', 'name': _privacy_why(rel) or 'never in a backup'}
+    # A store set aside as damaged (x.bad-<stamp>) follows every rule of the
+    # file it was: a file the person keeps out by name stays out as a
+    # set-aside copy too (their pattern does not match the longer name).
+    raw, rel = rel, _QUARANTINE_NAME.sub('', rel)
     for d in _CACHE_FLOOR:
         if rel == d or rel.startswith(d + '/'):
             return {'kind': 'cache', 'name': d + '/'}
@@ -356,7 +392,7 @@ def _excluded_why(rel: str, user_patterns=None):
         p = pat.rstrip('/')
         # Bare name → exclude the whole subtree (`piper-voices` skips
         # `piper-voices/...`); plus normal fnmatch globs (`rag/*`, `*.log`).
-        if rel == p or rel.startswith(p + '/') or fnmatch.fnmatch(rel, pat):
+        if rel == p or rel.startswith(p + '/') or fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(raw, pat):
             return {'kind': 'pattern', 'name': pat}
     return None
 
@@ -647,14 +683,17 @@ class Backup:
                 if _is_excluded(rel, merged_patterns):
                     return None
                 return tarinfo
-            # Exclude EVERY live db + -wal/-shm from the walk: snapshotted
+            # Exclude EVERY live db + its side files from the walk: snapshotted
             # DBs ride in from staging below; failed ones are omitted entirely
-            # (same day-ruiner #K philosophy: omit beats torn capture).
+            # (same day-ruiner #K philosophy: omit beats torn capture). The
+            # -journal too (the calendar and mail stores are not WAL): one
+            # caught mid-write and restored beside a snapshot is a "hot
+            # journal", and SQLite rolls its old pages into the snapshot.
             _db_family = set()
             for _db in list(snapshots.keys()) + list(failed_checkpoints):
                 _db_family.add(_db)
-                _db_family.add(Path(str(_db) + "-wal"))
-                _db_family.add(Path(str(_db) + "-shm"))
+                for _side in ("-wal", "-shm", "-journal"):
+                    _db_family.add(Path(str(_db) + _side))
             def _filter_db_files(tarinfo):
                 base = _patterns_filter(tarinfo)
                 if base is None:

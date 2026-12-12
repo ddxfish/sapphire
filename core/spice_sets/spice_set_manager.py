@@ -4,7 +4,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, flush_to_disk
 from core import paths
 from core import acting
 from core import layers
@@ -229,6 +229,7 @@ class SpiceSetManager:
             tmp_path = user_path.with_suffix('.tmp')
             with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
+                flush_to_disk(f)
             replace_with_retry(tmp_path, user_path)
             self._beneath.saved(self._sets)
             self._last_mtimes[str(user_path)] = user_path.stat().st_mtime

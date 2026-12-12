@@ -194,13 +194,32 @@ class PluginState:
         self._name = plugin_name
         self._path = PLUGIN_STATE_DIR / f"{plugin_name}.json"
         self._lock = threading.Lock()
+        self._unread = None         # why the file could not be READ; while set, nothing is written over it
         self._data = self._load()
 
     def _load(self) -> dict:
+        """The file's contents. A file that cannot be READ (a mount that
+        dropped, a lock, a disk error) is not a damaged file: it used to be
+        renamed aside like one, and the next save wrote the emptied state in
+        its place (a device registry, a send ledger). Now it is left alone:
+        this state reads as empty and refuses every save for the rest of the
+        run. It is not read again later: a plugin that kept what it read at
+        start (an empty list) would save that over the file the moment it
+        could. A restart reads it. Only a file that was read whole and does
+        not parse is set aside."""
+        from core.fs_utils import read_json
+        self._unread = None
         if self._path.exists():
             try:
-                return json.loads(self._path.read_text(encoding="utf-8-sig"))
-            except Exception as e:
+                data = read_json(self._path)
+                if not isinstance(data, dict):
+                    raise ValueError(f"holds a {type(data).__name__}, not an object")
+                return data
+            except OSError as e:
+                self._unread = f"{type(e).__name__}: {e}"
+                logger.error(f"[PLUGIN-STATE] The state file of '{self._name}' could not be read ({self._unread}). "
+                             f"It is left as it is and nothing is saved over it. Restart Sapphire once the disk is back.")
+            except ValueError as e:
                 # Quarantine the corrupted file before returning empty dict —
                 # otherwise the next save() silently overwrites whatever was
                 # salvageable (often the only copy of plugin auth/state).
@@ -221,21 +240,19 @@ class PluginState:
                     )
         return {}
 
+    def _was_read(self):
+        """Before every write: it does not happen over a file whose contents
+        this state never saw."""
+        if self._unread is not None:
+            raise OSError(f"the saved state of '{self._name}' could not be read when Sapphire started "
+                          f"({self._unread}), so nothing is written over it")
+
     def _save(self):
+        from core.fs_utils import write_whole
         PLUGIN_STATE_DIR.mkdir(parents=True, exist_ok=True)
-        # Unique tmp suffix per-process so concurrent writers can't truncate
-        # each other's tmp file before rename. Lock ordering still matters
-        # for content correctness (use update_with_lock for RMW), but this
-        # ensures the on-disk tmp never collides.
-        import os as _os
-        tmp = self._path.with_suffix(f'.json.tmp.{_os.getpid()}.{id(self):x}')
-        try:
-            tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
-            replace_with_retry(tmp, self._path)
-        finally:
-            if tmp.exists():
-                try: tmp.unlink()
-                except Exception: pass
+        # A temp name of this writer's own, flushed to the disk before the
+        # rename (a power cut used to be able to leave the name on an empty file).
+        write_whole(self._path, json.dumps(self._data, indent=2))
 
     def get(self, key: str, default=None):
         with self._lock:
@@ -253,12 +270,14 @@ class PluginState:
 
     def save(self, key: str, value):
         with self._lock:
+            self._was_read()
             before = dict(self._data)
             self._data[key] = value
             self._commit(before)
 
     def delete(self, key: str):
         with self._lock:
+            self._was_read()
             before = dict(self._data)
             self._data.pop(key, None)
             self._commit(before)
@@ -269,6 +288,7 @@ class PluginState:
 
     def clear(self):
         with self._lock:
+            self._was_read()
             before = self._data
             self._data = {}
             self._commit(before)
@@ -284,6 +304,7 @@ class PluginState:
         Returns the new value.
         """
         with self._lock:
+            self._was_read()
             before = dict(self._data)
             current = self._data.get(key, default)
             new_value = mutator(current)
@@ -829,12 +850,18 @@ class PluginLoader:
         if not path.exists():
             return []
         try:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            from core.fs_utils import read_json
+            data = read_json(path)
             value = data.get(key, [])
             if not isinstance(value, list):
                 logger.warning(f"[PLUGINS] {path.name}: '{key}' is not a list, ignored")
                 return []
             return [n for n in value if isinstance(n, str)]
+        except OSError as e:
+            # Could not be READ: not a damaged file. It stays where it is (it
+            # used to be renamed aside, and the next toggle made a fresh one).
+            logger.error(f"[PLUGINS] {path.name} could not be read ({type(e).__name__}: {e}): left as it is; "
+                         f"the plugins you switched on or off read as the defaults until it can be read")
         except Exception as e:
             from datetime import datetime
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

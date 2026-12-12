@@ -235,13 +235,14 @@ class ContinuityScheduler:
     def _load_tasks(self):
         """Load tasks from JSON file. Purges plugin-sourced tasks (they re-register on load).
         Migrates legacy heartbeat bool to type field."""
+        self._tasks_unread = None
         if not self._tasks_path.exists():
             self._tasks = {}
             return
 
         try:
-            with open(self._tasks_path, 'r', encoding='utf-8-sig') as f:
-                data = json.load(f)
+            from core.fs_utils import read_json
+            data = read_json(self._tasks_path)
             # Per-entry tolerance (scout, 2026-07-20): one malformed entry
             # (missing "id") used to KeyError the whole comprehension →
             # _tasks = {} → and the same boot's plugin registration then
@@ -293,6 +294,23 @@ class ContinuityScheduler:
                 if migrated:
                     logger.info(f"[Continuity] Migrated {migrated} task(s) to type field")
             logger.info(f"[Continuity] Loaded {len(self._tasks)} tasks")
+        except OSError as e:
+            # Could not be READ (a mount that dropped, a lock, a disk error):
+            # not a damaged file. No copy of it can be made either, so the
+            # one thing that keeps it is that nothing is saved over it.
+            self._tasks_unread = f"{type(e).__name__}: {e}"
+            self._tasks = {}
+            logger.error(f"[Continuity] The tasks file could not be read ({self._tasks_unread}): it is left as it "
+                         f"is, and no task is saved until Sapphire is restarted and can read it")
+            try:
+                from core import notify
+                notify.notify("Scheduled tasks can't be read", 'error',
+                              f"Your tasks file could not be read from the disk ({self._tasks_unread}), so none of "
+                              f"your scheduled tasks are running. The file was not touched, and nothing is saved over "
+                              f"it: a task you make or change now is not kept. Restart Sapphire once the disk is back.",
+                              source='continuity', key='tasks-corrupt')
+            except Exception as ne:
+                logger.debug(f"[Continuity] tasks notice skipped: {ne}")
         except Exception as e:
             logger.error(f"[Continuity] Failed to load tasks: {e}")
             # Preserve the unreadable file before anything can persist over
@@ -359,17 +377,16 @@ class ContinuityScheduler:
     def _save_tasks(self):
         """Save tasks to JSON file (atomic write via temp + rename). Secrets
         that are in the credential store are written as marks (_keeper)."""
+        if getattr(self, '_tasks_unread', None):
+            # The file was never read this run: what is in memory is not the
+            # person's tasks, and writing it would replace them with it.
+            logger.error(f"[Continuity] Tasks NOT saved: the tasks file could not be read at start "
+                         f"({self._tasks_unread}) and is left as it is")
+            return
         try:
-            import tempfile
+            from core.fs_utils import write_whole
             data = {"tasks": self._keeper().for_file(self._tasks)}
-            fd, tmp = tempfile.mkstemp(dir=self._tasks_path.parent, suffix='.tmp')
-            try:
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=2)
-                replace_with_retry(Path(tmp), self._tasks_path)
-            except Exception:
-                Path(tmp).unlink(missing_ok=True)
-                raise
+            write_whole(self._tasks_path, json.dumps(data, indent=2), mode=0o600)   # flushed to the disk before the rename
         except Exception as e:
             logger.error(f"[Continuity] Failed to save tasks: {e}")
     

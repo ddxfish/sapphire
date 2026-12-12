@@ -1,3 +1,7 @@
+# 2.17.13 - Bridge version
+- This version is aware of v3, so updater is changed to be version aware
+- If v3 upgrade fails, this version is a safe landing fallback
+- Multiple improvements to privacy gates in privacy mode
 # 2.17.12 - Local memory
 - Memories can be tagged local or cloud, local sees both, cloud sees cloud
 - Fixed cache buster listing devices online status

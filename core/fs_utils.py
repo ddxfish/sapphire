@@ -54,6 +54,98 @@ def replace_with_retry(tmp_path: Path, target_path: Path,
     tmp_path.replace(target_path)
 
 
+def sync_dir(folder):
+    """Flush a folder's own entry to the disk, so a rename inside it outlasts a
+    power cut. Nothing to do on Windows (a folder cannot be opened there)."""
+    if sys.platform == 'win32':
+        return
+    try:
+        fd = os.open(str(folder), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def flush_to_disk(f):
+    """Before a temp file is renamed over the real one: its bytes on the disk.
+    Without it the rename is only safe against a crash of this process; a
+    power cut can leave the real name on a file with nothing in it."""
+    try:
+        f.flush()
+        os.fsync(f.fileno())
+    except OSError as e:
+        logger.warning(f"fsync failed (the write may not survive a power cut): {e}")
+
+
+def write_whole(path, text, encoding='utf-8', mode=None):
+    """Write a whole file so that a kill or a power cut leaves the old file or
+    the new one, never half of either and never an empty one: a temp beside
+    it, flushed to the disk, renamed over, the folder flushed. The rename
+    alone was only safe against a crash of this process: after a power cut
+    the name could point at a file whose bytes never reached the disk.
+    Bytes go in as they are (no newline translation on Windows). `mode`:
+    the file's permissions; not given, the file keeps the ones it has."""
+    path = Path(path)
+    tmp = path.with_name(f'{path.name}.tmp.{os.getpid()}.{secrets.token_hex(3)}')
+    data = text.encode(encoding) if isinstance(text, str) else bytes(text)
+    if mode is None:
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except OSError:
+            mode = None
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0),
+                     0o666 if mode is None else mode)
+        if mode is not None and sys.platform != 'win32':
+            try:
+                os.fchmod(fd, mode)             # the umask does not narrow a mode that was asked for
+            except OSError:
+                pass
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError as e:
+                logger.warning(f"fsync failed for {path.name} (the write may not survive a power cut): {e}")
+        replace_with_retry(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    sync_dir(path.parent)
+
+
+def read_json(path, encoding='utf-8-sig'):
+    """The parsed JSON of a file, told apart the way a caller must act on it.
+    OSError: the file could not be READ (a mount that dropped, a lock, a
+    disk error). That is not corruption: leave the file alone and write
+    nothing over it. ValueError: it was read whole, twice the same, and it
+    does not parse: that one is damaged. The second read is for a writer
+    caught mid-replace and for a short read from a network share."""
+    import json
+    path = Path(path)
+    raw = path.read_bytes()
+    def parse(data):
+        try:
+            return json.loads(data.decode(encoding))
+        except RecursionError as e:             # nested too deep to be ours
+            raise ValueError(str(e)) from e
+    try:
+        return parse(raw)
+    except ValueError:
+        time.sleep(0.05)
+        again = path.read_bytes()
+        if again == raw:
+            raise
+        return parse(again)
+
+
 def ro_uri(path) -> str:
     """The `file:` URI that opens a SQLite store read-only:
     sqlite3.connect(ro_uri(p), uri=True). Path.as_uri() puts a UNC host

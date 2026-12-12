@@ -26,7 +26,10 @@ MANIFEST_PATH = ROOT / "core_manifest.json"
 
 # user/ is user data, never part of core integrity. The manifest never lists itself.
 EXCLUDE_PREFIXES = ("user/",)
-EXCLUDE_FILES = {"core_manifest.json"}
+# release.json: the release pointer. An install reads it from GitHub, never
+# from its own copy, so the local file decides nothing, and leaving it out
+# lets the pointer be changed without making a new manifest.
+EXCLUDE_FILES = {"core_manifest.json", "release.json"}
 
 
 def _hash_file(path: Path) -> str:

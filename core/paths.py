@@ -99,6 +99,7 @@ HOMES = {
     'ssl': SYSTEM, 'metrics': SYSTEM, 'public': SYSTEM, 'wakeword': SYSTEM, 'worker_door': SYSTEM,
     'firmware_cache': SYSTEM, 'ir': SYSTEM, 'piper-voices': SYSTEM, 'game-room': SYSTEM,
     'logs': SYSTEM, 'notifications.json': SYSTEM, 'notifications-once.json': SYSTEM,
+    'update_choice.json': SYSTEM,                               # the release the person skipped (core/updater.py)
     'plugin_signing_key.pem': SYSTEM, 'authorized_plugin_keys.json': SYSTEM,
     'device_signed.json': SYSTEM, 'sapphire-health.token': SYSTEM,
     'mcp-persona.token': SYSTEM, 'mcp-persona.tools.json': SYSTEM,
@@ -109,6 +110,7 @@ HOMES = {
     'pending_update.json': TOP, 'last_update_result.json': TOP,
     'pending_gpu_install.json': TOP, 'last_gpu_install.json': TOP,
     '.instance.lock': TOP, '.layout.json': TOP, '.config': TOP,
+    '.stamp.json': TOP,                                         # the version and data generation that last ran here (core/datastamp.py)
     # the move's own files (names and formats in tmp/v3/ROLLBACK.md)
     '.rollback': TOP, '.restore': TOP, '.move-journal.json': TOP, '.swap-journal.json': TOP,
     '.status.json': TOP, '.move-refused.json': TOP,

@@ -5,6 +5,7 @@
 # calls apply_pending_restore() BEFORE re-spawning sapphire.py — the one window
 # where nothing holds user/ open — so the swap is OFFLINE and safe. The current
 # user/ is preserved as user.old for rollback; a broken restore never loops.
+import errno
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from core.fs_utils import replace_with_retry, rmtree_robust
+from core.fs_utils import replace_with_retry, rmtree_robust, sync_dir, write_whole
 from core import paths
 
 logger = logging.getLogger(__name__)
@@ -258,11 +259,11 @@ def request_restore(staged_tar, source: str = "", trusted: bool = False) -> None
         STAGED.chmod(0o600)
     except OSError:
         pass
-    MARKER.write_text(json.dumps({
+    write_whole(MARKER, json.dumps({        # whole or not at all: a torn request cost the staged archive
         "staged": str(STAGED), "source": source, "trusted": bool(trusted),
         "ts": time.strftime("%Y-%m-%d_%H%M%S"),
         "keep": left_out_now(),             # what backups never hold: it stays in place (an older runner ignores this)
-    }), encoding="utf-8")
+    }))
 
 
 def _extract(tar, dest, trusted):
@@ -306,7 +307,27 @@ def cannot_swap() -> str:
                     "\"Restoring by hand\" in the Backups documentation.")
     except OSError:
         pass
-    return ''
+    return _older_runner()
+
+
+def _older_runner() -> str:
+    """The runner applies a restore with the code IT started with, and after
+    an update it is still the version from before until Sapphire is stopped
+    and started. An older runner swaps the folder by its own, older rules
+    (no resume after a stop, nothing kept in place), so the restore waits
+    for a full restart. '' when there is no runner, or it is this version."""
+    if not os.environ.get('SAPPHIRE_INSTANCE_LOCK'):
+        return ''                               # no runner: whichever starts next applies it with its own code
+    theirs = os.environ.get('SAPPHIRE_RUNNER_VERSION', '')
+    try:
+        mine = (paths.PROJECT_ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+    if theirs == mine:
+        return ''
+    return ("Sapphire was updated since it was last fully started, and the part that applies a restore is still "
+            f"the version from before ({theirs or 'older than 2.18'}). Stop Sapphire completely (launcher Stop, or "
+            "the service) and start it again, then restore.")
 
 
 def _same_files(a: Path, b: Path) -> bool:
@@ -371,9 +392,198 @@ def _keep_this_machines_config(live_user: Path, new_user: Path, log=print) -> bo
     return kept
 
 
+# ── The swap resumes ─────────────────────────────────────────────────────────
+# The swap is four renames (the old rollback point aside, the live folder
+# aside, the restored one in). A stop between two of them left the request's
+# marker in place, and the next start applied the whole request again from the
+# top: the folder that had been LIVE was rotated into user.old.prev (the
+# rollback point before it deleted), and the keep step then looked for the
+# models and media in the wrong folder; the restore after that deleted them
+# (found 2026-12-09). So the swap writes down what the folders were before its
+# first rename, and a start that finds that journal goes on from where the
+# folders are. The journal is the last thing removed.
+
+def _journal() -> Path:
+    return RESTORE_DIR / "swap.json"
+
+
+def _gone() -> Path:
+    """Where the oldest rollback point waits while a swap is under way. It is
+    deleted only once the swap is done: it used to be deleted first, so a
+    restore that then failed (a file held open on Windows) had cost it."""
+    return RESTORE_DIR / "rollback.gone"
+
+
+def _drop(path) -> None:
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _read(path):
+    """A marker's dict, or None when it cannot be read as one."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _ident(path):
+    """What a rename keeps: the folder's device and inode. None when the
+    folder is not there or the filesystem gives no inode."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_dev, st.st_ino] if st.st_ino else None
+
+
+def _swap(j: dict) -> None:
+    """The renames, each done only if the folders say it has not been. The
+    folders' being there decides, because it cannot lie: the restored copy
+    waits under its own name until the LAST rename, and the live name is
+    free from the moment the live folder is set aside until that rename.
+        copy waits, live name taken  = nothing set aside yet
+        copy waits, live name free   = set aside; only the last rename is left
+        no copy,    live name taken  = done (or the copy was deleted, below)
+    What the folders WERE (device and inode, in the journal) is used for the
+    one case their being there cannot tell: the copy is gone and the folder
+    under the live name is still the one that was live. Inode numbers are not
+    kept by every filesystem (FAT, exFAT, some network mounts hand out new
+    ones after a restart), so nothing else rests on them."""
+    new_user = paths.user(base=USER_NEW)
+    if not new_user.is_dir():
+        if USER.exists() and not (j.get('live') and _ident(USER) == j.get('live')):
+            return                              # the restored folder is in place: all of it was done
+        raise ValueError("the restored copy (user.new) is gone, so there is nothing to swap in")
+    if USER.exists():
+        # Not yet set aside, so a user.old that is there is the rollback
+        # point of the restore BEFORE this one: it moves to .prev (and the
+        # one before it goes), so restoring twice does not lose the first.
+        # Windows: one open handle under these trees (Explorer, an AV scan,
+        # an editor) fails a bare rename: the retried replaces outlast the
+        # passing ones, and a real lock still stops the restore, by name.
+        if USER_OLD.exists():
+            if USER_OLD_PREV.exists():
+                if _gone().exists():
+                    rmtree_robust(_gone())      # an earlier restore's, never cleared
+                try:
+                    replace_with_retry(USER_OLD_PREV, _gone(), attempts=20, delay=0.25)
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise                       # a file held open: the restore stops, the rollback point stays
+                    rmtree_robust(USER_OLD_PREV)    # it cannot wait there (another disk): it goes now, as it always did
+            replace_with_retry(USER_OLD, USER_OLD_PREV, attempts=20, delay=0.25)
+        if USER.exists():
+            replace_with_retry(USER, USER_OLD, attempts=20, delay=0.25)
+            try:
+                USER_OLD.chmod(0o700)   # full plaintext copy of private data — owner-only
+            except OSError:
+                pass
+    replace_with_retry(new_user, USER, attempts=20, delay=0.25)   # AV scans a fresh tree
+
+
+def _finish_swap(j: dict, log=print):
+    """From the journal on: the renames, then the request is used up, then
+    what backups never hold is moved back, then the journal goes. Every step
+    can be done twice, so a stop anywhere is finished by running this again."""
+    # A journal that could not be read says nothing: the request's own marker,
+    # while it is still there, knows the source and what to keep in place.
+    asked = (_read(MARKER) or {}) if MARKER.exists() else {}
+    j = {**{k: asked.get(k) for k in ("source", "keep", "staged")}, **j}
+    source = str(j.get("source") or "")
+    try:
+        _swap(j)
+    except Exception as e:
+        # Put back what was moved: the live folder first, then the rollback point's name.
+        if USER_OLD.exists() and not USER.exists():
+            try:
+                replace_with_retry(USER_OLD, USER, attempts=40, delay=0.25)
+            except Exception as back:
+                # The data folder is whole, under the name user.old, and
+                # nothing is under its own. The journal STAYS: the next start
+                # goes on from here (the copy goes in, or this is tried
+                # again). main.py does not start the app meanwhile (stranded):
+                # it would make an empty data folder in the real one's place.
+                log(f"[Restore] FAILED ({e}), and the data folder could not be put back ({back}). It is whole, "
+                    f"as user.old. Sapphire is not started on an empty folder in its place: this is tried again.")
+                _write_result(False, source, f"{e}; the data folder could not be put back ({back}) and is in user.old")
+                return False
+        if j.get("had_old") and not USER_OLD.exists() and USER_OLD_PREV.exists():
+            try:
+                replace_with_retry(USER_OLD_PREV, USER_OLD)
+            except Exception:
+                pass
+        if j.get("had_prev") and not USER_OLD_PREV.exists() and _gone().exists():
+            try:
+                replace_with_retry(_gone(), USER_OLD_PREV)
+            except Exception:
+                pass
+        _fail(j.get("staged"), source, e, log)
+        return False
+    sync_dir(USER.parent)
+    shutil.rmtree(_gone(), ignore_errors=True)      # the swap is done: the oldest rollback point goes now
+    shutil.rmtree(USER_NEW, ignore_errors=True)
+    _drop(j.get("staged") or STAGED)        # the whole backup in plaintext: nothing reads it again
+    _drop(MARKER)
+    stats = _keep_in_place(j.get("keep"), USER_OLD, USER, log)
+    log("[Restore] applied — what it replaced is in user.old (delete it once you're happy)"
+        + (f"; {stats['kept']} folder(s) and file(s) that backups never hold stayed in place" if stats['kept'] else "")
+        + (f"; {stats['left']} that this backup also holds were restored from it (the newer copies are in user.old)" if stats['left'] else "")
+        + (f"; {len(stats['failed'])} could NOT be moved and are in user.old: {', '.join(stats['failed'][:5])}" if stats['failed'] else ""))
+    _write_result(True, source, kept=stats['kept'], left=stats['left'], not_kept=stats['failed'])
+    _drop(_journal())
+    return True
+
+
+def _fail(staged, source, e, log):
+    """A restore that did not happen: nothing is left that would try it again.
+    The journal goes FIRST: deleting the extracted copy takes a while, and a
+    stop part way through it left a journal beside a half-deleted copy, which
+    the next start swapped in as the data folder."""
+    _drop(_journal())
+    _drop(MARKER)                           # never loop-retry a broken restore
+    # With the marker gone nothing reads this again: it is the whole backup
+    # in plaintext. The backup or upload it came from is untouched.
+    _drop(staged or STAGED)
+    if USER_NEW.exists():
+        shutil.rmtree(USER_NEW, ignore_errors=True)
+    hint = (" (a PermissionError here means another program holds a file "
+            "open under user/: an Explorer window inside it, an editor, a sync "
+            "client or antivirus. Close it, then restore again from Settings > Backup.)"
+            if isinstance(e, PermissionError) else "")
+    log(f"[Restore] FAILED — kept existing user/: {e}{hint}")
+    _write_result(False, source, str(e))
+
+
+def stranded() -> str:
+    """Why Sapphire must not be started right now, or ''. A swap that failed
+    with the data folder set aside and nothing under its own name: a start
+    would make an empty data folder there, and the next restore would then
+    treat the real one as an old rollback point."""
+    try:
+        if _journal().exists() and USER_OLD.exists() and not USER.exists():
+            return ("Your data folder is set aside as user.old and could not be put back under its own name "
+                    "(a restore was stopped or failed part way). Sapphire is not starting, so that no empty "
+                    "data folder is made in its place. It is tried again at every start; to fix it by hand, "
+                    "stop Sapphire and rename user.old to user.")
+    except OSError:
+        pass
+    return ''
+
+
 def apply_pending_restore(log=print):
     """Called by main.py before spawning sapphire.py. No-op without a marker.
     Returns True (applied) / False (failed, rolled back) / None (nothing to do)."""
+    if _journal().exists():
+        j = _read(_journal()) or {}
+        asked = _read(MARKER) if MARKER.exists() else None
+        if asked is None or not j.get("ts") or asked.get("ts") == j.get("ts"):
+            log("[Restore] a restore was stopped part way through: finishing it")
+            return _finish_swap(j, log)
+        _drop(_journal())               # a finished restore's journal that could not be removed, and a NEWER request
     if not MARKER.exists():
         return _finish_keep(log)        # nothing asked for; a keep step a stop interrupted is finished
     try:
@@ -387,22 +597,32 @@ def apply_pending_restore(log=print):
         # both files stayed and the same error came back at every boot.)
         log("[Restore] the restore request could not be read, so nothing was restored. "
             "Restore again from Settings > Backup.")
-        MARKER.unlink(missing_ok=True)
-        try:
-            STAGED.unlink(missing_ok=True)
-        except OSError:
-            pass
+        _drop(MARKER)
+        _drop(STAGED)
         return None
 
     source = info.get("source", "")
     staged = Path(info.get("staged") or STAGED)
+    # A keep list written AFTER this request is its own: a runner older than
+    # the journal finished the swap and was stopped before it removed the
+    # request. Applying the request again would swap the restored folder out.
+    keep = _keep_marker()
+    try:
+        done = keep.exists() and keep.stat().st_mtime >= MARKER.stat().st_mtime
+    except OSError:
+        done = False
+    if done:
+        _drop(staged)
+        _drop(MARKER)
+        _finish_keep(log)
+        return True
+    _finish_keep(log)                   # an older restore's keep step, before this one sets its folder aside
     if not staged.exists():
         log("[Restore] staged backup missing — aborting")
-        MARKER.unlink(missing_ok=True)
+        _drop(MARKER)
         _write_result(False, source, "staged backup file was missing")
         return False
 
-    rotated = False
     try:
         if USER_NEW.exists():
             rmtree_robust(USER_NEW)
@@ -418,74 +638,13 @@ def apply_pending_restore(log=print):
             raise ValueError("archive has no user/ root after extract")
         if _keep_this_machines_config(USER, new_user, log):
             log("[Restore] this machine's config folder (login, saved keys) is kept as it is: a backup does not replace it")
-
-        # Snapshot current user/ → user.old (rollback). Rotate the previous
-        # user.old → user.old.prev first, so restoring twice in a row doesn't
-        # silently destroy the first rollback point (the panic-recovery footgun).
-        # Windows: a single open handle anywhere under these trees (Explorer,
-        # AV scan, an editor) fails a bare rename/rmtree — robust rmtree
-        # clears read-only bits, and the retried replaces outlast transient
-        # holders. A real lock still aborts, with the cause named.
-        rotated = False
-        if USER_OLD.exists():
-            if USER_OLD_PREV.exists():
-                rmtree_robust(USER_OLD_PREV)
-            replace_with_retry(USER_OLD, USER_OLD_PREV, attempts=20, delay=0.25)
-            rotated = True
-        if USER.exists():
-            replace_with_retry(USER, USER_OLD, attempts=20, delay=0.25)
-            try:
-                USER_OLD.chmod(0o700)   # full plaintext copy of private data — owner-only
-            except OSError:
-                pass
-        replace_with_retry(new_user, USER, attempts=20, delay=0.25)   # AV scans a fresh tree
-
-        shutil.rmtree(USER_NEW, ignore_errors=True)
-        try:        # the keep list outlives the request's marker: a stop during the keep step is finished at the next start
-            _keep_marker().write_text(json.dumps({"keep": info.get("keep"), "source": source}), encoding="utf-8")
-        except Exception:
-            pass
-        MARKER.unlink(missing_ok=True)
-        try:
-            staged.unlink()
-        except OSError:
-            pass
-        stats = _keep_in_place(info.get("keep"), USER_OLD, USER, log)
-        try:
-            _keep_marker().unlink(missing_ok=True)
-        except OSError:
-            pass
-        log("[Restore] applied — what it replaced is in user.old (delete it once you're happy)"
-            + (f"; {stats['kept']} folder(s) and file(s) that backups never hold stayed in place" if stats['kept'] else "")
-            + (f"; {stats['left']} that this backup also holds were restored from it (the newer copies are in user.old)" if stats['left'] else "")
-            + (f"; {len(stats['failed'])} could NOT be moved and are in user.old: {', '.join(stats['failed'][:5])}" if stats['failed'] else ""))
-        _write_result(True, source, kept=stats['kept'], left=stats['left'], not_kept=stats['failed'])
-        return True
+        if hasattr(os, "sync"):
+            os.sync()                   # the restored files are on the disk before the live folder is set aside
+        j = {"source": source, "keep": info.get("keep"), "staged": str(staged), "ts": info.get("ts"),
+             "had_old": USER_OLD.exists(), "had_prev": USER_OLD_PREV.exists(), "live": _ident(USER)}
+        RESTORE_DIR.mkdir(parents=True, exist_ok=True)
+        write_whole(_journal(), json.dumps(j))      # on the disk BEFORE the first rename
     except Exception as e:
-        # If we moved user aside but didn't finish, put it back.
-        if USER_OLD.exists() and not USER.exists():
-            try:
-                replace_with_retry(USER_OLD, USER)
-            except Exception:
-                pass
-        if rotated and not USER_OLD.exists():      # the rollback point keeps its name
-            try:
-                replace_with_retry(USER_OLD_PREV, USER_OLD)
-            except Exception:
-                pass
-        if USER_NEW.exists():
-            shutil.rmtree(USER_NEW, ignore_errors=True)
-        MARKER.unlink(missing_ok=True)  # never loop-retry a broken restore
-        try:
-            # With the marker gone nothing reads this again: it is the whole
-            # backup in plaintext. The backup or upload it came from is untouched.
-            staged.unlink(missing_ok=True)
-        except OSError:
-            pass
-        hint = (" (a PermissionError here means another program holds a file "
-                "open under user/: an Explorer window inside it, an editor, a sync "
-                "client or antivirus. Close it, then restore again from Settings > Backup.)"
-                if isinstance(e, PermissionError) else "")
-        log(f"[Restore] FAILED — kept existing user/: {e}{hint}")
-        _write_result(False, source, str(e))
+        _fail(staged, source, e, log)               # nothing was renamed yet
         return False
+    return _finish_swap(j, log)

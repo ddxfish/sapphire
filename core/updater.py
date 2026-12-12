@@ -23,8 +23,9 @@ from urllib.parse import urlparse
 import requests
 from core import net
 
-from core.github_files import fetch_github_file
-from core.versions import is_newer
+from core.github_files import fetch_github_file, fetch_github_file_state
+from core.fs_utils import write_whole
+from core.versions import is_newer, parse_version
 from core import paths
 from core import acting
 
@@ -46,6 +47,154 @@ _ALLOWED_BRANCHES = {'main'}
 
 # Minimum free disk for a safe update (backup + pull headroom).
 _MIN_FREE_MB = 200
+
+
+# ─── The release pointer, the hold, the person's choice (2.18) ──────────────
+# Until 2.18 an install obeyed two things: the VERSION file at the head of its
+# branch, and whatever commit that head was. Nothing could tell it "this
+# release needs you to pass through that one first", "this one is a major
+# version, ask", or "stay where you are". So a file beside VERSION:
+#
+#   release.json = {"format": 1, "releases": [
+#       {"version": "3.0.0", "commit": "<sha>", "from": "2.18.4", "major": true,
+#        "data_change": true, "note": "one line shown to the person"},
+#       {"version": "2.18.4", "commit": "<sha>"}]}
+#
+# An install is offered the NEWEST release in the list that is newer than
+# itself and whose `from` it has reached, at exactly that commit. A list with
+# nothing for it (the everyday state: an empty list) = the branch head and its
+# VERSION, as always. `major` (or a higher first number with no entry at all)
+# is never the plain "update available": it is offered, and taken only by an
+# explicit yes.
+#
+# A pointer that is missing, cannot be fetched or cannot be read = NOTHING is
+# offered, and the card says why. Guessing "no pointer, so the head" is the
+# one thing this file exists to prevent.
+#
+# FROZEN: an install that is never updated again reads this file with this
+# code for ever. Never raise `format` on a branch old installs watch (they
+# stop updating); add keys, which are ignored, or a second file.
+POINTER_FILE = 'release.json'
+POINTER_FORMAT = 1
+# The hold lives in the folder the way back keeps its own files in
+# (tmp/v3/ROLLBACK.md): it is about this INSTALL (it was taken back on
+# purpose), not about the data, so an ordinary restore must not bring one
+# or take one away.
+HOLD_FILE = paths.user('.rollback', 'hold.json')
+CHOICE_FILE = paths.user('update_choice.json')
+_SHA = re.compile(r'[0-9a-f]{7,40}')
+
+
+def _vkey(v):
+    t = parse_version(v) or ()
+    return t + (0,) * (6 - len(t))
+
+
+def _major(v) -> int:
+    t = parse_version(v)
+    return t[0] if t else 0
+
+
+def parse_pointer(text) -> list:
+    """The releases a pointer offers, as clean dicts. ValueError, in words
+    for the person, when it is not a pointer this version can obey: one
+    entry it cannot read makes the whole file unreadable (an offer it
+    skipped could be the stepping stone the others depend on)."""
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError, TypeError):
+        raise ValueError("it is not valid JSON")
+    if not isinstance(data, dict):
+        raise ValueError("it is not an object")
+    fmt = data.get('format')
+    if not isinstance(fmt, int) or isinstance(fmt, bool) or fmt < 1:
+        raise ValueError("it names no format")
+    if fmt > POINTER_FORMAT:
+        raise ValueError(f"it is in a newer form (format {fmt}) than this version reads ({POINTER_FORMAT})")
+    rels = data.get('releases', [])
+    if not isinstance(rels, list):
+        raise ValueError("its releases are not a list")
+    out = []
+    for r in rels:
+        if not isinstance(r, dict):
+            raise ValueError("a release in it is not an object")
+        version, commit, frm = r.get('version'), r.get('commit'), r.get('from', '0')
+        if not isinstance(version, str) or parse_version(version) is None:
+            raise ValueError("a release in it has no version")
+        if not isinstance(commit, str) or not _SHA.fullmatch(commit.strip().lower()):
+            raise ValueError(f"release {version} names no commit")
+        if not isinstance(frm, str) or parse_version(frm) is None:
+            raise ValueError(f"release {version} has a 'from' that is not a version")
+        out.append({'version': version.strip(), 'commit': commit.strip().lower(), 'from': frm.strip(),
+                    'major': r.get('major') is True, 'data_change': r.get('data_change') is True,
+                    'note': str(r.get('note') or '')[:300]})
+    return out
+
+
+def choose(releases, current):
+    """(offer, too_old). offer: the newest release in the pointer that an
+    install at `current` may go to, or None. too_old: words, when the pointer
+    holds newer releases and none of them takes an install this old."""
+    newer = [r for r in releases if is_newer(r['version'], current)]
+    reachable = [r for r in newer if not is_newer(r['from'], current)]
+    if reachable:
+        return max(reachable, key=lambda r: _vkey(r['version'])), ''
+    if newer:
+        first = min(newer, key=lambda r: _vkey(r['from']))
+        return None, (f"Sapphire {first['version']} is out, and it can only be reached from version {first['from']} "
+                      f"or later; this is {current}. No release that takes this version there is offered, so "
+                      f"nothing is updated by itself. See the release notes for how to update by hand.")
+    return None, ''
+
+
+def read_hold():
+    """{'reason', 'by', 'at'} while updates are on hold, else None. A hold
+    file that is there and cannot be read still holds: it was put there to
+    stop an update, and the safe reading of a torn one is that it still does."""
+    try:
+        if not HOLD_FILE.exists():
+            return None
+        data = json.loads(HOLD_FILE.read_text(encoding='utf-8-sig'))
+        if not isinstance(data, dict):
+            raise ValueError('not an object')
+    except Exception:
+        return {'reason': 'the hold file (user/.rollback/hold.json) cannot be read', 'by': '', 'at': None}
+    return {'reason': str(data.get('reason') or 'no reason was given')[:300],
+            'by': str(data.get('by') or '')[:40], 'at': data.get('at')}
+
+
+def set_hold(reason, by='user'):
+    """Put updates on hold: nothing is offered, scheduled or applied until
+    the person lifts it (Settings > Dashboard)."""
+    HOLD_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_whole(HOLD_FILE, json.dumps({'reason': str(reason)[:300], 'by': str(by)[:40], 'at': time.time()}))
+
+
+def lift_hold() -> bool:
+    try:
+        if not HOLD_FILE.exists():
+            return False
+        HOLD_FILE.unlink()
+        return True
+    except OSError as e:
+        logger.error(f"The update hold could not be lifted: {e}")
+        raise
+
+
+def read_choice() -> dict:
+    """What the person said about an offer: {'skip': '<version>'} or {}."""
+    try:
+        data = json.loads(CHOICE_FILE.read_text(encoding='utf-8-sig'))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def runner_version() -> str:
+    """The version of the runner this process was started by ('' = none, or a
+    runner older than 2.18, which does not say). The runner applies updates
+    and restores with the code IT started with."""
+    return os.environ.get('SAPPHIRE_RUNNER_VERSION', '')
 
 
 # ─── Subprocess helpers ─────────────────────────────────────────────────────
@@ -224,6 +373,14 @@ def apply_pending_update():
             resumed = head.returncode == 0 and head.stdout.strip() == target_sha
         except Exception:
             resumed = False
+    held = None if resumed else read_hold()
+    if held:
+        # Not a merge that already landed: that one is finished (its packages
+        # installed) whatever the hold says, or the new code runs on the old ones.
+        _write_result(False, f"Updates are on hold ({held['reason']}), so the scheduled update was not applied. "
+                             "Kept this version.")
+        _clear_pending()
+        return
     if resumed:
         _say(f"Update to {target_sha[:8]} already merged; finishing its dependencies")
     else:
@@ -375,6 +532,13 @@ def apply_pending_update():
 # ─── Updater class (lifecycle + UI-facing methods) ──────────────────────────
 
 class Updater:
+    # what the last check found to offer (set in check_for_update); here as
+    # well so an object made without __init__ reads as "nothing on offer"
+    _offer = None
+    major_available = False
+    pointer_problem = ''
+    too_old = ''
+
     def __init__(self):
         self.current_version = self._read_local_version()
         self.latest_version = None
@@ -393,6 +557,13 @@ class Updater:
         # check_for_update finds an update, used by pre-flight to verify
         # upstream hasn't moved between check time and click time.
         self._target_sha = None
+        # What the last check found to offer: {'version', 'commit' (None = the
+        # branch head), 'major', 'data_change', 'note'}, or None. `commit` set
+        # = the release pointer named it, and that exact commit is the target.
+        self._offer = None
+        self.major_available = False
+        self.pointer_problem = ''       # why nothing can be offered: the pointer is missing or unreadable
+        self.too_old = ''               # why nothing is offered: no release takes a version this old
 
     def _read_local_version(self):
         try:
@@ -496,29 +667,93 @@ class Updater:
                 if text is None or not text.strip():
                     logger.warning(f"Version check failed for branch '{br}'")
                     continue
-                self.latest_version = text.strip()
-                self.update_available = is_newer(self.latest_version, self.current_version)
+                head = text.strip()
+                offer, problem, too_old = None, '', ''
+                ptr, state = fetch_github_file_state(GITHUB_REPO, br, POINTER_FILE)
+                if state == 'failed':
+                    problem = "the release pointer (release.json) could not be fetched"
+                elif state != 'ok':
+                    problem = f"branch '{br}' has no release pointer (release.json)"
+                else:
+                    try:
+                        offer, too_old = choose(parse_pointer(ptr), self.current_version)
+                    except ValueError as e:
+                        problem = f"the release pointer (release.json) cannot be read: {e}"
+                self.latest_version = head
                 self.last_check = now
-                # Record the target SHA at check time so pre-flight can
-                # refuse if upstream moves before the user clicks Update.
-                if self.update_available:
+                self.pointer_problem, self.too_old = problem, too_old
+                if problem or too_old:
+                    logger.warning(f"Nothing is offered as an update: {problem or too_old}")
+                    self._offer, self._target_sha = None, None
+                elif offer:
+                    # the pointer names this install's next release, and the commit it is
+                    self._offer = dict(offer)
+                    self._offer['major'] = offer['major'] or _major(offer['version']) > _major(self.current_version)
+                    self._target_sha = offer['commit']
+                    self.latest_version = offer['version']
+                elif is_newer(head, self.current_version):
+                    # nothing in the pointer for this install: the branch head, as always. A
+                    # higher first number is still a major version, said or not.
+                    self._offer = {'version': head, 'commit': None, 'data_change': False, 'note': '',
+                                   'major': _major(head) > _major(self.current_version)}
+                    # Record the target SHA at check time so pre-flight can
+                    # refuse if upstream moves before the user clicks Update.
                     self._target_sha = self._fetch_remote_sha(br)
-                    logger.info(f"Update available: {self.current_version} -> {self.latest_version}")
+                else:
+                    self._offer, self._target_sha = None, None
+                self._refresh()
+                if self.update_available or self.major_available:
+                    logger.info(f"Update available: {self.current_version} -> {self.latest_version}"
+                                + (" (a major version: offered, not pushed)" if self.major_available else ""))
                     if self.latest_version != getattr(self, '_told_version', None):
                         self._told_version = self.latest_version
-                        try:
-                            from core.notify import notify as _notify
-                            _notify(f"Update available: v{self.latest_version}", 'success',
-                                    f"This is v{self.current_version}. Settings > Dashboard installs it.",
-                                    key='update', go={'view': 'settings', 'tab': 'dashboard'})
-                        except Exception:
-                            pass
-                else:
-                    self._target_sha = None
+                        self._tell()
                 break
         finally:
             self.checking = False
 
+        return self.status()
+
+    def _refresh(self):
+        """What is on offer NOW, from the last check, the hold and the
+        person's choice (each can change between two checks). A major version
+        is never `update_available`: nothing that only knows that word (the
+        version badge, the dashboard's mood) pushes one."""
+        offer = self._offer
+        on = bool(offer) and not read_hold() and read_choice().get('skip') != (offer or {}).get('version')
+        self.update_available = on and not offer['major']
+        self.major_available = on and bool(offer['major'])
+
+    def _tell(self):
+        """The bell row for a new offer, once per version."""
+        offer = self._offer or {}
+        note = f" {offer['note']}" if offer.get('note') else ''
+        try:
+            from core.notify import notify as _notify
+            if offer.get('major'):
+                change = " It changes how your data is stored, once." if offer.get('data_change') else ''
+                _notify(f"Sapphire {self.latest_version} is here when you want it", 'info',
+                        f"This is v{self.current_version}. {self.latest_version} is a major version.{change}{note} "
+                        f"Nothing changes unless you choose it in Settings > Dashboard.",
+                        key='update', go={'view': 'settings', 'tab': 'dashboard'})
+            else:
+                _notify(f"Update available: v{self.latest_version}", 'success',
+                        f"This is v{self.current_version}. Settings > Dashboard installs it.{note}",
+                        key='update', go={'view': 'settings', 'tab': 'dashboard'})
+        except Exception:
+            pass
+
+    def skip(self, version=None):
+        """Skip the release on offer (no bell, no badge) until a newer one is
+        out; version=None takes the skip back. Returns the status."""
+        if version is None:
+            try:
+                CHOICE_FILE.unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning(f"The skipped version could not be cleared: {e}")
+        else:
+            CHOICE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            write_whole(CHOICE_FILE, json.dumps({'skip': str(version)[:40]}))
         return self.status()
 
     def _fetch_remote_sha(self, branch):
@@ -543,10 +778,23 @@ class Updater:
     # ─── Status ──────────────────────────────────────────────────────────
 
     def status(self):
+        self._refresh()
+        offer = self._offer or {}
+        skipped = read_choice().get('skip')
         return {
             'current': self.current_version,
             'latest': self.latest_version,
             'available': self.update_available,
+            # a major version on offer: shown on the card, taken only by an explicit yes
+            'major_available': self.major_available,
+            'data_change': bool(offer.get('data_change')),
+            'note': offer.get('note') or '',
+            'pinned': bool(offer.get('commit')),
+            'skipped': skipped if offer and skipped == offer.get('version') else None,
+            'hold': read_hold(),
+            'pointer_problem': self.pointer_problem,
+            'too_old': self.too_old,
+            'runner_version': runner_version() or None,
             'has_git': self.has_git(),
             'git_available': self.git_available,
             'last_check': self.last_check,
@@ -646,7 +894,9 @@ class Updater:
         except Exception:
             remote_sha = None
 
-        if self._target_sha and remote_sha:
+        if (self._offer or {}).get('commit'):
+            pass        # the pointer named the commit: do_update checks that one, the head may be past it
+        elif self._target_sha and remote_sha:
             # Target SHA from GitHub API may be longer/shorter; compare prefix.
             t, r = self._target_sha, remote_sha
             min_len = min(len(t), len(r))
@@ -656,11 +906,66 @@ class Updater:
 
         return True, "ok"
 
-    def do_update(self):
+    def _fresh_offer(self):
+        """Ask again what is on offer, right before acting on it: the offer
+        on the card can be a day old, and the pointer may have changed. ''
+        or why nothing can be scheduled."""
+        if self.checking:
+            return "Sapphire is checking for updates right now. Try again in a moment."
+        before = self.last_check
+        self.last_check = 0
+        try:
+            self.check_for_update(force=True)
+        finally:
+            if not self.last_check:
+                self.last_check = before
+                return "Couldn't reach GitHub to see what the update is. Check your internet connection, then try again."
+        return ''
+
+    def _landing(self, offer):
+        """(sha, '') for the commit an update would merge, or (None, why).
+        Asked after the pre-flight's fetch, with the offer do_update acts on.
+
+        The commit must BE the version that was offered, or, with nothing on
+        offer (a pull of the same version), the one running now. The version
+        on the card comes from a file fetched over the web, which can be
+        minutes behind the branch: without this, a branch that had just moved
+        on to a major version was merged on the strength of an older offer."""
+        pinned = offer.get('commit')
+        try:
+            if pinned:
+                on_branch = _run_git(['merge-base', '--is-ancestor', pinned, f'origin/{self.branch}'], timeout=15)
+                if on_branch.returncode != 0:
+                    return None, (f"The release pointer names a commit ({pinned[:8]}) that is not on "
+                                  f"'{self.branch}'. Nothing was changed.")
+            rev = _run_git(['rev-parse', f"{pinned}^{{commit}}" if pinned else f'origin/{self.branch}'], timeout=5)
+            sha = rev.stdout.strip().lower() if rev.returncode == 0 else ''
+            if not sha:
+                # never "the branch head instead": the pointer named a commit for a reason
+                return None, ("Sapphire couldn't find the release's commit after downloading it. Nothing was changed."
+                              if pinned else "Sapphire couldn't read what it downloaded. Nothing was changed.")
+            said = _run_git(['show', f'{sha}:VERSION'], timeout=15)
+        except Exception as e:
+            return None, f"Sapphire couldn't check the release it was offered ({e}). Try again."
+        found = said.stdout.strip() if said.returncode == 0 else '?'
+        want = offer.get('version') or self.current_version
+        if found != want:
+            if pinned:
+                return None, (f"The release pointer offers {want}, but the commit it names is version {found}. "
+                              "Nothing was changed.")
+            return None, (f"What is on '{self.branch}' now is version {found}, not the {want} "
+                          + ("that was offered" if offer else "this already is")
+                          + ". Nothing was changed: check for updates again.")
+        return sha, ''
+
+    def do_update(self, accept_major=None):
         """Schedule a deferred update. Does NOT pull here — the pull runs in
         main.py before the next sapphire.py spawn.
 
         Flow:
+          0. A hold refuses; the offer is asked for again (the release
+             pointer); a major version needs accept_major = ITS version, as
+             the person typed it (a yes to 3.0 is not a yes to 3.1)
           1. Acquire lock (reject if another update is already scheduled)
           2. Run pre-flight; refuse with specific message if anything's weird
           3. Create backup; REFUSE if backup fails (no silent update)
@@ -677,9 +982,30 @@ class Updater:
             if PENDING_UPDATE_FILE.exists():
                 return False, "An update is already pending a restart."
 
+            held = read_hold()
+            if held:
+                return False, (f"Updates are on hold: {held['reason']}. Lift the hold in Settings > Dashboard "
+                               "to update.")
+            why = self._fresh_offer()
+            if why:
+                return False, why
+            if self.pointer_problem:
+                return False, f"Not updating: {self.pointer_problem}. Nothing was changed; check again later."
+            if self.too_old:
+                return False, self.too_old
+            offer = dict(self._offer or {})     # the one this call acts on, whatever a check does meanwhile
+            said_yes = str(accept_major or '').strip().lstrip('vV') == offer.get('version', '').lstrip('vV')
+            if offer.get('major') and not said_yes:
+                return False, (f"Sapphire {offer['version']} is a major version"
+                               + (" and changes how your data is stored, once" if offer.get('data_change') else "")
+                               + ". It is only installed when you choose it by name in Settings > Dashboard.")
+
             ok, msg = self._preflight_check()
             if not ok:
                 return False, msg
+            target_sha, why = self._landing(offer)
+            if not target_sha:
+                return False, why
 
             # Backup must succeed COMPLETELY — a pre-update snapshot that had
             # to skip WAL-busy databases isn't insurance (H6). If we can't
@@ -693,16 +1019,6 @@ class Updater:
                 why = getattr(backup_manager, 'last_backup_error', None)
                 detail = f" ({why} — try again in a moment)" if isinstance(why, str) and why else ""
                 return False, f"Pre-update backup failed{detail}. Refusing to update."
-
-            # Resolve target SHA once more, right before writing the marker, so
-            # the deferred pull lands on the exact commit we advertised.
-            target_sha = None
-            try:
-                rev = _run_git(['rev-parse', f'origin/{self.branch}'], timeout=5)
-                if rev.returncode == 0:
-                    target_sha = rev.stdout.strip().lower()
-            except Exception:
-                pass
 
             # Pre-update SHA — the rollback anchor if pip fails after the
             # merge lands (C1, 2026-08-06 hunt).
@@ -723,11 +1039,13 @@ class Updater:
                     'from_sha': from_sha,
                     'requested_at': time.time(),
                     'from_version': self.current_version,
-                    'to_version': self.latest_version,
+                    'to_version': offer.get('version') or self.latest_version,
                 }), encoding='utf-8')
                 tmp.replace(PENDING_UPDATE_FILE)
             except Exception as e:
                 return False, f"Could not schedule update: {e}"
+            if read_choice().get('skip'):
+                self.skip(None)             # updating is the person's answer to a version they had skipped
 
             return True, (f"Update scheduled: {self.current_version} → {self.latest_version or '?'}. "
                           "Restarting to apply.")

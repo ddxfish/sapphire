@@ -121,11 +121,21 @@ def run_sapphire():
     # holds user/ open before sapphire.py spawns (the instance lock lives in
     # the config dir for exactly this reason). Preserves the old user/ as
     # user.old for rollback; a broken restore never loops.
+    _stranded = ''
     try:
         from core.restore import apply_pending_restore
         apply_pending_restore(log=lambda m: log(m, YELLOW))
+        from core.restore import stranded
+        _stranded = stranded()
     except Exception as e:
         log(f"Pending-restore apply raised: {e}", RED)
+    if _stranded:
+        # The data folder is set aside and nothing is under its name: a start
+        # now would make an empty one there. Counted as a failed start, so it
+        # is tried again (the restore goes on from its journal) and then given up.
+        log(_stranded, RED)
+        _child_started = 0.0
+        return 1
 
     # A queued GPU torch install runs in this same window: nothing holds torch's
     # DLLs before sapphire.py spawns, the only time pip can swap them on Windows.
@@ -218,6 +228,20 @@ def main():
     if _moved:
         log(_refusal(_moved), RED)
         sys.exit(_stop_code(_moved))
+    # The same question about the files inside it: a newer Sapphire that keeps
+    # them in a newer form says so in the folder's stamp (core/datastamp.py).
+    from core import datastamp as _stamp
+    _gen = _stamp.newer_generation(_paths.user())
+    if _gen:
+        log(_stamp.refusal(_gen, str((_stamp.read(_paths.user()) or {}).get('version') or '')), RED)
+        sys.exit(44)
+    # Which version THIS runner is. It applies updates and restores with the
+    # code it started with, for as long as it lives; its child may be newer
+    # after an update, and has to be able to tell.
+    try:
+        os.environ['SAPPHIRE_RUNNER_VERSION'] = (Path(__file__).parent / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        os.environ['SAPPHIRE_RUNNER_VERSION'] = '?'
 
     # One Sapphire per user/. The second runner stops HERE, before the update
     # window and before any core import touches settings; the lock dies with

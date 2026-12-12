@@ -1115,9 +1115,19 @@ async def do_update(request: Request, _=Depends(require_browser)):
         raise HTTPException(status_code=503,
                             detail="Restart isn't available in this run mode — can't apply an update automatically")
 
+    # A major version is installed only when the person chose it by name:
+    # the page sends the version number they typed, and only that version
+    # is installed on it.
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    accept_major = body.get('accept_major') if isinstance(body, dict) else None
+    accept_major = accept_major[:40] if isinstance(accept_major, str) else None
+
     # Preflight (git fetch) + full user/ backup — seconds to tens of seconds
     # of blocking work. Off the loop (C3).
-    success, message = await asyncio.to_thread(updater.do_update)
+    success, message = await asyncio.to_thread(updater.do_update, accept_major)
     if not success:
         raise HTTPException(status_code=400, detail=message)
 
@@ -1146,6 +1156,42 @@ async def cancel_pending_update(request: Request, _=Depends(require_login)):
     if not updater.cancel_pending_update():
         raise HTTPException(status_code=404, detail="No update is pending")
     return {"status": "cancelled"}
+
+
+@router.post("/api/system/update-skip")
+async def skip_update(request: Request, _=Depends(require_login)):
+    """Skip the release on offer: no bell row and no badge for it; the next
+    release is offered as usual. {"version": "<the one on the card>"}."""
+    from core.updater import updater
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    version = str((body or {}).get('version') or '').strip() if isinstance(body, dict) else ''
+    if not version or version != str(updater.latest_version or ''):
+        raise HTTPException(status_code=400, detail="That version is not the one on offer")
+    return updater.skip(version)
+
+
+@router.delete("/api/system/update-skip")
+async def unskip_update(request: Request, _=Depends(require_login)):
+    """Take a skip back: the release is offered again."""
+    from core.updater import updater
+    return updater.skip(None)
+
+
+@router.delete("/api/system/update-hold")
+async def lift_update_hold(request: Request, _=Depends(require_browser)):
+    """Lift a hold on updates (one is set when Sapphire was taken back to an
+    earlier version on purpose). The person's own act: a browser, not a key."""
+    from core import updater as upd
+    try:
+        lifted = upd.lift_hold()
+    except OSError as e:
+        raise server_error("lift the hold", e)
+    if not lifted:
+        raise HTTPException(status_code=404, detail="Updates are not on hold")
+    return upd.updater.status()
 
 
 @router.get("/api/system/last-update-result")

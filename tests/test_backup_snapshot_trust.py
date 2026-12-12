@@ -138,3 +138,49 @@ def test_health_summary_clean_with_fresh_backup(mgr):
     assert h["halted"] is False
     assert h["newest"] is not None
     assert h["newest"]["age_hours"] is not None and h["newest"]["age_hours"] < 1.0
+
+
+# ── 2.18, stop C1: a journal caught mid-write stays out; a set-aside store rides in ──
+
+def test_a_journal_caught_mid_write_is_not_archived_beside_the_snapshot(mgr):
+    """The calendar and mail stores are not WAL: a writer mid-transaction has a
+    -journal beside the file. Restored beside a snapshot it is a hot journal,
+    and SQLite rolls its old pages into the snapshot."""
+    db = mgr.user_dir / "events.db"
+    con = sqlite3.connect(str(db), isolation_level=None)
+    con.execute("PRAGMA journal_mode=DELETE")
+    con.execute("CREATE TABLE t (v TEXT)")
+    con.execute("INSERT INTO t VALUES ('saved')")
+    con.execute("BEGIN")
+    con.execute("INSERT INTO t VALUES ('mid-write')")
+    assert (mgr.user_dir / "events.db-journal").exists(), "test setup: no journal"
+    filename = mgr.create_backup("manual")
+    con.execute("ROLLBACK")
+    con.close()
+    assert filename, "backup failed"
+    out = mgr.backup_dir / "extract"
+    with tarfile.open(mgr.backup_dir / filename) as tar:
+        names = tar.getnames()
+        assert "user/events.db" in names and not any(n.endswith("-journal") for n in names), names
+        _extract(tar, out)
+    rcon = sqlite3.connect(str(out / "user" / "events.db"))
+    assert rcon.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    assert [r[0] for r in rcon.execute("SELECT v FROM t")] == ["saved"]
+    rcon.close()
+
+
+def test_a_store_set_aside_as_damaged_rides_in_the_backup(mgr, monkeypatch):
+    """It is the only whole copy of that store; it used to be left out of every archive."""
+    import core.backup as B
+    monkeypatch.setattr(B, '_secrets_left', '20261101000000')
+    (mgr.user_dir / "continuity").mkdir()
+    (mgr.user_dir / "continuity" / "tasks.json.bad-20260704-101500").write_text("from before: a webhook secret in plain text")
+    (mgr.user_dir / "plugin_state").mkdir()
+    (mgr.user_dir / "plugin_state" / "devices.json.bad-20261201T101500").write_text("the only copy")
+    (mgr.user_dir / "plugin_state" / "devices.json.tmp.4821.7f3a2c").write_text("half written")
+    (mgr.user_dir / "sapphire-health.token.bad-20261201-101500").write_text("a working token")
+    filename = mgr.create_backup("manual")
+    with tarfile.open(mgr.backup_dir / filename) as tar:
+        names = set(tar.getnames())
+    assert "user/plugin_state/devices.json.bad-20261201T101500" in names
+    assert not any('.tmp.' in n or '.token' in n or 'tasks.json.bad' in n for n in names), names

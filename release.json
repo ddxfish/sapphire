@@ -1,0 +1,5 @@
+{
+  "_readme": "The release pointer. Every Sapphire from 2.18 on reads this file from GitHub before it offers an update (core/updater.py). An empty list = the branch head and its VERSION, as always. An entry offers one release at one exact commit: {\"version\": \"3.0.0\", \"commit\": \"<sha>\", \"from\": \"2.18.4\", \"major\": true, \"data_change\": true, \"note\": \"one line shown to the person\"}. An install is offered the newest entry that is newer than itself and whose 'from' it has reached. Keep every entry readable by 2.18.0: 'version' and 'from' are version strings, 'commit' is a 7 to 40 character hex sha. One entry an install cannot read makes it ignore the whole file and offer nothing. Never raise 'format': installs that are never updated again read this file with the code they have.",
+  "format": 1,
+  "releases": []
+}

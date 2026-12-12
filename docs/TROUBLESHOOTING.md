@@ -193,6 +193,15 @@ You'll need to re-run setup and reconfigure settings.
 - Port held by another app: Linux `ss -tlnp | grep 8073`, Windows `netstat -ano | findstr 8073`. Stop it, or change `WEB_UI_PORT` in `user/settings.json`.
 - The runner then logs `Not restarting: …` and exits 43 (another instance or the port) or 44 (bad web host, port or certificate). It never retries those — fix the cause, then start again.
 
+**"This data folder was last used by a newer Sapphire … data generation N" (it does not start)**
+- A newer version of Sapphire ran on this `user/` folder and keeps some of its files in a newer form. This version would misread them, so it stops before touching anything (exit 44, never retried).
+- Start the newer version again, or restore a backup that this version made. Nothing in the folder was changed.
+- The bell row "This data was used by a newer Sapphire" is the mild form: the files read the same in both versions, and only what the newer one added is not shown.
+
+**"Your data folder is set aside as user.old and could not be put back" (it does not start)**
+- A restore failed part way with your data folder already moved aside, and something (an open file, on Windows usually) kept it from being moved back. Your data is whole, in `user.old`. Sapphire does not start, because a start would make a new empty `user/` in its place.
+- It tries again by itself at each start. To fix it by hand: stop Sapphire, close anything that has a file open under the Sapphire folder, and rename `user.old` to `user`.
+
 **Crash at boot with `malloc(): invalid size` (Linux, multi-GPU)**
 - See the [deep dive at the bottom](#boot-crash-with-malloc-invalid-size-on-linux-multi-gpu-systems) — TTS and STT grabbing the same GPU during boot.
 
@@ -200,6 +209,14 @@ You'll need to re-run setup and reconfigure settings.
 
 **`git pull` fails with "your local changes would be overwritten"**
 - You (or a tool) modified core files. `git status` shows what changed; `git stash` sets the changes aside, then pull again.
+
+**The Updates widget says "no update offered" with a reason**
+- "the release pointer could not be fetched": GitHub could not be reached or is rate-limiting. Try **Check now** later.
+- "has no release pointer" or "cannot be read": Sapphire reads a small file (`release.json`) beside `VERSION` to learn which release to install. Without a readable one it installs nothing by itself. This is on the project's side; a hand `git pull` still works.
+- "can only be reached from version X or later": this version is too old to be taken to the newest one in one step and no step in between is offered. See the release notes.
+
+**"Updates are on hold"**
+- Sapphire was taken back to an earlier version on purpose, and the hold keeps the version you left from being offered again. **lift the hold** on the Updates widget turns updates back on.
 
 **Boot log shows `[INTEGRITY]` warnings / files don't match the manifest**
 - Core files drifted from the shipped set (edits, a partial update, disk corruption). Settings > System → integrity check shows per-file status, and Repair (git installs) restores only the offending files.

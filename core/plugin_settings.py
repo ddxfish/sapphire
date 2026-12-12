@@ -40,7 +40,7 @@ import os
 import secrets as _random
 import threading
 
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, flush_to_disk, sync_dir
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +369,9 @@ def _write(path, data: dict):
     try:
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2)
+            flush_to_disk(f)
         replace_with_retry(tmp, path)
+        sync_dir(path.parent)
     finally:
         if tmp.exists():
             try:
