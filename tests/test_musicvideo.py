@@ -436,9 +436,51 @@ def test_a_video_workflow_must_start_from_a_picture(mv, monkeypatch):
     with pytest.raises(mv.lib.Wrong, match="takes no picture"): shoot.maker()
     cfm.image_slots = staticmethod(lambda g, m: ["3"]); cfm.controls = staticmethod(lambda g, m: [{"name": "Duration", "value": 6, "min": 1.5, "max": 24, "whole": False}])
     m = shoot.maker()
-    assert m["lips"] is False and m["carry"] is False and m["clip"] == 6.0 and m["length"]["name"] == "Duration" and "not given the song" in m["note"]
+    assert m["lips"] is False and m["carry"] is False and m["clip"] == 6.0 and m["length"]["name"] == "Duration" and "takes no sound" in m["note"]
     cfm.controls = staticmethod(lambda g, m: [{"name": "Frames", "value": 121, "min": 30, "max": 484, "whole": True}, {"name": "Frame Rate", "value": 24}])
     assert shoot.maker()["clip"] == 5.0 and shoot.maker()["length"]["frames"] is True
+
+
+def test_a_video_workflow_that_loads_a_sound_is_given_the_song_where_the_take_is(mv, monkeypatch):
+    from plugins.musicvideo.engine import shoot
+    flow = mv.tmp / "s2v.json"; flow.write_text("{}")
+    graph = {"3": {"class_type": "LoadImage", "inputs": {"image": "x.png"}}, "9": {"class_type": "LoadAudio", "inputs": {"audio": "their_song.mp3"}},
+             "10": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["9", 0], "start_index": 12.5, "duration": 5}}}
+    cfm = type("cf", (), {"pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: (graph, {})), "kind": staticmethod(lambda g: "video"),
+                          "image_slots": staticmethod(lambda g, m: ["3"]), "controls": staticmethod(lambda g, m: [{"name": "Duration", "value": 5}]),
+                          "plan": staticmethod(lambda c, g, meta, *a: (json.loads(json.dumps(g)), [], None))})
+    monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["video_workflow"] = "s2v"
+    m = shoot.maker()
+    assert m["lips"] is True and m["lead"] is False and m["sound"] == ["9"] and "given the song" in m["note"]
+    ran = []
+    monkeypatch.setattr(mv.comfy, "run", lambda g, video=False: ran.append(g) or [{"kind": "video", "filename": "v.mp4"}])
+    monkeypatch.setattr(mv.comfy, "fetch", lambda item, dest: Path(dest).write_bytes(b"mp4"))
+    song = mv.tmp / "song.flac"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(song)], check=True)
+    still = mv.tmp / "still.png"; still.write_bytes(png())
+    shoot.own(m, "verse", 5.0, "She sings.", still, 1, mv.tmp / "verse.raw.mp4", song, 7.0)
+    g = ran[-1]
+    assert g["9"]["inputs"]["audio"] == mv.c.uploads[-1] and mv.c.uploads[-1].endswith(".wav") and g["10"]["inputs"]["start_index"] == 0
+    assert not (mv.tmp / "verse.raw.wav").exists()
+    monkeypatch.setattr(shoot, "sound", lambda g: [])
+    assert shoot.maker()["lips"] is False
+
+
+def test_ltx_2_3_is_the_same_film_loaded_from_its_own_files_and_asks_for_no_account(mv):
+    from plugins.musicvideo.engine import shoot
+    mv.conf["video_model"] = "ltx-2.3"
+    mv.c.models.update({f: mv.c.models.get(f, []) + [n[0]] for f, n in shoot.ROLES23.values()})
+    mv.c.nodes += mv.setup.NODES23
+    c = mv.setup.check()
+    assert c["video"]["ok"] and c["video"]["gated"] is False and c["video_title"] == "LTX-2.3"
+    assert {f["url"] for f in c["video"]["files"]} >= {"https://huggingface.co/Lightricks/LTX-2.3-fp8/resolve/main/ltx-2.3-22b-dev-fp8.safetensors"}
+    m = shoot.maker(); assert m["key"] == "ltx-2.3" and m["lips"] and m["carry"]
+    name = new(mv); run(mv, name)
+    g = next(g for g in mv.c.runs if "SaveVideo" in {n["class_type"] for n in g.values()})
+    kinds = {n["class_type"] for n in g.values()}
+    assert {"CheckpointLoaderSimple", "LoraLoaderModelOnly", "LTXVAudioVAELoader", "LTXAVTextEncoderLoader"} <= kinds and "UNETLoader" not in kinds
+    assert g["dec"]["inputs"]["vae"] == ["ck", 2] and g["unet"]["inputs"]["strength_model"] == 0.5
+    mv.conf["video_model"] = "ltx-2.5"; assert shoot.maker()["key"] == "" and mv.setup.check()["video"]["gated"] is True
 
 
 # -- her tools ---------------------------------------------------------------------------------------------------
