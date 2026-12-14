@@ -394,3 +394,21 @@ def test_a_lookup_that_fails_holds_nothing(monkeypatch):
         token_perms.arrive({'id': 'k9'})
         return token_perms.started_by()
     assert contextvars.copy_context().run(ask)['gone'] is True
+
+
+def test_no_key_removes_her_memories_way_back():
+    """Hunt 6 (2026-12-13): emptying Mind Palace's trash, deleting a trashed
+    memory for good and forgetting a whole day were class `memory`, the
+    "Talk to her" tick: a chat bridge's key could delete a memory and then
+    empty the trash. What removes the way back is the person's own, at a
+    browser (core/auth.require_browser says so of every core route)."""
+    import json
+    from pathlib import Path
+    routes = json.loads((Path(__file__).resolve().parent.parent / 'core/plugins/mindpalace/plugin.json')
+                        .read_text(encoding='utf-8'))['capabilities']['routes']
+    by = {(r.get('method', 'GET'), r['path']): r for r in routes}
+    for door in (('POST', 'trash/empty'), ('DELETE', 'trash/{tid}'), ('DELETE', 'days')):
+        assert by[door].get('browser') is True and 'class' not in by[door], door
+    # ... and what a key with that tick still may: put a memory IN the trash, and take one back out
+    assert by[('DELETE', 'chunks/{cid}')].get('class') == 'memory'
+    assert by[('POST', 'trash/{tid}/restore')].get('class') == 'memory'

@@ -281,6 +281,12 @@ class ContinuityScheduler:
             # text is moved by the save below.
             kept = self._keeper().fill(self._tasks)
             self._say_locked(kept['locked'])
+            self._secrets_waiting_said = False
+            if kept['waiting']:
+                # The store could not be ASKED (its file held open as she starts, no id yet): not said as
+                # lost, and asked again from the tick (_look_again_for_secrets).
+                logger.warning(f"[Continuity] {len(kept['waiting'])} task secret(s) could not be read yet: the credential "
+                               f"store did not answer. Those tasks stay closed and are asked for again")
             if plugin_count or migrated or kept['plain']:
                 self._save_tasks()
                 if kept['plain']:
@@ -349,6 +355,59 @@ class ContinuityScheduler:
             keeper = self._task_secrets = Keeper()
         return keeper
 
+    def _withdraw_key_file_rows(self):
+        """A start says so on the bell when a key file cannot be read (the
+        saved keys, what plugins and tasks keep, the devices' secrets). A file
+        that was only held open reads again by itself a few seconds later,
+        and the red row, two of them with a Start fresh button, stayed until
+        the next start (hunt 6). The tick withdraws a row whose file reads
+        again; a file that is still unreadable keeps its row."""
+        try:
+            import core.credentials_manager as cm
+            from core.devices import secret_store
+            from core import notify
+            now = {'credentials-corrupt': bool(cm.credentials.unreadable()),
+                   'kept-secrets-corrupt': bool(cm.credentials.kept_error),
+                   'device-secrets-corrupt': bool(secret_store.unreadable())}
+            was = getattr(self, '_key_files_broken', None)
+            if was is None:                 # the first tick: whatever the start itself said, seconds ago
+                was = dict.fromkeys(now, True)
+            for key, broken in now.items():
+                if was.get(key) and not broken:
+                    notify.forget(key)
+            self._key_files_broken = now
+        except Exception as e:
+            logger.debug(f"[Continuity] key-file rows not looked at: {e}")
+
+    def _look_again_for_secrets(self):
+        """Secrets the credential store could not be ASKED for at the load are
+        asked for again, at every tick, until it answers: the webhook or
+        rule then opens by itself. Still waiting at the first look: said
+        once, in words that do not tell anyone to set a new secret."""
+        keeper = self._keeper()
+        if not keeper.waiting:
+            return
+        with self._lock:
+            got = keeper.refill(self._tasks)
+        try:
+            from core import notify
+            for task_id, name, field in got['back']:
+                logger.info(f"[Continuity] the {field} of task '{name}' was read from the credential store: the task is open again")
+            self._say_locked(got['locked'])
+            if got['waiting'] and not getattr(self, '_secrets_waiting_said', False):
+                self._secrets_waiting_said = True
+                notify.notify("Some webhooks and phone rules are closed for now", 'warning',
+                              f"{got['waiting']} secret(s) of your tasks are kept in the encrypted store, and the store "
+                              "could not be read when Sapphire started (another program may be holding its file). Those "
+                              "webhooks and phone rules refuse every caller until it answers. Sapphire keeps asking and "
+                              "they open by themselves. Nothing is lost: do NOT set new secrets. If this stays, look at "
+                              "the notice about your saved keys, or restart Sapphire.",
+                              source='continuity', key='task-secrets-waiting')
+            elif not got['waiting']:
+                notify.forget('task-secrets-waiting')
+        except Exception as e:
+            logger.warning(f"[Continuity] could not say what the credential store gave back: {e}")
+
     def _say_locked(self, locked):
         """A secret that could not be read back from the credential store: the
         task is closed for this run (never opened), and the person is told
@@ -385,8 +444,10 @@ class ContinuityScheduler:
             return
         try:
             from core.fs_utils import write_whole
-            data = {"tasks": self._keeper().for_file(self._tasks)}
+            keeper = self._keeper()
+            data = {"tasks": keeper.for_file(self._tasks)}
             write_whole(self._tasks_path, json.dumps(data, indent=2), mode=0o600)   # flushed to the disk before the rename
+            keeper.written()            # only now: what the file no longer names leaves the credential store
         except Exception as e:
             logger.error(f"[Continuity] Failed to save tasks: {e}")
     
@@ -1239,6 +1300,8 @@ class ContinuityScheduler:
 
     def _check_and_run(self):
         """Single check cycle - evaluate all tasks, run eligible ones."""
+        self._look_again_for_secrets()
+        self._withdraw_key_file_rows()
         now = _user_now()
 
         with self._lock:

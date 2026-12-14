@@ -771,6 +771,9 @@ def test_a_take_starts_again_from_its_still_every_24_s_unless_set_and_take_one_s
     sp["shots"][-1]["take"] = "auto"; mv.conf["longest_take"] = 24
     p = plan.build(sp, WORDS, 140.0)
     assert len(takes(p)) >= 5 and not [m for m in p["moved"] if "worn" in m]
+    mv.conf["longest_take"] = 60                                                           # allowed, and named: every take past 24 s will wear
+    p = plan.build(sp, WORDS, 140.0)
+    assert [m["shot"] for m in p["moved"] if "worn" in m] == ["chorus"] and "Longest take" in plan.table(p)
 
 
 def test_the_frames_a_long_take_carries_are_mended_when_asked(mv, tmp_path):

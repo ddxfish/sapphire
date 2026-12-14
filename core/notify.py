@@ -145,6 +145,7 @@ def _load():
         if _loaded:
             return
         _loaded = True
+        _sweep_strays()
         data = []
         try:
             if STORE.exists():
@@ -179,6 +180,7 @@ def _once_path():
 
 
 def _write_locked(path, data):
+    tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f'.{path.stem}-', suffix='.json')
@@ -186,8 +188,31 @@ def _write_locked(path, data):
             json.dump(data, f)
         from core.fs_utils import replace_with_retry
         replace_with_retry(Path(tmp), path)
+        tmp = None
     except Exception as e:
         logger.warning(f"[NOTIFY] could not write {path.name}: {e}")
+    finally:
+        if tmp:                             # the write or the swap gave up: its copy of the rows does not stay
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _sweep_strays():
+    """What a write that died left beside the store (the plug pulled between
+    the temp file and the swap, hunt 6): `.notifications-xxxx.json`, a copy of
+    the rows that then sat in user/ and rode in every backup. Old ones only."""
+    try:
+        for stem in (STORE.stem, _once_path().stem):
+            for old in STORE.parent.glob(f'.{stem}-*.json'):
+                try:
+                    if time.time() - old.stat().st_mtime > 60:
+                        old.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 def _save_locked():

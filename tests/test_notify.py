@@ -661,3 +661,33 @@ def test_work_that_ended_well_may_end_as_an_info_or_a_warning(n, seen):
     rid4 = n.begin('y', key='k4')
     n.finish(rid4, level='critical')
     assert n.get(rid4)['level'] == 'success', "only info and warning may stand in for success"
+
+
+def test_a_write_that_died_leaves_no_copy_of_the_rows_behind(n, tmp_path, monkeypatch):
+    """Hunt 6, the kill-during-use sweep: the plug pulled between the temp
+    file and the swap left `.notifications-xxxx.json` in user/ for good (it
+    rode in every backup); a swap that gave up left one at every failed save."""
+    import os
+    import time
+    n.notify('one', 'info', 'a row')
+    old = tmp_path / '.notifications-dead1234.json'           # a kill, long ago
+    old.write_text('[{"id": "x", "title": "private words"}]', encoding='utf-8')
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    fresh = tmp_path / '.notifications-busy5678.json'         # another process, saving right now
+    fresh.write_text('[]', encoding='utf-8')
+    other = tmp_path / 'notifications.json.bak'               # not ours to judge
+    other.write_text('[]', encoding='utf-8')
+    monkeypatch.setattr(n, '_loaded', False)
+    n._load()
+    assert not old.exists() and fresh.exists() and other.exists()
+    assert [r['title'] for r in n.rows()] == ['one'], "the store itself is as it was"
+    # a swap that gives up takes its temp file with it
+    fresh.unlink()
+    import core.fs_utils as fs
+
+    def gives_up(src, dst, *a, **k):
+        raise PermissionError(13, 'being used by another process')
+    monkeypatch.setattr(fs, 'replace_with_retry', gives_up)
+    n.notify('two', 'info', 'another row')
+    assert not list(tmp_path.glob('.notifications-*.json')), "a failed save left a copy of the rows"
+

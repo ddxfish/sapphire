@@ -401,7 +401,7 @@
         "method": "DELETE",
         "path": "days",
         "handler": "routes/daily_routes.py:delete_day",
-        "class": "memory"
+        "browser": true
       },
       {
         "method": "POST",
@@ -467,7 +467,7 @@
         "method": "POST",
         "path": "trash/empty",
         "handler": "routes/trash_routes.py:empty",
-        "class": "memory"
+        "browser": true
       },
       {
         "method": "POST",
@@ -479,7 +479,7 @@
         "method": "DELETE",
         "path": "trash/{tid}",
         "handler": "routes/trash_routes.py:delete_for_good",
-        "class": "memory"
+        "browser": true
       },
       {
         "method": "POST",

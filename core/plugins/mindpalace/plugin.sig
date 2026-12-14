@@ -5,7 +5,7 @@
     "README.md": "sha256:c47491f8148b14db994eca69c44a761277ca5ad4f2f4de440c168c6d38a8b00a",
     "hooks/chat_vaulted.py": "sha256:866fb3f432f6406e704764bc81537c9e72404b0f37523f65cfcba88a5164f4f2",
     "hooks/ready.py": "sha256:7208e0222d53f4da0afe9f84905f12030e27e95645041db0df5edfb32bcfa67b",
-    "plugin.json": "sha256:26d9b472f6812122aec581669a2f5e3a7ff4c7e2d7dfd72cbc5240f33b21c288",
+    "plugin.json": "sha256:f04db3d990a610b36e0cf2e09c3682bfc7ccb414202062ac32a8ca27faa3dcdc",
     "routes/browse.py": "sha256:569066b1fa1928c27cccc1cc8dace03a38354a88efeb9ba14246c606975752f6",
     "routes/daily_routes.py": "sha256:b7c1d158162ac1a8ec8b77eb23dd1692791b68c9d2c8ed05e372881c6243af1f",
     "routes/goals_routes.py": "sha256:31db18b91276de79ac6253774dd41d209e8adf5a07a61371742ff24df55c032b",
@@ -53,7 +53,7 @@
     "tests/test_mindpalace_spider.py": "sha256:cefb232eee5f5299e0de065250a68b81ed87c2c19703d5e7de1465e49a05cb05",
     "tests/test_mindpalace_templates.py": "sha256:3feb501e85e16b5b784803dde6a7d729ad7bbe29076091c1911db9ac3fbd62e1",
     "tests/test_mindpalace_transfer.py": "sha256:ad344135e102f0b2272c71bdc32f94eb05ca03cb70574d485d4ebcae5e18b3cc",
-    "tests/test_mindpalace_upgrade.py": "sha256:8a5e2b4f799c6afc5d2823fc7ee9f8e89aefa45d7d76c4a2b216a25fa28fd089",
+    "tests/test_mindpalace_upgrade.py": "sha256:81bfef21ffe71c77b403459f1e8fde2eb121c94193456e5b5c07d0efc85415c7",
     "tests/test_open_path.py": "sha256:7b8afc393885ad72428f27971f2e49d270de5255a02f6acd3d4dae646175ac39",
     "tests/test_palace_ids.py": "sha256:cbb3feb7f4be372d91153ee04baaabf6659c781e7975894856b2e23076c61ea5",
     "tests/test_private_model.py": "sha256:74b8130840bf4932c0dc1b1149fca7f0694a84359d54db1596bf4b9ec3e80517",
@@ -93,5 +93,5 @@
     "tools/trash.py": "sha256:7262375e933d4a0cd49cfe59ed84ca08d01966e9b79d8e0a4bc94850afb0ff0c",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "ATnS8PrI8npA7a1n8qYwusQ1TvS2g7Eq85qS9jyi2O+Pq3ThOSZ0IvQRmXw/fHKpU2z8mJHKe39km9TNEbN2CQ=="
+  "signature": "wtQLQWThU5tpM0n6iQh9ppNB/icJ1E2pAC/bTVliMOWmTAX5LbpogPZm7Kr/9+/uUFK/59cbasIsM3RUHRHEDw=="
 }

@@ -1044,6 +1044,37 @@ def test_a_credentials_file_held_open_at_start_is_read_again_by_itself(store, mo
     assert boot.set_llm_api_key('openai', 'x-not-real') and store._path.read_bytes() != whole
 
 
+def test_asking_whether_the_credentials_file_reads_is_itself_a_look_at_it(store, monkeypatch):
+    """The tick asks this to withdraw the red row of a file that was only
+    held open at start; nothing else may have read the store since."""
+    assert store.set_llm_api_key('claude', 'keep-me-not-real')
+
+    def held(path, *a, **k):
+        raise PermissionError(13, 'being used by another process')
+    with patch.object(cm, 'read_json_waiting', held):
+        boot = cm.CredentialsManager()
+        assert boot.unreadable()
+    monkeypatch.setattr(boot, '_retry_at', 0.001)                        # the few seconds have passed
+    assert boot.unreadable() is None
+
+
+def test_start_fresh_ends_the_wait_it_was_clicked_under(store):
+    """Hunt 6: held at start, then the person clicks Start fresh a second
+    later. The file read, saves were allowed again, and the five-second wait
+    stayed on: until it ran out nothing another Sapphire wrote was seen, and
+    a save here wrote this one's older table over it."""
+    assert store.set_llm_api_key('claude', 'keep-me-not-real')
+
+    def held(path, *a, **k):
+        raise PermissionError(13, 'being used by another process')
+    with patch.object(cm, 'read_json_waiting', held):
+        boot = cm.CredentialsManager()
+    assert boot.corrupt_error and boot._retry_at
+    assert 'can be read again' in boot.start_fresh() and boot._retry_at == 0.0
+    assert store.set_llm_api_key('openai', 'theirs-not-real')            # the other one saves
+    assert boot.has_stored_api_key('openai') is True, "not looked at again: the next save here would undo theirs"
+
+
 def test_reading_a_stores_json_file_waits_out_a_hold_and_nothing_else(tmp_path, monkeypatch):
     from core import fs_utils
     f = tmp_path / 'a.json'

@@ -504,6 +504,13 @@ class CredentialsManager:
             + " and won't save over the file. Fix the file (she reads it again by herself), or start fresh"
             + (f" (a copy is kept at {backup})." if backup else "."))
 
+    def unreadable(self) -> Optional[str]:
+        """Why the credentials file cannot be read, after a look at it (None:
+        it reads). A file that was only held open reads again by itself, and
+        asking here is what notices."""
+        _ = self._credentials
+        return self.corrupt_error
+
     def start_fresh(self) -> str:
         """The repair for an unreadable file: begin again with no saved keys.
         The unreadable file was already copied aside by _load(). Only while
@@ -527,7 +534,7 @@ class CredentialsManager:
             except ValueError:
                 loaded = False                  # read whole, and it does not parse: damaged
             if isinstance(loaded, dict):
-                self._credentials, self._seen, self.corrupt_error = loaded, file_sig(self._path), None
+                self._credentials, self._seen, self.corrupt_error, self._retry_at = loaded, file_sig(self._path), None, 0.0
                 try:
                     self._ensure_schema()
                 except Exception as e:
@@ -543,7 +550,7 @@ class CredentialsManager:
                     kept = copy.name
                 except Exception as e:
                     raise RuntimeError(f"No copy of the damaged file could be kept ({e}), so it was not replaced.")
-            self.corrupt_error = None
+            self.corrupt_error, self._retry_at = None, 0.0
             self._credentials = self._deep_copy(DEFAULT_CREDENTIALS)
             if not self._save():
                 raise RuntimeError("could not write a fresh credentials file")
@@ -2274,8 +2281,7 @@ class CredentialsManager:
                 on_disk = None
                 if kept.save():
                     try:
-                        with open(kept.path, 'r', encoding='utf-8-sig') as f:
-                            on_disk = json.load(f)
+                        on_disk = read_json_waiting(kept.path)
                     except Exception:
                         on_disk = None
                 ok = isinstance(on_disk, dict) and key in (on_disk.get('homes') or {}) \
@@ -2322,8 +2328,7 @@ class CredentialsManager:
         """The scrambled value at table[keys...] of a FILE, read fresh and
         unscrambled with a key re-made from the salt file as it is now. None
         when nothing is there."""
-        with open(file, 'r', encoding='utf-8-sig') as f:
-            node = json.load(f)
+        node = read_json_waiting(file)
         for k in keys:
             node = node.get(k) if isinstance(node, dict) else None
         if not node or not isinstance(node, str):

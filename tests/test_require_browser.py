@@ -163,6 +163,8 @@ PLUGIN_BROWSER_ONLY = {
     ('remembrance', 'POST', 'restore'),
     ('remembrance', 'DELETE', 'backup/{backup_id}'),
     ('mindpalace', 'DELETE', 'scopes/{name}'),
+    # what removes a memory's way back (hunt 6): a key may put one in the trash and take it out, never empty it
+    ('mindpalace', 'POST', 'trash/empty'), ('mindpalace', 'DELETE', 'trash/{tid}'), ('mindpalace', 'DELETE', 'days'),
     ('mcp_client', 'POST', 'servers'),             # its body names a command, and the plugin launches it
     ('status', 'GET', 'logs'),                      # the log file holds chat names (private ones too): never over a key (Blue hunt)
     ('bitcoin', 'DELETE', 'wallet/{scope}'),

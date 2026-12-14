@@ -201,8 +201,9 @@ def _closed(s, mark, task='hook-1', field='secret'):
     empty, not the mark that is in the file, not the real one, and it says
     on the task's own page that it is a stand-in."""
     secret = _secret(s, task, field)
+    begins = ts.WAITING if (task, field) in s._keeper().waiting else ts.LOCKED
     return (bool(secret) and secret != mark and 'not-real' not in secret
-            and secret.startswith(ts.LOCKED) and len(secret) >= len(ts.LOCKED) + 32)
+            and secret.startswith(begins) and len(secret) >= len(begins) + 32)
 
 
 def test_an_older_version_reading_the_file_finds_a_secret_nobody_knows(store, path):
@@ -243,7 +244,12 @@ def test_a_secret_that_cannot_be_read_back_closes_the_task_and_never_opens_it(st
         assert _closed(s, mark), "the webhook has no secret, or one somebody could know"
         assert _closed(s, phone_mark, 'phone-1', 'elevate_key'), "a passphrase nobody can speak: nobody is elevated"
         titles = [c.args[0] for c in s.said.call_args_list]
-        assert len(titles) == 2 and any('Orders' in t for t in titles) and any('Front line' in t for t in titles)
+        if why in ('no-id', 'store-raises'):
+            # the store could not be ASKED: closed all the same, and nobody is told to set a new secret
+            assert not titles and len(s._keeper().waiting) == 2
+        else:
+            assert len(titles) == 2 and any('Orders' in t for t in titles) and any('Front line' in t for t in titles)
+            assert not s._keeper().waiting
         assert 'not-real' not in str(s.said.call_args_list)
         # saves in this state change nothing: the stand-in is nobody's secret
         file_before = path.read_bytes()
@@ -260,6 +266,188 @@ def test_a_secret_that_cannot_be_read_back_closes_the_task_and_never_opens_it(st
         s = _boot(path)
         assert _secret(s) == 'hook-secret-not-real' and _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real'
         s.said.assert_not_called()
+
+
+def _held(path, *a, **k):
+    raise PermissionError(13, 'The process cannot access the file because it is being used by another process')
+
+
+@contextlib.contextmanager
+def _trouble(store, why):
+    """The store cannot be ASKED for the block: nothing in it is gone."""
+    if why == 'held':                       # Windows: a scanner holds the kept file as she starts
+        store._kept._held = None            # (a start: nothing read yet)
+        with patch.object(cm, 'read_json_waiting', _held):
+            yield
+        store._kept._retry_at = 0.001       # the few seconds have passed
+    elif why == 'damaged':
+        with _unreadable_kept(store):
+            store._kept._held = None        # (a start)
+            yield
+    elif why == 'no-id':
+        with patch.object(ps, 'home', lambda: None):
+            yield
+    else:
+        with patch.object(store, 'get_kept', side_effect=OSError('away')):
+            yield
+
+
+@pytest.mark.parametrize('why', ['held', 'damaged', 'no-id', 'store-raises'])
+def test_a_store_that_could_not_be_asked_at_start_is_asked_again_and_the_task_opens_by_itself(store, path, why):
+    """Hunt 6, two scouts: the kept file held open for a moment as she starts.
+    The store read it again by itself five seconds later, but the tasks were
+    filled once: every webhook stayed closed until a restart, and the notice
+    said to set a new secret, which took the good one out of the store."""
+    mark, phone_mark = _moved(store, path)
+    kept_bytes, file_bytes = store._kept.path.read_bytes(), path.read_bytes()
+    with _trouble(store, why), patch('core.notify.notify') as said, patch('core.notify.forget'):
+        s = _boot(path)
+        assert _closed(s, mark) and _closed(s, phone_mark, 'phone-1', 'elevate_key'), "closed while it waits, never open"
+        assert _secret(s).startswith(ts.WAITING), "the box must not say 'set a new one'"
+        s.said.assert_not_called()
+        s._look_again_for_secrets()                                    # the tick, while the trouble lasts
+        assert _closed(s, mark) and len(s._keeper().waiting) == 2
+        s._look_again_for_secrets()
+        assert [c.kwargs.get('key') for c in said.call_args_list] == ['task-secrets-waiting'], "said once, as waiting"
+        assert 'set a new' not in said.call_args.args[2].replace('do NOT set new', '') and 'not-real' not in str(said.call_args)
+        s._save_tasks()
+        assert path.read_bytes() == file_bytes, "a save while it waits wrote something else than the marks"
+    assert store._kept.path.read_bytes() == kept_bytes
+    with patch('core.notify.notify') as said, patch('core.notify.forget') as forgot:
+        s._look_again_for_secrets()                                    # the tick, after it
+        assert _secret(s) == 'hook-secret-not-real' and _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real'
+        assert s.find_webhook_task('orders', 'POST')['trigger_config']['secret'] == 'hook-secret-not-real'
+        said.assert_not_called()
+        forgot.assert_called_with('task-secrets-waiting')
+        assert not s._keeper().waiting and not s._keeper().locked
+    s._save_tasks()
+    assert path.read_bytes() == file_bytes and store._kept.path.read_bytes() == kept_bytes, "back as it was, nothing rewritten"
+
+
+def test_a_store_that_answers_at_last_that_it_holds_nothing_locks_the_task_then(store, path):
+    mark, phone_mark = _moved(store, path)
+    with patch.object(ps, 'home', lambda: None):
+        s = _boot(path)
+    s.said.assert_not_called()
+    store._kept.path.write_text('{}', encoding='utf-8')                # it reads now, and the secrets are not in it
+    with patch('core.notify.notify') as said, patch('core.notify.forget'):
+        s._look_again_for_secrets()
+        keys = sorted(c.kwargs['key'] for c in said.call_args_list)
+    assert keys == ['task-secret-locked:hook-1:secret', 'task-secret-locked:phone-1:elevate_key']
+    assert _secret(s).startswith(ts.LOCKED) and _closed(s, mark) and not s._keeper().waiting
+
+
+def test_a_new_secret_set_while_the_store_waits_is_kept_and_takes_nothing_with_it(store, path):
+    mark, phone_mark = _moved(store, path)
+    with patch.object(ps, 'home', lambda: None):
+        s = _boot(path)
+        s._tasks['hook-1']['trigger_config']['secret'] = 'typed-meanwhile-not-real'
+        s._save_tasks()                                                # the store still cannot be asked: it stays in the file
+        assert _file(path)['hook-1']['trigger_config']['secret'] == 'typed-meanwhile-not-real'
+    with patch('core.notify.notify'), patch('core.notify.forget'):
+        s._look_again_for_secrets()
+    assert _secret(s) == 'typed-meanwhile-not-real', "the old one came back over what the person typed"
+    assert _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real', "the other one waited and is back"
+    s._keeper().retry_at = 0.0
+    s._save_tasks()
+    assert store.get_kept(_at('hook-1', 'secret')) == 'typed-meanwhile-not-real'
+    assert store.get_kept(_at('phone-1', 'elevate_key')) == 'alligator3-not-real'
+
+
+def test_what_the_person_typed_while_the_store_waits_is_never_written_over_by_the_late_answer(store, path):
+    mark, phone_mark = _moved(store, path)
+    with patch.object(ps, 'home', lambda: None):
+        s = _boot(path)
+    s._tasks['hook-1']['trigger_config']['secret'] = 'typed-not-saved-yet-not-real'      # in memory; its save has not run
+    with patch('core.notify.notify'), patch('core.notify.forget'):
+        s._look_again_for_secrets()
+    assert _secret(s) == 'typed-not-saved-yet-not-real'
+    assert _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real'
+
+
+def test_the_schedulers_own_tick_is_what_looks_again(store, path):
+    s = _boot(path)
+    s._tasks = {}
+    with patch.object(s, '_look_again_for_secrets') as look:
+        s._check_and_run()
+    look.assert_called_once()
+
+
+def test_the_bell_row_about_a_key_file_goes_when_the_file_reads_again_in_the_same_run(store, path):
+    """Hunt 6, the held-file flight: the kept file came back after a minute,
+    every webhook opened, and "Plugin keys can't be read" stayed on the bell
+    until the next start."""
+    _moved(store, path)
+    with patch('core.devices.secret_store.unreadable', lambda: None), patch('core.notify.forget') as forgot, \
+            patch('core.notify.notify'):
+        with _trouble(store, 'held'):
+            s = _boot(path)
+            s._tasks = {}
+            s._check_and_run()                                         # the first tick: the file is still held
+            assert 'kept-secrets-corrupt' not in [c.args[0] for c in forgot.call_args_list], "withdrawn while it cannot be read"
+        s._check_and_run()                                             # it reads again
+        assert [c.args[0] for c in forgot.call_args_list].count('kept-secrets-corrupt') == 1
+        s._check_and_run()
+        s._check_and_run()
+        assert [c.args[0] for c in forgot.call_args_list].count('kept-secrets-corrupt') == 1, "once, not at every tick"
+    # held only for the moment of the start, and back before the first tick: that tick withdraws what the start said
+    with patch('core.devices.secret_store.unreadable', lambda: None), patch('core.notify.forget') as forgot:
+        s = _boot(path)
+        s._tasks = {}
+        s._check_and_run()
+        s._check_and_run()
+        assert sorted(c.args[0] for c in forgot.call_args_list) == ['credentials-corrupt', 'device-secrets-corrupt', 'kept-secrets-corrupt']
+
+
+@pytest.mark.parametrize('what', ['deleted', 'cleared'])
+def test_a_secret_leaves_the_store_only_after_the_file_that_drops_it_is_written(store, path, what):
+    """Hunt 6, the kill-during-use sweep: the plug pulled while a task was
+    being deleted. The store had already forgotten its secret and the file
+    still named the task: the next start closed it ("set a new secret") for
+    a task the person had deleted. The file is written first now; a kill in
+    between leaves a secret in the store that no task names, which harms
+    nobody."""
+    _moved(store, path)
+    s = _boot(path)
+    file_before = path.read_bytes()
+    if what == 'deleted':
+        del s._tasks['phone-1']
+    else:
+        s._tasks['phone-1']['trigger_config']['elevate_key'] = ''
+
+    def plug_pulled(*a, **k):
+        raise OSError('the write never happened')
+    with patch('core.fs_utils.write_whole', plug_pulled):
+        s._save_tasks()
+    assert path.read_bytes() == file_before
+    assert store.get_kept(_at('phone-1', 'elevate_key')) == 'alligator3-not-real', "it left the store before the file dropped it"
+    again = _boot(path)                                        # the next start, on the file as the kill left it
+    assert _secret(again, 'phone-1', 'elevate_key') == 'alligator3-not-real'
+    again.said.assert_not_called()
+    # and the save that does land takes it out
+    if what == 'deleted':
+        del again._tasks['phone-1']
+    else:
+        again._tasks['phone-1']['trigger_config']['elevate_key'] = ''
+    again._save_tasks()
+    assert store.get_kept(_at('phone-1', 'elevate_key')) is None
+    assert store.get_kept(_at('hook-1', 'secret')) == 'hook-secret-not-real'
+
+
+def test_a_new_secret_over_one_that_could_not_be_read_is_the_only_one_the_store_keeps(store, path):
+    mark, phone_mark = _moved(store, path)
+    data = json.loads(store._kept.path.read_text(encoding='utf-8'))
+    for f in data['folders'][HOME]['tasks'].values():
+        for k in f:
+            f[k] = 'enc:will-not-decrypt'
+    store._kept.path.write_text(json.dumps(data), encoding='utf-8')
+    s = _boot(path)
+    assert _closed(s, mark)
+    s._tasks['hook-1']['trigger_config']['secret'] = 'typed-again-not-real'
+    s._save_tasks()
+    assert store.get_kept(_at('hook-1', 'secret')) == 'typed-again-not-real', "the forget of the old one took the new one with it"
+    assert MARK.fullmatch(_file(path)['hook-1']['trigger_config']['secret'])
+    assert _secret(_boot(path)) == 'typed-again-not-real'
 
 
 def test_a_stand_in_is_new_at_every_start(store, path):

@@ -78,10 +78,12 @@ def _rows():
 
 def _dump():
     """Every row and every table, index and trigger. Sorted: reopening makes the search
-    triggers again, which moves them in the listing and changes nothing."""
+    triggers again, which moves them in the listing and changes nothing. Without the
+    trash's own "last looked at" stamp: every open writes the time, to the second, and a
+    run that crossed a second between two opens failed here (1 run in some hundreds)."""
     conn = sqlite3.connect(pt._get_db_path())
     try:
-        return sorted(conn.iterdump())
+        return sorted(line for line in conn.iterdump() if "'trash_swept'" not in line)
     finally:
         conn.close()
 
