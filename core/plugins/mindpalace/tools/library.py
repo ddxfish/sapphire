@@ -2963,9 +2963,10 @@ def _trash_sweep(conn, state=None):
         pass
     now, cur = datetime.now(timezone.utc), conn.cursor()
     has_rows = cur.execute('SELECT 1 FROM documents_trash LIMIT 1').fetchone() is not None
-    until = trash.hold_until(_lib_meta(cur, trash.SWEPT), _lib_meta(cur, trash.HOLD), has_rows, now,
-                             vouched=trash.vouch(state) if state is not None else False)
-    _lib_meta(cur, trash.SWEPT, now.isoformat(timespec='seconds'))
+    swept, stamp = _lib_meta(cur, trash.SWEPT), now.isoformat(timespec='seconds')
+    until = trash.hold_until(swept, _lib_meta(cur, trash.HOLD), has_rows, now,
+                             vouched=trash.vouch(state, swept, stamp) if state is not None else False)
+    _lib_meta(cur, trash.SWEPT, stamp)
     _lib_meta(cur, trash.HOLD, until.isoformat(timespec='seconds') if until else '')
     if until or _nobody():              # held; or no ledger line could be written for what went
         return {}

@@ -35,7 +35,7 @@ _cache = {}           # the file's path -> id
 
 def _read(path):
     try:
-        pid = json.loads(path.read_text(encoding='utf-8')).get('id')
+        pid = json.loads(path.read_text(encoding='utf-8-sig')).get('id')      # -sig: a BOM from a Notepad save must not hide the id
         return pid if isinstance(pid, str) and len(pid) == 32 else None
     except (OSError, ValueError, AttributeError):
         return None

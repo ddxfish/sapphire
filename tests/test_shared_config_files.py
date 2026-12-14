@@ -310,8 +310,8 @@ def test_a_file_with_a_section_of_the_wrong_shape_is_read_once_not_on_every_read
     raw['llm']['beta'] = {'api_key': 'edited-by-hand'}
     f.write_text(json.dumps(raw), encoding='utf-8')
     opened = []
-    real = open
-    monkeypatch.setattr('builtins.open', lambda p, *args, **kw: (opened.append(str(p)), real(p, *args, **kw))[1])
+    real = mod.read_json_waiting                # the store's reader of its file (core.fs_utils)
+    monkeypatch.setattr(mod, 'read_json_waiting', lambda p, *args, **kw: (opened.append(str(p)), real(p, *args, **kw))[1])
     for _ in range(5):
         assert a.get_llm_api_key('beta') == 'edited-by-hand'
     assert opened.count(str(f)) == 1, f"the file was read {opened.count(str(f))} times"
@@ -334,6 +334,9 @@ def test_a_file_that_is_gone_for_a_moment_is_not_a_first_run(creds, monkeypatch)
         return real_open(p, *args, **kw)
     monkeypatch.setattr(mod, 'file_sig', lambda p: ('changed',) if str(p) == str(f) else real_sig(p))
     monkeypatch.setattr('builtins.open', gone_at_the_open)
+    real_read = mod.read_json_waiting           # the store's reader of its file meets the same gap
+    monkeypatch.setattr(mod, 'read_json_waiting',
+                        lambda p, *args, **kw: gone_at_the_open(p, 'r') if str(p) == str(f) else real_read(p, *args, **kw))
     loads = []
     monkeypatch.setattr(a, '_load', lambda: loads.append(1))
     assert a.get_llm_api_key('alpha') == 'key-a'          # she keeps what she had

@@ -28,7 +28,7 @@
     "tests/test_engine_switch.py": "sha256:11beca373a140314e88eb0014ab2e06c215126c0fac794d4b8ef783f3b9d68eb",
     "tests/test_geonames.py": "sha256:e12a63a71b7d869cab315ef8e622bef3ae2ccb514879ece2bac43ee140fd8836",
     "tests/test_handles.py": "sha256:ea5a02e37d40a2b14a797651543dde82643024729b75ee890217c9a298c4296a",
-    "tests/test_ids_and_trash_clock.py": "sha256:d790a6aad2dd7a9903cfc651c21ef113c59ad8e5f0a7ce76d04b88fa1e05c667",
+    "tests/test_ids_and_trash_clock.py": "sha256:10e90584f7cc14de92b7d1d97fba6bd3cb2c6e4fa9b48ec845d79914bae7383f",
     "tests/test_kept_near.py": "sha256:7e3461709a294e88d8c1b1dccbf225ccd10c678791748696e671a57300b15f7c",
     "tests/test_keyed_containment.py": "sha256:121585fe7bc474b9c645c75df6fd18afbeb02e6383908f0082c988836ab3e7d2",
     "tests/test_librarian_drain.py": "sha256:24bfebd8ab3175abc7a2a4995e5e48c528c47e37029e4426ba28fef95b226ff9",
@@ -81,7 +81,7 @@
     "tools/ledger.py": "sha256:376010e98ec8512fa2dd134fa32d806ea7484a47410ec3cb0fe80513ae6c725b",
     "tools/librarian.py": "sha256:694ef5597718d3a84dcff3481147c83627425c9157c58f9bfe0dfa99bfa7e5ad",
     "tools/librarian_tools.py": "sha256:9878dc471f241c63916ba3a3e8b4c03d0524292076f71b1a914fa6de05744565",
-    "tools/library.py": "sha256:704c53bfca3b74334c95f9041a5a5ac38055aad3cf18140bd42e02d4796b0695",
+    "tools/library.py": "sha256:f02a41e526691585ac1b004a4fa8e5ee2610d9d1e33f6ce18e03f9097a56ceda",
     "tools/library_tools.py": "sha256:8eeb153bfaefde028889ff522a74e574e93e6b1b58a346cf9b49318df161509b",
     "tools/metadata.py": "sha256:aca3d89acc0625e43a4a0621982cd6c977c1b73ef7751891a988105e5f69aa8a",
     "tools/palace_tools.py": "sha256:6b0632e865fc6b54da1ee80f92f16a5cc1b3fd62e05181e6f0ee75ce6815179c",
@@ -90,8 +90,8 @@
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
     "tools/templates.py": "sha256:1d9dc056fcb5006faef08ef1a314b32fbe89900c2e8db28ec5c7d4741017b933",
     "tools/temporal.py": "sha256:4c89314cda5e3419f4ac7925d0d9fa7353198473c79d7e7afc226246c101ab13",
-    "tools/trash.py": "sha256:b3ac999a1025bcb08eb2db33cbaea262e2baf80d8abb85af5159335358150a54",
+    "tools/trash.py": "sha256:7262375e933d4a0cd49cfe59ed84ca08d01966e9b79d8e0a4bc94850afb0ff0c",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "DX4hoMkTfV81IbQyZADzLPsoqqVutbClJKSM6pivbuOx3yIkMY0oN0sHywBsDPxEm0vmUgi7CIqedX2xxuoyBw=="
+  "signature": "ATnS8PrI8npA7a1n8qYwusQ1TvS2g7Eq85qS9jyi2O+Pq3ThOSZ0IvQRmXw/fHKpU2z8mJHKe39km9TNEbN2CQ=="
 }

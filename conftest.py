@@ -317,6 +317,13 @@ if _early:
                        f"(first: {', '.join(_early[:5])}). Run tests through pytest from the project root, "
                        "never `python tests/test_x.py`.")
 os.environ['SAPPHIRE_TEST_BASE'] = str(_SESSION_TMP / 'install')
+
+# The shell's own provider keys never ride into a run (2026-12-13). The credential store answers an
+# LLM key from the environment when none is stored (ANTHROPIC_API_KEY and the like): a failing
+# assert on get_llm_api_key() printed the real key of whoever ran the suite into the test report,
+# and a test that reached a provider would have spent on it. A test that wants one sets its own.
+for _name in [n for n in os.environ if n.endswith(('_API_KEY', '_API_TOKEN', '_AUTH_TOKEN')) or n in ('HF_TOKEN', 'GITHUB_TOKEN')]:
+    os.environ.pop(_name, None)
 # A fresh install's first provider is LM Studio on this machine's port 1234,
 # and "auto" asks it whether it is up. So four task tests passed or failed by
 # whether someone had LM Studio open on the box that afternoon (2026-12-02).

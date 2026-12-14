@@ -67,6 +67,17 @@ def test_a_file_that_cannot_be_read_is_left_exactly_as_it_is(tree, text, caplog)
     assert 'cannot be read' in caplog.text
 
 
+def test_an_id_file_saved_with_a_byte_order_mark_still_reads(tree, monkeypatch):
+    """Opened and saved in Notepad. The id is never minted twice, so a file
+    that stopped reading left the folder with no id for good: every key its
+    plugins and tasks keep is stored under it (hunt 2026-12-13)."""
+    first = person.ensure(base=tree)
+    body = _file(tree).read_text(encoding='utf-8')
+    _file(tree).write_text(body, encoding='utf-8-sig')
+    monkeypatch.setattr(person, '_cache', {})
+    assert person.person_id(base=tree) == first == person.ensure(base=tree)
+
+
 def test_no_data_folder_answers_none_and_does_not_raise(tmp_path, monkeypatch):
     monkeypatch.setattr(person, '_cache', {})
     assert person.ensure(base=tmp_path) is None

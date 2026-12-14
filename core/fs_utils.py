@@ -217,6 +217,25 @@ def file_sig(path):
     return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
+def read_json_waiting(path, tries=5, wait=0.1):
+    """read_json for a store whose file other programs touch. A file that is
+    THERE and cannot be opened is asked for again for half a second before
+    the OSError is raised: on Windows a scanner, an indexer or a backup tool
+    holds a file for a moment, and that is not a damaged file (hunt
+    2026-12-13: a store that met it once at start called its file unreadable
+    for the whole run). A file that is not there, or does not parse, is
+    raised at once."""
+    for n in range(tries):
+        try:
+            return read_json(path)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if n == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def private_temp(path):
     """(temp path, a text file open for writing) beside `path`, for a file of
     secrets that is written whole and renamed into place. The name is no other

@@ -236,6 +236,48 @@ def test_start_fresh_on_a_device_secret_file_that_reads_again_changes_nothing(ds
     assert 'Nothing was changed' in mod.start_fresh(), "and on a file that never was unreadable"
 
 
+def test_start_fresh_never_empties_a_device_secret_file_that_only_could_not_be_opened(ds):
+    """A scanner or a backup tool holds the file for a moment at start
+    (Windows: PermissionError). It is whole. It was marked unreadable, an
+    unchanged file is not looked at twice, and the button on that notice
+    wrote an empty store over every device's secret (hunt 2026-12-13)."""
+    mod, path, mgr = ds
+    assert mod.put('desk', 'ssh.password', 'keep-me-not-real')
+    whole = path.read_bytes()
+
+    def held(p, *a, **k):
+        raise PermissionError(13, 'The process cannot access the file because it is being used by another process')
+    with patch.object(mod, 'read_json_waiting', held):
+        mod.reload()
+        assert 'right now' in mod.unreadable() and mod.status('desk') == {}
+        assert mod.put('desk', 'ssh.key', 'x-not-real') is False, "saved over a file that could not be read"
+        with pytest.raises(RuntimeError, match='cannot be READ'):       # still held: not a damaged file, not replaced
+            mod.start_fresh()
+        assert path.read_bytes() == whole and mod.unreadable()
+    assert not list(path.parent.glob('device_secrets.json.corrupt.*')), "a held file is not a damaged one"
+    # let go of, and unchanged: the click reads it, and changes nothing
+    assert 'Nothing was changed' in mod.start_fresh()
+    assert path.read_bytes() == whole and mod.unreadable() is None
+    assert mod.resolve('desk').get('ssh.password') == 'keep-me-not-real'
+
+
+def test_a_device_secret_file_held_for_a_moment_is_read_again_by_itself(ds, monkeypatch):
+    """Without the button: it was marked unreadable until the next restart,
+    and every device that needs a password could not connect."""
+    mod, path, mgr = ds
+    assert mod.put('desk', 'ssh.password', 'keep-me-not-real')
+
+    def held(p, *a, **k):
+        raise PermissionError(13, 'being used by another process')
+    with patch.object(mod, 'read_json_waiting', held):
+        mod.reload()
+        assert mod.unreadable()
+    assert mod.unreadable(), "asked again at once, on every use"
+    monkeypatch.setattr(mod, '_retry_at', 0.001)                        # the few seconds have passed
+    assert mod.unreadable() is None and mod.resolve('desk').get('ssh.password') == 'keep-me-not-real'
+    assert mod.put('desk', 'ssh.key', 'x-not-real') is True
+
+
 def test_the_same_for_the_credentials_file(files):
     m = _manager()
     assert m.set_llm_api_key('claude', 'keep-me-not-real')

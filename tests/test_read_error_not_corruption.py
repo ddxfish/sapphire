@@ -335,7 +335,14 @@ def test_start_fresh_never_empties_a_key_file_that_was_only_unreadable_for_a_mom
     with patch('core.credentials_manager.CREDENTIALS_FILE', f), patch('core.credentials_manager.CONFIG_DIR', tmp_path), \
             patch('shutil.copy2', side_effect=PermissionError(13, 'locked')):
         from core.credentials_manager import CredentialsManager
-        with patch('builtins.open', locked):
+        import pathlib
+        real_bytes = pathlib.Path.read_bytes
+
+        def locked_bytes(self):                         # the store's own reader goes through Path.read_bytes
+            if held['on'] and str(self) == str(f):
+                raise PermissionError(13, 'The process cannot access the file because another process has locked it')
+            return real_bytes(self)
+        with patch('builtins.open', locked), patch.object(pathlib.Path, 'read_bytes', locked_bytes):
             cm = CredentialsManager()
             assert cm.corrupt_error and not list(tmp_path.glob('credentials.json.corrupt.*'))
             with pytest.raises(RuntimeError, match='still cannot be READ'):

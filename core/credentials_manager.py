@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Optional
 from core.setup import CONFIG_DIR, SOCKS_CONFIG_FILE, CLAUDE_API_KEY_FILE
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps
+from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps, read_json_waiting
 from core import acting, paths
 
 try:
@@ -233,6 +233,7 @@ class _KeptFile:
         self._beside = beside             # a call: the credentials file is looked up at each use (a test moves it)
         self._held = self._seen = self._from = None
         self.error = None                 # why the file can't be read; while set, every save is refused
+        self._retry_at = 0.0              # it is there and could not be OPENED: looked at again after this (monotonic)
         self.lock = FreshLock(self._refresh, lambda: self.path.with_suffix('.lock'))
 
     @property
@@ -246,7 +247,7 @@ class _KeptFile:
         if self._held is None or path != self._from:
             with self.lock:
                 pass
-        else:
+        elif not self._retry_at or time.monotonic() >= self._retry_at:
             sig = file_sig(path)
             if (sig != self._seen) if sig is not None else bool(self.error):
                 with self.lock:
@@ -261,28 +262,40 @@ class _KeptFile:
         if fresh:
             self._held, self.error, self._from, self._seen = {'v': 1, 'folders': {}, 'homes': {}}, None, path, None
             sweep_temps(path)
+        elif self._retry_at and time.monotonic() < self._retry_at:
+            return                        # held open a moment ago: not asked on every read
         sig = file_sig(path)
         if sig is None:
             if self.error:                # the unreadable file was moved away: begin again
                 self._held, self.error, self._seen = {'v': 1, 'folders': {}, 'homes': {}}, None, None
+            self._retry_at = 0.0
             return                        # none yet (the first value kept makes it), or gone for the moment a save takes
         if sig == self._seen:
             return
-        self._seen = sig
         try:
-            with open(path, 'r', encoding='utf-8-sig') as f:
-                loaded = json.load(f)
+            loaded = read_json_waiting(path)
             if not isinstance(loaded, dict) or not isinstance(loaded.setdefault('folders', {}), dict) \
                     or not isinstance(loaded.setdefault('homes', {}), dict):
                 raise ValueError("it is not the table it should be")
         except FileNotFoundError:
             return
+        except OSError as e:
+            # THERE, and it cannot be opened (a scanner's hold, a disk that is away): it may be whole.
+            # Not "seen": it is looked at again in a few seconds, by itself. Until then nothing is
+            # saved, because what is held is not what the file holds.
+            self._retry_at = time.monotonic() + 5.0
+            if not self.error:
+                logger.error(f"The kept secrets file can't be opened right now ({e}); it is tried again")
+            self.error = (f"The keys and passwords your plugins and tasks keep ({path}) can't be opened right now "
+                          f"({e}). The file may be whole: Sapphire tries again by herself and saves nothing over it.")
+            return
         except Exception as e:
+            self._seen, self._retry_at = sig, 0.0
             self._unreadable(path, e)
             return
         if self.error:
             logger.info("[CREDENTIALS] the kept secrets can be read again: saves are allowed again")
-        self._held, self.error = loaded, None
+        self._held, self.error, self._seen, self._retry_at = loaded, None, sig, 0.0
 
     def _unreadable(self, path, e):
         """Never written over. She keeps what was read before (or runs with
@@ -343,6 +356,7 @@ class CredentialsManager:
     corrupt_error = None     # why the file can't be read; while set, every save is refused
 
     _seen = None             # the file as this manager last read or wrote it (core.fs_utils.file_sig)
+    _retry_at = 0.0          # it is there and could not be OPENED: looked at again after this (monotonic)
     _held = None             # the table itself; everything reads it as self._credentials
 
     @property
@@ -353,7 +367,7 @@ class CredentialsManager:
         and saved it put the other install's new password back to the old
         one. One stat per read. The re-read itself is the lock's: taking it
         from outside is what follows the file."""
-        if self._held is not None:
+        if self._held is not None and (not self._retry_at or time.monotonic() >= self._retry_at):
             sig = file_sig(self._path)
             if sig is not None and sig != self._seen:
                 with self._lock:
@@ -400,19 +414,26 @@ class CredentialsManager:
         This never goes through _load(): a file that is gone for the moment an
         editor takes to replace it is not a first run (that branch writes an
         empty file), and the migrations there take the settings lock."""
-        if self._held is None:
+        if self._held is None or (self._retry_at and time.monotonic() < self._retry_at):
             return
         sig = file_sig(self._path)
         if sig is None or sig == self._seen:
             return
         try:
-            with open(self._path, 'r', encoding='utf-8-sig') as f:
-                loaded = json.load(f)
+            loaded = read_json_waiting(self._path)
             if not isinstance(loaded, dict):
                 raise ValueError("the file is not a JSON object")
         except FileNotFoundError:
             return                   # it was there a moment ago: the next look finds what replaced it
+        except OSError as e:
+            # THERE, and it cannot be opened (a scanner's hold, a disk that is away): it may be whole.
+            # Not "seen": looked at again in a few seconds. Said once; saves are refused meanwhile.
+            self._retry_at = time.monotonic() + 5.0
+            if not self.corrupt_error:
+                self._unreadable(e)
+            return
         except Exception as e:
+            self._retry_at = 0.0
             self._seen = sig
             self._unreadable(e)      # copied aside, saves refused; she keeps what she had
             return
@@ -421,7 +442,7 @@ class CredentialsManager:
         except Exception as e:           # readable, with a section of the wrong shape: as a boot takes it
             logger.error(f"Credentials re-read, but the schema pass failed (file left as it is): {e}")
         was_unreadable = self.corrupt_error
-        self._held, self._seen, self.corrupt_error = loaded, sig, None
+        self._held, self._seen, self.corrupt_error, self._retry_at = loaded, sig, None, 0.0
         logger.info("[CREDENTIALS] the file was changed by another process: re-read"
                     + (" (it can be read again: saves are allowed again)" if was_unreadable else ""))
     
@@ -434,12 +455,14 @@ class CredentialsManager:
         if path.exists():
             try:
                 # utf-8-sig: a BOM from a Notepad edit must not make every key unreadable
-                with open(path, 'r', encoding='utf-8-sig') as f:
-                    loaded = json.load(f)
+                loaded = read_json_waiting(path)
                 if not isinstance(loaded, dict):
                     raise ValueError("the file is not a JSON object")
             except Exception as e:
                 self._unreadable(e)
+                if isinstance(e, OSError) and not isinstance(e, FileNotFoundError):
+                    # it could not be OPENED: it may be whole. Not "seen", so it is read again by itself
+                    self._seen, self._retry_at = None, time.monotonic() + 5.0
                 return
             self._credentials = loaded
             self.corrupt_error = None
@@ -2175,7 +2198,13 @@ class CredentialsManager:
             except OSError:
                 pass
             from core import person as _person
-            return _person._read(there / _person.FILE) == person
+            try:
+                held = read_json_waiting(there / _person.FILE)
+            except FileNotFoundError:
+                return False
+            # an id file that is there and cannot be opened or parsed is NOT "gone": that folder may be
+            # a running Sapphire's, and what it keeps would be taken from under it
+            return held.get('id') == person if isinstance(held, dict) and isinstance(held.get('id'), str) else True
         except Exception:
             return True
 
@@ -2224,7 +2253,12 @@ class CredentialsManager:
                 gone = [k for _, k in kin if not self._still_at(homes[k].get('at'), person, at)]
                 there = [k for _, k in kin if k not in gone]
                 mine, how = None, 'nothing was kept for it yet'
-                if gone:
+                if folders.get(key):
+                    # It keeps values already, under an arrival that was never written (the save failed,
+                    # and she went on). They are its own and newer than anything a sibling or the older
+                    # place holds: never replaced (hunt 2026-12-13).
+                    how = 'it already keeps its own'
+                elif gone:
                     mine, how = folders.pop(gone[-1], None), 'the folder moved here, and what it kept came with it'
                     homes.pop(gone[-1], None)
                 elif there:

@@ -64,6 +64,7 @@ user.old
 user.old.prev
 user.new
 user_restore
+user.stray.*
 tmp/nova-vault.key
 
 CLAUDE-PENDING.md

@@ -2080,6 +2080,25 @@ def test_a_round_where_every_turn_failed_stops_the_room_whatever_the_hook_says(w
     assert sum('could not take a turn' in str(r.get('content')) for r in rows) == (1 if blind == 'whole' else 2)
 
 
+def test_local_seats_all_failing_beside_a_door_nobody_is_at_still_stops_the_room(world, monkeypatch, hooks):
+    """Counted as "every seat failed", a seat skipped without a turn (a door
+    nobody is at) kept the count short for ever: the room never stopped."""
+    chat, a, b = _salon()
+    d = rooms.add_seat(chat, 'cobalt', door=True)                # nobody ever calls at this door
+    rooms.update_room(chat, {'human_every': 0})
+    seen = []
+
+    def down(chat_, seat, rt, prep=None):
+        if seat['id'] == d['id']:
+            return ''                                            # away: skipped, neither failed nor ran
+        raise RuntimeError('no model is loaded')
+    monkeypatch.setattr(rooms, '_seat_turn', down)
+    hooks('room_round_end', lambda ev: (seen.append(ev.metadata['round']), ev.metadata.__setitem__('verdict', 'continue')))
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    assert seen == [1], "it ran on after a round nobody could take"
+
+
 def test_one_seat_failing_does_not_stop_a_room_the_hook_keeps_going(world, monkeypatch, hooks):
     chat, a, b = _salon()
     rooms.update_room(chat, {'human_every': 0})

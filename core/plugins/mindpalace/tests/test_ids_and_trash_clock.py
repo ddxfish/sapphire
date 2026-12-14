@@ -255,12 +255,18 @@ def test_a_process_vouches_only_for_time_its_two_clocks_agree_on(monkeypatch):
     assert trash.vouch(st) is False and st.swept_at is not None, "its first sweep: nothing to vouch with"
     assert trash.vouch(st) is True
     mono, wall = _time.monotonic(), _time.time()
-    st.swept_at = (mono - 9 * 86400, wall - 9 * 86400)
+    st.swept_at = (mono - 9 * 86400, wall - 9 * 86400, None)
     assert trash.vouch(st) is True, "nine idle days, stopwatch and clock agree"
-    st.swept_at = (mono - 60, wall - 9 * 86400)
+    st.swept_at = (mono - 60, wall - 9 * 86400, None)
     assert trash.vouch(st) is False, "the clock says nine days, the stopwatch a minute: a clock that jumped, or a machine that slept"
-    st.swept_at = (mono - 9 * 86400, wall - 60)
+    st.swept_at = (mono - 9 * 86400, wall - 60, None)
     assert trash.vouch(st) is False
+    # and only for the FILE it swept: the stamp on the file must be the one this process wrote
+    st.swept_at = None
+    assert trash.vouch(st, on_file='2026-12-01T00:00:00+00:00', writing='A') is False
+    assert trash.vouch(st, on_file='A', writing='B') is True, "the file holds what the last sweep wrote"
+    assert trash.vouch(st, on_file='2026-11-01T00:00:00+00:00', writing='C') is False, "another file stands there now"
+    assert trash.vouch(st, on_file='B', writing='D') is False, "and not the one before it either"
 
 
 def test_an_install_used_once_a_week_still_empties_its_trash(palace):
@@ -274,7 +280,7 @@ def test_an_install_used_once_a_week_still_empties_its_trash(palace):
         conn.execute('UPDATE chunks_trash SET trashed_at = ?', (_stamp(40),))
         conn.execute("UPDATE palace_kv SET value = ? WHERE key = 'trash_swept'", (_stamp(8),))
         conn.commit()
-    st.swept_at = (_time.monotonic() - 8 * 86400, _time.time() - 8 * 86400)        # this process swept it eight days ago
+    st.swept_at = (_time.monotonic() - 8 * 86400, _time.time() - 8 * 86400, _stamp(8))     # this process swept it eight days ago
     st.next_sweep = 0.0
     pt.trash_tick()
     assert _ids('chunks_trash') == [], "eight quiet days are not eight days away"
@@ -288,6 +294,59 @@ def test_an_install_used_once_a_week_still_empties_its_trash(palace):
     st.next_sweep = 0.0
     pt.trash_tick()
     assert len(_ids('chunks_trash')) == 1
+
+
+def test_a_memory_file_put_back_by_hand_while_she_runs_keeps_its_trash(palace):
+    """An older backup of mind.db copied into place while Sapphire runs (to get
+    back what was deleted), then "check again". The process HAD swept before,
+    so it vouched for the gap, and the restored file's trash was emptied at
+    that first open (hunt 2026-12-13; the ruling of 2026-12-11 forbids it).
+    It vouches only for the file whose stamp it wrote."""
+    import time as _time
+    pt.execute('delete_memory', {'memory_id': _memory('deleted long ago')}, None)
+    st = pt._store()
+    st.next_sweep = 0.0
+    pt.trash_tick()                                                      # this process sweeps: it holds a mark now
+    assert st.swept_at and len(_ids('chunks_trash')) == 1
+    with pt._get_connection() as conn:                                   # the file a backup of eight days ago holds
+        conn.execute('UPDATE chunks_trash SET trashed_at = ?', (_stamp(40),))
+        conn.execute("UPDATE palace_kv SET value = ? WHERE key = 'trash_swept'", (_stamp(8),))
+        conn.execute("UPDATE palace_kv SET value = '' WHERE key = 'trash_hold'")
+        conn.commit()
+    st.swept_at = (_time.monotonic() - 3600, _time.time() - 3600, st.swept_at[2])    # an hour ago, both clocks agreeing
+    st.next_sweep = 0.0
+    pt.trash_tick()
+    assert len(_ids('chunks_trash')) == 1, "the restored file's trash was emptied past its hold"
+    with pt._get_connection() as conn:
+        assert conn.execute("SELECT value FROM palace_kv WHERE key = 'trash_hold'").fetchone()[0], "and it is held, in words on the page"
+
+
+def test_a_library_file_put_back_by_hand_while_she_runs_keeps_its_trash(palace):
+    """The same for library.db, which has no close and reopen at all: the next
+    sweep met the swapped file vouched, removed its old rows and their folders."""
+    import time as _time
+    doc = _note('Old', 'deleted long before the backup')
+    library_routes.delete_document(did=doc, query={'scope': 'default'})
+    lib.trash_sweep_now()                                                # this process sweeps: it holds a mark now
+    st = lib._state()
+    assert st.swept_at and _doc_ids('documents_trash') == [doc]
+    with lib.get_connection() as conn:                                   # the file a backup of eight days ago holds
+        conn.execute('UPDATE documents_trash SET trashed_at = ?', (_stamp(40),))
+        conn.execute("UPDATE lib_meta SET value = ? WHERE key = 'trash_swept'", (_stamp(8),))
+        conn.execute("UPDATE lib_meta SET value = '' WHERE key = 'trash_hold'")
+        conn.commit()
+    st.swept_at = (_time.monotonic() - 3600, _time.time() - 3600, st.swept_at[2])
+    lib.trash_sweep_now()
+    assert _doc_ids('documents_trash') == [doc] and (lib.sources_dir() / str(doc)).exists(), \
+        "the restored file's trash was emptied past its hold"
+    # the file this process swept itself, eight quiet days ago: not held (an install used once a week)
+    with lib.get_connection() as conn:
+        conn.execute("UPDATE lib_meta SET value = ? WHERE key = 'trash_swept'", (_stamp(8),))
+        conn.execute("UPDATE lib_meta SET value = '' WHERE key = 'trash_hold'")
+        conn.commit()
+    st.swept_at = (_time.monotonic() - 8 * 86400, _time.time() - 8 * 86400, _stamp(8))
+    lib.trash_sweep_now()
+    assert _doc_ids('documents_trash') == []
 
 
 def test_the_sweeps_ledger_line_at_open_takes_a_number_above_the_library(palace, monkeypatch):

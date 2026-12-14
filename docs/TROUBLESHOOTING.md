@@ -172,6 +172,7 @@ You'll need to re-run setup and reconfigure settings.
 **"Your saved keys and passwords … can't be read" (all API keys seem gone)**
 - `credentials.json` in the config folder is damaged. Sapphire refuses to save over it, so nothing more is lost.
 - Repair the file by hand, or choose to start fresh from that notification: the old file is kept beside it as `credentials.json.corrupt.<date>` and you enter your keys again.
+- If the message says the file "can't be opened right now" (or names a permission or "being used by another process"), the file is probably whole and another program is holding it: a virus scanner, a backup tool, a sync client. Sapphire tries again by herself every few seconds; nothing is saved over the file meanwhile, and "Start fresh" refuses while it is held. The same goes for `credentials.kept.json` and `device_secrets.json`.
 
 **"The stored secrets of your devices … can't be read"**
 - `device_secrets.json` in the config folder is damaged. Sapphire refuses to save over it, so nothing more is lost. Until it is fixed, a device that needs a password or key can't connect, and a new password or key can't be saved.

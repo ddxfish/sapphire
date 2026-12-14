@@ -1431,7 +1431,8 @@ class _Runtime:
         self.read_was = 0         # `read` before the seat in hand: a seat skipped before any cue gives it back (_uncued)
         self.stopped_at = 0       # `said` when Stop was pressed: a line from before it is not a reason to run on
         self.rounds_run = 0       # rounds this run (the max_rounds count)
-        self.fails = 0            # turns that FAILED this round (not passed): all of them = the run stops (_loop_as_owner)
+        self.fails = 0            # turns that FAILED this round (not passed) ...
+        self.ran = 0              # ... and turns that RAN: some failed and none ran = the run stops (_loop_as_owner)
         self.mentions = []        # seat ids named `@Name` and not yet answered, in order (the mention lane)
         self.mention_turns = 0    # mentioned turns since the person's last line (the mention_max count)
         self.streams = {}        # seat id -> her stream in flight (Stop, delete and remove_seat cut by seat)
@@ -1639,7 +1640,7 @@ def _loop_as_owner(rt):
                 random.shuffle(seats)
             rt.round += 1
             rt.rounds_run += 1
-            rt.fails = 0
+            rt.fails = rt.ran = 0
             spoke = False
             if room['blind'] and len(seats) > 1:
                 # blind: one inbox item for the round, every cue read before anyone speaks
@@ -1659,7 +1660,10 @@ def _loop_as_owner(rt):
                     if _item(rt, lambda s=seat: _turn(chat, s, rt), seat.get('name')):
                         spoke = True
                     rt.turn = None
-            dead = rt.fails >= len(seats)              # read before the round's hook: its own trouble is no seat's
+            # read before the round's hook (its own trouble is no seat's). Not "every seat failed": a
+            # seat skipped without a turn (a door nobody is at) neither failed nor ran, and a room
+            # whose local seats all fail beside one would never stop.
+            dead = rt.fails > 0 and rt.ran == 0
             verdict = None if rt.stop_flag.is_set() else _round_end(chat, rt, spoke)
             if rt.stop_flag.is_set() or verdict == 'stop':
                 break
@@ -1751,6 +1755,8 @@ def _turn(chat, seat, rt, prep=None):
             except ValueError:
                 break
     text = _seat_turn(chat, seat, rt) if prep is None else _seat_turn(chat, seat, rt, prep)
+    if text or seat.get('kind') not in (DOOR, GUEST):
+        rt.ran += 1                           # a local seat's turn that came back RAN; a door nobody is at did not
     if text:
         _, room = _room(rt.chat)              # the room may have been renamed during her turn
         named = [sid for sid in _mentions(room, text) if sid != seat['id']]

@@ -967,6 +967,111 @@ def test_the_kept_file_is_never_written_over_while_it_cannot_be_read(store, capl
     assert store.keep({S('secretplug', 'api_key'): 'again-not-real'}) and store.kept_on_disk(S('secretplug', 'api_key')) == 'again-not-real'
 
 
+def test_an_arrival_never_replaces_what_the_folder_already_keeps(store, tmp_path):
+    """Its first arrival could not be written (nothing to carry, so she went
+    on) and it kept secrets all the same, under a key with no arrival on
+    disk. At the next start a sibling of its id, or the older place, was
+    carried over them wholesale (hunt 2026-12-13)."""
+    pid = 'a' * 32
+    here, sibling = _folder(tmp_path, 'here', pid), _folder(tmp_path, 'sibling', pid)
+    with patch.object(store._kept, 'save', lambda: False):
+        key = store.kept_home(pid, here)
+    assert key and key not in _kept_file(store)['homes']
+    assert store.keep({(key, 'settings', 'secretplug', 'api_key'): 'my-own-not-real'})        # this session's saves
+    k_sib = cm.CredentialsManager().kept_home(pid, sibling)                                   # a copy made since ...
+    assert store.keep({(k_sib, 'settings', 'secretplug', 'api_key'): 'the-siblings-not-real'})
+    raw = _on_disk(store)                                                                     # ... and the older place
+    raw['data_folders'] = {pid: {'settings': {'secretplug': {'api_key': store.scramble('older-not-real')}}}}
+    store._path.write_text(json.dumps(raw), encoding='utf-8')
+    boot = cm.CredentialsManager()                                                            # the next start
+    assert boot.kept_home(pid, here) == key and key in _kept_file(store)['homes']
+    assert boot.get_kept((key, 'settings', 'secretplug', 'api_key')) == 'my-own-not-real'
+    assert boot.get_kept((k_sib, 'settings', 'secretplug', 'api_key')) == 'the-siblings-not-real'
+
+
+@pytest.mark.parametrize('text', ['{ half a file', '{"v": 1}', '[]'])
+def test_a_sibling_whose_id_file_cannot_be_read_is_not_taken_for_gone(store, tmp_path, text):
+    """A running Sapphire's folder whose id file is held open for a moment:
+    what it keeps was MOVED from under it, and its next saves were lost."""
+    pid = 'a' * 32
+    main, trial = _folder(tmp_path, 'main', pid), _folder(tmp_path, 'trial', pid)
+    k_main = store.kept_home(pid, main)
+    assert store.keep({(k_main, 'settings', 'secretplug', 'api_key'): 'key-not-real'})
+    (main / 'person-id.json').write_text(text, encoding='utf-8')
+    k_trial = cm.CredentialsManager().kept_home(pid, trial)
+    assert set(_kept_file(store)['homes']) == {k_main, k_trial}, "moved, not copied"
+    assert store.get_kept((k_main, 'settings', 'secretplug', 'api_key')) == 'key-not-real' == store.get_kept((k_trial, 'settings', 'secretplug', 'api_key'))
+
+
+def test_a_kept_file_held_open_for_a_moment_is_not_a_damaged_file(store, monkeypatch):
+    """Windows: a scanner or an indexer holds the file as she starts. It was
+    marked unreadable until the next restart: no plugin had its keys, every
+    webhook got a locked stand-in, and the notice said to move the file away."""
+    assert store.keep({S('secretplug', 'api_key'): 'key-not-real'})
+    whole = store._kept.path.read_bytes()
+
+    def held(path, *a, **k):
+        raise PermissionError(13, 'The process cannot access the file because it is being used by another process')
+    boot = cm.CredentialsManager()
+    with patch.object(cm, 'read_json_waiting', held):
+        assert 'right now' in boot.kept_error and "move it away" not in boot.kept_error
+        assert boot.keep({S('secretplug', 'door_key'): 'd-not-real'}) is False, "saved over a file it could not read"
+        assert boot.kept_home('a' * 32, store._path.parent) is None
+    assert store._kept.path.read_bytes() == whole
+    assert not list(store._kept.path.parent.glob('credentials.kept.json.corrupt.*')), "a held file is not copied aside as damaged"
+    assert boot.kept_error, "asked again at once, on every read"
+    monkeypatch.setattr(boot._kept, '_retry_at', 0.001)                  # the few seconds have passed
+    assert boot.kept_error is None and boot.get_kept(S('secretplug', 'api_key')) == 'key-not-real'
+    assert boot.keep({S('secretplug', 'door_key'): 'd-not-real'}) and store.list_kept(S('secretplug')) == {'api_key': 'key-not-real', 'door_key': 'd-not-real'}
+
+
+def test_a_credentials_file_held_open_at_start_is_read_again_by_itself(store, monkeypatch):
+    assert store.set_llm_api_key('claude', 'keep-me-not-real')
+    whole = store._path.read_bytes()
+
+    def held(path, *a, **k):
+        raise PermissionError(13, 'being used by another process')
+    with patch.object(cm, 'read_json_waiting', held):
+        boot = cm.CredentialsManager()                                   # she starts while it is held
+        # (the STORED key only, and as a yes or no: get_llm_api_key falls back to the environment's own key)
+        assert boot.corrupt_error and boot.has_stored_api_key('claude') is False
+        assert boot.set_llm_api_key('openai', 'x-not-real') is False, "saved an empty store over every key"
+    assert store._path.read_bytes() == whole
+    assert boot.corrupt_error, "asked again at once, on every read"
+    monkeypatch.setattr(boot, '_retry_at', 0.001)
+    assert boot.has_stored_api_key('claude') is True and boot.corrupt_error is None
+    assert (boot._get_stored_api_key('claude') == 'keep-me-not-real') is True
+    assert boot.set_llm_api_key('openai', 'x-not-real') and store._path.read_bytes() != whole
+
+
+def test_reading_a_stores_json_file_waits_out_a_hold_and_nothing_else(tmp_path, monkeypatch):
+    from core import fs_utils
+    f = tmp_path / 'a.json'
+    f.write_text('{"a": 1}', encoding='utf-8-sig')
+    assert fs_utils.read_json_waiting(f) == {'a': 1}
+    real, tries = fs_utils.read_json, []
+
+    def flaky(path, *a, **k):
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError(13, 'being used by another process')
+        return real(path, *a, **k)
+    monkeypatch.setattr(fs_utils, 'read_json', flaky)
+    assert fs_utils.read_json_waiting(f, wait=0) == {'a': 1} and len(tries) == 3
+
+    def held(path, *a, **k):
+        raise PermissionError(13, 'being used by another process')
+    monkeypatch.setattr(fs_utils, 'read_json', held)
+    with pytest.raises(PermissionError):
+        fs_utils.read_json_waiting(f, tries=3, wait=0)
+    monkeypatch.setattr(fs_utils, 'read_json', real)
+    with pytest.raises(FileNotFoundError):
+        fs_utils.read_json_waiting(tmp_path / 'none.json')
+    f.write_text('{ not json', encoding='utf-8')
+    with pytest.raises(ValueError):
+        fs_utils.read_json_waiting(f)
+
+
 def test_two_sapphires_follow_each_others_kept_secrets(store):
     """Two installs under one OS user share the file. Each change is made on
     what is on disk now, so neither writes its old copy over the other's."""

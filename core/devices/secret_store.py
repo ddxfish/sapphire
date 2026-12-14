@@ -22,7 +22,7 @@ from datetime import datetime
 
 from core.setup import CONFIG_DIR
 from core.settings_manager import _fsync_file, _fsync_dir
-from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps
+from core.fs_utils import replace_with_retry, file_sig, FreshLock, private_temp, sweep_temps, read_json_waiting
 from core.credentials_manager import DecryptionError
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ _FIELD_RE = re.compile(r'[a-z0-9][a-z0-9_.-]{0,80}$')   # 'driver.field'
 
 _data = None
 _seen = None            # the file as it was last read or written here (core.fs_utils.file_sig)
+_retry_at = 0.0         # it is there and could not be OPENED: looked at again after this (time.monotonic)
 broken_error = None     # why the file can't be read; while set, every save is refused
 
 
@@ -61,7 +62,10 @@ def _refresh():
     next save: every device's stored secret gone). It is copied aside, what
     was already loaded is kept (or nothing, at boot), and every change is
     refused until the file reads again, is taken away, or start_fresh()."""
-    global _data, _seen, broken_error
+    global _data, _seen, broken_error, _retry_at
+    import time
+    if _data is not None and _retry_at and time.monotonic() < _retry_at:
+        return                              # held open a moment ago: not asked on every use
     sig = file_sig(SECRETS_FILE)
     if _data is not None and sig == _seen:
         return
@@ -75,17 +79,28 @@ def _refresh():
         # or taken away by hand, which also ends "unreadable".
         if broken_error:
             logger.info("[DEVICE-SECRETS] the unreadable file is gone: changes are allowed again")
-        _seen, broken_error = None, None
+        _seen, broken_error, _retry_at = None, None, 0.0
         return
-    _seen = sig
+    was_seen, _seen = _seen, sig
     try:
-        loaded = json.loads(SECRETS_FILE.read_text(encoding='utf-8-sig'))
+        loaded = read_json_waiting(SECRETS_FILE)
         if not isinstance(loaded, dict) or not isinstance(loaded.get('devices'), dict):
             raise ValueError("no 'devices' table")
     except FileNotFoundError:
         _seen = None
         return
+    except OSError as e:
+        # THERE, and it cannot be opened (a scanner's hold, a disk that is away): it may be whole.
+        # Not "seen": it is looked at again in a few seconds, by itself. Nothing is copied aside
+        # and nothing is saved over it meanwhile.
+        _seen, _retry_at = was_seen, time.monotonic() + 5.0
+        if not broken_error:
+            logger.error(f"[DEVICE-SECRETS] {SECRETS_FILE} can't be opened right now ({e}); it is tried again")
+        broken_error = (f"The stored secrets of your devices ({SECRETS_FILE}) can't be opened right now ({e}). "
+                        "The file may be whole: Sapphire tries again by herself and won't save over the file.")
+        return
     except Exception as e:
+        _retry_at = 0.0
         logger.critical(f"[DEVICE-SECRETS] {SECRETS_FILE} is unreadable: {e}")
         kept = _keep_aside(sig)
         if kept:
@@ -98,7 +113,7 @@ def _refresh():
         return
     if broken_error:
         logger.info("[DEVICE-SECRETS] the file can be read again: changes are allowed again")
-    _data, broken_error = loaded, None
+    _data, broken_error, _retry_at = loaded, None, 0.0
 
 
 # Every read and change is made under this lock. Taking it follows the file
@@ -189,10 +204,29 @@ def start_fresh() -> str:
     Only while the file IS unreadable: the button that calls this stays on its
     notification after the file was fixed by hand, and a late click must not
     empty a file that reads. And only with a copy of the unreadable file kept."""
-    global _data, broken_error
+    global _data, _seen, broken_error, _retry_at
     with _lock:
         if not broken_error:
             return "The file can be read again. Nothing was changed."
+        # Looked at again NOW. "Can't be read" is also a scanner's lock or a disk that was away for a
+        # moment at start: the file is then whole, an unchanged file is not looked at twice by itself,
+        # and this button wrote an empty store over every device's secret in it (hunt 2026-12-13; the
+        # credentials file's button learned the same on 2026-12-04).
+        try:
+            loaded = read_json_waiting(SECRETS_FILE)
+        except FileNotFoundError:
+            loaded = None                   # gone: nothing to lose by starting fresh
+        except OSError as e:
+            raise RuntimeError(f"The file still cannot be READ ({e}). That is not a damaged file: it may be whole. "
+                               "It was not replaced. Close whatever holds it open, or check the disk, and try again.")
+        except ValueError:
+            loaded = False                  # read whole, and it does not parse: damaged
+        if isinstance(loaded, dict) and isinstance(loaded.get('devices'), dict):
+            _data, _seen, broken_error, _retry_at = loaded, file_sig(SECRETS_FILE), None, 0.0
+            return "The file can be read again, and was. Nothing was changed."
+        if loaded is None:
+            broken_error, _data, _seen, _retry_at = None, {'devices': {}}, None, 0.0
+            return "Started fresh. There was no old file."
         kept = _keep_aside(_seen) if _seen else ''
         if not kept:
             raise RuntimeError("could not keep a copy of the unreadable file, so it was left as it is")

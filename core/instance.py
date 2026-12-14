@@ -44,7 +44,7 @@ def _dir():
 
 def _read(path):
     try:
-        iid = json.loads(path.read_text(encoding='utf-8')).get('id')
+        iid = json.loads(path.read_text(encoding='utf-8-sig')).get('id')
         return iid if isinstance(iid, str) and len(iid) == 32 else None
     except (OSError, ValueError, AttributeError):
         return None

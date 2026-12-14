@@ -235,22 +235,30 @@ def _when(stamp):
 VOUCH_SLACK_S = 3600
 
 
-def vouch(state) -> bool:
-    """Did THIS process sweep this store before, with its stopwatch and its
+def vouch(state, on_file=None, writing=None) -> bool:
+    """Did THIS process sweep THIS FILE before, with its stopwatch and its
     clock agreeing about the time since? Then a long gap between two sweeps
     is days with nobody asking (she had no tool call, nobody opened the
     page), not a restore, a stop or a clock that moved: without this a
     long-running install used once a week held its trash for ever. `state`:
     the store's object in this process (PalaceStore, LibraryState); the mark
     lives there and nowhere on disk, so a new process never vouches for the
-    last one. A machine that slept counts as away (the stopwatch stood)."""
-    now = (time.monotonic(), time.time())
+    last one. A machine that slept counts as away (the stopwatch stood).
+
+    `on_file`: the swept stamp the file holds now; `writing`: the one this
+    sweep is about to write. The process vouches only for the file it swept
+    last: the stamp on the file must be the one it wrote. A file put back by
+    hand while she runs (an older backup, copied in to get back what was
+    deleted, then "check again") carries another stamp, and its trash was
+    emptied at that first open, past the hold made for it (hunt 2026-12-13)."""
+    now = (time.monotonic(), time.time(), writing)
     was = getattr(state, 'swept_at', None)
     try:
         state.swept_at = now
     except Exception:
         return False
-    return bool(was) and abs((now[1] - was[1]) - (now[0] - was[0])) < VOUCH_SLACK_S
+    return (bool(was) and len(was) > 2 and was[2] == on_file
+            and abs((now[1] - was[1]) - (now[0] - was[0])) < VOUCH_SLACK_S)
 
 
 def hold_until(swept, hold, has_rows, now, vouched=False):
@@ -288,9 +296,10 @@ def sweep(cursor, days=KEEP_DAYS, state=None):
     (Krem, 2026-12-06). Each removal is a ledger line."""
     now = datetime.now(timezone.utc)
     has_rows = cursor.execute('SELECT 1 FROM chunks_trash LIMIT 1').fetchone() is not None
-    until = hold_until(_kv(cursor, SWEPT), _kv(cursor, HOLD), has_rows, now,
-                       vouched=vouch(state) if state is not None else False)
-    _kv(cursor, SWEPT, now.isoformat(timespec='seconds'))
+    swept, stamp = _kv(cursor, SWEPT), now.isoformat(timespec='seconds')
+    until = hold_until(swept, _kv(cursor, HOLD), has_rows, now,
+                       vouched=vouch(state, swept, stamp) if state is not None else False)
+    _kv(cursor, SWEPT, stamp)
     _kv(cursor, HOLD, until.isoformat(timespec='seconds') if until else '')
     if until:
         if has_rows:
