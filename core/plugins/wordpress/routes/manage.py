@@ -118,7 +118,7 @@ def put_account(scope, body=None, **_):
         # to the encrypted store, and never into this file as a fallback
         if not plugin_settings.keep_account_secret(PLUGIN_NAME, scope, 'app_password', app_password):
             from core.credentials_manager import credentials
-            why = credentials.corrupt_error or "The encrypted store could not be written."
+            why = credentials.kept_error or "The encrypted store could not be written."
             return {'success': False, 'detail': f"The Application Password was not saved, so nothing was changed. {why}"}
     elif existing.get('app_password'):
         # blank on edit = keep the one it has; one still in this file (not

@@ -232,6 +232,7 @@ def _import_data(body=None, **_):
                     # arriving are a private model's, so the card they land
                     # on becomes private (only the person's switch releases).
                     cur.execute('UPDATE entities SET wr_private = 1 WHERE id = ?', (eid,))
+                    pt.arrived(eid)     # a private mark that came in beside _apply_writer: counted too
                 row = cur.execute('SELECT meta FROM entities WHERE id = ?',
                                   (eid,)).fetchone()
                 meta = _parse_meta(row[0]) or {}

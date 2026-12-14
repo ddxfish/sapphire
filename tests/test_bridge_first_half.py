@@ -611,6 +611,13 @@ def test_unwritable_gives_the_os_reason_and_the_two_ids(tmp_path, monkeypatch):
         assert f'sudo chown -R {me}:{me} sapphire-data sapphire-backups sapphire-config' in boxed
         assert 'docker compose restart' in boxed
         boxed.encode('cp1252')
+        # Windows has other reasons than a root-made folder, and its own words for them
+        monkeypatch.setattr(paths, 'in_container', lambda: False)
+        monkeypatch.setattr(paths, '_on_windows', lambda: True)
+        win = paths.unwritable(folder)
+        assert 'Controlled Folder Access' in win and 'OneDrive' in win and 'root' not in win
+        assert win.endswith('Nothing was changed.')
+        win.encode('cp1252')
     finally:
         folder.chmod(0o755)
 

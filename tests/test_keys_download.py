@@ -116,7 +116,7 @@ def test_making_the_file_changes_nothing_and_writes_nothing(store, tmp_path):
 def test_a_value_that_will_not_unscramble_is_named_and_marked_never_empty(store):
     import core.devices.secret_store as sec
     store._held['email_accounts']['default']['app_password'] = 'enc:not-a-real-token'
-    store._held['data_folders'][HERE]['tasks']['task-1']['secret'] = 'enc:not-a-real-token'
+    store._kept._held['folders'][HERE]['tasks']['task-1']['secret'] = 'enc:not-a-real-token'
     sec._data['devices']['lamp']['mqtt.password'] = 'enc:not-a-real-token'
     doc, summary = keys_export.build()
     assert doc['credentials']['email_accounts']['default']['app_password'] == cm.UNREADABLE
@@ -132,7 +132,7 @@ def test_a_value_that_will_not_unscramble_is_named_and_marked_never_empty(store)
 
 
 def test_an_unreadable_value_in_another_data_folder_is_not_this_files_business(store):
-    store._held['data_folders'][ELSEWHERE]['settings']['elevenlabs']['api_key'] = 'enc:not-a-real-token'
+    store._kept._held['folders'][ELSEWHERE]['settings']['elevenlabs']['api_key'] = 'enc:not-a-real-token'
     doc, summary = keys_export.build()
     assert doc['not_readable'] == [] and summary['unreadable'] == 0
 
@@ -141,6 +141,10 @@ def test_a_store_that_cannot_be_read_is_said_at_the_top_of_the_file(store):
     store.corrupt_error = "Your saved keys and passwords can't be read (test)."
     doc, summary = keys_export.build()
     assert doc['problems'] == [store.corrupt_error] and summary['problems'] == 1
+    store.corrupt_error = None
+    store._kept.path.write_text('{ this is not json', encoding='utf-8')     # and the kept secrets' own file
+    doc, summary = keys_export.build()
+    assert len(doc['problems']) == 1 and 'plugins and tasks keep' in doc['problems'][0] and summary['problems'] == 1
     assert list(doc)[:6] == ['about', 'format', 'made', 'problems', 'not_readable', 'not_in_this_file']
 
 
@@ -193,7 +197,7 @@ def test_the_device_stores_own_table_stays_scrambled(store):
 
 def test_a_shape_nobody_knows_is_said_never_dropped(store):
     import core.devices.secret_store as sec
-    store._held['data_folders'][HERE] = 'not a table'
+    store._kept._held['folders'][HERE] = 'not a table'
     sec._data['devices']['porch'] = 'not a row'
     doc, summary = keys_export.build()
     assert 'this_data_folder' not in doc

@@ -71,6 +71,10 @@ def in_container() -> bool:
     return bool(os.environ.get('SAPPHIRE_DOCKER') or os.environ.get('SAPPHIRE_MANAGED')) or os.path.exists('/.dockerenv')
 
 
+def _on_windows() -> bool:
+    return os.name == 'nt'
+
+
 def unwritable(folder=None) -> str:
     """Why this Sapphire cannot make a file in its data folder, in words for
     the person; '' when it can, or when the folder is not there (a first start
@@ -105,6 +109,11 @@ def unwritable(folder=None) -> str:
                      "(Docker makes them as root when they were not there). On the host, in that folder:\n"
                      f"    sudo chown -R {own}:{own} sapphire-data sapphire-backups sapphire-config\n"
                      "    docker compose restart")
+    elif _on_windows():
+        lines.append("On Windows this is usually Controlled Folder Access (Windows Security > Ransomware "
+                     "protection) guarding Documents, an install under Program Files, or a OneDrive folder that is "
+                     "offline or read-only. Allow Sapphire there or move the install, or free space on a full "
+                     "disk. Then start Sapphire again.")
     else:
         lines.append("Give the folder back to the account that starts Sapphire (it may have been started once as "
                      "root or administrator), or free space on a full disk. Then start Sapphire again.")

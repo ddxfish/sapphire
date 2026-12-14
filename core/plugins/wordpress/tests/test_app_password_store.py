@@ -61,7 +61,7 @@ def test_a_saved_password_goes_to_the_store_and_never_into_the_state(site):
     assert mg.put_account('blog', body={**BODY, 'app_password': 'app-pass-not-real'}) == {'success': True, 'scope': 'blog'}
     assert st.d['accounts']['blog'] == {'base_url': 'https://blog.example', 'username': 'writer', 'label': 'Blog'}
     assert 'not-real' not in json.dumps(st.d)
-    assert 'not-real' not in store._path.read_text(encoding='utf-8')
+    assert 'not-real' not in store._path.read_text(encoding='utf-8') + store._kept.path.read_text(encoding='utf-8')
     assert store.get_kept(_at('blog')) == 'app-pass-not-real'
     assert mg.list_accounts()['accounts'][0]['has_password'] is True
     assert 'not-real' not in json.dumps(mg.list_accounts())
@@ -125,7 +125,7 @@ def test_a_password_the_store_refuses_changes_nothing(site):
     st, store = site
     assert mg.put_account('blog', body={**BODY, 'app_password': 'app-pass-not-real'})['success']
     before = json.dumps(st.d, sort_keys=True)
-    with patch.object(store, '_save', lambda: False):
+    with patch.object(store._kept, 'save', lambda: False):
         r = mg.put_account('blog', body={**BODY, 'username': 'someone', 'app_password': 'x-not-real'})
     assert r['success'] is False and 'encrypted store' in r['detail']
     assert json.dumps(st.d, sort_keys=True) == before, "the rest of the edit went in without the password"
@@ -178,7 +178,7 @@ def test_a_refused_save_leaves_the_stored_password_exactly_as_it_was(site):
     the page said "nothing was changed" and the tool signed in with it."""
     st, store = site
     assert mg.put_account('blog', body={**BODY, 'app_password': 'app-pass-not-real'})['success']
-    with patch.object(store, '_save', lambda: False):
+    with patch.object(store._kept, 'save', lambda: False):
         r = mg.put_account('blog', body={**BODY, 'app_password': 'never-saved-not-real'})
         assert r['success'] is False
         assert ps.account_secret('wordpress', 'blog', 'app_password', st.d['accounts']['blog']) == 'app-pass-not-real'
@@ -187,8 +187,13 @@ def test_a_refused_save_leaves_the_stored_password_exactly_as_it_was(site):
     assert store.get_kept(_at('fresh')) is None
     assert mg.put_account('fresh', body={**BODY, 'app_password': 'second-try-not-real'})['success'], \
         "the refused try left an entry behind that blocked the name"
-    with patch.object(store, 'corrupt_error', "Your saved keys can't be read"):
+    kept = store._kept.path
+    had = kept.read_bytes()
+    kept.write_text('{ this is not json', encoding='utf-8')       # the kept secrets' own file, damaged
+    try:
         r = mg.put_account('blog', body={**BODY, 'app_password': 'x-not-real'})
+    finally:
+        kept.write_bytes(had)
     assert r['success'] is False and "can't be read" in r['detail']
 
 

@@ -609,7 +609,12 @@ async function bindForm(el, key) {
     renderSettingsForm(box, fields, settings);
     el.querySelector(`[data-form-save="${key}"]`)?.addEventListener('click', async () => {
         try {
-            await savePluginSettings(readSettingsForm(box, fields));
+            const vals = readSettingsForm(box, fields);
+            // The memory split is written only when THIS form changed it: a form left open while an
+            // import (another tab) switched the split on would write its stale "off" back with the rest.
+            if ('private_model_filter' in vals && !!vals.private_model_filter === (settings.private_model_filter !== false))
+                delete vals.private_model_filter;
+            await savePluginSettings(vals);
             ui.showToast('Settings saved', 'success');
             if (key === 'librarian') renderConsole();   // the cards, caps and nightly line read them
         } catch (e) { ui.showToast(`Save failed: ${e.message}`, 'error'); }

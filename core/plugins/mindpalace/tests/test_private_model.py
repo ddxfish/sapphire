@@ -1307,11 +1307,15 @@ def split(palace, tmp_path, monkeypatch):
         f.write_text(json.dumps({**held, **patch}), encoding='utf-8')
         return {**held, **patch}
     monkeypatch.setattr(routes, 'patch_plugin_settings', patch_settings)
+    from core import notify
+    notices = []
+    monkeypatch.setattr(notify, 'notify', lambda *a, **k: notices.append((a, k)))
 
     def write(text):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text, encoding='utf-8')
-    return SimpleNamespace(file=f, write=write, read=lambda: json.loads(f.read_text(encoding='utf-8')))
+    return SimpleNamespace(file=f, write=write, read=lambda: json.loads(f.read_text(encoding='utf-8')),
+                           notices=notices)
 
 
 @pytest.mark.parametrize('held, on', [
@@ -1573,3 +1577,62 @@ def test_a_switch_that_cannot_be_written_is_said_loudly_and_the_import_stands(sp
         out = transfer.import_data(body={'scope': 'dst', 'data': data, 'expect_layer': 'events'})
     assert out.get('success') and 'split_switched_on' not in out
     assert any('could not be switched on' in r.message for r in caplog.records)
+
+
+# ─── The hunt before dev (2026-12-13) ────────────────────────────────────────
+
+def test_a_private_card_landing_on_a_card_already_here_switches_the_split_on(split):
+    """The card's fields arrive as a private model's and the card here becomes private, by a mark
+    made beside _apply_writer: it was not counted, and the split stayed off over it."""
+    turn(LOCAL)
+    _save('Dr Lee is the cardiologist', layer='entities', entity='Dr Lee')
+    turn(None)
+    with pt._get_connection() as conn:
+        conn.execute("UPDATE entities SET meta = ? WHERE name = 'Dr Lee'",
+                     (json.dumps({'fields': {'phone': '555-0100'}}),))
+        conn.commit()
+    data = transfer.export_data(query={'scope': 's', 'layer': 'entities'})
+    data['chunks'] = []                                     # the card alone: no fact of its own is marked
+    assert data['entities'][0]['writer'].get('private')
+    turn(CLOUD)
+    msg, ok = pt._save_memory('Dr Lee was on the radio', 'dst', layer='entities', entity='Dr Lee')
+    assert ok, msg
+    turn(None)
+    split.write('{"private_model_filter": false}')
+    out = transfer.import_data(body={'scope': 'dst', 'data': data, 'expect_layer': 'entities'})
+    assert isinstance(out, dict) and not out.get('error'), out
+    assert _ent('Dr Lee', 'dst')[3] == 1
+    assert out.get('split_switched_on') is True, out
+    assert split.read() == {'private_model_filter': True}
+
+
+def test_a_split_that_is_off_over_private_rows_is_said_once_and_not_switched(split):
+    """A mind.db put back by hand after this install was settled off: nobody can tell that from a
+    person who switched it off, so it is said (a once-ever row) and left."""
+    split.write('{"private_model_filter": false}')
+    _private_memory()
+    turn(None)
+    assert pt.settle_split() is None
+    assert split.read() == {'private_model_filter': False}
+    (args, kw), = split.notices
+    assert kw.get('once') is True and kw.get('key') == 'mindpalace:split-off-over-private'
+    assert 'cloud models' in args[2] and 'Settings > Behavior' in args[2]
+
+
+def test_a_split_that_is_off_with_nothing_private_or_on_says_nothing(split):
+    split.write('{"private_model_filter": false}')
+    turn(CLOUD, 'opus')
+    _save('the weather was grey')
+    turn(None)
+    assert pt.settle_split() is None and split.notices == []
+    split.write('{"private_model_filter": true}')
+    _private_memory()
+    turn(None)
+    assert pt.settle_split() is None and split.notices == []
+
+
+def test_a_memory_that_cannot_be_asked_says_nothing_about_an_off_split(split, monkeypatch):
+    split.write('{"private_model_filter": false}')
+    monkeypatch.setattr(pt, '_ensure_db', lambda: False)
+    assert pt.settle_split() is None and split.notices == []
+    assert split.read() == {'private_model_filter': False}

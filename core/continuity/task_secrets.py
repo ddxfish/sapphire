@@ -173,7 +173,7 @@ class Keeper:
         store, failed = _store(), False
         try:
             if not store.keep({path: value for path, value in to_keep.values()}):
-                raise RuntimeError(store.corrupt_error or "the store could not be written")
+                raise RuntimeError(store.kept_error or "the store could not be written")
             for key, (path, value) in to_keep.items():
                 if store.kept_on_disk(path) == value:
                     self.kept[key] = value

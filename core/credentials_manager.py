@@ -208,6 +208,131 @@ def _get_env_var_for_provider(provider: str) -> str:
         return ''
 
 
+class _KeptFile:
+    """The file of what each data folder's plugins and tasks keep (the section
+    "What a data folder's plugins keep" of the manager below): `credentials
+    .kept.json`, BESIDE the credentials file and not inside it.
+
+    Why a file of its own: every Sapphire before 2.18 reads credentials.json
+    once, at its start, and writes its whole copy back at every save. One of
+    them running beside this one under the same OS user wrote the file back
+    without what was kept in it, and the plain copies those secrets replaced
+    were already gone from user/ (hunt 2026-12-13). No older Sapphire opens
+    this file.
+
+        {"v": 1,
+         "folders": {<key>: {"settings": .., "accounts": .., "tasks": ..}},     every leaf "enc:..."
+         "homes":   {<key>: {"person": <id>, "at": <its user/ folder>, "since": <when>}}}
+
+    Followed the way the credentials file is: every change is made under
+    `lock` (an OS lock, and a re-read when another Sapphire changed the file),
+    a reader looks at the file's signature first, and a file that cannot be
+    read is never written over."""
+
+    def __init__(self, beside):
+        self._beside = beside             # a call: the credentials file is looked up at each use (a test moves it)
+        self._held = self._seen = self._from = None
+        self.error = None                 # why the file can't be read; while set, every save is refused
+        self.lock = FreshLock(self._refresh, lambda: self.path.with_suffix('.lock'))
+
+    @property
+    def path(self) -> Path:
+        base = self._beside()
+        return base.with_name(base.stem + '.kept.json')
+
+    def table(self) -> dict:
+        """The table, after a look at the file: one stat per read."""
+        path = self.path
+        if self._held is None or path != self._from:
+            with self.lock:
+                pass
+        else:
+            sig = file_sig(path)
+            if (sig != self._seen) if sig is not None else bool(self.error):
+                with self.lock:
+                    pass
+        return self._held
+
+    def _refresh(self):
+        """With the lock just taken: follow the file. Each version of it is
+        looked at once, whatever comes of the look."""
+        path = self.path
+        fresh = self._held is None or path != self._from
+        if fresh:
+            self._held, self.error, self._from, self._seen = {'v': 1, 'folders': {}, 'homes': {}}, None, path, None
+            sweep_temps(path)
+        sig = file_sig(path)
+        if sig is None:
+            if self.error:                # the unreadable file was moved away: begin again
+                self._held, self.error, self._seen = {'v': 1, 'folders': {}, 'homes': {}}, None, None
+            return                        # none yet (the first value kept makes it), or gone for the moment a save takes
+        if sig == self._seen:
+            return
+        self._seen = sig
+        try:
+            with open(path, 'r', encoding='utf-8-sig') as f:
+                loaded = json.load(f)
+            if not isinstance(loaded, dict) or not isinstance(loaded.setdefault('folders', {}), dict) \
+                    or not isinstance(loaded.setdefault('homes', {}), dict):
+                raise ValueError("it is not the table it should be")
+        except FileNotFoundError:
+            return
+        except Exception as e:
+            self._unreadable(path, e)
+            return
+        if self.error:
+            logger.info("[CREDENTIALS] the kept secrets can be read again: saves are allowed again")
+        self._held, self.error = loaded, None
+
+    def _unreadable(self, path, e):
+        """Never written over. She keeps what was read before (or runs with
+        none of them), and refuses every save until the file reads again or
+        is moved away."""
+        logger.critical(f"The kept secrets file can't be read: {e}")
+        aside = ''
+        try:
+            from datetime import datetime
+            import shutil
+            aside = path.with_suffix(f".json.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+            shutil.copy2(path, aside)
+        except Exception as copy_err:
+            logger.error(f"Could not copy the unreadable kept secrets: {copy_err}")
+            aside = ''
+        self.error = (f"The keys and passwords your plugins and tasks keep ({path}) can't be read ({e}). Sapphire "
+                      "won't save over the file. Fix it (she reads it again by herself), or move it away and enter "
+                      "them again" + (f" (a copy is kept at {aside})." if aside else "."))
+
+    def save(self) -> bool:
+        """The table to its file; the caller holds `lock`. True when it is on disk."""
+        if self.error:
+            logger.error("[CREDENTIALS] kept secrets not saved: their file is unreadable - fix it or move it away")
+            return False
+        path, tmp = self.path, None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp, f = private_temp(path)       # made 0600, under a name no other writer has
+            with f:
+                json.dump(self._held, f, indent=2)
+                _fsync_file(f)
+            wrote = file_sig(tmp)             # what THIS save wrote: a rename keeps time, size and inode
+            replace_with_retry(tmp, path)
+            self._seen, self._from = wrote, path
+            _fsync_dir(path.parent)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to save the kept secrets to {path}: {e}")
+            try:
+                if tmp is not None:
+                    tmp.unlink()
+            except Exception:
+                pass
+            return False
+
+    def put_back(self, table):
+        """A save failed: what was held before the change is held again."""
+        self._held = table
+
+
 class CredentialsManager:
     """One credentials file and everything in it. The first person's is
     CREDENTIALS_FILE and is the module's `credentials`; each later person has
@@ -249,6 +374,8 @@ class CredentialsManager:
         self._migrate = migrate
         self._credentials = None
         self._scramble_key = None
+        self._kept = _KeptFile(lambda: self._path)      # what the data folders' plugins keep: a file of its own
+        self._arrived = set()                           # (the kept file, a folder's key): settled in this process
         # Every change here is made under this lock. Taking it re-reads the
         # file when another Sapphire under this OS user changed it, and holds
         # an OS lock for the change (core.fs_utils.FreshLock): a save never
@@ -1865,19 +1992,23 @@ class CredentialsManager:
     # What a data folder's plugins keep here (v3 rung 4-9f)
     #
     # A plugin's secret settings, and the secret fields of its state, used to
-    # sit in user/ in plain text, in every backup. They are kept here,
-    # scrambled, in one section:
+    # sit in user/ in plain text, in every backup. They are kept scrambled
+    # in a file beside this one (_KeptFile above: why it is not IN this one):
     #
-    #     data_folders[<folder id>][...path...] = "enc:..."
+    #     folders[<folder key>][...path...] = "enc:..."
     #
-    # KEYED BY THE DATA FOLDER THEY CAME OUT OF (core/person.py: the id that
-    # lives inside user/ and travels with it). This file is one for every
-    # Sapphire under the OS user, and what lived in user/ was each install's
-    # own: stored under a bare plugin and account name, two installs wrote
-    # over each other's, and one's password was handed to the other's site
-    # (scout hunt 2026-12-08; Krem chose the key). core/plugin_settings.py is
-    # the only caller and owns the paths. The section is made by the first
-    # value kept and removed with the last: a file with none has no such key.
+    # KEYED BY THE DATA FOLDER THEY CAME OUT OF (kept_home below: the id that
+    # lives inside user/ and travels with it, core/person.py, and where the
+    # folder is). The config dir is one for every Sapphire under the OS user,
+    # and what lived in user/ was each install's own: stored under a bare
+    # plugin and account name, two installs wrote over each other's, and
+    # one's password was handed to the other's site (scout hunt 2026-12-08;
+    # Krem chose the key). core/plugin_settings.py is the only caller and
+    # owns the paths. A folder's table is made by the first value kept and
+    # removed with the last.
+    #
+    # Until 2026-12-13 they were the `data_folders` section of THIS file,
+    # keyed by the id alone: kept_home takes a folder's own out of it, once.
     #
     # The two legacy sections these replaced for a few commits on the dev
     # branch (`plugin_secrets`, and `plugin_accounts` entries of plugins that
@@ -1893,7 +2024,7 @@ class CredentialsManager:
                 and all(isinstance(x, str) and 0 < len(x) <= 200 for x in path))
 
     def _kept_node(self, path):
-        node = self._credentials.get('data_folders')
+        node = self._kept.table()['folders']
         for k in path:
             node = node.get(k) if isinstance(node, dict) else None
         return node
@@ -1936,10 +2067,12 @@ class CredentialsManager:
         if not isinstance(values, dict) or not values \
                 or not all(self._kept_path_ok(p) and isinstance(v, str) for p, v in values.items()):
             return False
-        with self._lock:
-            before = copy.deepcopy(self._credentials.get('data_folders'))
+        kept = self._kept
+        with kept.lock:
+            table = kept.table()
+            before = table['folders']
             try:
-                root = copy.deepcopy(before) if isinstance(before, dict) else {}
+                root = copy.deepcopy(before)
                 for path, value in values.items():
                     if value:
                         scrambled = self._scramble(value)
@@ -1954,19 +2087,13 @@ class CredentialsManager:
                         node[path[-1]] = scrambled
                     else:
                         self._prune(root, list(path))
-                if root:
-                    self._credentials['data_folders'] = root
-                else:
-                    self._credentials.pop('data_folders', None)
-                if self._save():
+                table['folders'] = root
+                if kept.save():
                     return True
                 logger.error(f"Failed to persist {len(values)} kept value(s)")
             except Exception as e:
                 logger.error(f"Failed to keep {len(values)} value(s): {e}")
-            if before is None:
-                self._credentials.pop('data_folders', None)
-            else:
-                self._credentials['data_folders'] = before
+            table['folders'] = before
             return False
 
     @staticmethod
@@ -1990,19 +2117,18 @@ class CredentialsManager:
         its data purged, an account removed). True when nothing is left there."""
         if not self._kept_path_ok(path):
             return False
-        with self._lock:
+        kept = self._kept
+        with kept.lock:
             if self._kept_node(path) is None:
                 return True
-            before = copy.deepcopy(self._credentials.get('data_folders'))
+            table = kept.table()
+            before = table['folders']
             root = copy.deepcopy(before)
             self._prune(root, list(path))
-            if root:
-                self._credentials['data_folders'] = root
-            else:
-                self._credentials.pop('data_folders', None)
-            if self._save():
+            table['folders'] = root
+            if kept.save():
                 return True
-            self._credentials['data_folders'] = before
+            table['folders'] = before
             return False
 
     def kept_on_disk(self, path) -> Optional[str]:
@@ -2013,8 +2139,141 @@ class CredentialsManager:
         (never made if it is gone), not from the key this process holds. A
         salt that was replaced or removed since this process started fails
         here, where it can still be acted on. Raises when either cannot be
-        read or the value will not unscramble."""
-        return self._on_disk('data_folders', *path)
+        read or the value will not unscramble. (No kept file at all is
+        "nothing there": it is made by the first value kept.)"""
+        try:
+            return self._read_on_disk(self._kept.path, ('folders',) + tuple(path))
+        except FileNotFoundError:
+            return None
+
+    @property
+    def kept_error(self) -> Optional[str]:
+        """Why the kept secrets cannot be read, in words for the person, or None."""
+        self._kept.table()
+        return self._kept.error
+
+    def kept_readable(self) -> tuple:
+        """readable() for what the data folders keep: ({folder key: its table
+        in the clear}, the paths that will not unscramble)."""
+        with self._kept.lock:
+            folders = copy.deepcopy(self._kept.table()['folders'])
+        return self.readable_of(folders)
+
+    @staticmethod
+    def _still_at(at, person, mine) -> bool:
+        """Is the data folder of this id still at `at`, as a folder OTHER than
+        `mine`? Gone, another person's now, or this very folder under another
+        spelling: no. Whatever cannot be asked: yes (a folder taken for still
+        there is copied from, never emptied)."""
+        try:
+            there = Path(str(at))
+            if not there.is_dir():
+                return False
+            try:
+                if os.path.samefile(there, mine):
+                    return False
+            except OSError:
+                pass
+            from core import person as _person
+            return _person._read(there / _person.FILE) == person
+        except Exception:
+            return True
+
+    def kept_home(self, person, folder) -> Optional[str]:
+        """The key everything THIS data folder keeps is stored under: made
+        from its id (core/person.py: it lives inside user/ and travels with
+        it) and from where the folder is. None when the store cannot say.
+
+        The id alone was the key until 2026-12-13, and a COPY of a data folder
+        (a second install made to try a new version) has the same id: the two
+        shared one set of secrets, and a plugin reset in the copy forgot the
+        original's key. So the first time a folder is seen in a place it
+        ARRIVES, under the file's lock:
+          - a folder of its id was kept at a place where it no longer is: it
+            moved, and what it kept comes with it;
+          - a folder of its id is still at another place: this one is a copy
+            and starts with a copy of what that one keeps. From here on each
+            has its own;
+          - nobody of its id is here: it takes what an older build kept for
+            it inside the credentials file (`data_folders`, keyed by the id).
+        One write records the arrival, so it is decided once: that section
+        coming back later (an older Sapphire writing its old copy of the
+        file) is removed, never taken twice, and a secret that was reset
+        stays reset. Nothing is removed from anywhere before it has been read
+        back from this file."""
+        if not isinstance(person, str) or not person:
+            return None
+        at = os.path.normcase(str(Path(folder).absolute()))
+        key = hashlib.sha256(f"{person}\n{at}".encode('utf-8')).hexdigest()[:32]
+        kept = self._kept
+        if (str(kept.path), key) in self._arrived:
+            return key
+        if self.corrupt_error:
+            return None                 # what the credentials file holds for this folder cannot be seen: not decided blind
+        section = self._credentials.get('data_folders')
+        legacy = copy.deepcopy(section.get(person)) if isinstance(section, dict) else None
+        with kept.lock:
+            table = kept.table()
+            if kept.error:
+                return None
+            homes, folders = table['homes'], table['folders']
+            if key not in homes:
+                was = copy.deepcopy(table)
+                kin = sorted((str(h.get('since') or ''), k) for k, h in homes.items()
+                             if isinstance(h, dict) and h.get('person') == person)
+                gone = [k for _, k in kin if not self._still_at(homes[k].get('at'), person, at)]
+                there = [k for _, k in kin if k not in gone]
+                mine, how = None, 'nothing was kept for it yet'
+                if gone:
+                    mine, how = folders.pop(gone[-1], None), 'the folder moved here, and what it kept came with it'
+                    homes.pop(gone[-1], None)
+                elif there:
+                    mine, how = copy.deepcopy(folders.get(there[0])), 'a copy of a folder that is still in its place: it starts with a copy of what that one keeps'
+                elif isinstance(legacy, dict) and legacy:
+                    mine, how = legacy, 'what it kept inside the credentials file was taken'
+                if isinstance(mine, dict) and mine:
+                    folders[key] = mine
+                else:
+                    mine = None
+                from datetime import datetime, timezone
+                homes[key] = {'person': person, 'at': at, 'since': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+                on_disk = None
+                if kept.save():
+                    try:
+                        with open(kept.path, 'r', encoding='utf-8-sig') as f:
+                            on_disk = json.load(f)
+                    except Exception:
+                        on_disk = None
+                ok = isinstance(on_disk, dict) and key in (on_disk.get('homes') or {}) \
+                    and (mine is None or (on_disk.get('folders') or {}).get(key) == mine)
+                if not ok:
+                    kept.put_back(was)
+                    if mine is not None:
+                        logger.error("[CREDENTIALS] this data folder's kept secrets could not be settled in their file; "
+                                     "they stay where they were and are asked for again")
+                        return None
+                    # nothing to carry: she goes on, and the arrival is written at a later start
+                else:
+                    logger.info(f"[CREDENTIALS] this data folder arrived in the kept secrets: {how}")
+            arrived = key in kept.table()['homes']      # asked again: a failed save put the old table back
+        self._arrived.add((str(kept.path), key))
+        if arrived and legacy is not None:
+            self._drop_data_folder(person)
+        return key
+
+    def _drop_data_folder(self, person):
+        """Remove one folder's `data_folders` entry from the credentials file
+        (the older build's place; taken, or stale: see kept_home)."""
+        with self._lock:
+            section = self._credentials.get('data_folders')
+            if not isinstance(section, dict) or person not in section:
+                return
+            before = copy.deepcopy(section)
+            del section[person]
+            if not section:
+                self._credentials.pop('data_folders', None)
+            if not self._save():
+                self._credentials['data_folders'] = before
 
     def on_disk(self, *keys) -> Optional[str]:
         """The scrambled value at [keys...] of the credentials FILE as the
@@ -2023,10 +2282,13 @@ class CredentialsManager:
         return self._on_disk(*keys)
 
     def _on_disk(self, *keys) -> Optional[str]:
-        """The scrambled value at table[keys...] of the credentials FILE, read
-        fresh and unscrambled with a key re-made from the salt file as it is
-        now. None when nothing is there."""
-        with open(self._path, 'r', encoding='utf-8-sig') as f:
+        return self._read_on_disk(self._path, keys)
+
+    def _read_on_disk(self, file, keys) -> Optional[str]:
+        """The scrambled value at table[keys...] of a FILE, read fresh and
+        unscrambled with a key re-made from the salt file as it is now. None
+        when nothing is there."""
+        with open(file, 'r', encoding='utf-8-sig') as f:
             node = json.load(f)
         for k in keys:
             node = node.get(k) if isinstance(node, dict) else None

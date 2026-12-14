@@ -77,16 +77,18 @@ def build(task_names=None) -> tuple:
     not_readable = []
     left_out = list(NOT_IN_THIS_FILE)
 
-    folders = table.pop('data_folders', None)
-    folders = folders if isinstance(folders, dict) else {}
+    # What the data folders keep is in a file of its own (credentials_manager._KeptFile).
+    # `data_folders` is where a build before 2026-12-13 kept it: this folder's
+    # own was taken out of it at start, and what is left is another install's.
+    stale = table.pop('data_folders', None)
     here = plugin_settings.home() if house else None
+    folders, lost_kept = store.kept_readable() if house else ({}, [])
+    if house and store.kept_error:
+        problems.append(store.kept_error)
     mine = folders.get(here) if here else None
-    others = len([k for k in folders if k != here]) if house else 0
-    for path in lost:
-        if path[0] != 'data_folders':
-            not_readable.append(' > '.join(('credentials',) + path))
-        elif here and len(path) > 1 and path[1] == here:
-            not_readable.append(' > '.join(('this_data_folder',) + path[2:]))
+    others = len({k for k in folders if k != here} | set(stale if isinstance(stale, dict) else ())) if house else 0
+    not_readable += [' > '.join(('credentials',) + path) for path in lost if path[0] != 'data_folders']
+    not_readable += [' > '.join(('this_data_folder',) + path[1:]) for path in lost_kept if here and path[0] == here]
 
     doc = {'about': ABOUT, 'format': FORMAT,
            'made': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}

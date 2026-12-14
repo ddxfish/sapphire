@@ -180,3 +180,20 @@ def test_import_settle_runs_the_repairs_work_and_clears_the_row(n, monkeypatch, 
 
 def test_tests_never_see_a_running_engine():
     assert ed._engine() is None and ed.settle() is None
+
+
+# ─── The hunt before dev (2026-12-13) ────────────────────────────────────────
+
+def test_a_tool_that_joined_the_shipped_toolsets_later_is_not_drift():
+    """delete_document went into the shipped limited_web and personality on 2026-12-06, "not
+    retroactive". Every install seeded before that wore a "needs a Mind Palace repair" row from its
+    first 2.18 start, and Repair handed out the new verb."""
+    shipped = json.loads((Path(ed.__file__).parent / 'toolsets.json').read_text(encoding='utf-8'))
+    assert 'delete_document' in shipped['limited_web']['functions']         # new installs get it
+    mine = {n: {'functions': [t for t in shipped[n]['functions'] if t != 'delete_document']}
+            for n in ed.BUILTIN if n in shipped}
+    assert ed.plan(mine, 'mindpalace') == {}
+    # ... and a tool the baseline did carry is still asked back
+    mine['limited_web']['functions'].remove('save_memory')
+    assert ed.plan(mine, 'mindpalace') == {'limited_web': {'swap': {}, 'add': ['save_memory']}}
+    assert ed.NOT_DRIFT <= ed.tools_of('mindpalace')

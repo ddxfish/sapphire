@@ -104,7 +104,8 @@ def test_a_later_person_has_a_file_of_their_own_made_at_their_first_save(first, 
         assert cm.of() is bobs
     assert bobs.get_email_account('default')['address'] == '' and bobs.list_github_accounts() == []
     assert bobs.get_masked_summary()['email'] == {'has_credentials': False, 'accounts': 0}
-    assert _credential_files(files) == ['credentials.json'], "asking made a credentials file"
+    # (credentials.kept.json is the house's own: what its plugins and tasks keep, made by the fill)
+    assert _credential_files(files) == ['credentials.json', 'credentials.kept.json'], "asking made a credentials file"
 
     assert bobs.set_github_account('default', 'bob-octo', 'bobs-pat-not-real')
     theirs = files / f'credentials.{BOB}.json'

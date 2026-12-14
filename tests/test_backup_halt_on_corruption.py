@@ -66,3 +66,32 @@ def test_multiple_sentinels_reported_and_halted(mgr):
     result = mgr.run_scheduled()
     assert result.startswith("HALTED: 2")
     mgr.create_backup.assert_not_called()
+
+
+# ─── The hunt before dev (2026-12-13): a halt is said, every night it happens ─
+
+def test_a_halted_night_posts_one_keyed_row_and_a_clear_night_takes_it_away(mgr, monkeypatch):
+    from core import notify
+    rows, gone = [], []
+    monkeypatch.setattr(notify, 'notify', lambda *a, **k: rows.append((a, k)))
+    monkeypatch.setattr(notify, 'forget', lambda key: gone.append(key))
+    _sentinel(mgr, "CLOSED_mind.db.flag")
+    assert mgr.run_scheduled().startswith("HALTED") and mgr.run_scheduled().startswith("HALTED")
+    assert len(rows) == 2 and all(k.get('key') == 'backup-halted' for _, k in rows)     # keyed: one row, said again
+    assert 'memory is closed' in rows[0][0][2] and rows[0][0][1] == 'error'
+    assert mgr.last_scheduled_result.startswith("HALTED") and gone == []
+    (mgr.base_dir / "user" / "health" / "CLOSED_mind.db.flag").unlink()
+    _sentinel(mgr, "CORRUPT_history.flag")
+    mgr.run_scheduled()
+    assert 'health check' in rows[2][0][2] and 'memory is closed' not in rows[2][0][2]
+    (mgr.base_dir / "user" / "health" / "CORRUPT_history.flag").unlink()
+    assert "HALTED" not in mgr.run_scheduled()
+    assert gone == ['backup-halted']
+
+
+def test_a_notice_that_cannot_be_posted_never_stops_the_halt(mgr, monkeypatch):
+    from core import notify
+    monkeypatch.setattr(notify, 'notify', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('no store')))
+    _sentinel(mgr, "CLOSED_mind.db.flag")
+    assert mgr.run_scheduled().startswith("HALTED")
+    mgr.create_backup.assert_not_called()

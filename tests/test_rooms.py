@@ -1936,3 +1936,192 @@ def test_the_seats_answer_an_api_keys_line_as_what_that_key_started(world, monke
     as_key(lambda: rooms.start(chat, None, True))              # the Go route, pressed by a key
     assert _wait(lambda: len(seen) == 6), seen
     assert seen[4:] == ['kA', 'kA']
+
+
+# ── the plugin seams: round hook, audience, a seat's turn out of order (2026-12-12) ──
+
+@pytest.fixture
+def hooks():
+    from core.hooks import hook_runner
+    added = []
+
+    def on(name, fn):
+        hook_runner.register(name, fn, plugin_name='test-seams')
+        added.append(name)
+    yield on
+    hook_runner.unregister_plugin('test-seams')
+
+
+def test_rows_with_an_audience_reach_only_those_seats(world):
+    chat, a, b = _salon()
+    rows = [
+        {'role': 'assistant', 'content': 'Said to all.', 'speaker': a['id']},
+        {'role': 'assistant', 'content': 'Only Sapphire hears this.', 'speaker': b['id'], 'to': [a['id']]},
+        {'role': 'assistant', 'content': 'Nobody else hears this.', 'speaker': a['id'], 'to': []},
+        {'role': 'user', 'content': 'A notice for B.', 'speaker': 'room', 'name': 'Room', 'to': [b['id']]},
+    ]
+    _, room = rooms._room(chat)
+    names = rooms._names(room)
+    hist_a, cue_a, _ = rooms.projection(rows, {'id': a['id'], 'name': 'Sapphire'}, names)
+    hist_b, cue_b, _ = rooms.projection(rows, {'id': b['id'], 'name': 'Sapphire 2'}, names)
+    assert 'Only Sapphire hears this.' in str(hist_a)            # B said it to A
+    assert 'Nobody else hears this.' not in str(hist_b) + cue_b  # A said it to nobody
+    assert 'A notice for B.' in cue_b and 'A notice for B.' not in cue_a
+    view_a = rooms._view(rows, {'id': a['id'], 'name': 'Sapphire'}, names)
+    assert 'Nobody else hears this.' in str(view_a)              # her own line is hers either way
+    assert 'A notice for B.' not in str(view_a)
+
+
+def test_the_audience_hook_stamps_a_seats_line(world, monkeypatch, hooks):
+    chat, a, b = _salon()
+    hooks('room_audience', lambda ev: ev.metadata.update(to=[ev.metadata['seat']]))
+    assert rooms._audience(chat, a) == [a['id']]
+    assert rooms.append_line(chat, 'assistant', 'hi', a['id'], 'Sapphire', to=rooms._audience(chat, a))
+    row = world.llm_chat.session_manager.chats[chat]['rows'][-1]
+    assert row['to'] == [a['id']]
+
+
+def test_no_audience_hook_means_everyone_and_no_to_field(world):
+    chat, a, b = _salon()
+    assert rooms._audience(chat, a) is None
+    rooms.append_line(chat, 'assistant', 'hi', a['id'], 'Sapphire', to=rooms._audience(chat, a))
+    assert 'to' not in world.llm_chat.session_manager.chats[chat]['rows'][-1]
+
+
+def test_round_hook_continue_keeps_a_silent_room_running_and_stop_ends_it(world, monkeypatch, hooks):
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'human_every': 0, 'blind': True})
+    monkeypatch.setattr(rooms, '_seat_turn', lambda chat_, seat, rt, prep=None: '')   # everyone only acts
+    seen = []
+
+    def end(ev):
+        seen.append(ev.metadata['round'])
+        ev.metadata['verdict'] = 'continue' if len(seen) < 3 else 'stop'
+    hooks('room_round_end', end)
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    assert seen == [1, 2, 3]
+    rows = world.llm_chat.session_manager.chats[chat]['rows']
+    assert not any('Nobody spoke' in str(r.get('content')) for r in rows)
+
+
+def test_without_a_round_hook_a_silent_round_still_stops_the_room(world, monkeypatch):
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'human_every': 0})
+    monkeypatch.setattr(rooms, '_seat_turn', lambda chat_, seat, rt, prep=None: '')
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    rows = world.llm_chat.session_manager.chats[chat]['rows']
+    assert 'Nobody spoke' in str(rows[-1]['content'])
+
+
+def test_the_door_reads_only_what_its_seat_hears(world):
+    """room_read handed her key's holder every row: lines said to others, where
+    her cue (projection) and her view never showed them (hunt 2026-12-13)."""
+    chat, a, b = _salon()
+    d = rooms.add_seat(chat, 'cobalt', door=True)
+    rooms.append_line(chat, 'user', 'Good morning, all.', rooms.USER, 'Krem')
+    rooms.append_line(chat, 'assistant', 'Meet me behind the mill.', a['id'], 'Sapphire', to=[a['id'], b['id']])
+    rooms.append_line(chat, 'assistant', 'A word, Cobalt.', b['id'], 'Sapphire 2', to=[b['id'], d['id']])
+    rooms.append_line(chat, 'assistant', 'I heard that.', d['id'], 'Cobalt', to=[d['id']])
+    rooms.append_line(chat, 'assistant', 'Psst.', a['id'], 'Sapphire', to=[a['id'], b['id']])
+    assert [x['text'] for x in rooms.door_read('cobalt', chat)['lines']] == ['Good morning, all.', 'A word, Cobalt.', 'I heard that.']
+    # the newest N are counted among the lines she hears, not among all of them
+    assert [x['text'] for x in rooms.door_read('cobalt', chat, limit=2)['lines']] == ['A word, Cobalt.', 'I heard that.']
+
+
+def test_a_name_in_a_line_cues_only_a_seat_who_heard_it(world, monkeypatch, hooks):
+    """A villager naming one who stands elsewhere: she was cued with nothing
+    new in her cue, a whole turn for an empty answer."""
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'max_rounds': 1})
+    order, hears = [], {'to': None}
+
+    def fake(chat_, seat, rt):
+        order.append(seat['name'])
+        if seat['id'] == b['id'] and order.count('Sapphire 2') == 1:      # B, last in the round, names A
+            line = '@Sapphire over here'
+            rooms.append_line(chat_, 'assistant', line, seat['id'], seat['name'], persona=seat['persona'], to=hears['to'])
+            return line
+        return ''
+    monkeypatch.setattr(rooms, '_seat_turn', fake)
+    hears['to'] = [b['id']]                                    # said where A is not
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    assert order == ['Sapphire', 'Sapphire 2'], "the round only: no turn on the mention lane"
+    order.clear()
+    hears['to'] = [a['id'], b['id']]                           # said where A stands too
+    rooms.start(chat)
+    assert _wait(lambda: len(order) >= 3)
+    assert order == ['Sapphire', 'Sapphire 2', 'Sapphire'], "heard, so named: her turn on the lane"
+
+
+@pytest.mark.parametrize('blind', [False, True, 'whole'])
+def test_a_round_where_every_turn_failed_stops_the_room_whatever_the_hook_says(world, monkeypatch, hooks, blind):
+    """'continue' is for a town where everyone only acted. With the model
+    server down every turn fails at once: the room span without a pause and
+    wrote "could not take a turn" notices for as long as nobody pressed Stop."""
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'human_every': 0, 'blind': bool(blind)})
+    seen = []
+
+    def down(chat_, seat, rt, prep=None):
+        raise RuntimeError('no model is loaded')
+    monkeypatch.setattr(rooms, '_seat_turn', down)
+    if blind == 'whole':                                       # the blind round itself fails: every seat's turn with it
+        monkeypatch.setattr(rooms, '_blind_round', lambda *a, **k: down(None, None, None))
+    monkeypatch.setattr(rooms, '_prep', lambda chat_, seat: {'seen': 0, 'cue': '', 'images': [], 'brain': None})
+    hooks('room_round_end', lambda ev: (seen.append(ev.metadata['round']), ev.metadata.__setitem__('verdict', 'continue')))
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    rows = world.llm_chat.session_manager.chats[chat]['rows']
+    assert seen == [1], "it ran on after a round nobody could take"
+    assert 'Nobody could take a turn' in str(rows[-1]['content'])
+    assert sum('could not take a turn' in str(r.get('content')) for r in rows) == (1 if blind == 'whole' else 2)
+
+
+def test_one_seat_failing_does_not_stop_a_room_the_hook_keeps_going(world, monkeypatch, hooks):
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'human_every': 0})
+    seen = []
+
+    def half(chat_, seat, rt, prep=None):
+        if seat['id'] == a['id']:
+            raise RuntimeError('her model is down')
+        return ''                                              # B only acted
+    monkeypatch.setattr(rooms, '_seat_turn', half)
+
+    def end(ev):
+        seen.append(ev.metadata['round'])
+        ev.metadata['verdict'] = 'continue' if len(seen) < 3 else 'stop'
+    hooks('room_round_end', end)
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    assert seen == [1, 2, 3]
+
+
+def test_seat_turn_runs_one_seat_from_inside_the_round_hook(world, monkeypatch, hooks):
+    chat, a, b = _salon()
+    rooms.update_room(chat, {'human_every': 0, 'max_rounds': 1})
+    order = []
+    monkeypatch.setattr(rooms, '_seat_turn', _recording_seat_turn(order))
+
+    def end(ev):
+        rooms.seat_turn(ev.metadata['chat'], b['id'])             # B meets someone after the round
+    hooks('room_round_end', end)
+    rooms.start(chat)
+    assert _wait(lambda: not rooms.state(chat)['running'])
+    assert order == ['Sapphire', 'Sapphire 2', 'Sapphire 2']
+    with pytest.raises(rooms.RoomError):
+        rooms.seat_turn(chat, a['id'])                             # not running: refused
+
+
+def test_a_first_cue_in_an_empty_room_is_remembered_as_synced(world):
+    """The first prep saw no rows: room_sync is still written, so her next turn
+    is not read as never synced (one needless rebuild per seat, 2026-12-12)."""
+    chat, a, b = _salon()
+    s_room = rooms.settings_of(chat)
+    _, room = rooms._room(chat)
+    seat = next(x for x in room['seats'] if x['id'] == a['id'])
+    own = rooms._sync(chat, s_room, room, seat, [])
+    assert world.llm_chat.session_manager.read_chat_settings(own).get('room_sync') == []

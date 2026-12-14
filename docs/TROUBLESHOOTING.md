@@ -153,7 +153,7 @@ Your API keys stay in `sapphire-config/`; delete the whole folder to drop them t
 **What this leaves behind.** Two things survive the commands above, on purpose, and you have to delete them yourself if you want nothing left (handing the computer to someone else, for example):
 
 - **Your backups.** `user_backups/` in the `sapphire/` folder (Docker: `sapphire-backups/`), or the folder you chose in Settings > Backup. Each one is a full copy of your chats and memory, readable by anyone unless you turned on backup encryption.
-- **Your saved keys.** The config folder that held `secret_key` (the table above) also holds `credentials.json` (API keys, account passwords, the backup password) and `api_tokens.json`. Delete the whole folder to drop them (Docker: `sapphire-config/`).
+- **Your saved keys.** The config folder that held `secret_key` (the table above) also holds `credentials.json` (API keys, account passwords, the backup password), `credentials.kept.json` (what plugins and tasks keep) and `api_tokens.json`. Delete the whole folder to drop them (Docker: `sapphire-config/`).
 - **A script with an API key suddenly gets 403.** Since 2.17 each key has permissions, and a key made before that only reads until you tick more. The 403 names the tick it needs (for example "Talk to her" for `/api/chat` or text-to-speech): open the key under Settings > System > API Keys and tick it. Some things no key may do at all; those need your signed-in browser.
 
 You'll need to re-run setup and reconfigure settings.
@@ -196,6 +196,24 @@ You'll need to re-run setup and reconfigure settings.
 **"Sapphire cannot make files in its data folder" (it does not start)**
 - The account that starts Sapphire cannot write to `user/`. The line names the reason the system gave (permission denied, a read-only disk, a full disk) and, when they differ, the user id Sapphire runs as and the one the folder belongs to. Nothing was changed.
 - Usual cause: Sapphire was started once as root or administrator, or (Docker) the data folders were made by Docker as root; see [DOCKER.md](DOCKER.md). Give the folder back to your account, then start again.
+- Windows: usually Controlled Folder Access (Windows Security > Ransomware protection) guarding Documents, an install under Program Files, or a OneDrive folder that is offline or read-only.
+
+**`[Runner] Pending-restore apply raised: cannot import name 'sync_dir'` in red at every start, after updating from 2.16 or 2.17**
+- Harmless, and it goes away by itself. The update was applied by the part of Sapphire that was already running (the runner), and that part is still the old version until Sapphire is stopped completely and started again: launcher Stop then Start, `systemctl --user restart sapphire`, or closing the terminal window it runs in. The in-app Restart button does not do it.
+- Until then a restore from Settings > Backup is refused, and says so. Everything else works.
+- Do that one full stop and start soon after the update: later updates are otherwise still applied by the old runner, with its shorter time limit for installing packages.
+
+**After an update a page says "Failed to load … Try a hard refresh", or the version in the corner is still the old one**
+- A browser tab that was open during the update keeps running the old page. Reload it (Ctrl+Shift+R, or close and reopen the tab). Do this on every device that had Sapphire open, phones too.
+
+**Two installs under one account (a second copy to try a new version, or one kept on 2.16 or 2.17)**
+- Installs under one OS account share one config folder, so they share your API keys (`credentials.json`): a key saved in one is the other's too.
+- What plugins and tasks keep (a Telegram bot token, a WordPress application password, a webhook's secret) is each install's own. It is in `credentials.kept.json` beside that file, kept apart per data folder. A copy of a `user/` folder starts with the same ones as the folder it was copied from, and from its first start it has its own: resetting a plugin in the copy does not touch the original.
+- A 2.16 or 2.17 install that is running at the same time reads `credentials.json` once, when it starts, and writes its whole copy back whenever it saves a key or refreshes a mail or calendar login. An API key or account you saved in the newer install after the older one started can be undone that way. Enter it again, and stop or update the older one. It cannot reach what plugins and tasks keep, and chats and memory are never touched.
+
+**"The keys and passwords your plugins and tasks keep … can't be read"**
+- `credentials.kept.json` in the config folder is damaged. Sapphire refuses to save over it, so nothing more is lost. Until it is fixed, plugins run without their saved keys and a new one cannot be saved.
+- Repair the file by hand (she reads it again by herself, no restart), or move it out of the folder and enter the keys again in each plugin's settings. A copy of the damaged file is kept beside it as `credentials.kept.json.corrupt.<date>`.
 
 **"This data folder was last used by a newer Sapphire … data generation N" (it does not start)**
 - A newer version of Sapphire ran on this `user/` folder and keeps some of its files in a newer form. This version would misread them, so it stops before touching anything (exit 44, never retried).

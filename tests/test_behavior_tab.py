@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / 'interfaces' / 'web' / 'static'
 TABS = STATIC / 'views' / 'settings-tabs'
@@ -115,3 +117,31 @@ def test_the_split_starts_off_by_a_written_false_and_the_pages_say_what_a_mark_m
     # Mind > Settings draws the same switch from the manifest: never written = ON there too, or saving another
     # setting on that form writes the false
     assert "...(f.key === 'private_model_filter' ? { default: true } : {})" in _src('views/palace/admin.js')
+
+
+# ─── The hunt before dev (2026-12-13) ────────────────────────────────────────
+
+def test_the_mind_form_sends_the_split_only_when_this_form_changed_it():
+    """The Memories form sent every field. Left open while an import (another tab) switched the
+    split on, its next Save wrote the stale "off" back with the rest, with no question asked."""
+    import shutil
+    import subprocess
+    src = _src('views/palace/admin.js')
+    m = re.search(r"if \(('private_model_filter' in vals && .+?)\)\n\s+delete vals\.private_model_filter;", src)
+    assert m, 'the guard is gone from the Mind settings save'
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('no node here')
+    cases = [  # (what the form holds, what was loaded, is it left out of the save?)
+        ('{private_model_filter: false, x: 1}', '{private_model_filter: false}', True),    # untouched, off
+        ('{private_model_filter: true, x: 1}', '{private_model_filter: true}', True),      # untouched, on
+        ('{private_model_filter: true, x: 1}', '{}', True),                                # never written = on
+        ('{private_model_filter: false, x: 1}', '{private_model_filter: true}', False),    # switched off here
+        ('{private_model_filter: false, x: 1}', '{}', False),
+        ('{private_model_filter: true, x: 1}', '{private_model_filter: false}', False),    # switched on here
+        ('{x: 1}', '{private_model_filter: false}', False),                                # another form
+    ]
+    for vals, settings, left_out in cases:
+        js = f"const vals = {vals}, settings = {settings}; console.log(!!({m.group(1)}))"
+        out = subprocess.run([node, '-e', js], capture_output=True, text=True, timeout=30).stdout.strip()
+        assert out == ('true' if left_out else 'false'), (vals, settings, out)

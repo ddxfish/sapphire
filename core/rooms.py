@@ -879,6 +879,8 @@ def projection(rows, seat, names):
     for i, r in enumerate(rows):
         if not isinstance(r, dict) or r.get('role') not in ('user', 'assistant') or r.get('kind') == PASSED:
             continue                                   # a tool row, thinking or a pass row never reaches a seat
+        if not _hears(r, seat):
+            continue                                   # said where she was not (`to`)
         text = think.strip(_text(r.get('content')))     # her thinking rides on her row, never in a cue
         if not text and _image_parts(r.get('content')):
             text = '(an image)'                          # a picture alone is still a line
@@ -1083,6 +1085,8 @@ def _view(rows, seat, names):
     for i, r in enumerate(rows):
         if not isinstance(r, dict) or r.get('role') not in ('user', 'assistant') or r.get('kind') == PASSED:
             continue
+        if not _hears(r, seat):
+            continue
         content = r.get('content')
         text, pics = think.strip(_text(content)), _image_parts(content)
         if not text and pics:
@@ -1135,7 +1139,9 @@ def _sync(chat, s_room, room, seat, rows):
         if not ok:
             raise RoomError(f"{seat.get('name')}'s chat could not follow the room's edit: {err}")
         logger.info(f"[ROOM] '{chat}': the room changed under {seat.get('name')}: her chat follows it ({len(view)} rows)")
-    if keys != synced:
+    if keys != synced or not isinstance(st.get('room_sync'), list):
+        # an empty room's first cue is a sync too: unwritten, her next turn read
+        # as "never synced" and rebuilt her chat for nothing (Sapphireville, 2026-12-12)
         _sm().set_named_chat_settings(own, {'room_sync': keys}, touch_updated=False)
     return own
 
@@ -1149,16 +1155,88 @@ def _thinking_of(chat, before):
     return '\n\n'.join(think.wrap(t) for t in found if t)
 
 
+# --- what a plugin may say about a room (2026-12-12, Sapphireville) ------------------------
+# Two hooks and one call, so a plugin can run a room as the brains of something
+# bigger (a town whose villagers are seats) without owning the runner. A room no
+# plugin answers for runs exactly as before.
+#   room_round_end  fired once after every round, as one inbox item on the room
+#                   (a line typed meanwhile lands after it). The handler may set
+#                   event.metadata['verdict']: 'continue' (go on even if nobody
+#                   spoke - a town where everyone only acted), or 'stop'.
+#   room_audience   fired as a seat's line is written. The handler may set
+#                   event.metadata['to'] to the seat ids who hear it (the ones in
+#                   the same place); unset, everyone does.
+#   seat_turn()     one seat's turn now, out of the round's order, for a handler
+#                   of room_round_end (two villagers meeting on the street).
+ROUND_HOOK = 'room_round_end'
+AUDIENCE_HOOK = 'room_audience'
+
+
+def _hears(row, seat):
+    """Is this row hers to hear? A row with `to` is heard by those seats and
+    its speaker only."""
+    to = row.get('to')
+    return not isinstance(to, list) or seat['id'] in to or row.get('speaker') == seat['id']
+
+
+def _audience(chat, seat):
+    """The seat ids who hear this seat's line now, or None (everyone)."""
+    from core.hooks import hook_runner, HookEvent
+    if not hook_runner.has_handlers(AUDIENCE_HOOK):
+        return None
+    try:
+        ev = hook_runner.fire(AUDIENCE_HOOK, HookEvent(chat_name=chat, metadata={'chat': chat, 'seat': seat['id']}))
+    except Exception as e:
+        logger.warning(f"[ROOM] '{chat}': the audience hook failed, everyone hears {seat.get('name')}: {e}")
+        return None
+    to = ev.metadata.get('to')
+    return [str(x) for x in to] if isinstance(to, (list, tuple, set)) else None
+
+
+def _round_end(chat, rt, spoke):
+    """The room_round_end hook, as one inbox item. 'continue', 'stop' or None."""
+    from core.hooks import hook_runner, HookEvent
+    if not hook_runner.has_handlers(ROUND_HOOK):
+        return None
+    out = {}
+
+    def fire():
+        ev = hook_runner.fire(ROUND_HOOK, HookEvent(chat_name=chat, metadata={
+            'chat': chat, 'round': rt.round, 'spoke': bool(spoke)}))
+        out['verdict'] = ev.metadata.get('verdict')
+        return True
+    _item(rt, fire, 'The round')
+    v = out.get('verdict')
+    return v if v in ('continue', 'stop') else None
+
+
+def seat_turn(chat, seat_id):
+    """One seat's turn now, out of the round's order - for a room_round_end
+    handler (the run is mid-item, so nothing else is speaking). Her cue is
+    what she may hear since her last line; who hears her is room_audience's.
+    Returns her line ('' when she passed or is switched off)."""
+    rt = _rooms.get(_rk(chat))
+    if rt is None or not rt.running:
+        raise RoomError(f"The room '{chat}' is not running.")
+    _, room = _room(chat)
+    seat = _find(room, seat_id)
+    if not seat.get('enabled', True) or rt.stop_flag.is_set():
+        return ''
+    return _seat_turn(chat, seat, rt)
+
+
 # --- lines ----------------------------------------------------------------------------
 
-def append_line(chat, role, text, speaker, name, persona=None, kind=None, tools=None, seen=None, images=None, turn=None):
+def append_line(chat, role, text, speaker, name, persona=None, kind=None, tools=None, seen=None, images=None, turn=None,
+                to=None):
     """One row on the room, by name, with a key of its own (`k`: the seats'
     chats follow the room by it); `tools` is the line's footnote (the tools
     the seat used that turn); `seen` is the room's row count when she was
     cued (projection); `images` are the line's pictures, stored under the
     room chat and kept as parts beside the words; `turn` is what her turn
-    saved on her own chat past the cue (her view is rebuilt from it). False
-    when the store refused."""
+    saved on her own chat past the cue (her view is rebuilt from it); `to`
+    the seat ids who hear it (None: everyone; the speaker always hears her
+    own - _hears). False when the store refused."""
     parts = _keep_images(chat, images)
     content = (([{'type': 'text', 'text': text}] if text else []) + parts) if parts else text
     row = {'role': role, 'content': content, 'speaker': speaker, 'name': name, 'k': uuid.uuid4().hex[:8]}
@@ -1173,6 +1251,8 @@ def append_line(chat, role, text, speaker, name, persona=None, kind=None, tools=
         row['tools'] = tools
     if seen is not None:
         row['seen'] = int(seen)
+    if to is not None:
+        row['to'] = [str(x) for x in to]
     if role == 'user' and speaker != USER:
         row['origin'] = f"room:{speaker}"[:80]    # a notice or a door's line: never the person (core/idle.py's seed)
     ok = _sm().append_messages_to_chat(chat, [row])
@@ -1351,6 +1431,7 @@ class _Runtime:
         self.read_was = 0         # `read` before the seat in hand: a seat skipped before any cue gives it back (_uncued)
         self.stopped_at = 0       # `said` when Stop was pressed: a line from before it is not a reason to run on
         self.rounds_run = 0       # rounds this run (the max_rounds count)
+        self.fails = 0            # turns that FAILED this round (not passed): all of them = the run stops (_loop_as_owner)
         self.mentions = []        # seat ids named `@Name` and not yet answered, in order (the mention lane)
         self.mention_turns = 0    # mentioned turns since the person's last line (the mention_max count)
         self.streams = {}        # seat id -> her stream in flight (Stop, delete and remove_seat cut by seat)
@@ -1558,13 +1639,14 @@ def _loop_as_owner(rt):
                 random.shuffle(seats)
             rt.round += 1
             rt.rounds_run += 1
+            rt.fails = 0
             spoke = False
             if room['blind'] and len(seats) > 1:
                 # blind: one inbox item for the round, every cue read before anyone speaks
                 if not fresh and room['pause_s'] and rt.stop_flag.wait(room['pause_s']):
                     break
                 fresh = False
-                spoke = _item(rt, lambda: _blind_round(chat, seats, rt, room['pause_s']), 'The round')
+                spoke = _item(rt, lambda: _blind_round(chat, seats, rt, room['pause_s']), 'The round', fails=len(seats))
             else:
                 for seat in seats:
                     if rt.stop_flag.is_set():
@@ -1577,16 +1659,23 @@ def _loop_as_owner(rt):
                     if _item(rt, lambda s=seat: _turn(chat, s, rt), seat.get('name')):
                         spoke = True
                     rt.turn = None
-            if rt.stop_flag.is_set():
+            dead = rt.fails >= len(seats)              # read before the round's hook: its own trouble is no seat's
+            verdict = None if rt.stop_flag.is_set() else _round_end(chat, rt, spoke)
+            if rt.stop_flag.is_set() or verdict == 'stop':
                 break
             if rt.mentions:
                 continue                               # a line this round named a seat: the lane, now, not after the person
-            if not spoke:
+            if not spoke and (verdict != 'continue' or dead):
                 # every seat passed, failed or was skipped: nothing to answer, so the
                 # run ends instead of asking the same question forever (human every 0
-                # used to spin here, one full-context call per seat, all night)
+                # used to spin here, one full-context call per seat, all night).
+                # A hook's 'continue' is for a round where the seats only ACTED. One
+                # where every turn FAILED (the model server is down) stops whatever it
+                # says: that round takes no time, and it wrote notices without end.
                 rt.read = max(rt.read, rt.said)        # given up on, as the notice says: no restart spin
-                _notice(chat, 'Nobody spoke this round, so the room stopped. Say something to start it again.')
+                _notice(chat, 'Nobody could take a turn this round, so the room stopped. Say something to start it again.'
+                        if dead and verdict == 'continue'
+                        else 'Nobody spoke this round, so the room stopped. Say something to start it again.')
                 break
             rt.since_human += 1
             if room['max_rounds'] and rt.rounds_run >= room['max_rounds']:
@@ -1619,10 +1708,11 @@ def _loop_as_owner(rt):
                 logger.info(f"[ROOM] '{rt.chat}': a line landed as the run ended, the seats did not run: {e}")
 
 
-def _item(rt, fn, who):
+def _item(rt, fn, who, fails=1):
     """One inbox item of the run - a seat's turn, or a whole blind round -
     on the room chat, so a line typed meanwhile lands between items. True when
-    someone spoke. The inbox refusing ends the run; anything else is a notice."""
+    someone spoke. The inbox refusing ends the run; anything else is a notice
+    (and `fails` turns that failed: a blind round is all of its seats')."""
     from core.chat import inbox
     chat = rt.chat
     from core import token_perms
@@ -1635,6 +1725,7 @@ def _item(rt, fn, who):
     except Exception as e:
         logger.warning(f"[ROOM] '{chat}': {who}'s turn failed: {type(e).__name__}: {e}")
         _notice(chat, f"{who} could not take a turn: {_cause(e)}")
+        rt.fails += fails
     return False
 
 
@@ -1662,9 +1753,14 @@ def _turn(chat, seat, rt, prep=None):
     text = _seat_turn(chat, seat, rt) if prep is None else _seat_turn(chat, seat, rt, prep)
     if text:
         _, room = _room(rt.chat)              # the room may have been renamed during her turn
-        for sid in _mentions(room, text):
-            if sid != seat['id'] and sid not in rt.mentions:
-                rt.mentions.append(sid)
+        named = [sid for sid in _mentions(room, text) if sid != seat['id']]
+        if named:
+            # only a seat who HEARD the line (`to`): named from another place, she was cued
+            # with nothing new in her cue, one full call for an empty turn (hunt 2026-12-13)
+            said = next((r for r in reversed(rows_of(rt.chat)) if isinstance(r, dict) and r.get('speaker') == seat['id']), {})
+            for sid in named:
+                if sid not in rt.mentions and _hears(said, {'id': sid}):
+                    rt.mentions.append(sid)
     return text
 
 
@@ -1729,6 +1825,7 @@ def _blind_round(chat, seats, rt, pause_s=0.0):
         except Exception as e:
             logger.warning(f"[ROOM] '{chat}': {seat.get('name')}'s turn failed: {type(e).__name__}: {e}")
             _notice(chat, f"{seat.get('name')} could not take a turn: {_cause(e)}")
+            rt.fails += 1
     spoke = False
     for i, (seat, prep) in enumerate(preps):
         if rt.stop_flag.is_set() or (i and pause_s and rt.stop_flag.wait(pause_s)):
@@ -1741,6 +1838,7 @@ def _blind_round(chat, seats, rt, pause_s=0.0):
         except Exception as e:
             logger.warning(f"[ROOM] '{chat}': {seat.get('name')}'s turn failed: {type(e).__name__}: {e}")
             _notice(chat, f"{seat.get('name')} could not take a turn: {_cause(e)}")
+            rt.fails += 1
         rt.turn = None
     return spoke
 
@@ -1828,7 +1926,8 @@ def _seat_turn(chat, seat, rt, prep=None):
         # rt.chat, as the guest and door paths: a rename during her turn lost her line (hunt 2026-11-04)
         append_line(rt.chat, 'assistant', f"{thought}\n\n{text}" if thought else text, seat['id'], seat.get('name'),
                     persona=seat.get('persona'), tools=_tools_of(own, before), seen=prep['seen'],
-                    turn=_rows(own)[before + 1:])              # past the cue: what her turn saved, for her view
+                    turn=_rows(own)[before + 1:],              # past the cue: what her turn saved, for her view
+                    to=_audience(rt.chat, seat))
         _read_aloud(rt, seat, text)
     if started:
         publish(Events.VOICE_TURN_END, {'message_id': mid, 'text': '' if passed else text, 'speak': None,
@@ -2076,7 +2175,7 @@ def door_read(persona, chat, limit=40):
     except (TypeError, ValueError):
         n = 40
     names, lines = _names(room), []
-    for r in rows_of(chat)[-max(1, min(n, 200)):]:
+    for r in [r for r in rows_of(chat) if _hears(r, seat)][-max(1, min(n, 200)):]:     # hers to hear, like her cue (`to`)
         text = think.strip(_text(r.get('content')))
         pics = len(_image_parts(r.get('content')))
         if text or pics:
@@ -2186,7 +2285,7 @@ def _door_turn(chat, seat, rt, prep=None):
            else 'said: ' + repr(text[:80]) if _passed(text) else '' if text else 'said nothing')
     if not why:
         append_line(rt.chat, 'assistant', text, seat['id'], name, persona=seat.get('persona'), kind=DOOR,
-                    seen=prep['seen'])                   # her row is in before her END (see _seat_turn)
+                    seen=prep['seen'], to=_audience(rt.chat, seat))   # her row is in before her END (see _seat_turn)
         _read_aloud(rt, seat, text)
         publish(Events.VOICE_TURN_CHUNK, {'message_id': mid, 'text': text, 'chat': chat, 'foreign': tag['foreign'], 'source': SOURCE})
     publish(Events.VOICE_TURN_END, {'message_id': mid, 'text': '' if why else text, 'speak': None, 'dropped': bool(why),

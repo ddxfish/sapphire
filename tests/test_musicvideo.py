@@ -90,6 +90,11 @@ class Comfy:
         if queued: queued(f"job{len(self.runs) + 1}")
         if self.gate: self.gate.wait(20)
         kinds = {n["class_type"] for n in graph.values()}; n = len(self.runs) + 1; self.runs.append(graph)
+        if "SaveAudio" in kinds:                                          # a song take: a tone of 20 s
+            name = f"song{n}.flac"; f = self.tmp / name
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20", str(f)], check=True)
+            self.files[name] = f.read_bytes()
+            return {"1": {"audio": [{"filename": name, "subfolder": "musicvideo", "type": "output"}]}}, []
         if "SaveVideo" in kinds:
             frames = graph["empty"]["inputs"]["length"]; name = f"clip{n}.mp4"; f = self.tmp / name
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=64x36:rate=24:duration={frames / 24:.4f}", "-pix_fmt", "yuv420p", str(f)], check=True)
@@ -114,7 +119,7 @@ def mv(monkeypatch, tmp_path):
     monkeypatch.setattr(lib, "env_python", lambda: None)
     conf = {}
     monkeypatch.setattr(lib, "settings", lambda: conf)
-    c = Comfy(tmp_path); c.nodes = list(setup.NODES)
+    c = Comfy(tmp_path); c.nodes = list(setup.NODES) + song.NODES
     c.models = {"diffusion_models": ["qwen_image_2.1_int8_convrot.safetensors", shoot.ROLES["unet"][1][0]], "text_encoders": ["qwen3vl_8b_int8_convrot.safetensors", shoot.ROLES["clip"][1][0]],
                 "vae": ["qwen_image_2.1_vae_bf16.safetensors", shoot.ROLES["vvae"][1][0], shoot.ROLES["avae"][1][0]], "latent_upscale_models": [shoot.ROLES["up"][1][0]]}
     monkeypatch.setattr(comfy, "client", lambda: (c, {}))
@@ -267,6 +272,7 @@ def test_a_maker_that_cannot_carry_a_take_on_gets_short_takes_each_from_a_still(
 
 def test_a_shot_is_one_take_whatever_its_kind_and_an_old_hold_still_cuts(mv):
     from plugins.musicvideo.engine import plan, spec
+    mv.conf["longest_take"] = 60                                                          # takes this long allowed: the 24 s default has its own test
     long_words = WORDS + [["la", 20.0 + i, 20.4 + i] for i in range(20)]
     text = FILE.replace("Stay with me tonight", "Stay with me tonight\n    " + " ".join(["la"] * 20))
     name = new(mv, text); sp = spec.load(name)
@@ -274,7 +280,7 @@ def test_a_shot_is_one_take_whatever_its_kind_and_an_old_hold_still_cuts(mv):
     sp["shots"][-1]["hold"] = 9.0
     held = [t for t in plan.build(sp, long_words, 44.0)["takes"] if t["shot"] == "chorus"]
     assert len(one) == 1 and len(one[0]["stretches"]) > 1 and len(held) > 1
-    assert len(plan.split(0, 3 * 130, plan.LONGEST, 0.0, [], False)) == 3                    # past a minute: cut once a minute
+    assert len(plan.split(0, 3 * 130, 60.0, 0.0, [], False)) == 3                             # 60 s a take: 130 s is cut in three
     assert len(plan.split(0, 3 * 30, plan.LONGEST, 0.0, [], False, n=3)) == 3
 
 
@@ -398,13 +404,27 @@ def test_a_stills_workflow_with_no_picture_input_draws_from_words_and_says_what_
 
 def test_every_still_is_told_to_spell_its_lettering_and_old_stills_are_not_redrawn_for_it(mv, tmp_path):
     from plugins.musicvideo.engine import stills
-    seen = []; f = {"draw": lambda f, p, seed, size, refs: (seen.append(p), b"png")[1], "key": "k"}
+    import io; from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (8, 8)).save(buf, format="PNG")
+    seen = []; f = {"draw": lambda f, p, seed, size, refs: (seen.append(p), buf.getvalue())[1], "key": "k"}
     assert stills.one(f, tmp_path, "a", "A street.", (8, 8), [], 1, (), lambda *_: 0)
     assert seen == ["A street." + stills.LETTERING] and "correctly spelled" in seen[0]
     assert mv.lib.read_json(tmp_path / "a.json")["prompt"] == "A street."         # the key is the shot's own words
     assert not stills.one(f, tmp_path, "a", "A street.", (8, 8), [], 1, (), lambda *_: 0)
     from plugins.musicvideo import director
     assert "gibberish" in director.still_look("normal") and "gibberish" not in director.still_look("easy")
+
+
+def test_a_dark_line_the_drawer_leaves_along_an_edge_never_reaches_the_still(mv, tmp_path):
+    """Qwen-Image now and then decodes a dark top row; on a beach sky the video model filmed it as a black rule."""
+    import io; import numpy as np; from PIL import Image
+    from plugins.musicvideo.engine import stills
+    img = Image.new("RGB", (1344, 736), (230, 220, 180)); img.paste((20, 20, 20), (0, 0, 1344, 1))
+    buf = io.BytesIO(); img.save(buf, format="PNG")
+    f = {"draw": lambda *a: buf.getvalue(), "key": "k"}
+    assert stills.one(f, tmp_path, "sky", "A beach.", (1344, 736), [], 1, (), lambda *_: 0)
+    out = Image.open(tmp_path / "sky-1.png"); a = np.asarray(out.convert("L")).astype(float)
+    assert out.size == (1344, 736) and abs(a[0].mean() - a[40].mean()) < 3
 
 
 def test_a_video_workflow_must_start_from_a_picture(mv, monkeypatch):
@@ -489,19 +509,24 @@ def test_the_model_is_shown_what_its_file_needs_and_an_unfinished_one_is_kept(mv
 # -- setup -------------------------------------------------------------------------------------------------------
 
 def test_the_checklist_says_what_is_missing_and_where_it_would_go(mv, tmp_path):
-    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models"): (tmp_path / "comfy" / folder).mkdir(parents=True)
-    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models")}
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints")}
     mv.c.models = {k: [m for m in v if "ltx" not in m] for k, v in mv.c.models.items()}
     c = mv.setup.check()
     assert c["comfy"]["ok"] and c["nodes"]["ok"] and c["stills"]["ok"] and not c["video"]["ok"] and c["video"]["can_download"] and c["video"]["gb"] == 39.8
-    assert not c["ready"] and not c["song"]["ok"] and "not built" in c["song"]["words"] and c["pictures"] == ["her"]
+    assert not c["ready"] and not c["song"]["ok"] and c["song"]["can_download"] and c["song"]["gb"] == 7.8 and c["pictures"] == ["her"]
+    assert c["song"]["files"][0]["url"] == "https://huggingface.co/Comfy-Org/YuE2/resolve/main/checkpoints/yue2_3b_bf16.safetensors"      # the song model goes into ComfyUI too
+    mv.conf["song_precision"] = "int8"; assert mv.setup.check()["song"]["files"][0]["name"] == "yue2_3b_int8_convrot.safetensors"; mv.conf.clear()
     assert all(f["url"].startswith("https://huggingface.co/Lightricks/LTX-2.5/resolve/main/") and f["to"] for f in c["video"]["files"])
     assert "the video model" in mv.setup.missing_words()
     with pytest.raises(mv.lib.Wrong, match="Hugging Face account"): mv.setup.download("video")
     mv.c.url = "http://192.168.1.20:8188"                               # ComfyUI on another computer: nothing can be written from here
     c = mv.setup.check()
     assert not c["video"]["can_download"] and "another computer" in c["video"]["words"]
-    mv.c.url = "http://127.0.0.1:8188"; mv.c.nodes = ["KSampler"]; mv.setup._nodes[:] = [0.0, None]
+    assert not c["song"]["can_download"] and "another computer" in c["song"]["words"] and c["song"]["files"][0]["folder"] == "checkpoints"      # told where it goes, with its link
+    mv.c.url = "http://127.0.0.1:8188"; mv.c.nodes = list(mv.setup.NODES); mv.setup._nodes[:] = [0.0, None]
+    c = mv.setup.check(); assert c["nodes"]["ok"] and "no YuE2" in c["song"]["words"] and "song" not in [t["what"] for t in c["todo"]]      # a ComfyUI before YuE2: told to update, nothing fetched for it
+    mv.c.nodes = ["KSampler"]; mv.setup._nodes[:] = [0.0, None]
     assert "too old" in mv.setup.check()["nodes"]["words"]
 
 
@@ -616,6 +641,30 @@ def test_what_a_job_needs_depends_on_how_far_it_goes(mv, monkeypatch):
     assert "the song model" in mv.setup.missing_words("stills", None)
 
 
+def test_a_judge_that_reasons_first_is_given_room_to_answer(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; budgets = []
+
+    def ask(key, image, prompt, private, max_tokens):                     # GLM 5.3 Flash: its thinking comes first, and 200 tokens held only that
+        budgets.append(max_tokens)
+        if max_tokens < 1000: return "", "Eyes", "returned nothing"
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        return '{"ok": true, "why": ""}', "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    run(mv, name)
+    st = mv.jobs.state(name)
+    assert budgets and min(budgets) >= 1000 and not st.get("judge_note") and st["stills_judged"] and st["notes"]
+
+
+def test_the_judge_is_never_shown_the_fade_in_or_the_fade_out(mv, tmp_path):
+    from plugins.musicvideo.engine import check
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=24:duration=20", "-pix_fmt", "yuv420p", str(v)], check=True)
+    hide = check.fades(v); assert hide[0] == (0.0, 1.0) and abs(hide[1][0] - 17.5) < 0.1 and check.fades(v, False) == []
+    last = check.moments(12.0, 8.0, 8, hide)                                  # the last take runs into the fade-out: its frames stop before it
+    assert max(last) < 17.5 and min(check.moments(0.0, 6.0, 8, hide)) > 1.0
+
+
 def test_the_judge_the_ai_and_a_person_each_keep_their_own_note_on_a_shot(mv, monkeypatch):
     from core import image_describe
     name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; asked = []
@@ -682,6 +731,56 @@ def test_a_shot_the_judge_flags_is_filmed_again_up_to_the_budget(mv, monkeypatch
     assert mv.jobs._flagged_by_judge(name, plan_) == ["cut"]
     mv.jobs.verdict(name, "cut", True)                                                            # a person said fine: never filmed again for the judge
     assert mv.jobs._flagged_by_judge(name, plan_) == []
+
+
+def test_a_shot_the_camera_creeps_in_is_filmed_again_in_more_takes_and_kept_so(mv, monkeypatch):
+    """The same words creep the same way: the judge's flag on a push-in cuts the shot into one take more instead."""
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        bad = "A medium shot" in prompt; seen.append(bad)
+        assert '"moved": true when the camera moved in' in prompt
+        return ('{"ok": false, "moved": true, "why": "the camera pushes in"}' if bad and seen.count(True) == 1 else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name)
+    takes = [t["name"] for t in mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")["takes"] if t["shot"] == "verse"]
+    assert takes == ["verse_a", "verse_b"] and st["split"]["verse"] == [2, "auto"]
+    assert any("moved in on verse (2 takes)" in x for x in st["makers"]) and st["notes"]["verse"]["ai"]["ok"] is True
+    runs = len(mv.c.runs); run(mv, name)                                                          # kept: a later make plans it the same and films nothing
+    assert len(mv.c.runs) == runs and "verse_a" in (mv.jobs.spec.load(name)["work"] / "plan.txt").read_text()
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("    shot: medium\n", "    shot: medium\n    take: one\n"))
+    sp = mv.jobs._split(name, mv.jobs.spec.load(name))                                            # the person's own take: theirs wins
+    assert next(x for x in sp["shots"] if x["name"] == "verse")["take"] == "one"
+
+
+def test_a_take_starts_again_from_its_still_every_24_s_unless_set_and_take_one_says_it_wears(mv):
+    """Every carry wears a take's top and left edges and dulls it (the VAE, measured on a 140 s beach take)."""
+    from plugins.musicvideo.engine import plan, spec
+    sp = spec.parse(FILE.replace("  file: true\n", ""), "t")
+    takes = lambda p: [t for t in p["takes"] if t["shot"] == "chorus"]
+    assert plan.longest() == 24.0
+    mv.conf["longest_take"] = 99; assert plan.longest() == 60.0
+    mv.conf["longest_take"] = "x"; assert plan.longest() == 24.0
+    mv.conf["longest_take"] = 12; assert plan.longest() == 12.0
+    sp["shots"][-1]["take"] = "one"
+    p = plan.build(sp, WORDS, 140.0)
+    worn = [m for m in p["moved"] if "worn" in m]
+    assert worn and worn[0]["shot"] == "chorus" and len(takes(p)) == 1 and "wear" in plan.moved_words(worn[0])
+    sp["shots"][-1]["take"] = "auto"; mv.conf["longest_take"] = 24
+    p = plan.build(sp, WORDS, 140.0)
+    assert len(takes(p)) >= 5 and not [m for m in p["moved"] if "worn" in m]
+
+
+def test_the_frames_a_long_take_carries_are_mended_when_asked(mv, tmp_path):
+    import numpy as np; from PIL import Image
+    from plugins.musicvideo.engine import shoot
+    rng = np.random.default_rng(1); a = np.full((200, 320, 3), 200, np.float32)
+    a[:30, :, :] += rng.normal(0, 40, (30, 320, 3)); a[:, :30, :] += rng.normal(0, 40, (200, 30, 3))      # a rough top and left band
+    Image.fromarray(a.clip(0, 255).astype(np.uint8)).save(tmp_path / "f.png")
+    out = np.asarray(Image.open(__import__("io").BytesIO(shoot.mend(tmp_path / "f.png", [[215.0, 1.0]] * 3))), dtype=np.float32)
+    assert out[:24, 60:].std() < 0.5 * a.clip(0, 255)[:24, 60:].std() and abs(out[100:, 100:].mean() - 215) < 2      # smoothed, and brought to the take's colours
 
 
 def test_the_lyrics_go_on_screen_as_a_track_burned_in_or_not_at_all(mv):
@@ -904,8 +1003,8 @@ def test_a_model_the_person_has_under_another_name_or_in_a_subfolder_is_used_and
 
 
 def test_get_everything_fetches_what_is_missing_in_order_and_one_failure_does_not_stop_the_rest(mv, tmp_path, monkeypatch):
-    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models"): (tmp_path / "comfy" / folder).mkdir(parents=True)
-    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models")}
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints")}
     mv.c.models = {k: [m for m in v if "ltx" not in m] for k, v in mv.c.models.items()}
     monkeypatch.setattr(mv.setup, "_build_env", lambda c: "")
     done, threads = [], []
@@ -914,12 +1013,13 @@ def test_get_everything_fetches_what_is_missing_in_order_and_one_failure_does_no
     mv.setup.download("all")
     assert mv.setup._dl["plan"] == ["ears", "song", "video"]               # the pictures model is there already
     threads.pop()()                                                       # the thread's work, here
-    assert done == [("ears", 0), ("song", 0)] and "Hugging Face account" in mv.setup._dl["error"] and not mv.setup._dl["running"]
+    assert done == [("ears", 0), ("song", 1)] and "Hugging Face account" in mv.setup._dl["error"] and not mv.setup._dl["running"]
     mv.conf["hf_token"] = "hf_x"; done.clear(); mv.setup.download("all"); threads.pop()()
-    assert done == [("ears", 0), ("song", 0), ("video", 5)] and mv.setup._dl["error"] == ""
+    assert done == [("ears", 0), ("song", 1), ("video", 5)] and mv.setup._dl["error"] == ""
 
 
-def test_a_reload_keeps_the_plan_and_the_plugin_start_takes_it_up_a_stop_drops_it(mv, monkeypatch):
+def test_a_reload_keeps_the_plan_and_the_plugin_start_takes_it_up_a_stop_drops_it(mv, monkeypatch, tmp_path):
+    (tmp_path / "comfy" / "checkpoints").mkdir(parents=True); mv.c.paths = {"checkpoints": [str(tmp_path / "comfy" / "checkpoints")]}      # the song model can be fetched into ComfyUI
     monkeypatch.setattr(mv.setup, "_build_env", lambda c: "")
     done, threads = [], []
 
@@ -1061,20 +1161,23 @@ def test_a_song_model_left_running_is_found_by_its_script_and_ended_and_nothing_
         mv.jobs._now[0] = {"video": "x"}
         with pytest.raises(mv.lib.Wrong, match="Stop"): mv.jobs.free_card()
         mv.jobs._now[0] = None
-        assert "No song model was left running" in mv.jobs.free_card()["words"]
+        assert "Nothing of this plugin was left running here" in mv.jobs.free_card()["words"]
     finally:
         mv.jobs._now[0] = None
         for p in (left, other, ours): p.kill()
 
 
-def test_fp8_takes_go_by_a_name_of_their_own_and_full_keeps_the_old_one(mv):
+def test_small_song_model_takes_go_by_a_name_of_their_own_and_full_keeps_the_old_one(mv):
     import json as j, zlib
     from plugins.musicvideo.engine import song
     s = {"style": "pop", "lyrics": "la"}
     old = f"{zlib.crc32(j.dumps(['pop', 'la']).encode()):08x}"
     assert song.precision() == "full" and song.key(s) == old
-    mv.conf["song_precision"] = "fp8"
-    assert song.precision() == "fp8" and song.key(s) != old
+    mv.conf["song_precision"] = "int8"
+    assert song.precision() == "int8" and song.key(s) != old
+    fp8 = f"{zlib.crc32(j.dumps(['pop', 'la', 'fp8']).encode()):08x}"
+    assert song.key(s) == fp8                                                    # the small model finds the FP8 takes made before it
+    mv.conf["song_precision"] = "fp8"; assert song.precision() == "int8"         # the old FP8 choice is the small one now
 
 
 def test_the_song_waits_until_comfyui_has_really_let_go_of_the_card(mv, monkeypatch):
@@ -1087,14 +1190,98 @@ def test_the_song_waits_until_comfyui_has_really_let_go_of_the_card(mv, monkeypa
     assert got[0] < 1 and len(held) == 1 and "free" in said[-1]
 
 
-def test_a_song_model_out_of_memory_is_told_as_what_to_do(mv, monkeypatch, tmp_path):
+def test_a_song_is_sung_in_comfyui_one_take_per_seed_and_out_of_memory_is_told_as_what_to_do(mv, monkeypatch, tmp_path):
     from plugins.musicvideo.engine import song
-    class P:
-        returncode = 1; stdout = iter(()); stderr = iter(["torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.53 GiB"])
-        def wait(self): pass
-        def poll(self): return 1
-    monkeypatch.setattr(song.subprocess, "Popen", lambda *a, **k: P()); monkeypatch.setattr(song.lib, "env_python", lambda: "py")
-    with pytest.raises(mv.lib.Wrong, match="Free the card"): song.sing(tmp_path / "job.json", [tmp_path / "x.flac"], print)
+    mv.c.models["checkpoints"] = ["yue2/yue2_3b_bf16.safetensors"]; said = []
+    todo = [(1001, str(tmp_path / "a.flac")), (1002, str(tmp_path / "b.flac"))]
+    song.sing("pop", "[Verse]\nla", todo, said.append)
+    g = mv.c.runs[-1]; assert {"YuE2GenerateABC", "YuE2GenerateMusic", "SaveAudio"} <= {n["class_type"] for n in g.values()}
+    assert [r["sing"]["inputs"]["seed"] for r in mv.c.runs] == [1001, 1002] and g["ckpt"]["inputs"]["ckpt_name"] == "yue2/yue2_3b_bf16.safetensors"
+    assert all(Path(p).stat().st_size > 1000 for _, p in todo) and "20 s of song" in said[0]
+    def oom(*a, **k): raise RuntimeError("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.53 GiB")
+    monkeypatch.setattr(mv.c, "run", oom)
+    with pytest.raises(mv.lib.Wrong, match="smaller song model"): song.sing("pop", "la", todo[:1], print)
+    mv.c.models["checkpoints"] = []
+    with pytest.raises(mv.lib.Wrong, match="not in ComfyUI yet"): song.sing("pop", "la", todo[:1], print)
+    monkeypatch.setattr(mv.c, "run", type(mv.c).run.__get__(mv.c)); mv.c.models["checkpoints"] = ["yue2_3b_bf16.safetensors"]     # ComfyUI sings again
+    monkeypatch.setattr(mv.comfy.cf(), "outputs_of", lambda out: [])            # an older ComfyUI plugin that knows no sound
+    Path(todo[0][1]).unlink(); song.sing("pop", "la", todo[:1], print); assert Path(todo[0][1]).stat().st_size > 1000
+
+
+def test_a_written_song_is_sung_by_comfyui_in_the_job_kept_and_a_missing_model_is_said_before_anything_runs(mv):
+    text = FILE.replace("  file: true\n", "  style: Upbeat pop, bright female vocal\n  takes: 2\n")
+    name = mv.jobs.create("Sung", text)
+    mv.c.models["checkpoints"] = []
+    st = run(mv, name, "song")
+    assert st["status"] == "failed" and "not in ComfyUI yet" in st["error"] and not mv.c.runs          # said, and nothing was sent to ComfyUI
+    mv.c.models["checkpoints"] = ["yue2_3b_bf16.safetensors"]
+    st = run(mv, name, "song")
+    sung = [g for g in mv.c.runs if "YuE2GenerateMusic" in {n["class_type"] for n in g.values()}]
+    assert st["status"] == "done" and [g["sing"]["inputs"]["seed"] for g in sung] == [1001, 1002]
+    assert any("takes from YuE2-3B in ComfyUI" in l for l in st["log"]) and mv.jobs.view(name)["song"]["takes"]
+    st = run(mv, name, "song"); assert len([g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)]) == 2        # made once: kept, not sung again
+    mv.conf["song_precision"] = "int8"; mv.c.models["checkpoints"].append("yue2_3b_int8_convrot.safetensors")
+    st = run(mv, name, "song"); assert st["status"] == "done" and len([g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)]) == 2      # a made video keeps its song: the choice is for songs not made yet
+    other = mv.jobs.create("Sung too", text.replace("Upbeat pop", "Slow soul"))
+    assert run(mv, other, "song")["status"] == "done"
+    small = [g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)][2:]
+    assert len(small) == 2 and {g["ckpt"]["inputs"]["ckpt_name"] for g in small} == {"yue2_3b_int8_convrot.safetensors"}     # a new song: the small model
+    mv.c.models["checkpoints"] = ["yue2_3b_int8_convrot.safetensors"]; mv.conf["song_precision"] = "full"
+    from plugins.musicvideo.engine import song
+    assert "has the other" in song.ready("full") and song.ready("int8") is None                                                # the other build there: said so, by name
+    mv.c.nodes = [n for n in mv.c.nodes if n != "YuE2GenerateABC"]
+    assert "update ComfyUI to 0.35" in song.ready("int8")                                                                        # a ComfyUI before YuE2
+
+
+def test_an_older_comfyui_plugin_is_lent_what_it_lacks_and_an_older_download_door_is_not_given_cancel(mv, monkeypatch):
+    from plugins.musicvideo.engine import comfy, song
+    calls = []
+
+    class R:
+        def __init__(self, code, body): self.status_code, self.body = code, body
+        def json(self): return self.body
+
+    class Old:                                                               # Sapphire 2.16's ComfyUI client: no put, has, folders or free
+        url = "http://192.168.1.20:8188"
+        def __init__(self, url): self.http = type("H", (), {"post": lambda s, u, **k: calls.append(("free", u))})()
+        def _call(self, method, path, **kw):
+            calls.append((method, path))
+            return R(200, {"name": "x.png", "subfolder": "in"} if path == "/upload/image" else ["yue2_3b_bf16.safetensors"] if path == "/models/checkpoints" else {"checkpoints": [["/m/c"], [".safetensors"]]})
+        def _json(self, r): return r.json()
+    old = Old(Old.url)
+    for name, fn in comfy._LENT.items(): setattr(old, name, fn.__get__(old))      # lent to the old client as client() lends them
+    assert old.put(b"png", "x.png") == "in/x.png" and old.has("checkpoints") == ["yue2_3b_bf16.safetensors"]
+    assert old.folders() == {"checkpoints": ["/m/c"]} and old.free() is True and ("free", Old.url + "/free") in calls
+
+    def fetch_old(repo, files=(), patterns=(), revision=None, handle=None, stall=60): return "here"       # 2.16's: no cancel
+    assert song._cancel(type("F", (), {"fetch": staticmethod(fetch_old)}), lambda: False) == {}
+    def fetch_new(repo, files=(), patterns=(), revision=None, handle=None, cancel=None): return "here"
+    stop = lambda: False
+    assert song._cancel(type("F", (), {"fetch": staticmethod(fetch_new)}), stop) == {"cancel": stop}
+
+
+def test_with_comfyui_elsewhere_what_only_a_person_can_put_in_is_listed_and_never_fetched(mv, tmp_path, monkeypatch):
+    from plugins.musicvideo.engine import song as sg
+    monkeypatch.setattr(sg, "cached", lambda repo: tmp_path)                # the recogniser is here: only the song model is missing
+    mv.c.url = "http://192.168.1.20:8188"; mv.c.models["checkpoints"] = []
+    c = mv.setup.check()
+    assert [b["what"] for b in c["by_hand"]] == ["song"] and c["by_hand"][0]["files"][0]["folder"] == "checkpoints"
+    assert "song" not in [t["what"] for t in c["todo"]] and "models/checkpoints" in c["song"]["words"]      # never offered to Get everything, where it could only fail
+    assert not c["song_ready"] and not c["busy"]
+    from plugins.musicvideo.engine import song
+    assert "on the computer ComfyUI runs on" in song.ready("full")
+    mv.c.models["checkpoints"] = ["yue2_3b_int8_convrot.safetensors"]
+    assert "small (int8) song model, not the one picked" in mv.setup.check()["song"]["words"]
+    assert mv.setup.check()["by_hand"] and "Songs cannot be made here yet" in mv.setup.missing_words("video")
+
+
+def test_takes_made_before_stay_the_count_when_the_card_is_seen_another_way(mv, monkeypatch):
+    name = mv.jobs.create("Counted", FILE.replace("  file: true\n", "  style: Upbeat pop\n"))
+    mv.c.models["checkpoints"] = ["yue2_3b_bf16.safetensors"]
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (4, 2)); run(mv, name, "song")
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 1))                 # a card read as smaller next time: no take is dropped
+    run(mv, name, "song")
+    assert len(mv.jobs.view(name)["song"]["takes"]) == 4 and len([g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)]) == 4
 
 
 def test_a_smaller_card_or_computer_films_shorter_stretches_and_the_plan_splits_by_it(mv):
@@ -1248,12 +1435,6 @@ def test_a_bridge_is_filmed_from_the_end_of_one_song_to_the_start_of_the_next_an
     assert len(mv.c.runs) == runs + 1                                                                # new words: filmed again
 
 
-def test_a_song_model_that_dies_says_how_and_its_progress_lines_never_hide_the_why(mv):
-    from plugins.musicvideo.engine import song
-    assert "SIGKILL" in song.ended(-9) and "RAM" in song.ended(-9) and "Xid" in song.ended(-11)
-    assert "0xc0000005" in song.ended(0xC0000005) and song.ended(0) == "" and "code 1" in song.ended(1)
-
-
 # -- 0.4: take, a second draft, the words of a brought song, the texts a person may rewrite -----------------------
 
 def _long(mv, take=None):
@@ -1267,7 +1448,7 @@ def _long(mv, take=None):
 
 def test_take_one_keeps_a_shot_in_one_take_and_a_loop_also_ends_on_its_still(mv):
     from plugins.musicvideo.engine import plan
-    _, sp, words = _long(mv)
+    _, sp, words = _long(mv); mv.conf["longest_take"] = 60
     p = plan.build(sp, words, 44.0)
     assert len([t for t in p["takes"] if t["shot"] == "chorus"]) == 1 and plan.many(p) == ""
     sp["shots"][-1]["take"] = 3

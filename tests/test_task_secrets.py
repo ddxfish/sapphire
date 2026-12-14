@@ -12,6 +12,7 @@ task still has a secret nobody knows.
 
 Nothing here is a real secret, and every file lives in a temp folder.
 """
+import contextlib
 import json
 import re
 import threading
@@ -52,6 +53,21 @@ def store(tmp_path, monkeypatch):
         monkeypatch.setattr(cm, 'credentials', m)
         monkeypatch.setattr(ps, 'home', lambda: HOME)
         yield m
+
+
+@contextlib.contextmanager
+def _unreadable_kept(store):
+    """The kept secrets' file, damaged for the block (then as it was)."""
+    path = store._kept.path
+    had = path.read_bytes() if path.exists() else None
+    path.write_text('{ this is not json', encoding='utf-8')
+    try:
+        yield
+    finally:
+        if had is None:
+            path.unlink()
+        else:
+            path.write_bytes(had)
 
 
 @pytest.fixture
@@ -99,7 +115,7 @@ def test_a_boot_moves_the_secrets_out_of_the_file_and_every_reader_still_has_the
     assert on_disk['hook-1']['trigger_config']['secret'] != on_disk['phone-1']['trigger_config']['elevate_key'], "a mark of its own each"
     assert store.get_kept(_at('hook-1', 'secret')) == 'hook-secret-not-real'
     assert store.get_kept(_at('phone-1', 'elevate_key')) == 'alligator3-not-real'
-    assert 'not-real' not in store._path.read_text(encoding='utf-8')
+    assert 'not-real' not in store._path.read_text(encoding='utf-8') + store._kept.path.read_text(encoding='utf-8')
     # nothing else in the file moved
     for was in before:
         now = dict(on_disk[was['id']])
@@ -113,12 +129,12 @@ def test_a_boot_moves_the_secrets_out_of_the_file_and_every_reader_still_has_the
 
 def test_the_next_boot_reads_them_back_and_writes_nothing(store, path):
     _boot(path)
-    file_after, store_after = path.read_bytes(), store._path.read_bytes()
+    file_after, store_after = path.read_bytes(), store._kept.path.read_bytes()
     s = _boot(path)
     assert _secret(s) == 'hook-secret-not-real' and _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real'
     s._save_tasks()
     s._save_tasks()
-    assert path.read_bytes() == file_after and store._path.read_bytes() == store_after, "a save with nothing changed wrote"
+    assert path.read_bytes() == file_after and store._kept.path.read_bytes() == store_after, "a save with nothing changed wrote"
     s.said.assert_not_called()
 
 
@@ -138,13 +154,13 @@ def test_a_changed_secret_goes_to_the_store_a_cleared_one_leaves_it_and_so_does_
     del s._tasks['phone-1']
     s._save_tasks()
     assert store.get_kept(_at('phone-1', 'elevate_key')) is None
-    assert 'data_folders' not in json.loads(store._path.read_text(encoding='utf-8')), "nothing of the tasks is left in the store"
+    assert not json.loads(store._kept.path.read_text(encoding='utf-8'))['folders'], "nothing of the tasks is left in the store"
 
 
 @pytest.mark.parametrize('breakage', ['save', 'corrupt', 'readback', 'no-id'])
 def test_a_secret_the_store_will_not_take_stays_in_the_file_as_it_always_was(store, path, breakage, monkeypatch):
-    stand_in = {'save': patch.object(store, '_save', lambda: False),
-                'corrupt': patch.object(store, 'corrupt_error', 'unreadable'),
+    stand_in = {'save': patch.object(store._kept, 'save', lambda: False),
+                'corrupt': _unreadable_kept(store),
                 'readback': patch.object(store, 'kept_on_disk', lambda p: None),
                 'no-id': patch.object(ps, 'home', lambda: None)}[breakage]
     original = path.read_bytes()
@@ -204,22 +220,22 @@ def test_an_older_version_reading_the_file_finds_a_secret_nobody_knows(store, pa
 @pytest.mark.parametrize('why', ['another-folder', 'store-empty', 'no-id', 'undecryptable', 'store-raises'])
 def test_a_secret_that_cannot_be_read_back_closes_the_task_and_never_opens_it(store, path, why, monkeypatch):
     mark, phone_mark = _moved(store, path)
-    kept_bytes = store._path.read_bytes()
+    kept_bytes = store._kept.path.read_bytes()
     stand_in = patch.object(store, 'corrupt_error', None)
     if why == 'another-folder':
         stand_in = patch.object(ps, 'home', lambda: OTHER)         # this file under a different data folder's id
     elif why == 'store-empty':
-        store._path.write_text('{}', encoding='utf-8')             # a restore onto another machine
+        store._kept.path.write_text('{}', encoding='utf-8')             # a restore onto another machine
         kept_bytes = None
     elif why == 'no-id':
         stand_in = patch.object(ps, 'home', lambda: None)
     elif why == 'undecryptable':
-        data = json.loads(store._path.read_text(encoding='utf-8'))
-        for f in data['data_folders'][HOME]['tasks'].values():
+        data = json.loads(store._kept.path.read_text(encoding='utf-8'))
+        for f in data['folders'][HOME]['tasks'].values():
             for k in f:
                 f[k] = 'enc:will-not-decrypt'
-        store._path.write_text(json.dumps(data), encoding='utf-8')
-        kept_bytes = store._path.read_bytes()
+        store._kept.path.write_text(json.dumps(data), encoding='utf-8')
+        kept_bytes = store._kept.path.read_bytes()
     elif why == 'store-raises':
         stand_in = patch.object(store, 'get_kept', side_effect=OSError('gone'))
     with stand_in:
@@ -238,7 +254,7 @@ def test_a_secret_that_cannot_be_read_back_closes_the_task_and_never_opens_it(st
         assert f['hook-1']['trigger_config']['secret'] == mark and f['phone-1']['trigger_config']['elevate_key'] == phone_mark
         assert f['plain-1']['name'] == 'renamed' and path.read_bytes() != file_before
         if kept_bytes is not None and why != 'another-folder':
-            assert store._path.read_bytes() == kept_bytes, "a stored secret that could not be read was written over"
+            assert store._kept.path.read_bytes() == kept_bytes, "a stored secret that could not be read was written over"
     if why in ('another-folder', 'no-id', 'store-raises'):
         # the trouble was for a moment: the real ones are back, untouched
         s = _boot(path)
@@ -248,13 +264,13 @@ def test_a_secret_that_cannot_be_read_back_closes_the_task_and_never_opens_it(st
 
 def test_a_stand_in_is_new_at_every_start(store, path):
     mark, _ = _moved(store, path)
-    store._path.write_text('{}', encoding='utf-8')
+    store._kept.path.write_text('{}', encoding='utf-8')
     assert _secret(_boot(path)) != _secret(_boot(path))
 
 
 def test_setting_a_new_secret_is_the_way_out_of_a_closed_task(store, path):
     mark, phone_mark = _moved(store, path)
-    store._path.write_text('{}', encoding='utf-8')
+    store._kept.path.write_text('{}', encoding='utf-8')
     s = _boot(path)
     assert _closed(s, mark)
     s._tasks['hook-1']['trigger_config']['secret'] = 'typed-again-not-real'
@@ -288,10 +304,10 @@ def test_nothing_about_a_tasks_secret_is_logged(store, path, caplog):
     caplog.set_level(logging.DEBUG)
     s = _boot(path)
     s._tasks['hook-1']['trigger_config']['secret'] = 'changed-not-real'
-    with patch.object(store, '_save', lambda: False):
+    with patch.object(store._kept, 'save', lambda: False):
         s._save_tasks()
     s._save_tasks()
-    store._path.write_text('{}', encoding='utf-8')
+    store._kept.path.write_text('{}', encoding='utf-8')
     _boot(path)
     assert 'not-real' not in caplog.text
 
@@ -306,7 +322,7 @@ def test_the_phone_tool_matches_nothing_against_a_stand_in(store, path):
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     _moved(store, path)
-    store._path.write_text('{}', encoding='utf-8')
+    store._kept.path.write_text('{}', encoding='utf-8')
     stand_in = _secret(_boot(path), 'phone-1', 'elevate_key')
     for spoken in ('alligator3', 'alligator 3', 'locked', 'locked set a new one', '', 'kept', stand_in[:30]):
         assert tool._key_matches(spoken, stand_in) is False, spoken
@@ -342,7 +358,7 @@ def test_what_the_file_holds_in_a_secrets_place_never_becomes_a_secret(store, pa
 
 def test_a_store_that_refuses_is_not_asked_again_at_every_save(store, path):
     """A busy task saves the file several times a run."""
-    with patch.object(store, '_save', lambda: False):
+    with patch.object(store._kept, 'save', lambda: False):
         s = _boot(path)
         with patch.object(store, 'keep', wraps=store.keep) as asked:
             for _ in range(20):
@@ -370,11 +386,11 @@ def test_one_task_with_an_id_the_store_will_not_take_does_not_hold_back_the_othe
 
 def test_a_locked_secret_can_be_cleared_and_a_locked_task_can_be_deleted_for_good(store, path):
     mark, phone_mark = _moved(store, path)
-    data = json.loads(store._path.read_text(encoding='utf-8'))
-    for f in data['data_folders'][HOME]['tasks'].values():
+    data = json.loads(store._kept.path.read_text(encoding='utf-8'))
+    for f in data['folders'][HOME]['tasks'].values():
         for k in f:
             f[k] = 'enc:will-not-decrypt'
-    store._path.write_text(json.dumps(data), encoding='utf-8')
+    store._kept.path.write_text(json.dumps(data), encoding='utf-8')
     s = _boot(path)
     assert len(s.said.call_args_list) == 2
     keys = [c.kwargs['key'] for c in s.said.call_args_list]
@@ -384,6 +400,6 @@ def test_a_locked_secret_can_be_cleared_and_a_locked_task_can_be_deleted_for_goo
     del s._tasks['hook-1']                                             # and deletes the webhook
     s._save_tasks()
     assert _file(path)['phone-1']['trigger_config']['elevate_key'] == ''
-    assert 'data_folders' not in json.loads(store._path.read_text(encoding='utf-8')), "what could not be read is gone too"
+    assert not json.loads(store._kept.path.read_text(encoding='utf-8'))['folders'], "what could not be read is gone too"
     again = _boot(path)
     again.said.assert_not_called()

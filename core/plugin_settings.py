@@ -103,17 +103,22 @@ _no_home_at = 0.0               # when the id was last found unreadable: not ask
 
 
 def home():
-    """The id of this data folder (core/person.py), or None when it has none
-    that can be read. Never minted here. An unreadable id file is logged by
-    core/person.py at every ask, and a plugin's settings are read on every
-    call it makes: after a miss it is asked again a few seconds later."""
+    """The key of what this data folder keeps in the store: made by the store
+    from the folder's id (core/person.py) and where the folder is, so a copy
+    of the folder has its own (credentials_manager.kept_home). None when the
+    folder has no id that can be read, or the store cannot say. No id is ever
+    minted here. An unreadable id file is logged by core/person.py at every
+    ask, and a plugin's settings are read on every call it makes: after a
+    miss it is asked again a few seconds later."""
     global _no_home_at
     import time
     if _no_home_at and time.monotonic() - _no_home_at < 5.0:
         return None
     try:
-        from core import person
+        from core import person, paths
         here = person.person_id()
+        if here:
+            here = _store().kept_home(here, paths.user())
     except Exception as e:
         logger.error(f"[PLUGINS] this data folder's id could not be read: {e}")
         here = None
@@ -137,7 +142,8 @@ def _account_at(name, account=None, field=None):
     return (here, 'accounts', name) + tuple(x for x in (account, field) if x is not None)
 
 
-NO_HOME = "this data folder has no id file that can be read (person-id.json)"
+NO_HOME = ("this data folder has no id file that can be read (person-id.json), "
+           "or the encrypted store could not be read or written")
 
 
 def _filled(value) -> bool:
@@ -256,7 +262,7 @@ def take_secrets(name: str, schema, patch: dict) -> list:
         raise SecretNotStored(f"The {', '.join(sorted(mine))} of {name} could not be saved: {NO_HOME}. Nothing was changed.")
     store = _store()
     if not store.keep({at + (k,): (v if v.strip() else '') for k, v in mine.items()}):
-        raise SecretNotStored(store.corrupt_error
+        raise SecretNotStored(store.kept_error
                               or f"The {', '.join(sorted(mine))} of {name} could not be saved to the encrypted store. "
                                  "Nothing was changed.")
     return list(mine)

@@ -253,6 +253,8 @@ API keys, SOCKS credentials, email accounts, and wallet keys stored separately v
 
 **Not included in backups** for security. Sensitive fields encrypted with machine-identity Fernet key.
 
+What plugins and tasks keep (secret plugin settings, account tokens, webhook secrets) is in `credentials.kept.json` beside it, every value encrypted the same way, kept apart per data folder (the folder's id and where it is). It is a file of its own because versions before 2.18 rewrite `credentials.json` whole from the copy they read at start.
+
 **Priority:** Stored credential → Environment variable fallback (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `SAPPHIRE_SOCKS_USERNAME`, `SAPPHIRE_SOCKS_PASSWORD`)
 
 ### Credential Encryption Details

@@ -40,6 +40,11 @@ SWAPS = {
     },
 }
 _LABEL = {'mindpalace': 'Mind Palace'}
+# Tools that joined the SHIPPED toolsets after installs had seeded their own.
+# A toolset without one is not out of step: the person's file is theirs, and
+# a new verb is never handed out as a "repair" (delete_document: Krem,
+# 2026-12-06, "not retroactive"; every upgrader wore the row otherwise).
+NOT_DRIFT = {'delete_document'}
 _NAME_RE = re.compile(r'^\s+"name":\s*"([a-z0-9_]+)"', re.M)
 
 
@@ -64,7 +69,8 @@ def _adds(engine):
     except Exception as e:
         logger.warning(f"[TOOLSETS] shipped toolsets unreadable: {e}")
         return {}
-    return {n: [t for t in (shipped.get(n) or {}).get('functions') or [] if t in palace] for n in BUILTIN}
+    return {n: [t for t in (shipped.get(n) or {}).get('functions') or [] if t in palace and t not in NOT_DRIFT]
+            for n in BUILTIN}
 
 
 def plan(toolsets, engine):

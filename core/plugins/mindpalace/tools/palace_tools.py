@@ -1988,7 +1988,10 @@ def settle_split():
     split stays on, and the next start asks again.
     Returns True / False for what it wrote, None when it wrote nothing."""
     try:
-        if _split_stored() is not None:
+        stored = _split_stored()
+        if stored is False:
+            _say_off_over_private()
+        if stored is not None:
             return None
         found = []
 
@@ -2010,6 +2013,32 @@ def settle_split():
     except Exception as e:
         logger.warning(f"[MINDPALACE] memory split: its switch could not be written down ({e}); it stays ON")
         return None
+
+
+def _say_off_over_private():
+    """The split is off and this memory holds rows kept for private models: a
+    memory put back by hand (a copied mind.db, one file out of a backup)
+    after this install was settled off, or a person who switched it off.
+    Nobody can tell which, so nothing is switched: it is said, one time ever.
+    Never raises; a memory that cannot be asked says nothing."""
+    try:
+        found = []
+
+        @acting.each('boot')
+        def look():
+            found.append(_holds_private_rows())
+        look()
+        if not any(found):
+            return
+        from core import notify
+        notify.notify(
+            "Local-only memories are read by every model", 'warning',
+            "This memory holds facts kept for local models, and the memory split is off, so cloud models are "
+            "shown them too. If that is not what you want, switch it on in Settings > Behavior.",
+            source='mindpalace', key='mindpalace:split-off-over-private', once=True,
+            go={'view': 'settings', 'tab': 'behavior'})
+    except Exception as e:
+        logger.debug(f"[MINDPALACE] memory split: the off-over-private look was skipped ({e})")
 
 
 def reader_private() -> bool:
@@ -2207,6 +2236,14 @@ def _apply_writer(cursor, row_id, writer, table='chunks', public=False):
 
 
 _arrived = ContextVar('mindpalace_private_arrivals', default=None)
+
+
+def arrived(row_id):
+    """A private mark an import made beside _apply_writer (a private card's
+    fields landing on a card already here): counted like the rest."""
+    box = _arrived.get()
+    if box is not None:
+        box.append(row_id)
 
 
 @contextmanager

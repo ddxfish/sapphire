@@ -593,7 +593,31 @@ class Backup:
                 f"Clear {paths.user('health', base=self.base_dir)}/CORRUPT_*.flag after fixing "
                 f"(a CLOSED_*.flag goes by itself when that store opens again)."
             )
-            return f"HALTED: {len(sentinels)} corruption sentinel(s) active"
+            msg = f"HALTED: {len(sentinels)} corruption sentinel(s) active"
+            self.last_scheduled_result = msg
+            # Said every night it happens (one keyed row, unread again each time). A halt that only
+            # the log knew went on for as long as its flag stood: with her memory closed and Mind
+            # Palace then switched off, nothing ever opened the store or said so again.
+            try:
+                from core import notify as _notify
+                closed = any(s.startswith('CLOSED_') for s in sentinels)
+                _notify.notify(
+                    "The nightly backup did not run", 'error',
+                    ("Her memory is closed (it failed its check, or its file is missing). Until it opens again no "
+                     "new backup is made and none is rotated away, so the backups that still hold her memory are "
+                     "kept. The Mind page says what it needs; Mind Palace has to be switched on for that."
+                     if closed else
+                     "A database failed its health check. Until that is cleared no new backup is made and none is "
+                     "rotated away. Settings > Backup names the file."),
+                    source='backup', key='backup-halted', go={'view': 'settings', 'tab': 'backup'})
+            except Exception as e:
+                logger.debug(f"backup halt notice skipped: {e}")
+            return msg
+        try:
+            from core import notify as _notify
+            _notify.forget('backup-halted')
+        except Exception:
+            pass
 
         # Serialize the create + rotate sequence so a concurrent manual
         # backup can't interleave and cause rotation to delete a
@@ -1497,7 +1521,7 @@ class Backup:
             # any ONE of them in an archive is "yes": the store, what
             # unscrambles it, the API tokens, the login, the device secrets
             return any(not _is_excluded((rel / name).as_posix(), patterns)
-                       for name in ('credentials.json', '.scramble_salt', 'api_tokens.json', 'secret_key',
+                       for name in ('credentials.json', 'credentials.kept.json', '.scramble_salt', 'api_tokens.json', 'secret_key',
                                     'device_secrets.json', 'session_secret'))
         except Exception:
             return True

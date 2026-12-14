@@ -460,7 +460,7 @@ def test_a_bot_whose_token_cannot_be_stored_is_not_added(tmp_path, monkeypatch, 
     """Never the plugin's state as a fallback: the bot is not added, its
     session is cleaned up, and the person is told why."""
     import core.credentials_manager as cm
-    with patch.object(cm.CredentialsManager, '_save', lambda self: False):
+    with patch.object(cm._KeptFile, 'save', lambda self: False):         # the kept secrets' own file refuses
         result, state, first_session, started = _telegram(tmp_path, monkeypatch, token_is_good=True, name='Second')
     assert 'encrypted store' in result.get('error', '') and 'second' not in state.data['accounts']
     assert not (first_session.parent / 'second.session').exists() and first_session.read_bytes() == b'the first bot'

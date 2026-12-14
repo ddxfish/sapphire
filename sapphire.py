@@ -106,7 +106,10 @@ except OSError:
     _why = _paths.unwritable() if __name__ == "__main__" else ''
     if not _why:
         raise
-    print(_why, file=sys.stderr, flush=True)
+    try:
+        print(_why, file=sys.stderr, flush=True)
+    except UnicodeError:                    # a folder name the console's code page cannot print
+        print(_why.encode('ascii', 'backslashreplace').decode('ascii'), file=sys.stderr, flush=True)
     sys.exit(44)
 import logging
 logging.basicConfig(level=logging.INFO)
@@ -1797,6 +1800,12 @@ def run():
                           key='credentials-corrupt', action={'repair': 'credentials-fresh', 'label': 'Start fresh'})
         else:
             notify.forget('credentials-corrupt')        # it reads again: the notice and its button go
+        # and what her plugins and tasks keep, in its own file beside it (credentials.kept.json)
+        _kept_broken = _creds_boot.kept_error
+        if _kept_broken:
+            notify.notify("Plugin keys can't be read", 'error', _kept_broken, source='settings', key='kept-secrets-corrupt')
+        else:
+            notify.forget('kept-secrets-corrupt')
     except Exception as e:
         logger.debug(f"credentials-corrupt notice skipped: {e}")
     # And for the stored secrets of her devices (their own file beside it).
