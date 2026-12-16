@@ -1133,7 +1133,7 @@ def _sync(chat, s_room, room, seat, rows):
     # has lines in the room: her chat is rebuilt, or she forgets the room (hunt 2026-11-04)
     lost = synced is None or (not _rows(own) and any(r.get('speaker') == seat['id'] for r in rows))
     synced = synced or []
-    if lost or keys[:len(synced)] != synced:
+    if lost or not _moved_on(keys, synced, _at_window(rows)):
         view = _view(rows, seat, _names(room))
         ok, err = _sm().replace_messages(own, view)
         if not ok:
@@ -1144,6 +1144,32 @@ def _sync(chat, s_room, room, seat, rows):
         # as "never synced" and rebuilt her chat for nothing (Sapphireville, 2026-12-12)
         _sm().set_named_chat_settings(own, {'room_sync': keys}, touch_updated=False)
     return own
+
+
+def _at_window(rows):
+    """The room came back as full as the store's load window holds (the
+    newest _ROWS_LOAD_CAP rows, core/chat/history.py): its oldest lines may
+    have slid off the front. A few non-line rows are filtered out of `rows`."""
+    cap = getattr(_sm(), '_ROWS_LOAD_CAP', None)
+    return bool(cap) and len(rows) >= cap - 50
+
+
+def _moved_on(keys, synced, slid=False):
+    """True when the room only moved on since her last sync: lines appended,
+    and - `slid`, a room as long as the store's load window - its oldest
+    lines gone off the front. A prefix check alone read every round of a long
+    room as an edit and rebuilt every seat's whole chat each turn
+    (Sapphireville, day 6). Below the window a front line gone is a deletion,
+    and an edit or a deletion inside what both hold is always a change."""
+    if keys[:len(synced)] == synced:
+        return True
+    if not keys or not slid:
+        return False
+    for d in (i for i, k in enumerate(synced) if k == keys[0]):
+        tail = synced[d:]
+        if keys[:len(tail)] == tail:
+            return True
+    return False
 
 
 def _thinking_of(chat, before):

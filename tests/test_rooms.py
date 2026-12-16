@@ -2144,3 +2144,31 @@ def test_a_first_cue_in_an_empty_room_is_remembered_as_synced(world):
     seat = next(x for x in room['seats'] if x['id'] == a['id'])
     own = rooms._sync(chat, s_room, room, seat, [])
     assert world.llm_chat.session_manager.read_chat_settings(own).get('room_sync') == []
+
+
+def test_a_long_room_sliding_past_the_load_window_is_no_edit(world, monkeypatch):
+    """The store hands a long room back as its newest 5000 rows: the oldest
+    sliding off is the room moving on, not an edit, so no seat is rebuilt
+    (Sapphireville day 6: every seat's 600-row chat rebuilt every turn). An
+    edit inside the window still rebuilds."""
+    chat, a, b = _salon()
+    s_room = rooms.settings_of(chat)
+    _, room = rooms._room(chat)
+    seat = next(x for x in room['seats'] if x['id'] == a['id'])
+    sm = world.llm_chat.session_manager
+    rebuilt = []
+    real = sm.replace_messages
+    monkeypatch.setattr(sm, 'replace_messages', lambda c, m, **k: (rebuilt.append(c), real(c, m, **k))[1])
+    monkeypatch.setattr(type(sm), '_ROWS_LOAD_CAP', 59, raising=False)   # 9 rows (+50 filtered slack) = a full window
+    row = lambda i, text='hi': {'role': 'user', 'content': text, 'speaker': 'room', 'name': 'Town', 'k': f'k{i}'}
+    rows = [row(i) for i in range(10)]
+    rooms._sync(chat, s_room, room, seat, rows)
+    rebuilt.clear()
+    rooms._sync(chat, s_room, room, seat, rows[3:] + [row(10), row(11)])     # slid and grew
+    assert rebuilt == []
+    edited = rows[3:] + [row(10), row(11)]
+    edited[2] = row(5, 'taken back')
+    rooms._sync(chat, s_room, room, seat, edited)
+    assert len(rebuilt) == 1
+    assert rooms._moved_on(['k4', 'k5'], ['k1', 'k2', 'k3', 'k4'], slid=True) and not rooms._moved_on(['k9'], ['k1', 'k2'], True)
+    assert not rooms._moved_on(['k4', 'k5'], ['k1', 'k2', 'k3', 'k4'])     # below the window: a front line gone is a deletion
