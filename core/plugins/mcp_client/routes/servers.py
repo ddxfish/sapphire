@@ -2,6 +2,7 @@
 
 import json
 import logging
+import secrets
 from core import paths
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,8 @@ async def list_servers(**kwargs):
             "type": config.get("type", "stdio"),
             "command": config.get("command", ""),
             "url": config.get("url", ""),
-            "status": live_info.get("status", "disconnected"),
+            "auth": config.get("auth", "bearer" if config.get("headers") else "none"),
+            "status": live_info.get("status", "Sign in required" if config.get("oauth_id") else "disconnected"),
             "tool_count": len(live_info.get("tools", [])),
             "enabled": config.get("enabled", True),
         })
@@ -99,6 +101,10 @@ def add_server(**kwargs):
     servers = settings.get("servers", {})
     if name in servers:
         return {"error": f"Server '{name}' already exists"}
+
+    mode = body.get("auth")
+    if mode and (server_type != "http" or mode not in ("oauth", "client_credentials", "none", "bearer")):
+        return {"error": "Unsupported authentication method for this transport"}
 
     if server_type == "stdio":
         command = body.get("command", "").strip()
@@ -146,18 +152,32 @@ def add_server(**kwargs):
             "headers": headers,
             "enabled": True,
         }
+        if mode in ("oauth", "client_credentials"):
+            from plugins.mcp_client import oauth
+            if api_key:
+                return {"error": "Choose either a fixed API key or OAuth."}
+            try:
+                url = oauth._url(url)
+            except oauth.AuthError as exc:
+                return {"error": str(exc)}
+            config = dict(type="http", url=url, auth=mode, oauth_id=secrets.token_hex(16), enabled=True)
     else:
         return {"error": f"Unknown server type: {server_type}"}
 
     # Save config — atomic RMW so concurrent add_server calls don't clobber each other
     def _add(srvs):
         srvs = dict(srvs or {})
+        if name in srvs:
+            raise ValueError(f"Server '{name}' already exists")
         srvs[name] = config
         return srvs
     try:
         _update_servers(_add)
     except Exception as e:
         return {"error": str(e)}
+
+    if config.get("oauth_id"):
+        return {"name": name, "status": "Sign in required", "tool_count": 0}
 
     # Connect
     try:
@@ -178,12 +198,16 @@ def remove_server(**kwargs):
     if not name:
         return {"error": "Server name required"}
 
-    # Disconnect
-    try:
-        from plugins.mcp_client.daemon import disconnect_and_remove
-        disconnect_and_remove(name)
-    except Exception as e:
-        logger.warning(f"[MCP] Error disconnecting '{name}': {e}")
+    if _get_settings().get("servers", {}).get(name, {}).get("oauth_id"):
+        result = sign_out(name=name)
+        if result.get("error"):
+            return result
+    else:
+        try:
+            from plugins.mcp_client.daemon import disconnect_and_remove
+            disconnect_and_remove(name)
+        except Exception as e:
+            logger.warning(f"[MCP] Error disconnecting '{name}': {e}")
 
     # Remove from config — atomic RMW
     def _remove(srvs):
@@ -229,3 +253,68 @@ async def get_server_tools(**kwargs):
 
     tools = server.get("tools", [])
     return {"tools": [{"name": t["name"], "description": t.get("description", "")} for t in tools]}
+
+
+def _connect_authorized(name, config):
+    from plugins.mcp_client import daemon
+    if _get_settings().get("servers", {}).get(name) != config:
+        return {"error": "Connection changed during sign-in."}
+    daemon.disconnect_and_remove(name)
+    daemon.add_and_connect(name, config)
+    server = daemon.get_server(name) or {}
+    return {"status": server.get("status", "connecting"), "tool_count": len(server.get("tools", []))}
+
+
+def start_oauth(name, body, request, **kwargs):
+    from plugins.mcp_client import oauth
+    config = _get_settings().get("servers", {}).get(name, {})
+    if not config.get("oauth_id") or not config.get("enabled", True):
+        return {"error": "Choose an enabled OAuth connection."}
+    try:
+        url = oauth.begin(name, config, body, request)
+        if _get_settings().get("servers", {}).get(name) != config:
+            oauth.forget(name, config)
+            return {"error": "Connection changed during sign-in."}
+        if url:
+            return {"authorization_url": url}
+        return _connect_authorized(name, config)
+    except oauth.AuthError as exc:
+        return {"error": str(exc)}
+    except Exception:
+        return {"error": oauth.RETRY}
+
+
+def oauth_callback(request, **kwargs):
+    from starlette.responses import HTMLResponse
+    from plugins.mcp_client import oauth
+    try:
+        name, config = oauth.complete(request, _get_settings)
+        result = _connect_authorized(name, config)
+        message = ("Connected. You can close this tab and return to Sapphire."
+                   if result.get("status") == "connected" else
+                   "Sign-in completed. Check the connection in Sapphire and try reconnecting.")
+        status = 200
+    except oauth.AuthError as exc:
+        message, status = str(exc), 400
+    except Exception:
+        message, status = oauth.RETRY, 503
+    from html import escape
+    return HTMLResponse('<meta name="viewport" content="width=device-width"><title>Sapphire MCP</title>'
+                        '<h1>Sapphire MCP</h1><p>' + escape(message) + '</p>', status_code=status,
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                 "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"})
+
+
+def sign_out(name, **kwargs):
+    from plugins.mcp_client import daemon, oauth
+    config = _get_settings().get("servers", {}).get(name, {})
+    if not config.get("oauth_id"):
+        return {"error": "Choose an OAuth connection."}
+    try:
+        oauth.forget(name, config)
+        daemon.disconnect_and_remove(name)
+        return {"status": oauth.SIGN_IN}
+    except oauth.AuthError as exc:
+        return {"error": str(exc)}
+    except Exception:
+        return {"error": "Could not finish sign-out. Retry or check the credential store."}

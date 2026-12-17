@@ -4,9 +4,12 @@
 # with FunctionManager. Holds connections open for tool call proxying.
 
 import asyncio
+import hashlib
 import logging
+import re
 import sys
 import threading
+import time
 from core import acting
 
 logger = logging.getLogger(__name__)
@@ -26,9 +29,6 @@ def start(plugin_loader, settings):
 
     _plugin_loader = plugin_loader
     server_configs = settings.get("servers", {})
-    if not server_configs:
-        logger.info("[MCP] No servers configured — daemon idle")
-        return
 
     _stop_event.clear()
     # Windows: sapphire.py pins the Selector policy process-wide (Proactor's
@@ -94,6 +94,9 @@ def _run_loop(server_configs):
         # Hold the loop open — stop_event triggers exit
         while not _stop_event.is_set():
             await asyncio.sleep(1)
+            if not _stop_event.is_set():
+                await asyncio.gather(*(_maintain(name, server) for name, server in list(_servers.items())
+                                       if server.get("auth")))
 
         # Clean up
         for name in list(_servers):
@@ -116,37 +119,67 @@ async def _connect_server(name, config):
     """Connect to one MCP server, discover tools, register them."""
     from plugins.mcp_client.mcp_bridge import MCPBridge
 
+    server = {"config": config, "bridge": None, "tools": [], "status": "connecting"}
+    _servers[name] = server
+    bridge = None
     try:
         bridge = MCPBridge(config, _loop)
+        if config.get("auth") in ("oauth", "client_credentials"):
+            from plugins.mcp_client.oauth import Bearer
+            server["auth"] = bridge.auth = Bearer(name, config)
+            await asyncio.to_thread(bridge.auth.current)
         await bridge.connect()
         tools = await bridge.list_tools()
-
-        _servers[name] = {
-            "config": config,
-            "bridge": bridge,
-            "tools": tools,
-            "status": "connected",
-        }
+        if _servers.get(name) is not server:
+            await bridge.disconnect()
+            return
+        server.update(bridge=bridge, tools=tools, status="connected")
         _register_tools(name, tools)
         logger.info(f"[MCP] Connected: {name} ({len(tools)} tools)")
+    except Exception as exc:
+        if bridge:
+            await bridge.disconnect()
+        if config.get("auth") in ("oauth", "client_credentials"):
+            status = (bridge and bridge.auth and bridge.auth.problem) or "MCP connection failed. Check URL, SDK and permissions."
+        else:
+            status = str(exc) if isinstance(exc, FileNotFoundError) else f"error: {exc}"
+        server.update(bridge=None, tools=[], status=status)
+        logger.error(f"[MCP] Failed to connect '{name}': {status}")
 
-    except FileNotFoundError as e:
-        _servers[name] = {"config": config, "bridge": None, "tools": [], "status": str(e)}
-        logger.error(f"[MCP] {name}: {e}")
-    except Exception as e:
-        _servers[name] = {"config": config, "bridge": None, "tools": [], "status": f"error: {e}"}
-        logger.error(f"[MCP] Failed to connect '{name}': {e}")
+
+async def _maintain(name, server):
+    """Renew while idle. Retry transient outages even when startup was offline."""
+    from plugins.mcp_client.oauth import RETRY
+    auth = server["auth"]
+    if server["status"] == "connecting":
+        return
+    if auth.renew_time and auth.renew_time <= time.time():
+        try:
+            await asyncio.to_thread(auth.current)
+        except Exception:
+            pass  # current records a safe problem and retry deadline
+    if _servers.get(name) is not server:
+        return
+    bridge = server["bridge"]
+    if auth.problem or (bridge and not bridge.connected):
+        server["status"] = auth.problem or "Disconnected. Reconnect to try again."
+        if bridge:
+            _unregister_tools(name)
+            server.update(bridge=None, tools=[])
+            await bridge.disconnect()
+    elif not bridge and server["status"] == RETRY:
+        await _connect_server(name, server["config"])
 
 
 async def _disconnect_server(name):
     """Disconnect one server, unregister its tools."""
     server = _servers.pop(name, None)
+    _unregister_tools(name)
     if server and server.get("bridge"):
         try:
             await server["bridge"].disconnect()
         except BaseException:
             pass
-    _unregister_tools(name)
 
 
 def _far_server(config) -> bool:
@@ -177,7 +210,16 @@ def _register_tools(name, mcp_tools):
     # 2026-11-26). A stdio process or a near address stays unflagged: what it
     # does with the words is not knowable from here, and the opt-in decides.
     far = _far_server((_servers.get(name) or {}).get('config') or {})
+    server = _servers.get(name) or {}
     for t in mcp_tools:
+        if server.get("auth"):
+            # The same service may be signed into two different accounts.
+            raw = f"{name}__{t['name']}"
+            alias = re.sub(r"[^a-zA-Z0-9_-]", "_", raw)
+            if len(alias) > 64 or alias != raw:
+                alias = alias[:51] + "_" + hashlib.sha256(raw.encode()).hexdigest()[:12]
+            server.setdefault("remote_names", {})[alias] = t["name"]
+            t["name"] = alias
         # Two servers with a tool of the same name: the first keeps it. The
         # map used to be overwritten here while FunctionManager kept the first
         # server's schema, so its calls were sent to the second server.
@@ -215,11 +257,9 @@ def _unregister_tools(name):
 
 async def reconnect_server_async(name):
     """Disconnect + reconnect + re-discover tools for one server."""
-    old = _servers.get(name)
-    config = old["config"] if old else None
-    if not config:
-        settings = _get_settings()
-        config = settings.get("servers", {}).get(name)
+    config = _get_settings().get("servers", {}).get(name)
+    if not config and name in _servers and not _servers[name].get("auth"):
+        config = _servers[name]["config"]
     if not config:
         logger.error(f"[MCP] Cannot reconnect '{name}' — no config found")
         return

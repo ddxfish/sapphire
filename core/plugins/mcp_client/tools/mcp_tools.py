@@ -30,10 +30,13 @@ def execute(function_name, arguments, config):
         return f"MCP server '{server_name}' is disconnected", False
 
     try:
-        result = bridge.call_tool_sync(function_name, arguments or {})
+        remote = server.get("remote_names", {}).get(function_name, function_name)
+        result = bridge.call_tool_sync(remote, arguments or {})
         return result, True
     except TimeoutError:
         return f"MCP tool '{function_name}' timed out after 30s", False
     except Exception as e:
+        if server.get("auth"):
+            return server["auth"].problem or "MCP request failed. Check the connection and permissions.", False
         logger.error(f"[MCP] Tool call failed: {function_name} on {server_name}: {e}")
         return f"MCP tool error: {e}", False
