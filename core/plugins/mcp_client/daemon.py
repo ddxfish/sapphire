@@ -241,6 +241,19 @@ def _register_tools(name, mcp_tools):
 
     from plugins.mcp_client.tools.mcp_tools import execute
     fm.register_dynamic_tools(module_name, sapphire_tools, execute, plugin_name="mcp_client", emoji="\U0001F50C")
+    if sapphire_tools:
+        _tools_changed()
+
+
+def _tools_changed():
+    """Refresh open pages after discovery, even if consent ran in a different tab."""
+    if _stop_event.is_set():
+        return
+    try:
+        from core.event_bus import Events, publish
+        publish(Events.TOOLSET_CHANGED, {"action": "mcp_tools_changed"}, owner=acting.EVERYONE)
+    except Exception:
+        logger.debug("[MCP] Could not announce tool changes", exc_info=True)
 
 
 def _unregister_tools(name):
@@ -253,6 +266,8 @@ def _unregister_tools(name):
     to_remove = [t for t, s in _tool_map.items() if s == name]
     for t in to_remove:
         _tool_map.pop(t, None)
+    if to_remove:
+        _tools_changed()
 
 
 async def reconnect_server_async(name):

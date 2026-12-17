@@ -303,3 +303,19 @@ def test_expired_flow_and_bad_setup(client, peer):
     oauth._pending[params["state"]]["until"] = time.monotonic()-1
     assert servers.oauth_callback(request=browser(params)).status_code == 400
     assert not peer.exchanges and not client.fm.execution_map
+
+
+def test_tools_changed_announces_registry_changes_without_account_data(client, peer, monkeypatch):
+    from core import event_bus, acting
+    changes = []
+
+    def capture(event, data, **kwargs):
+        if event == event_bus.Events.TOOLSET_CHANGED:
+            changes.append((data, kwargs.get("owner")))
+
+    monkeypatch.setattr(event_bus, "publish", capture)
+    login(peer)
+    assert servers.reconnect_server(name="test")["status"] == "connected"
+    assert servers.sign_out(name="test")["status"] == oauth.SIGN_IN
+    # Register, remove and rediscover on reconnect, then sign out.
+    assert changes == [({"action": "mcp_tools_changed"}, acting.EVERYONE)] * 4

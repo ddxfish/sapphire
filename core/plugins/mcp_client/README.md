@@ -106,7 +106,7 @@ MCP Server advertises tools
 
 ## Managing Tools
 
-Connected MCP servers appear as collapsible modules in the **Toolsets** view:
+Each connected server has a collapsible heading such as `mcp:work` in **Toolsets**. The editor reads the current tool list on opening and refreshes when servers connect or disconnect. Headings only affect display. Existing tool names, permission categories and saved selections carry over. Editing other tools while a server is offline preserves its selections for when it returns.
 
 - Toggle individual tools on/off
 - Module header shows server name and tool count

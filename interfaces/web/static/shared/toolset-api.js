@@ -1,37 +1,20 @@
 // API functions for Toolset Manager
-import { getInitData, refreshInitData } from './init-data.js';
+import { refreshInitData } from './init-data.js';
 import { fetchWithTimeout } from './fetch.js';
 import { responseError } from './fetch.js';
 
-let _initialLoad = true;
-
-// Invalidate cache when plugins change (tools added/removed)
-window.addEventListener('functions-changed', () => { _initialLoad = false; });
-
-// Use init data for first load, then fetch fresh from API
+// An OAuth callback can register tools in another tab after /api/init.
+// Read the current registry each time the editor opens.
 export async function getToolsets() {
-  if (_initialLoad) {
-    const init = await getInitData();
-    return init.toolsets?.list || [];
-  }
   const data = await fetchWithTimeout('/api/toolsets');
   return data.toolsets || [];
 }
 
 export async function getCurrentToolset() {
-  if (_initialLoad) {
-    const init = await getInitData();
-    return init.toolsets?.current;
-  }
   return fetchWithTimeout('/api/toolsets/current');
 }
 
 export async function getFunctions() {
-  if (_initialLoad) {
-    const init = await getInitData();
-    _initialLoad = false;  // After first full load, always fetch fresh
-    return init.functions;
-  }
   return fetchWithTimeout('/api/functions');
 }
 

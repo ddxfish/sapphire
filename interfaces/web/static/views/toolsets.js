@@ -6,6 +6,7 @@ import { renderPanelList, bindPanelList } from '../shared/panel-list.js';
 import { helpPills } from '../features/video-link.js';
 import { showExportDialog, showImportDialog } from '../shared/import-export.js';
 import * as ui from '../ui.js';
+import * as eventBus from '../core/event-bus.js';
 import { updateScene } from '../features/scene.js';
 import { snapScroll } from '../shared/dom-guard.js';
 import { escapeHtml as quoteSafe } from '../shared/modal.js';
@@ -44,6 +45,17 @@ let currentToolset = null;
 let functions = null;
 let selectedName = null;
 let saveTimer = null;
+let refreshPending = false;
+let loadVersion = 0;
+
+async function refreshTools() {
+    if (!container?.getClientRects().length) return;
+    if (saveTimer !== null) {
+        refreshPending = true;
+        return;
+    }
+    if (await loadData()) render();
+}
 
 function getCollapsed() {
     try { return JSON.parse(localStorage.getItem('ts-collapsed') || '{}'); } catch { return {}; }
@@ -55,8 +67,9 @@ function setCollapsed(state) {
 export default {
     init(el) {
         container = el;
-        window.addEventListener('functions-changed', () => {
-            if (container?.offsetParent !== null) loadData().then(render);
+        window.addEventListener('functions-changed', refreshTools);
+        eventBus.on(eventBus.Events.TOOLSET_CHANGED, data => {
+            if (data?.action === 'mcp_tools_changed') refreshTools();
         });
     },
 
@@ -70,20 +83,46 @@ export default {
 };
 
 async function loadData() {
+    const version = ++loadVersion;
     try {
         const [tsList, cur, funcs] = await Promise.all([
             getToolsets(),
             getCurrentToolset(),
             getFunctions()
         ]);
+        // Reconnect can send removal and discovery events in quick succession.
+        if (version !== loadVersion) return false;
         toolsets = (tsList || []).filter(t => t.type !== 'module').sort((a, b) => a.name.localeCompare(b.name));
         currentToolset = cur;
-        functions = funcs;
+        functions = groupMcpConnections(funcs, tsList);
         if (!selectedName || !toolsets.some(t => t.name === selectedName))
             selectedName = currentToolset?.name || 'all';
+        return true;
     } catch (e) {
         console.warn('Toolsets load failed:', e);
     }
+}
+
+// The API groups tools by permission category. Split only the editor display
+// by the owning MCP module, keeping names, permissions and saved selections.
+function groupMcpConnections(funcs, tsList) {
+    const mcp = funcs?.modules?.mcp_client;
+    if (!mcp) return funcs;
+
+    const owners = new Map();
+    for (const ts of tsList || []) {
+        if (ts.type !== 'module' || !ts.name.startsWith('mcp:')) continue;
+        for (const name of ts.functions) owners.set(name, ts.name);
+    }
+    const modules = { ...funcs.modules };
+    delete modules.mcp_client;
+    for (const tool of mcp.functions) {
+        const key = owners.get(tool.name) || 'mcp_client';
+        const group = modules[key] ??= { emoji: mcp.emoji, functions: [], count: 0 };
+        group.functions.push(tool);
+        group.count++;
+    }
+    return { ...funcs, modules };
 }
 
 function getEmoji(t) {
@@ -423,12 +462,18 @@ function bindEvents() {
     });
 }
 
-function collectEnabled() {
-    const enabled = [];
-    container.querySelectorAll('[data-action="toggle-func"]:checked').forEach(cb => {
-        enabled.push(cb.dataset.func);
+function collectEnabled(previous = []) {
+    // Apply only the checkboxes we could show. Offline servers and hidden
+    // functions have no checkbox. Regrouping must not reorder a saved set.
+    const shown = new Map();
+    container.querySelectorAll('[data-action="toggle-func"]').forEach(cb => {
+        shown.set(cb.dataset.func, cb.checked);
     });
-    return enabled;
+    const enabled = new Set(previous.filter(name => shown.get(name) !== false));
+    for (const [name, checked] of shown) {
+        if (checked) enabled.add(name);
+    }
+    return [...enabled];
 }
 
 function findFuncModule(funcName) {
@@ -468,33 +513,31 @@ function updateCounts() {
 }
 
 function debouncedSave() {
+    const selected = toolsets.find(t => t.name === selectedName);
+    if (selected?.type !== 'user') return;
+    // Capture the edited set before a registry refresh can replace the DOM.
+    const enabled = collectEnabled(selected.functions || []);
+    ++loadVersion;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-        const enabled = collectEnabled();
+    const timer = setTimeout(async () => {
         try {
-            const selected = toolsets.find(t => t.name === selectedName);
-            if (selected?.type === 'user') {
-                const resp = await saveCustomToolset(selectedName, enabled);
-                // Re-sync from server-truth instead of trusting our optimistic
-                // checkbox state. Server may filter out tool names whose plugins
-                // aren't currently loaded — without this, UI showed checkboxes
-                // checked while the server-side toolset didn't include them.
-                // 2026-05-20.
-                const acceptedFunctions = (resp && resp.functions) || enabled;
-                selected.functions = acceptedFunctions;
-                selected.function_count = acceptedFunctions.length;
-
-                // Saving is all it takes: a chat's next turn resolves its
-                // tools from the saved toolset, the open chat's included.
-                const isActive = currentToolset && currentToolset.name === selectedName;
-                if (isActive) {
-                    updateScene();
-                }
-            }
+            const resp = await saveCustomToolset(selected.name, enabled);
+            selected.functions = resp?.functions || enabled;
+            selected.function_count = selected.functions.length;
+            if (currentToolset?.name === selected.name) updateScene();
         } catch (e) {
             ui.showToast('Save failed', 'error');
+        } finally {
+            if (saveTimer === timer) {
+                saveTimer = null;
+                if (refreshPending) {
+                    refreshPending = false;
+                    refreshTools();
+                }
+            }
         }
     }, 300);
+    saveTimer = timer;
 }
 
 function escapeHtml(str) {
