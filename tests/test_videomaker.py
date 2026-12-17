@@ -1,0 +1,1891 @@
+"""The music video plugin: a video's file and its two views, the plan, the jobs, the picks and notes, her tools, the
+setup checklist and its downloads. ComfyUI, the song model, the speech recogniser and every model are stand-ins, and
+everything is kept in a temp dir: the real install is never read or written. Only ffmpeg is real (skipped without it)."""
+import io
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parent.parent / "user" / "plugins" / "videomaker"
+pytestmark = [pytest.mark.skipif(not (PLUGIN / "jobs.py").exists(), reason="the music video plugin is not here"),
+              pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not installed")]
+
+FILE = """title: Test Song
+song:
+  file: true
+  lyrics: |
+    [Intro]
+
+    [Verse]
+    One two three four five
+    Six seven eight nine ten
+
+    [Chorus]
+    Red green blue and gold
+    Stay with me tonight
+film: Plain test look
+cast:
+  her:
+    ref: her
+    who: a grown woman
+    look: a blue dress
+places:
+  room: a white room
+shots:
+  - name: open
+    at: Intro
+    frame: "A white room. No people."
+    action: Nothing moves.
+  - name: verse
+    at: Verse
+    shot: medium
+    frame: "A medium shot: {her} in {room}."
+    action: She sings.
+  - name: cut
+    at: Six seven
+    cutaway: 2
+    frame: "A close shot of a clock. No people."
+    action: The clock ticks.
+  - name: chorus
+    at: Chorus
+    shot: close
+    frame: "A close-up of {her} in {room}."
+    action: She sings, smiling.
+"""
+WORDS = [["One", 4.0, 4.3], ["two", 4.4, 4.7], ["three", 4.8, 5.1], ["four", 5.2, 5.5], ["five", 5.6, 5.9],
+         ["Six", 7.0, 7.3], ["seven", 7.4, 7.7], ["eight", 7.8, 8.1], ["nine", 8.2, 8.5], ["ten", 8.6, 8.9],
+         ["Red", 12.0, 12.3], ["green", 12.4, 12.7], ["blue", 12.8, 13.1], ["and", 13.2, 13.4], ["gold", 13.5, 13.9],
+         ["Stay", 15.0, 15.3], ["with", 15.4, 15.6], ["me", 15.7, 15.9], ["tonight", 16.0, 16.6]]
+
+
+def png(color=(40, 90, 200), size=(64, 36)):
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", size, color).save(b, "PNG"); return b.getvalue()
+
+
+class Comfy:
+    """ComfyUI's client as the plugin uses it. Every graph finishes at once: a still is a plain picture, a video is a
+    test pattern as long as the graph asked for."""
+    url, shown = "http://127.0.0.1:8188", "http://127.0.0.1:8188"
+
+    def __init__(self, tmp):
+        self.tmp, self.runs, self.uploads, self.files, self.gate, self.models, self.paths = tmp, [], [], {}, None, {}, {}
+        self.cancelled = []
+
+    def put(self, data, name, mime=""):
+        self.uploads.append(name); return name
+
+    def has(self, folder): return list(self.models.get(folder, []))
+    def folders(self): return dict(self.paths)
+    def free(self): return True
+    def cancel(self, pid): self.cancelled.append(pid)
+    def stats(self): return {"system": {"comfyui_version": "0.46.0"}, "devices": [{"vram_total": 32 * 2 ** 30}]}
+    def info(self): return {n: {} for n in self.nodes}
+
+    def run(self, graph, timeout, queued=None):
+        if queued: queued(f"job{len(self.runs) + 1}")
+        if self.gate: self.gate.wait(20)
+        kinds = {n["class_type"] for n in graph.values()}; n = len(self.runs) + 1; self.runs.append(graph)
+        if "SaveAudio" in kinds:                                          # a song take: a tone of 20 s
+            name = f"song{n}.flac"; f = self.tmp / name
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20", str(f)], check=True)
+            self.files[name] = f.read_bytes()
+            return {"1": {"audio": [{"filename": name, "subfolder": "videomaker", "type": "output"}]}}, []
+        if "SaveVideo" in kinds:
+            frames = graph["empty"]["inputs"]["length"]; name = f"clip{n}.mp4"; f = self.tmp / name
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=64x36:rate=24:duration={frames / 24:.4f}", "-pix_fmt", "yuv420p", str(f)], check=True)
+            self.files[name] = f.read_bytes()
+            tail = [{"filename": f"tail{n}_{i}.png", "subfolder": "mvm_tail", "type": "output"} for i in range(9)]
+            for t in tail: self.files[t["filename"]] = png((n, 9, 9))
+            return {"1": {"images": [{"filename": name, "subfolder": "video", "type": "output"}], "animated": [True]}, "2": {"images": tail}}, []
+        name = f"still{n}.png"; self.files[name] = png(((n * 53) % 255, 80, 160))
+        return {"1": {"images": [{"filename": name, "subfolder": "", "type": "output"}]}}, []
+
+    def fetch(self, item, dest=None):
+        data = self.files[item["filename"]]
+        if dest: Path(dest).write_bytes(data); return dest
+        return data
+
+
+@pytest.fixture
+def mv(monkeypatch, tmp_path):
+    from plugins.videomaker import director, jobs, setup
+    from plugins.videomaker.engine import comfy, lib, shoot, song
+    monkeypatch.setattr(lib, "DATA", tmp_path / "data"); monkeypatch.setattr(lib, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(lib, "env_python", lambda: None)
+    conf = {}
+    monkeypatch.setattr(lib, "settings", lambda: conf)
+    c = Comfy(tmp_path); c.nodes = list(setup.NODES) + song.NODES
+    c.models = {"diffusion_models": ["qwen_image_2.1_int8_convrot.safetensors", shoot.ROLES["unet"][1][0]], "text_encoders": ["qwen3vl_8b_int8_convrot.safetensors", shoot.ROLES["clip"][1][0]],
+                "vae": ["qwen_image_2.1_vae_bf16.safetensors", shoot.ROLES["vvae"][1][0], shoot.ROLES["avae"][1][0]], "latent_upscale_models": [shoot.ROLES["up"][1][0]]}
+    monkeypatch.setattr(comfy, "client", lambda: (c, {}))
+    monkeypatch.setattr(shoot, "W", 64); monkeypatch.setattr(shoot, "H", 36)
+
+    def hear(files, langs=("en",)):
+        for f in files: f.with_suffix(".words.json").write_text(json.dumps(WORDS))
+    monkeypatch.setattr(song, "hear", hear)
+    monkeypatch.setattr(song, "cached", lambda repo: None)
+    told = []
+    monkeypatch.setattr(jobs, "_tell", lambda job, name, text, images=(): told.append((job.get("chat"), text, len(images))) if job.get("chat") else None)
+    for fn in ("_row", "_row_tick", "_row_end"): monkeypatch.setattr(jobs, fn, lambda *a, **k: None)
+    monkeypatch.setattr(jobs, "_start", lambda: None)                 # no worker thread: a test runs the job itself
+    monkeypatch.setattr(setup, "_env", lambda: "missing")
+    setup._nodes[:] = [0.0, None]; setup._dl.update(running=False, error="", stop=False)
+    comfy.go()
+    ns = type("MV", (), {})(); ns.jobs, ns.lib, ns.setup, ns.director, ns.comfy, ns.c, ns.conf, ns.told, ns.tmp = jobs, lib, setup, director, comfy, c, conf, told, tmp_path
+    jobs.picture_put("her", png((200, 150, 120), (80, 160)))
+    return ns
+
+
+def new(mv, text=FILE, secs=20):
+    name = mv.jobs.create("Test Song", text)
+    f = mv.lib.video_dir(name) / "song.flac"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=330:duration={secs}", str(f)], check=True)
+    return name
+
+
+def run(mv, name, upto="video", **kw):
+    mv.jobs.queue(name, upto, **kw); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    try: mv.jobs._run(job)
+    finally: mv.jobs._now[0] = None
+    return mv.jobs.state(name)
+
+
+# -- the file and its two views ----------------------------------------------------------------------------------
+
+def test_the_form_writes_the_file_in_one_layout_and_reads_it_back_the_same(mv):
+    from plugins.videomaker.engine import spec
+    d = spec.raw(FILE); text = spec.dump(d)
+    assert spec.dump(spec.raw(text)) == text and "lyrics: |" in text and text.index("title:") < text.index("song:") < text.index("cast:") < text.index("shots:")
+    assert [s["name"] for s in spec.raw(text)["shots"]] == ["open", "verse", "cut", "chorus"]
+    d["shots"][1].update(mute=False, refs=False, reverse=False, hold="", singer=None)
+    again = spec.raw(spec.dump(d))["shots"][1]
+    assert again["mute"] is False and again["refs"] is False and "reverse" not in again and "hold" not in again and "singer" not in again
+
+
+def test_a_bare_on_is_read_as_at_and_what_is_wrong_is_said_by_shot(mv):
+    from plugins.videomaker.engine import spec
+    assert spec.raw("shots:\n  - on: Chorus\n    frame: x\n")["shots"][0]["at"] == "Chorus"
+    with pytest.raises(mv.lib.Wrong) as e:
+        spec.parse("title: T\nsong:\n  style: pop\n  lyrics: la\ncast:\n  a:\n    ref: nobody\nshots:\n  - name: one\n    frame: '{b} stands'\n    shot: huge\n    hold: 99\n", "t")
+    words = str(e.value)
+    for part in ("no picture named 'nobody'", "{b} is not in cast or places", "'huge' is not one of", "hold: 3 to 60"):      # a missing look or at: is filled in, not refused
+        assert part in words
+    with pytest.raises(mv.lib.Wrong, match="not valid YAML"): spec.raw("title: [unclosed")
+    with pytest.raises(mv.lib.Wrong, match="no song has been brought"): spec.parse(FILE, "nothing_here")
+    with pytest.raises(mv.lib.Wrong, match="fields of its own"): spec.raw("cast:\n  her: a tall woman\n")
+    with pytest.raises(mv.lib.Wrong, match="should be a list"): spec.raw("shots: 5\n")
+    with pytest.raises(mv.lib.Wrong) as e: spec.parse("title: T\nsong: {style: pop, lyrics: la}\ncast: {Mira: {look: x}, no: {look: y}}\nshots: [{at: 0, frame: x}]\n", "t")
+    assert "the name 'Mira' will not do" in str(e.value) and "the name 'False' will not do" in str(e.value)
+    assert spec.seconds(float("nan")) is None and spec.seconds("inf") is None and spec.seconds("1:06") == 66
+
+
+LYRICS = FILE.split("lyrics: |\n")[1].split("film:")[0]
+
+
+def test_a_file_of_only_words_still_makes_a_video_and_says_what_was_filled_in(mv):
+    from plugins.videomaker.engine import plan, spec
+    sp = spec.parse("song:\n  lyrics: |\n" + LYRICS, "bare")
+    assert sp["title"] == "Bare" and sp["cast"]["singer"]["look"] == spec.LOOK and "female lead vocal" in sp["song"]["style"]
+    assert [s["name"] for s in sp["shots"]] == ["part_1", "part_2", "part_3"] and all(s["frame"] for s in sp["shots"])
+    assert any("song.style" in f for f in sp["filled"]) and any("shots: none written" in f for f in sp["filled"])
+    p = plan.build(sp, WORDS, 20.0)
+    assert [round(t["start"]) for t in p["takes"] if t["alt"] == 0] == [0, 4, 12] and not p["moved"]       # one shot for each section, in turn
+
+
+def test_a_shot_with_no_room_or_no_place_is_moved_or_left_out_and_said(mv):
+    from plugins.videomaker.engine import plan, spec
+    shots = """shots:
+  - name: roof_wide
+    at: 0
+    frame: "A roof. No people."
+  - name: her_wide
+    at: 0
+    frame: "{her} on the roof."
+  - name: typo
+    at: Chrous
+    frame: "{her} sings."
+  - name: late
+    at: 19.5
+    frame: "{her} waves."
+"""
+    sp = spec.parse(FILE.split("shots:")[0].replace("  file: true\n", "  style: pop\n") + shots, "teri")
+    p = plan.build(sp, WORDS, 20.0); by = {m["shot"]: m for m in p["moved"]}
+    assert by["her_wide"]["at"] == 5.0 and by["typo"]["lost"] == "Chrous" and "dropped" in by["late"]
+    starts = {t["shot"]: t["start"] for t in p["takes"] if t["alt"] == 0}
+    assert starts["roof_wide"] == 0 and starts["her_wide"] == 5.0 and starts["typo"] >= 7 and "late" not in starts
+    assert "MOVED" in plan.table(p) and "LEFT OUT" in plan.table(p)
+
+
+def test_a_reprise_takes_its_picture_and_its_people_from_the_shot_it_names(mv):
+    from plugins.videomaker.engine import spec
+    name = new(mv, FILE + "  - name: again\n    at: Stay with me\n    still: chorus\n    action: She smiles.\n")
+    sp = spec.load(name); again = sp["shots"][-1]
+    assert again["still"] == "chorus" and again["who"] == ["her"] and "close-up" in again["frame"]
+    assert again["kind"] == next(s for s in sp["shots"] if s["name"] == "chorus")["kind"] != "scene"     # framed as its picture is, not as a scene
+    with pytest.raises(mv.lib.Wrong, match="not the name of another shot"): spec.parse(FILE + "  - name: z\n    at: 18\n    still: nope\n", name)
+
+
+def test_a_save_from_a_page_that_is_behind_is_refused_and_a_half_written_file_is_kept(mv):
+    name = new(mv); text, rev = mv.jobs.read(name)
+    r = mv.jobs.save(name, text.replace("Test Song", "Other"), was=rev)
+    assert r["rev"] != rev and r["error"] == ""
+    with pytest.raises(mv.lib.Wrong, match="changed since you loaded it"): mv.jobs.save(name, text, was=rev)
+    r = mv.jobs.save(name, "title: Half\nshots: []\n")                 # somebody is in the middle of writing it
+    assert "needs fixing" in r["error"] and mv.jobs.read(name)[0].startswith("title: Half")
+    with pytest.raises(mv.lib.Wrong, match="not valid YAML"): mv.jobs.save(name, "title: [")
+    assert mv.jobs.read(name)[0].startswith("title: Half")
+    r = mv.jobs.save(name, data={"title": "From the form", "song": {"style": "pop", "lyrics": "[Verse]\nla la"}, "shots": [{"at": "Verse", "frame": "A room."}]})
+    assert r["error"] == "" and "title: From the form" in mv.jobs.read(name)[0]
+
+
+def test_names_are_looked_up_never_joined_into_a_path(mv):
+    name = new(mv)
+    assert mv.jobs.must("../" + name) == name                          # a name is reduced to a-z, 0-9 and _ and then looked up: it can only ever be a video
+    for bad in ("..", "_pictures", "", "nope"):
+        with pytest.raises(mv.lib.Wrong): mv.jobs.must(bad)
+        assert mv.jobs.file(bad, "video", "x.mp4") is None
+    assert mv.jobs.file(name, "video", "../video.yaml") is None and mv.jobs.file(name, "nothing", "x") is None
+    run(mv, name, "stills"); small = mv.jobs.file(name, "small", "verse-1.png")
+    assert small.suffix == ".jpg" and small.parent.name == "small" and mv.jobs.file(name, "small", "../verse-1.png") is None and mv.jobs.view(name)["shots"]["verse"]["drafts"][0]["full"].count("/still/") == 1
+    assert mv.lib.picture("../her") is None or mv.lib.picture("../her").parent == mv.lib.pictures()
+    two = mv.jobs.create("Test Song")
+    assert two == "test_song_2" and mv.jobs.read(two)[0].startswith("title: Test Song")
+
+
+# -- the plan ----------------------------------------------------------------------------------------------------
+
+def test_a_maker_that_cannot_carry_a_take_on_gets_short_takes_each_from_a_still(mv):
+    from plugins.videomaker.engine import plan, spec
+    sp = spec.load(new(mv))
+    built = plan.build(sp, WORDS, 20.0)
+    own = plan.build(sp, WORDS, 20.0, {"lips": False, "carry": False, "clip": 3.0})
+    span = lambda t: sum(s["secs"] for s in t["stretches"])
+    assert all(len(t["stretches"]) == 1 and span(t) <= 4.0 and t["lead"] == 0 for t in own["takes"]) and len(own["takes"]) > len(built["takes"])      # a cut may wait up to a second for a gap in the words
+    assert abs(sum(span(t) for t in own["takes"]) - own["end"]) < 1e-4 and abs(sum(span(t) for t in built["takes"]) - built["end"]) < 1e-4
+    assert [t["name"] for t in built["takes"] if t["shot"] == "chorus"] == ["chorus"]
+
+
+def test_a_shot_is_one_take_whatever_its_kind_and_an_old_hold_still_cuts(mv):
+    from plugins.videomaker.engine import plan, spec
+    mv.conf["longest_take"] = 60                                                          # takes this long allowed: the 24 s default has its own test
+    long_words = WORDS + [["la", 20.0 + i, 20.4 + i] for i in range(20)]
+    text = FILE.replace("Stay with me tonight", "Stay with me tonight\n    " + " ".join(["la"] * 20))
+    name = new(mv, text); sp = spec.load(name)
+    one = [t for t in plan.build(sp, long_words, 44.0)["takes"] if t["shot"] == "chorus"]      # a close shot of ~24 s: no timer of its kind
+    sp["shots"][-1]["hold"] = 9.0
+    held = [t for t in plan.build(sp, long_words, 44.0)["takes"] if t["shot"] == "chorus"]
+    assert len(one) == 1 and len(one[0]["stretches"]) > 1 and len(held) > 1
+    assert len(plan.split(0, 3 * 130, 60.0, 0.0, [], False)) == 3                             # 60 s a take: 130 s is cut in three
+    assert len(plan.split(0, 3 * 30, plan.LONGEST, 0.0, [], False, n=3)) == 3
+
+
+# -- a job from start to end -------------------------------------------------------------------------------------
+
+def test_a_video_is_made_and_a_second_run_makes_nothing_again(mv):
+    name = new(mv); st = run(mv, name, "stills")
+    assert st["status"] == "done" and not st.get("made")
+    v = mv.jobs.view(name)
+    assert [len(v["shots"][n]["drafts"]) for n in ("open", "verse", "cut", "chorus")] == [2, 2, 2, 2] and len(v["cards"]["her"]["fig"]["drafts"]) == 2 and v["video"] is None
+    stills = len(mv.c.runs)
+    st = run(mv, name)
+    assert st["status"] == "done" and st["made"] and st["watched"] is False and st["rev"] == v["rev"], st.get("error")
+    v = mv.jobs.view(name); final = mv.jobs.file(name, "video", f"{name}.mp4")
+    assert final and abs(mv.lib.seconds(final) - v["video"]["secs"]) < 0.2 and v["thumb"] and (mv.lib.video_dir(name) / "report.md").exists()
+    assert v["shots"]["verse"]["takes"][0]["start"] > 3 and v["shots"]["cut"]["takes"][0]["secs"] == 2.0
+    assert len(mv.c.runs) > stills and any(n.endswith(".wav") for n in mv.c.uploads)
+    made = len(mv.c.runs); run(mv, name)
+    assert len(mv.c.runs) == made                                        # everything was there already
+    assert not (mv.lib.video_dir(name) / "stills").exists() and (mv.lib.work_dir(name) / "stills").is_dir()   # the heavy things are where backups skip them
+
+
+def test_only_the_shot_asked_for_is_filmed_again_and_a_pick_refilms_its_takes(mv):
+    name = new(mv); run(mv, name); made = len(mv.c.runs)
+    mv.jobs.verdict(name, "chorus", False, "her face changed"); mv.jobs.verdict(name, "verse", True); mv.jobs.watched(name, True)
+    st = run(mv, name, shots_again=["chorus"])
+    assert len(mv.c.runs) == made + 1 and "chorus" not in st["notes"] and st["notes"]["verse"]["person"]["ok"] is True and st["watched"] is False
+    mv.jobs.pick(name, "verse", 2); made = len(mv.c.runs)
+    run(mv, name)
+    assert len(mv.c.runs) == made + 1 and mv.jobs.view(name)["shots"]["verse"]["picked"] == 2
+    made = len(mv.c.runs); run(mv, name, stills_again=["open"])
+    assert len(mv.c.runs) == made + 3                                    # two drafts drawn anew, one take filmed from the new picture
+    with pytest.raises(mv.lib.Wrong, match="drafts 1 to 2"): mv.jobs.pick(name, "verse", 5)
+    with pytest.raises(mv.lib.Wrong, match="not a shot of this video"): mv.jobs.queue(name, shots_again=["nope"])
+
+
+def test_a_file_that_needs_fixing_is_refused_when_asked_and_an_anchor_found_nowhere_is_placed_and_said(mv):
+    name = new(mv); mv.jobs.save(name, FILE.replace("at: Chorus", "at: Bridge"))
+    st = run(mv, name)                                                  # the anchor is only known to be wrong once the song is heard: some video, never none
+    assert st["status"] == "done" and "'Bridge' is no section" in (mv.lib.work_dir(name) / "plan.txt").read_text()
+    mv.jobs.save(name, "title: T\nshots: []\n")
+    with pytest.raises(mv.lib.Wrong, match="needs fixing"): mv.jobs.queue(name)
+    assert mv.jobs._queue() == []
+
+
+def test_stop_ends_the_job_and_shutdown_leaves_it_to_go_on_later(mv):
+    name = new(mv); mv.c.gate = threading.Event()
+    mv.jobs.queue(name); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    t = threading.Thread(target=mv.jobs._run, args=(job,)); t.start()
+    for _ in range(200):
+        if mv.c.runs or mv.comfy._pid[0]: break
+        threading.Event().wait(0.05)
+    with pytest.raises(mv.lib.Wrong, match="already being made"): mv.jobs.queue(name)
+    mv.jobs.stop(name); mv.c.gate.set(); t.join(30); mv.jobs._now[0] = None
+    assert mv.jobs.state(name)["status"] == "stopped" and mv.c.cancelled
+    # Sapphire stopping is not a person's Stop: the state stays 'running' and resume() queues it again
+    mv.c.gate = threading.Event(); mv.jobs.queue(name); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    t = threading.Thread(target=mv.jobs._run, args=(job,)); t.start()
+    for _ in range(200):
+        if mv.comfy._pid[0]: break
+        threading.Event().wait(0.05)
+    mv.jobs.shutdown(); mv.c.gate.set(); t.join(30); mv.jobs._now[0] = None
+    assert mv.jobs.state(name)["status"] == "running"
+    mv.jobs._alive[0] = True; mv.jobs.resume()
+    assert [j["video"] for j in mv.jobs._queue()] == [name]
+
+
+def _pause_mid(mv, target, job, monkeypatch):
+    """Run a job on a thread, pause once ComfyUI is working on it, and return what pause() said."""
+    monkeypatch.setattr(mv.jobs, "_start", lambda: None); mv.c.gate = threading.Event(); mv.jobs._now[0] = job
+    def go():
+        try: target(job)
+        finally: mv.jobs._now[0] = None
+    t = threading.Thread(target=go); t.start()
+    for _ in range(200):
+        if mv.comfy._pid[0]: break
+        threading.Event().wait(0.05)
+    threading.Timer(0.5, mv.c.gate.set).start(); r = mv.jobs.pause(); t.join(30)
+    return r
+
+
+def test_pause_puts_the_job_back_holds_the_queue_and_frees_the_card_resume_lets_it_go_on(mv, monkeypatch):
+    name = new(mv); mv.jobs.queue(name, shots_again=()); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([])
+    r = _pause_mid(mv, mv.jobs._run, job, monkeypatch)
+    assert r["words"].startswith("Paused") and mv.jobs.paused() and mv.jobs.state(name)["status"] == "paused"
+    q = mv.jobs._queue(); assert q == [{k: v for k, v in job.items() if k not in ("stop", "pause")}] and q[0]["id"] == job["id"]
+    with pytest.raises(mv.lib.Wrong, match="already being made"): mv.jobs.queue(name)
+    mv.jobs.resume_queue(); assert not mv.jobs.paused(); mv.jobs.stop(name); assert mv.jobs._queue() == []
+    # a set: the set goes back, its song does not (it goes on with the set); Stop on the paused set clears the song's pause
+    a = new(mv); sname, sets = make_set(mv, a); mv.jobs.set_queue(sname); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([])
+    _pause_mid(mv, mv.jobs._run_set, job, monkeypatch)
+    assert sets.state(sname)["status"] == "paused" and mv.jobs.state(a)["status"] == "paused"
+    assert mv.jobs._queue() == [{"set": sname, "id": job["id"]}]
+    mv.jobs.set_stop(sname); assert mv.jobs._queue() == [] and mv.jobs.state(a)["status"] == "stopped"
+    mv.jobs.resume_queue()
+
+
+def test_deleting_takes_the_file_and_everything_made_for_it(mv):
+    name = new(mv); run(mv, name, "stills")
+    mv.jobs.delete(name)
+    assert name not in mv.jobs.names() and not mv.lib.video_dir(name).exists() and not mv.lib.work_dir(name).exists() and mv.lib.pictures().is_dir()
+
+
+# -- another maker -----------------------------------------------------------------------------------------------
+
+def test_a_stills_workflow_with_no_picture_input_draws_from_words_and_says_what_is_lost(mv, monkeypatch):
+    from plugins.videomaker.engine import stills
+    seen = []; flow = mv.tmp / "p.json"; flow.write_text("{}")
+    cfm = type("cf", (), {"pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: ({"1": {"class_type": "SaveImage", "inputs": {}}}, {})),
+                          "kind": staticmethod(lambda g: "image"), "image_slots": staticmethod(lambda g, m: []), "ComfyError": RuntimeError,
+                          "plan": staticmethod(lambda c, g, m, name, prompt, seed, shape, extras, pics: (seen.append((prompt, shape, pics)), ({"1": {"class_type": "SaveImage", "inputs": {}}}, [], None))[1]),
+                          "outputs_of": staticmethod(mv.comfy.cf().outputs_of)})
+    monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["stills_workflow"] = "mine"
+    m = stills.maker()
+    assert m["maker"] == "own:mine" and m["slots"] == 0 and "differ from shot to shot" in m["note"]
+    name = new(mv); st = run(mv, name, "stills")
+    assert st["status"] == "done" and st["makers"] == [m["note"]]
+    assert all(pics is None for _, _, pics in seen) and not any("image 1" in p for p, _, _ in seen) and len(seen) == 8     # no cards, four stills of two drafts
+    assert mv.jobs.view(name)["cards"]["her"]["fig"]["drafts"] == []
+
+
+def test_every_still_is_told_to_spell_its_lettering_and_old_stills_are_not_redrawn_for_it(mv, tmp_path):
+    from plugins.videomaker.engine import stills
+    import io; from PIL import Image
+    buf = io.BytesIO(); Image.new("RGB", (8, 8)).save(buf, format="PNG")
+    seen = []; f = {"draw": lambda f, p, seed, size, refs: (seen.append(p), buf.getvalue())[1], "key": "k"}
+    assert stills.one(f, tmp_path, "a", "A street.", (8, 8), [], 1, (), lambda *_: 0)
+    assert seen == ["A street." + stills.LETTERING] and "correctly spelled" in seen[0]
+    assert mv.lib.read_json(tmp_path / "a.json")["prompt"] == "A street."         # the key is the shot's own words
+    assert not stills.one(f, tmp_path, "a", "A street.", (8, 8), [], 1, (), lambda *_: 0)
+    from plugins.videomaker import director
+    assert "gibberish" in director.still_look("normal") and "gibberish" not in director.still_look("easy")
+
+
+def test_a_dark_line_the_drawer_leaves_along_an_edge_never_reaches_the_still(mv, tmp_path):
+    """Qwen-Image now and then decodes a dark top row; on a beach sky the video model filmed it as a black rule."""
+    import io; import numpy as np; from PIL import Image
+    from plugins.videomaker.engine import stills
+    img = Image.new("RGB", (1344, 736), (230, 220, 180)); img.paste((20, 20, 20), (0, 0, 1344, 1))
+    buf = io.BytesIO(); img.save(buf, format="PNG")
+    f = {"draw": lambda *a: buf.getvalue(), "key": "k"}
+    assert stills.one(f, tmp_path, "sky", "A beach.", (1344, 736), [], 1, (), lambda *_: 0)
+    out = Image.open(tmp_path / "sky-1.png"); a = np.asarray(out.convert("L")).astype(float)
+    assert out.size == (1344, 736) and abs(a[0].mean() - a[40].mean()) < 3
+
+
+def test_a_video_workflow_must_start_from_a_picture(mv, monkeypatch):
+    from plugins.videomaker.engine import shoot
+    flow = mv.tmp / "p.json"; flow.write_text("{}")
+    cfm = type("cf", (), {"pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: ({}, {})), "kind": staticmethod(lambda g: "video"),
+                          "image_slots": staticmethod(lambda g, m: []), "controls": staticmethod(lambda g, m: [])})
+    monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["video_workflow"] = "t2v"
+    with pytest.raises(mv.lib.Wrong, match="takes no picture"): shoot.maker()
+    cfm.image_slots = staticmethod(lambda g, m: ["3"]); cfm.controls = staticmethod(lambda g, m: [{"name": "Duration", "value": 6, "min": 1.5, "max": 24, "whole": False}])
+    m = shoot.maker()
+    assert m["lips"] is False and m["carry"] is False and m["clip"] == 6.0 and m["length"]["name"] == "Duration" and "takes no sound" in m["note"]
+    cfm.controls = staticmethod(lambda g, m: [{"name": "Frames", "value": 121, "min": 30, "max": 484, "whole": True}, {"name": "Frame Rate", "value": 24}])
+    assert shoot.maker()["clip"] == 5.0 and shoot.maker()["length"]["frames"] is True
+
+
+def test_a_video_workflow_that_loads_a_sound_is_given_the_song_where_the_take_is(mv, monkeypatch):
+    from plugins.videomaker.engine import shoot
+    flow = mv.tmp / "s2v.json"; flow.write_text("{}")
+    graph = {"3": {"class_type": "LoadImage", "inputs": {"image": "x.png"}}, "9": {"class_type": "LoadAudio", "inputs": {"audio": "their_song.mp3"}},
+             "10": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["9", 0], "start_index": 12.5, "duration": 5}}}
+    cfm = type("cf", (), {"pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: (graph, {})), "kind": staticmethod(lambda g: "video"),
+                          "image_slots": staticmethod(lambda g, m: ["3"]), "controls": staticmethod(lambda g, m: [{"name": "Duration", "value": 5}]),
+                          "plan": staticmethod(lambda c, g, meta, *a: (json.loads(json.dumps(g)), [], None))})
+    monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["video_workflow"] = "s2v"
+    m = shoot.maker()
+    assert m["lips"] is True and m["lead"] is False and m["sound"] == ["9"] and "given the song" in m["note"]
+    ran = []
+    monkeypatch.setattr(mv.comfy, "run", lambda g, video=False: ran.append(g) or [{"kind": "video", "filename": "v.mp4"}])
+    monkeypatch.setattr(mv.comfy, "fetch", lambda item, dest: Path(dest).write_bytes(b"mp4"))
+    song = mv.tmp / "song.flac"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(song)], check=True)
+    still = mv.tmp / "still.png"; still.write_bytes(png())
+    shoot.own(m, "verse", 5.0, "She sings.", still, 1, mv.tmp / "verse.raw.mp4", song, 7.0)
+    g = ran[-1]
+    assert g["9"]["inputs"]["audio"] == mv.c.uploads[-1] and mv.c.uploads[-1].endswith(".wav") and g["10"]["inputs"]["start_index"] == 0
+    assert not (mv.tmp / "verse.raw.wav").exists()
+    monkeypatch.setattr(shoot, "sound", lambda g: [])
+    assert shoot.maker()["lips"] is False
+
+
+def test_ltx_2_3_is_the_same_film_loaded_from_its_own_files_and_asks_for_no_account(mv):
+    from plugins.videomaker.engine import shoot
+    mv.conf["video_model"] = "ltx-2.3"
+    mv.c.models.update({f: mv.c.models.get(f, []) + [n[0]] for f, n in shoot.ROLES23.values()})
+    mv.c.nodes += mv.setup.NODES23
+    c = mv.setup.check()
+    assert c["video"]["ok"] and c["video"]["gated"] is False and c["video_title"] == "LTX-2.3"
+    assert {f["url"] for f in c["video"]["files"]} >= {"https://huggingface.co/Lightricks/LTX-2.3-fp8/resolve/main/ltx-2.3-22b-dev-fp8.safetensors"}
+    m = shoot.maker(); assert m["key"] == "ltx-2.3" and m["lips"] and m["carry"]
+    name = new(mv); run(mv, name)
+    g = next(g for g in mv.c.runs if "SaveVideo" in {n["class_type"] for n in g.values()})
+    kinds = {n["class_type"] for n in g.values()}
+    assert {"CheckpointLoaderSimple", "LoraLoaderModelOnly", "LTXVAudioVAELoader", "LTXAVTextEncoderLoader"} <= kinds and "UNETLoader" not in kinds
+    assert g["dec"]["inputs"]["vae"] == ["ck", 2] and g["unet"]["inputs"]["strength_model"] == 0.5
+    mv.conf["video_model"] = "ltx-2.5"; assert shoot.maker()["key"] == "" and mv.setup.check()["video"]["gated"] is True
+
+
+# -- her tools ---------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def tool(mv, monkeypatch):
+    import plugins.videomaker.tools.video_tools as t
+    monkeypatch.setattr(t, "_private", lambda: False); monkeypatch.setattr(t, "_chat", lambda: "trinity")
+    monkeypatch.setattr(mv.setup, "missing_words", lambda *a, **k: "")
+    return lambda fn, **a: t.execute(fn, a)
+
+
+def test_she_writes_makes_looks_and_is_told_when_it_ends(mv, tool):
+    text, ok = tool("video_guide")
+    assert ok and "## The file" in text and "her" in text.split("Pictures a cast member")[1]
+    text, ok = tool("video_write", title="Test Song", file=FILE)
+    assert ok and "cannot be made yet" in text and "no song has been brought" in text      # saved, and told what it still needs
+    name = "test_song"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(mv.lib.video_dir(name) / "song.flac")], check=True)
+    text, ok = tool("video_write", name=name, file=FILE)
+    assert ok and "The file is good" in text
+    text, ok = tool("video_make", name=name, upto="stills")
+    assert ok and "told when it ends" in text and mv.jobs._queue()[0]["chat"] == "trinity"
+    job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._run(job)
+    assert mv.told[-1][0] == "trinity" and "stills are drawn" in mv.told[-1][1] and mv.told[-1][2] == 1
+    out, ok = tool("video_look", name=name, what="stills")
+    assert ok and len(out["images"]) == 1
+    assert tool("video_pick", name=name, still="verse", draft=2)[1]
+    tool("video_make", name=name); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._run(job)
+    assert "the video is made" in mv.told[-1][1] and "A person has to watch" in mv.told[-1][1] and mv.told[-1][2] >= 1
+    out, ok = tool("video_look", name=name, what="chorus")
+    assert ok and len(out["images"]) == 1
+    text, ok = tool("video_read", name=name)
+    assert ok and "- chorus:" in text and "not yet watched by a person" in text and f"{name}.mp4" in text
+    assert tool("video_note", name=name, shot="chorus", ok=False, why="camera moved in")[1] and mv.jobs.state(name)["notes"]["chorus"]["her"]["by"] == "her"
+    text, ok = tool("video_read")
+    assert ok and "test_song" in text
+    text, ok = tool("video_redo", name=name, shots=["verse"])
+    assert ok and mv.jobs._queue()[0]["shots"] == ["verse"] and mv.jobs._queue()[0]["upto"] == "video"
+    assert tool("video_look", name=name, what="nope")[1] is False and tool("video_read", name="nope")[1] is False
+
+
+def test_nothing_is_made_or_read_from_a_private_chat(mv, monkeypatch):
+    import plugins.videomaker.tools.video_tools as t
+    monkeypatch.setattr(t, "_private", lambda: True)
+    for fn in ("video_guide", "video_read", "video_write", "video_make"):
+        text, ok = t.execute(fn, {"name": "x", "file": FILE})
+        assert not ok and "private chat" in text
+    assert mv.jobs.names() == []
+
+
+# -- writing from an idea ----------------------------------------------------------------------------------------
+
+def test_the_model_is_shown_what_its_file_needs_and_an_unfinished_one_is_kept(mv):
+    good = FILE.replace("  file: true\n", "  style: pop\n"); asked = []
+
+    def ask(messages):
+        asked.append(messages[-1]["content"])
+        return "Here it is:\n```yaml\n" + (good if len(asked) > 1 else good.replace("shot: close", "shot: huge")) + "```\n"
+    text = mv.director.write("a test", ask=ask)
+    assert text == good and len(asked) == 2 and "'huge' is not one of" in asked[1]
+    with pytest.raises(mv.director.Unfinished) as e: mv.director.write("a test", ask=lambda m: "```yaml\ntitle: T\nshots: []\n```")
+    assert e.value.text.startswith("title: T")
+    mv.conf["house_rules"] = "Never show the street sign."
+    assert "Never show the street sign." in mv.director.guide() and "her" in mv.director.guide()
+
+
+# -- setup -------------------------------------------------------------------------------------------------------
+
+def test_the_checklist_says_what_is_missing_and_where_it_would_go(mv, tmp_path):
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints")}
+    mv.c.models = {k: [m for m in v if "ltx" not in m] for k, v in mv.c.models.items()}
+    c = mv.setup.check()
+    assert c["comfy"]["ok"] and c["nodes"]["ok"] and c["stills"]["ok"] and not c["video"]["ok"] and c["video"]["can_download"] and c["video"]["gb"] == 39.8
+    assert not c["ready"] and not c["song"]["ok"] and c["song"]["can_download"] and c["song"]["gb"] == 7.8 and c["pictures"] == ["her"]
+    assert c["song"]["files"][0]["url"] == "https://huggingface.co/Comfy-Org/YuE2/resolve/main/checkpoints/yue2_3b_bf16.safetensors"      # the song model goes into ComfyUI too
+    mv.conf["song_precision"] = "int8"; assert mv.setup.check()["song"]["files"][0]["name"] == "yue2_3b_int8_convrot.safetensors"; mv.conf.clear()
+    assert all(f["url"].startswith("https://huggingface.co/Lightricks/LTX-2.5/resolve/main/") and f["to"] for f in c["video"]["files"])
+    assert "the video model" in mv.setup.missing_words()
+    with pytest.raises(mv.lib.Wrong, match="Hugging Face account"): mv.setup.download("video")
+    mv.c.url = "http://192.168.1.20:8188"                               # ComfyUI on another computer: nothing can be written from here
+    c = mv.setup.check()
+    assert not c["video"]["can_download"] and "another computer" in c["video"]["words"]
+    assert not c["song"]["can_download"] and "another computer" in c["song"]["words"] and c["song"]["files"][0]["folder"] == "checkpoints"      # told where it goes, with its link
+    mv.c.url = "http://127.0.0.1:8188"; mv.c.nodes = list(mv.setup.NODES); mv.setup._nodes[:] = [0.0, None]
+    c = mv.setup.check(); assert c["nodes"]["ok"] and "no YuE2" in c["song"]["words"] and "song" not in [t["what"] for t in c["todo"]]      # a ComfyUI before YuE2: told to update, nothing fetched for it
+    mv.c.nodes = ["KSampler"]; mv.setup._nodes[:] = [0.0, None]
+    assert "too old" in mv.setup.check()["nodes"]["words"]
+
+
+def test_a_model_file_is_picked_up_where_it_left_off_and_never_written_over(mv, tmp_path, monkeypatch):
+    from core import net
+    whole = bytes(range(256)) * 40; calls = []
+
+    class R:
+        def __init__(self, code, body=b"", total=None): self.status_code, self.body, self.headers = code, body, {"Content-Length": str(len(body) if total is None else total)}
+        def iter_content(self, n): yield self.body
+
+    def get(url, headers=None, **kw):
+        calls.append(dict(headers or {})); at = int((headers or {}).get("Range", "bytes=0-")[6:-1])
+        if len(calls) == 1: return R(200, whole[:3000], total=len(whole))        # the line drops after 3000 bytes
+        return R(206, whole[at:])
+    monkeypatch.setattr(net, "get", get); monkeypatch.setattr(mv.setup.time, "sleep", lambda s: None)
+    mv.conf["hf_token"] = "hf_test"; f = {"to": str(tmp_path), "name": "m.safetensors", "url": "https://huggingface.co/x/resolve/main/m.safetensors"}
+    mv.setup._fetch(f, lambda done, total: None)
+    assert (tmp_path / "m.safetensors").read_bytes() == whole and not (tmp_path / "m.safetensors.part").exists()
+    assert calls[1]["Range"] == "bytes=3000-" and all(c["Authorization"] == "Bearer hf_test" for c in calls)
+    n = len(calls); mv.setup._fetch(f, lambda done, total: None)
+    assert len(calls) == n                                               # there already: left alone
+    monkeypatch.setattr(net, "get", lambda url, **kw: R(401))
+    with pytest.raises(mv.lib.Wrong, match="press Agree"): mv.setup._fetch({**f, "name": "gated.safetensors"}, lambda d, t: None)
+
+
+# -- found by the review --------------------------------------------------------------------------------------------
+
+def test_a_file_nobody_foresaw_still_opens_and_says_so(mv):
+    name = new(mv)
+    lib_text = "title: T\nsong: {style: pop, lyrics: la}\ncast:\n  her: [x]\nshots: []\n"
+    mv.lib.write(mv.lib.video_dir(name) / "video.yaml", lib_text)        # written by hand, past every check
+    v = mv.jobs.view(name)
+    assert v["data"] is None and "fields of its own" in v["error"] and v["text"] == lib_text
+    mv.lib.write(mv.lib.video_dir(name) / "video.yaml", "title: T\nsong: {style: pop, lyrics: la}\nshots:\n  - {at: .nan, frame: x}\n")
+    assert mv.jobs.view(name)["name"] == name                           # whatever it holds, the page gets an answer
+
+
+def test_a_job_taken_up_again_does_not_redo_what_it_already_redid(mv):
+    name = new(mv); run(mv, name); made = len(mv.c.runs)
+    mv.jobs.queue(name, shots_again=["chorus"], stills_again=["open"]); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([])
+    mv.jobs._run(dict(job)); once = len(mv.c.runs)
+    assert once == made + 4                                             # two drafts of one still, the take from it, and the chorus
+    mv.jobs._run(dict(job))                                             # the same job again, as after a restart half way
+    assert len(mv.c.runs) == once
+    run(mv, name, shots_again=["chorus"])                               # asked anew: another job, done once more
+    assert len(mv.c.runs) == once + 1
+
+
+def test_a_shot_with_no_name_and_a_reprise_show_and_pick_their_stills(mv):
+    text = FILE.replace("  - name: open\n", "  - ").replace("    at: Intro", "at: Intro", 1) + "  - name: again\n    at: Stay with me\n    still: chorus\n    action: She smiles.\n"
+    name = new(mv, text); run(mv, name, "stills"); v = mv.jobs.view(name)
+    assert len(v["shots"]["s01"]["drafts"]) == 2 and v["shots"]["again"]["src"] == "chorus" and len(v["shots"]["again"]["drafts"]) == 2
+    assert mv.jobs.pick(name, "again", 2)["chorus"] == 2 and mv.jobs.view(name)["shots"]["again"]["picked"] == 2
+    made = len(mv.c.runs); mv.jobs.queue(name, "stills", stills_again=["again"])
+    assert mv.jobs._queue()[0]["stills"] == ["chorus"]
+    mv.jobs._save_queue([]); mv.jobs.put(name, status="done")
+    text2 = text + "  - name: song\n    at: 17.4\n    frame: A room.\n"       # a shot may be called song: the song's pick has a key of its own
+    mv.jobs.save(name, text2); mv.jobs.pick(name, "song", "given_x") if False else None
+    run(mv, name, "stills"); assert mv.jobs.view(name)["shots"]["song"]["picked"] == 1 and len(mv.c.runs) == made + 2
+
+
+def test_more_drafts_draws_only_the_new_ones(mv):
+    name = new(mv); run(mv, name, "stills"); made = len(mv.c.runs)
+    first = (mv.lib.work_dir(name) / "stills" / "verse-1.png").read_bytes()
+    mv.jobs.save(name, FILE.replace("film: Plain test look", "film: Plain test look\ndrafts: 3"))
+    run(mv, name, "stills")
+    assert len(mv.c.runs) == made + 4 and (mv.lib.work_dir(name) / "stills" / "verse-1.png").read_bytes() == first      # one more for each of four shots; cards stay at two
+
+
+def test_a_whole_part_file_is_kept_when_the_server_has_nothing_more_to_send(mv, tmp_path, monkeypatch):
+    from core import net
+
+    class R:
+        status_code, headers = 416, {"Content-Range": "bytes */5"}
+    (tmp_path / "w.safetensors.part").write_bytes(b"12345")
+    monkeypatch.setattr(net, "get", lambda url, **kw: R())
+    mv.setup._fetch({"to": str(tmp_path), "name": "w.safetensors", "url": "https://huggingface.co/x/resolve/main/w.safetensors"}, lambda d, t: None)
+    assert (tmp_path / "w.safetensors").read_bytes() == b"12345"
+
+
+def test_a_second_download_is_refused_while_the_first_is_being_checked(mv, monkeypatch):
+    seen = []
+
+    def slow(what, c=None):
+        seen.append(mv.setup._dl["running"])
+        with pytest.raises(mv.lib.Wrong, match="running already"): mv.setup.download("ears")
+        raise mv.lib.Wrong("nothing is missing")
+    monkeypatch.setattr(mv.setup, "_ready", slow)
+    with pytest.raises(mv.lib.Wrong, match="nothing is missing"): mv.setup.download("stills")
+    assert seen == [True] and mv.setup._dl["running"] is False
+
+
+def test_the_shipped_test_video_is_made_at_once_refused_until_set_up_and_deleted_like_any(mv, monkeypatch):
+    from plugins.videomaker.engine import spec
+    monkeypatch.setattr(mv.setup, "missing_words", lambda upto="video", name=None: "Music videos are not set up yet (the song model).")
+    with pytest.raises(mv.lib.Wrong, match="not set up"): mv.jobs.test_video()
+    assert not mv.jobs.names()
+    monkeypatch.setattr(mv.setup, "missing_words", lambda upto="video", name=None: "")
+    name = mv.jobs.test_video(); sp = spec.load(name)
+    assert mv.jobs._queue()[0]["video"] == name and mv.jobs._queue()[0]["upto"] == "video"
+    assert {s["kind"] for s in sp["shots"]} >= {"scene", "medium", "close"} and any(s["cutaway"] for s in sp["shots"]) and any(s["still"] for s in sp["shots"])
+    assert mv.jobs.test_video() != name                                   # a second one is a second video, never the first written over
+    mv.jobs._save_queue([]); mv.jobs.delete(name); assert name not in mv.jobs.names()
+
+
+def test_what_a_job_needs_depends_on_how_far_it_goes(mv, monkeypatch):
+    name = new(mv)                                                       # a song was brought: the song model is not needed
+    base = {k: {"ok": True, "own": False, "words": ""} for k in ("plugin", "comfy", "nodes", "video", "stills", "ears", "ffmpeg", "song")}
+    monkeypatch.setattr(mv.setup, "check", lambda: {**base, "video": {"ok": False, "own": False}, "song": {"ok": False}})
+    assert mv.setup.missing_words("stills", name) == "" and "the video model" in mv.setup.missing_words("video", name)
+    assert "the song model" in mv.setup.missing_words("stills", None)
+
+
+def test_a_judge_that_reasons_first_is_given_room_to_answer(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; budgets = []
+
+    def ask(key, image, prompt, private, max_tokens):                     # GLM 5.3 Flash: its thinking comes first, and 200 tokens held only that
+        budgets.append(max_tokens)
+        if max_tokens < 1000: return "", "Eyes", "returned nothing"
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        return '{"ok": true, "why": ""}', "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    run(mv, name)
+    st = mv.jobs.state(name)
+    assert budgets and min(budgets) >= 1000 and not st.get("judge_note") and st["stills_judged"] and st["notes"]
+
+
+def test_the_judge_is_never_shown_the_fade_in_or_the_fade_out(mv, tmp_path):
+    from plugins.videomaker.engine import check
+    v = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x36:rate=24:duration=20", "-pix_fmt", "yuv420p", str(v)], check=True)
+    hide = check.fades(v); assert hide[0] == (0.0, 1.0) and abs(hide[1][0] - 17.5) < 0.1 and check.fades(v, False) == []
+    last = check.moments(12.0, 8.0, 8, hide)                                  # the last take runs into the fade-out: its frames stop before it
+    assert max(last) < 17.5 and min(check.moments(0.0, 6.0, 8, hide)) > 1.0
+
+
+def test_the_judge_the_ai_and_a_person_each_keep_their_own_note_on_a_shot(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; asked = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
+        asked.append(prompt); bad = "close-up" in prompt
+        return ('{"ok": false, "why": "the face changed by frame 6"}' if bad else 'Looks right. {"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    run(mv, name)
+    assert len(asked) == 4 and mv.jobs.state(name)["notes"]["chorus"]["ai"]["ok"] is False and mv.jobs.state(name)["notes"]["verse"]["ai"]["ok"] is True
+    mv.jobs.verdict(name, "chorus", True, by="her")                     # she says fine: the judge's word stays beside hers
+    rows = mv.jobs.view(name)["shots"]["chorus"]["notes"]
+    assert [(n["by"], n["ok"]) for n in rows] == [("her", True), ("ai", False)]
+    mv.jobs.verdict(name, "chorus", True); mv.jobs.verdict(name, "chorus", None, by="her")
+    assert [(n["by"], n["ok"]) for n in mv.jobs.view(name)["shots"]["chorus"]["notes"]] == [("person", True), ("ai", False)]
+    n = len(asked); run(mv, name, shots_again=["verse"])                # filmed anew: only that shot is judged again, and its notes start over
+    assert len(asked) == n + 1 and set(mv.jobs.state(name)["notes"]["verse"]) == {"ai"} and "person" in mv.jobs.state(name)["notes"]["chorus"]
+    mv.conf["auto_judge"] = False; run(mv, name, shots_again=["verse"])
+    assert len(asked) == n + 1
+
+
+def test_the_judge_level_sets_what_it_looks_for_and_how_many_frames_and_it_can_look_again(mv, monkeypatch):
+    from core import image_describe
+    d = mv.director; name = new(mv); mv.conf["judge"] = "eyes"; asked = []
+    assert d.frames("easy", 50) == 8 and d.frames("normal", 6) == 8 and d.frames("normal", 30) == 10 and d.frames("normal", 90) == 12 and d.frames("picky", 90) == 16
+    assert "fingers" in d.look("picky") and "fingers" not in d.look("normal") and "camera moved in" not in d.look("easy")
+    reply = ['{"ok": true, "why": ""}']
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
+        asked.append(prompt); return reply[0], "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    run(mv, name)
+    said = next(a for a in asked if "a grown woman (a blue dress)" in a)                 # who she is, written out; and that she sings
+    assert "{her}" not in said and "sings in this take" in said and "minor" not in said
+    with pytest.raises(mv.lib.Wrong, match="nothing for the judge"): mv.jobs.queue(new(mv), "judge")
+    mv.conf["judge_level"] = "picky"; reply[0] = '{"ok": false, "minor": true, "why": "six fingers in frame 3"}'; n = len(asked)
+    st = run(mv, name, "judge")                                                          # every take again, at the new level
+    assert len(asked) == 2 * n and '"minor": true when' in asked[-1] and "fingers" in asked[-1]
+    assert st["notes"]["verse"]["ai"]["minor"] is True and "flagged" in st["text"]
+    reply[0] = "I think it looks lovely!"; st = run(mv, name, "judge")                  # an answer that cannot be read is said, not lost
+    assert "could not be read" in st["judge_note"] and not any("ai" in v for v in st["notes"].values())
+    mv.conf["judge"] = ""
+    with pytest.raises(mv.lib.Wrong, match="No judge"): mv.jobs.queue(name, "judge")
+
+
+def test_a_shot_the_judge_flags_is_filmed_again_up_to_the_budget(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 2; seen = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
+        bad = "close shot of a clock" in prompt; seen.append(bad)
+        return ('{"ok": false, "why": "the clock melts"}' if bad and seen.count(True) < 3 else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name)
+    assert seen.count(True) == 3 and st["notes"]["cut"]["ai"]["ok"] is True                   # the clock cutaway: flagged, filmed again twice, fine the third time
+    assert any("Filmed again" in x and "cut" in x for x in st["makers"])
+    runs = len(mv.c.runs); seen.clear(); mv.conf["judge_redo"] = 0
+    st = run(mv, name, shots_again=["cut"])                                                    # 0: only flagged
+    assert seen.count(True) == 1 and st["notes"]["cut"]["ai"]["ok"] is False and not any("Filmed again" in x for x in st.get("makers") or [])
+    plan_ = mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")
+    assert mv.jobs._flagged_by_judge(name, plan_) == ["cut"]
+    mv.jobs.verdict(name, "cut", True)                                                            # a person said fine: never filmed again for the judge
+    assert mv.jobs._flagged_by_judge(name, plan_) == []
+
+
+def test_a_shot_the_camera_creeps_in_is_filmed_again_in_more_takes_and_kept_so(mv, monkeypatch):
+    """The same words creep the same way: the judge's flag on a push-in cuts the shot into one take more instead."""
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        bad = "A medium shot" in prompt; seen.append(bad)
+        assert '"moved": true when the camera moved in' in prompt
+        return ('{"ok": false, "moved": true, "why": "the camera pushes in"}' if bad and seen.count(True) == 1 else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name)
+    takes = [t["name"] for t in mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")["takes"] if t["shot"] == "verse"]
+    assert takes == ["verse_a", "verse_b"] and st["split"]["verse"] == [2, "auto"]
+    assert any("moved in on verse (2 takes)" in x for x in st["makers"]) and st["notes"]["verse"]["ai"]["ok"] is True
+    runs = len(mv.c.runs); run(mv, name)                                                          # kept: a later make plans it the same and films nothing
+    assert len(mv.c.runs) == runs and "verse_a" in (mv.jobs.spec.load(name)["work"] / "plan.txt").read_text()
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("    shot: medium\n", "    shot: medium\n    take: one\n"))
+    sp = mv.jobs._split(name, mv.jobs.spec.load(name))                                            # the person's own take: theirs wins
+    assert next(x for x in sp["shots"] if x["name"] == "verse")["take"] == "one"
+
+
+def test_a_take_starts_again_from_its_still_every_24_s_unless_set_and_take_one_says_it_wears(mv):
+    """Every carry wears a take's top and left edges and dulls it (the VAE, measured on a 140 s beach take)."""
+    from plugins.videomaker.engine import plan, spec
+    sp = spec.parse(FILE.replace("  file: true\n", ""), "t")
+    takes = lambda p: [t for t in p["takes"] if t["shot"] == "chorus"]
+    assert plan.longest() == 24.0
+    mv.conf["longest_take"] = 99; assert plan.longest() == 60.0
+    mv.conf["longest_take"] = "x"; assert plan.longest() == 24.0
+    mv.conf["longest_take"] = 12; assert plan.longest() == 12.0
+    sp["shots"][-1]["take"] = "one"
+    p = plan.build(sp, WORDS, 140.0)
+    worn = [m for m in p["moved"] if "worn" in m]
+    assert worn and worn[0]["shot"] == "chorus" and len(takes(p)) == 1 and "wear" in plan.moved_words(worn[0])
+    sp["shots"][-1]["take"] = "auto"; mv.conf["longest_take"] = 24
+    p = plan.build(sp, WORDS, 140.0)
+    assert len(takes(p)) >= 5 and not [m for m in p["moved"] if "worn" in m]
+    mv.conf["longest_take"] = 60                                                           # allowed, and named: every take past 24 s will wear
+    p = plan.build(sp, WORDS, 140.0)
+    assert [m["shot"] for m in p["moved"] if "worn" in m] == ["chorus"] and "Longest take" in plan.table(p)
+
+
+def test_the_frames_a_long_take_carries_are_mended_when_asked(mv, tmp_path):
+    import numpy as np; from PIL import Image
+    from plugins.videomaker.engine import shoot
+    rng = np.random.default_rng(1); a = np.full((200, 320, 3), 200, np.float32)
+    a[:30, :, :] += rng.normal(0, 40, (30, 320, 3)); a[:, :30, :] += rng.normal(0, 40, (200, 30, 3))      # a rough top and left band
+    Image.fromarray(a.clip(0, 255).astype(np.uint8)).save(tmp_path / "f.png")
+    out = np.asarray(Image.open(__import__("io").BytesIO(shoot.mend(tmp_path / "f.png", [[215.0, 1.0]] * 3))), dtype=np.float32)
+    assert out[:24, 60:].std() < 0.5 * a.clip(0, 255)[:24, 60:].std() and abs(out[100:, 100:].mean() - 215) < 2      # smoothed, and brought to the take's colours
+
+
+def test_the_lyrics_go_on_screen_as_a_track_burned_in_or_not_at_all(mv):
+    import subprocess
+    from plugins.videomaker.engine import captions, spec
+    subs = lambda f: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "s", "-show_entries", "stream=codec_name", "-of", "csv=p=0", str(f)], capture_output=True, text=True).stdout.split()
+    name = new(mv); run(mv, name); vd = mv.lib.video_dir(name)
+    srt = (vd / f"{name}.srt").read_text()
+    assert "One two three four five" in srt and " --> " in srt and (vd / f"{name}.vtt").read_text().startswith("WEBVTT")
+    assert subs(mv.lib.final(name)) == ["mov_text"] and mv.jobs.view(name)["video"]["vtt"]           # the default: a track to switch on
+    for mode, track, kept in (("burned", [], True), ("off", [], False)):
+        text, r = mv.jobs.read(name); d = spec.raw(text); d["captions"] = mode; mv.jobs.save(name, data=d, was=r)
+        assert spec.load(name)["captions"] == mode and spec.raw(spec.path(name).read_text())["captions"] == mode
+        runs = len(mv.c.runs); run(mv, name)
+        assert len(mv.c.runs) == runs and subs(mv.lib.final(name)) == track and (vd / f"{name}.srt").exists() is kept      # only the finished file is made again
+    assert captions.cues([{"text": "a", "start": 1.0, "end": 1.0}, {"text": "b", "start": 2.0, "end": 3.0}], 10) == [(1.8, 4.2, "b")]
+    with pytest.raises(mv.lib.Wrong, match="captions:"): spec.parse(FILE.replace("film: Plain", "captions: loud\nfilm: Plain"), name)
+    assert spec.parse(FILE.replace("film: Plain", "captions: off\nfilm: Plain"), name)["captions"] == "off"            # YAML's bare off
+
+
+def test_the_judge_picks_the_best_draft_of_each_still_and_draws_again_one_with_none(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; asked = []
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 2))                    # two drafts of each still
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" not in prompt: return '{"ok": true, "why": ""}', "Eyes", ""
+        asked.append(prompt); bad = "clock" in prompt and sum("clock" in a for a in asked) == 1
+        return ('{"best": 1, "ok": false, "why": "the clock melts in both"}' if bad else '{"best": 2, "ok": true, "why": "sharp"}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name, "stills"); pk = mv.jobs.picks(name)
+    assert pk["verse"] == 2 and pk["chorus"] == 2 and pk["cut"] == 2                     # its best, and the clock drawn again then picked
+    assert sum("clock" in a for a in asked) == 2 and st["stills_judged"]["cut"]["ok"] is True
+    assert "a grown woman (a blue dress)" in next(a for a in asked if "verse" in a or "medium shot" in a.lower())
+    assert mv.jobs.view(name)["shots"]["verse"]["still_note"] == {"ok": True, "best": 2, "why": "sharp"}
+    mv.jobs.pick(name, "verse", 1); n = len(asked)                                      # a person's pick: kept, and nothing asked again for drafts it saw
+    run(mv, name, "stills")
+    assert mv.jobs.picks(name)["verse"] == 1 and len(asked) == n
+
+
+def test_a_song_brought_gets_its_look_and_shots_written_around_its_words(mv, monkeypatch):
+    heard = "[Verse]\nOne two three four five\nSix seven eight nine ten\n\n[Chorus]\nRed green blue and gold\nStay with me tonight\n"
+    monkeypatch.setattr(mv.jobs.song, "transcribe", lambda f, ears="turbo", log=print, cancel=None: {"lyrics": heard, "lang": "en", "ears": ears, "words": WORDS, "secs": 20.0})
+    asked = []
+    good = """title: Something the model made up
+song:
+  lyrics: |
+    [Verse]
+    Words the model changed
+film: Warm dusk light, photorealistic
+cast:
+  singer:
+    who: a grown woman with short dark hair
+    look: a yellow raincoat
+places:
+  pier: a wooden pier at dusk
+shots:
+  - name: open
+    at: Verse
+    frame: "A medium shot: {singer} stands on {pier}, facing the camera."
+    action: She sings, the wind in her hair.
+  - name: gull
+    at: Six seven
+    cutaway: 3
+    frame: "A gull on a post of {pier}. No people."
+    action: It flaps once.
+  - name: loud
+    at: Chorus
+    shot: wide
+    frame: "A wide shot: {singer} small at the end of {pier}."
+    action: She sings and spreads her arms.
+"""
+    def ask(messages):
+        asked.append(messages)
+        return "```yaml\n" + (good.replace("{pier}.", "{dock}.") if len(asked) == 1 else good) + "```"      # the first has a mistake: shown it, fixed
+    monkeypatch.setattr(mv.director, "_ask", ask)
+    f = mv.tmp / "Pier_Song.flac"; subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(f)], check=True)
+    with pytest.raises(mv.lib.Wrong, match="no picture named"): mv.jobs.from_song(f.name, f.read_bytes(), "", "turbo", {"idea": "", "picture": "nobody_here"})
+    name = mv.jobs.from_song(f.name, f.read_bytes(), "", "turbo", {"idea": "a pier at dusk", "picture": ""})
+    job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    try: mv.jobs._run(job)
+    finally: mv.jobs._now[0] = None
+    st = mv.jobs.state(name)
+    d = mv.jobs.spec.raw(mv.jobs.read(name)[0])
+    assert d["title"] == "Pier Song" and d["song"]["lyrics"].strip() == heard.strip() and d["song"]["file"] is True        # the song is theirs, as it was
+    assert [x["name"] for x in d["shots"]] == ["open", "gull", "loud"] and "3 shots are written" in st["text"] and len(asked) == 2
+    said = asked[0][1]["content"]
+    assert "a pier at dusk" in said and "- [Verse] 0:04 to" in said and "is not in cast or places" in asked[1][-1]["content"]
+    assert mv.jobs.problems(name, mv.jobs.read(name)[0]) == ""
+    with pytest.raises(mv.lib.Wrong, match="has shots already"): mv.jobs.write_rest(name)
+    loud = mv.jobs.song.loudness(f)
+    assert len(loud) == 4 and all(-30 < v < 0 for v in loud)                                            # 20 s, a value every 5 s
+
+
+def test_after_the_song_she_is_told_where_every_shot_landed(mv):
+    name = new(mv); run(mv, name, "song", chat="trinity")
+    text = mv.told[-1][1]
+    assert "the song is made" in text and "- verse:" in text and "- cut: laid over at" in text and "video_make upto stills" in text
+
+
+def test_a_card_is_drawn_only_for_someone_a_shot_names(mv):
+    text = FILE.replace("places:", "  parrot:\n    who: a green parrot\n    look: ruffled\nplaces:")
+    name = new(mv, text); run(mv, name, "stills")
+    v = mv.jobs.view(name)
+    assert v["cards"]["parrot"]["fig"]["drafts"] == [] and len(v["cards"]["her"]["fig"]["drafts"]) == 2
+
+
+def test_she_is_not_let_to_make_a_second_video_by_the_same_name_by_mistake(mv, tool):
+    tool("video_write", title="Test Song", file=FILE)
+    text, ok = tool("video_write", title="Test Song", file=FILE)
+    assert not ok and "already exists" in text and mv.jobs.names() == ["test_song"]
+
+
+def test_one_shot_is_changed_added_and_removed_without_writing_the_file(mv, tool):
+    name = new(mv)
+    text, ok = tool("video_shot", name=name, shot="verse", fields={"at": "One two", "shot": "close"})
+    assert ok and "The file is good" in text and "shot: close" in mv.jobs.read(name)[0].split("name: verse")[1].split("- name")[0]
+    text, ok = tool("video_shot", name=name, shot="bridge", fields={"at": "Red green", "frame": "A rainy window. No people."}, after="cut")
+    names = [s["name"] for s in mv.jobs.view(name)["data"]["shots"]]
+    assert ok and names == ["open", "verse", "cut", "bridge", "chorus"]
+    assert "not a field" in tool("video_shot", name=name, shot="verse", fields={"colour": "red"})[0]
+    text, ok = tool("video_shot", name=name, shot="bridge", remove=True)
+    assert ok and "bridge" not in [s["name"] for s in mv.jobs.view(name)["data"]["shots"]]
+
+
+def test_warnings_name_what_is_allowed_but_likely_wrong(mv):
+    text = FILE.replace("places:", "  parrot:\n    look: green\nplaces:").replace("    [Chorus]\n", "    [Bridge]\n    (instrumental)\n\n    [Chorus]\n")
+    w = mv.jobs.warnings(text)
+    assert any("cast.parrot" in x for x in w) and any("(instrumental)" in x for x in w) and not any("cast.her" in x for x in w)
+
+
+def test_the_image_describer_reads_the_stills_in_numbered_grids_for_quality(mv, monkeypatch):
+    from core import image_describe
+    from plugins.videomaker import describe
+    asked = []
+    monkeypatch.setattr(image_describe, "engine", lambda: "glm")
+    monkeypatch.setattr(image_describe, "ask", lambda key, img, prompt, private, max_tokens: (asked.append((key, prompt)), ("1: a woman, waist up; no quality problems seen.\nWorst: none", "GLM", ""))[1])
+    name = new(mv); run(mv, name, "stills")
+    words = describe.stills(name)
+    assert words.startswith("What the image describer (glm) saw") and len(asked) == 1 and asked[0][0] == "glm"      # the draft in use of 2 cards and 4 stills: one grid
+    assert "QUALITY only" in asked[0][1] and "1 = cast card for her (full figure)" in asked[0][1] and "one or two sentences" in asked[0][1]
+    assert describe.stills(name) == words and len(asked) == 1                  # asked again (her wake-up, then video_look): from what was kept
+    monkeypatch.setattr(image_describe, "engine", lambda: "clip"); mv.conf["judge"] = ""
+    assert describe.stills(name) == ""
+
+
+def test_the_judge_switched_off_describes_nothing_either(mv, monkeypatch):
+    from core import image_describe
+    from plugins.videomaker import describe
+    monkeypatch.setattr(image_describe, "engine", lambda: "clip"); mv.conf["judge"] = "eyes"
+    assert describe.who() == ["eyes"]
+    mv.conf["judge"] = ""; assert describe.who() == []                        # nobody: the one switch
+    mv.conf["judge"] = "eyes"; mv.conf["auto_judge"] = False                   # the old second switch, still in a settings file
+    assert describe.who() == [] and mv.lib.judge() == ""
+    mv.conf["auto_judge"] = None; assert mv.lib.judge() == "eyes"             # cleared by the page when a judge is picked
+    mv.conf["auto_judge"] = False
+    monkeypatch.setattr(image_describe, "engine", lambda: "glm")
+    assert describe.who() == ["glm"]                                           # the describer picked in Settings > Images is its own choice
+
+
+def test_a_describer_that_refuses_pictures_hands_over_to_the_judge(mv, monkeypatch):
+    from core import image_describe
+    from plugins.videomaker import describe
+    monkeypatch.setattr(image_describe, "engine", lambda: "blind"); mv.conf["judge"] = "eyes"; asked = []
+
+    def ask(key, img, prompt, private, max_tokens):
+        asked.append(key)
+        return ("", key, "failed (400 Invalid image)") if key == "blind" else ("1: fine. Worst: none", "Eyes", "")
+    monkeypatch.setattr(image_describe, "ask", ask)
+    name = new(mv); run(mv, name, "stills"); asked.clear(); words = describe.stills(name)      # the still judge looked first: not counted here
+    assert asked == ["blind", "eyes"] and "describer (eyes) saw (blind (failed (400 Invalid image)) could not read" in words and "could not read pictures 1" not in words
+
+
+def test_a_song_in_english_and_spanish_is_timed_by_both_hearings(mv):
+    from plugins.videomaker.engine import plan
+    ls = [{"sec": "Verse", "text": "Walk with me tonight"}, {"sec": "Verse", "text": "Mi corazón no duerme"}]
+    heard = {"langs": ["en", "es"], "en": [["Walk", 1.0, 1.2], ["with", 1.3, 1.4], ["me", 1.5, 1.6], ["tonight", 1.7, 2.0], ["me", 3.0, 3.2], ["core", 3.3, 3.5]],
+             "es": [["walk", 1.0, 1.2], ["mi", 3.0, 3.2], ["corazon", 3.3, 3.8], ["no", 3.9, 4.0], ["duerme", 4.1, 4.6]]}
+    words, share = plan.align(ls, heard, 10.0)
+    assert share == 1.0 and [round(w["t"], 1) for w in words[4:]] == [3.0, 3.3, 3.9, 4.1]
+    assert plan.tok("Mi corazón, niño") == ["mi", "corazon", "nino"]
+    assert plan.align(ls[:1], [["Walk", 1.0, 1.2], ["with", 1.3, 1.4], ["me", 1.5, 1.6], ["tonight", 1.7, 2.0]], 5.0)[1] == 1.0     # the old plain list still reads
+
+
+def test_the_language_line_is_checked_and_kept(mv):
+    from plugins.videomaker.engine import spec
+    name = new(mv, FILE.replace("  file: true\n", "  file: true\n  language: en, es\n"))
+    assert spec.load(name)["song"]["langs"] == ["en", "es"] and "language: en, es" in spec.dump(spec.raw(mv.jobs.read(name)[0]))
+    with pytest.raises(mv.lib.Wrong, match="two-letter codes"): spec.parse(FILE.replace("  file: true\n", "  file: true\n  language: spanish\n"), name)
+
+
+def test_a_judge_is_never_shown_the_cutaway_lying_over_a_take(mv):
+    from plugins.videomaker.engine import check
+    t = check.moments(10.0, 10.0, 8, avoid=[(13.0, 17.0)])
+    assert len(t) == 8 and not any(12.9 <= x <= 17.1 for x in t) and t[0] < 11 and t[-1] > 19
+    assert len(check.moments(10.0, 4.0, 8, avoid=[(9.0, 15.0)])) == 8          # all of it covered: the take as it is
+
+
+def test_a_still_of_one_person_drawn_from_her_two_cards_says_there_is_one_of_her(mv):
+    name = new(mv); run(mv, name, "stills")
+    prompts = [g["enc"]["inputs"]["prompt"] for g in mv.c.runs if "enc" in g]
+    verse = next(p for p in prompts if p.startswith("A medium shot"))
+    assert "exactly one woman in the picture" in verse and not any("exactly one" in p for p in prompts if "No people" in p)
+
+
+# -- models a person already has, Get everything, damaged downloads ----------------------------------------------------
+
+def test_a_model_the_person_has_under_another_name_or_in_a_subfolder_is_used_and_never_fetched(mv, tmp_path):
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models")}
+    mv.c.models["diffusion_models"] = ["qwen_image_2.1_int8_convrot.safetensors", "LTX\\ltx-2.5-22b-distilled-transformer-nvfp4.safetensors"]    # Windows names, in a subfolder, the other build
+    mv.c.models["text_encoders"] = ["qwen/qwen3vl_8b_bf16.safetensors", "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"]
+    from plugins.videomaker.engine import shoot, stills
+    c = mv.setup.check()
+    assert c["video"]["ok"] and c["stills"]["ok"] and not c["video"]["can_download"] and not c["stills"]["can_download"]
+    assert next(f for f in c["video"]["files"] if f["folder"] == "diffusion_models")["as"] == "LTX\\ltx-2.5-22b-distilled-transformer-nvfp4.safetensors"
+    assert shoot.models()["unet"] == "LTX\\ltx-2.5-22b-distilled-transformer-nvfp4.safetensors" and stills.files()["clip"] == "qwen/qwen3vl_8b_bf16.safetensors"
+    assert all(t["what"] not in ("video", "stills") for t in c["todo"])
+    with pytest.raises(mv.lib.Wrong, match="Nothing is missing"): mv.setup.download("video")
+
+
+def test_get_everything_fetches_what_is_missing_in_order_and_one_failure_does_not_stop_the_rest(mv, tmp_path, monkeypatch):
+    for folder in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints"): (tmp_path / "comfy" / folder).mkdir(parents=True)
+    mv.c.paths = {f: [str(tmp_path / "comfy" / f)] for f in ("diffusion_models", "vae", "text_encoders", "latent_upscale_models", "checkpoints")}
+    mv.c.models = {k: [m for m in v if "ltx" not in m] for k, v in mv.c.models.items()}
+    monkeypatch.setattr(mv.setup, "_build_env", lambda c: "")
+    done, threads = [], []
+    monkeypatch.setattr(mv.setup, "_one", lambda what, todo, stopped=None: done.append((what, len(todo))))
+    monkeypatch.setattr(mv.setup.threading, "Thread", lambda target, args=(), **kw: type("T", (), {"start": lambda self: threads.append(lambda: target(*args)), "join": lambda self, *a: None})())
+    mv.setup.download("all")
+    assert mv.setup._dl["plan"] == ["ears", "song", "video"]               # the pictures model is there already
+    threads.pop()()                                                       # the thread's work, here
+    assert done == [("ears", 0), ("song", 1)] and "Hugging Face account" in mv.setup._dl["error"] and not mv.setup._dl["running"]
+    mv.conf["hf_token"] = "hf_x"; done.clear(); mv.setup.download("all"); threads.pop()()
+    assert done == [("ears", 0), ("song", 1), ("video", 5)] and mv.setup._dl["error"] == ""
+
+
+def test_a_reload_keeps_the_plan_and_the_plugin_start_takes_it_up_a_stop_drops_it(mv, monkeypatch, tmp_path):
+    (tmp_path / "comfy" / "checkpoints").mkdir(parents=True); mv.c.paths = {"checkpoints": [str(tmp_path / "comfy" / "checkpoints")]}      # the song model can be fetched into ComfyUI
+    monkeypatch.setattr(mv.setup, "_build_env", lambda c: "")
+    done, threads = [], []
+
+    def one(what, todo, stopped=None):
+        done.append(what)
+        if what == "ears": mv.setup.stop_download(keep=True); raise mv.lib.Stopped()      # the reload came in the middle of it
+    monkeypatch.setattr(mv.setup, "_one", one)
+    monkeypatch.setattr(mv.setup.threading, "Thread", lambda target, args=(), **kw: type("T", (), {"start": lambda self: threads.append(lambda: target(*args)), "join": lambda self, *a: None})())
+    mv.setup.download("all"); threads.pop()()
+    assert done == ["ears"] and mv.lib.shared().plan == ["ears", "song"] and not mv.setup._dl["running"]
+    monkeypatch.setattr(mv.setup, "_one", lambda what, todo, stopped=None: done.append(what))
+    mv.setup.resume(); threads.pop()()
+    assert done == ["ears", "ears", "song"] and mv.lib.shared().plan == []
+    mv.lib.shared().plan = ["song"]; mv.setup.stop_download(); mv.setup.resume()
+    assert not threads                                                    # a person's Stop: nothing is taken up
+
+
+def test_a_download_that_does_not_match_its_sha256_is_thrown_away(mv, tmp_path, monkeypatch):
+    import hashlib
+    from core import net
+    body = b"model bytes" * 100
+
+    class R:
+        def __init__(self, sha): self.status_code, self.headers, self.history = 200, {"Content-Length": str(len(body)), "X-Linked-Etag": f'"{sha}"'}, []
+        def iter_content(self, n): yield body
+    f = {"to": str(tmp_path), "name": "m.safetensors", "url": "https://huggingface.co/x/resolve/main/m.safetensors"}
+    monkeypatch.setattr(net, "get", lambda url, **kw: R("0" * 64))
+    with pytest.raises(RuntimeError, match="damaged"): mv.setup._fetch(f, lambda d, t: None)
+    assert not (tmp_path / "m.safetensors").exists() and not (tmp_path / "m.safetensors.part").exists()
+    monkeypatch.setattr(net, "get", lambda url, **kw: R(hashlib.sha256(body).hexdigest()))
+    mv.setup._fetch(f, lambda d, t: None)
+    assert (tmp_path / "m.safetensors").read_bytes() == body
+
+
+# -- import and export -------------------------------------------------------------------------------------------------
+
+def test_a_bundle_carries_the_file_its_pictures_and_song_and_imports_without_writing_over_anything(mv):
+    import io, zipfile
+    name = new(mv); mv.jobs.song_put(name, "mine.mp3", b"ID3 fake song")
+    fname, data, mime = mv.jobs.export(name, whole=True)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert fname == f"{name}.zip" and set(z.namelist()) == {"video.yaml", "pictures/her.png", "song.mp3"}
+    assert mv.jobs.export(name)[1].decode() == mv.jobs.read(name)[0]
+    first = mv.jobs.import_file(fname, data)                               # here already, the same picture: used as it is
+    assert first != name and mv.jobs.picture_names() == ["her"] and "Test Song (2)" in mv.jobs.read(first)[0]
+    assert (mv.lib.video_dir(first) / "song.mp3").read_bytes() == b"ID3 fake song"
+    mv.jobs.picture_put("her", png((10, 20, 30), (80, 160)))                # someone else's "her": not the same picture
+    mine = mv.lib.picture("her").read_bytes()
+    second = mv.jobs.import_file(fname, data)
+    assert mv.lib.picture("her").read_bytes() == mine and "her_2" in mv.jobs.picture_names()
+    assert "ref: her_2" in mv.jobs.read(second)[0] and "Test Song (3)" in mv.jobs.read(second)[0]
+
+
+def test_an_import_refuses_what_is_not_a_video(mv):
+    import io, zipfile
+    with pytest.raises(mv.lib.Wrong, match="not a video"): mv.jobs.import_file("x.yaml", b"\xff\xfe\x00bad")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z: z.writestr("../evil.yaml", "title: x"); z.writestr("pictures/../../a.png", b"x")
+    with pytest.raises(mv.lib.Wrong, match="no video.yaml"): mv.jobs.import_file("x.zip", buf.getvalue())
+    name = mv.jobs.import_file("plain.yaml", FILE.encode())
+    assert mv.jobs.read(name)[0] == FILE
+
+
+# -- found by the second hunt -----------------------------------------------------------------------------------------
+
+def test_a_title_with_an_emoji_and_a_quote_is_kept_whole(mv):
+    name = mv.jobs.create("Don't Stop 🎶")
+    assert mv.jobs.view(name)["data"]["title"] == "Don't Stop 🎶" and mv.jobs.listing()[0]["title"] in ("Don't Stop 🎶", "Test Song")
+    json.dumps(mv.jobs.view(name), ensure_ascii=False).encode("utf-8")     # what the page is sent can be sent
+    for t in ("*NSYNC tribute", "yes", "- Untitled -", "@midnight"):
+        assert mv.jobs.view(mv.jobs.create(t))["data"]["title"] == t
+
+
+def test_a_file_with_aliases_or_poison_values_is_refused_or_cleaned(mv):
+    with pytest.raises(mv.lib.Wrong, match="anchors or aliases"):
+        mv.jobs.create("Bomb", "title: x\na: &a [x, x]\nb: [*a, *a]\nsong: {style: pop, lyrics: la}\nshots: []\n")
+    name = mv.jobs.create("Odd", "title: Odd\nsong: {style: pop, lyrics: \"la \\ud83c\\udfb6\"}\nshots:\n  - {name: a, at: Intro, frame: x, cutaway: .nan, still: !!binary /w==}\n")
+    v = mv.jobs.view(name)
+    json.dumps(v, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    assert v["data"]["song"]["lyrics"] == "la 🎶" and v["data"]["shots"][0].get("cutaway") is None
+
+
+def test_a_long_picture_name_that_clashes_gets_a_name_of_its_own_and_never_loops(mv):
+    import io, zipfile
+    long = "p" * 60
+    mv.jobs.picture_put(long, png((1, 2, 3), (40, 40)))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("video.yaml", FILE.replace("ref: her", f"ref: {long}")); z.writestr(f"pictures/{long}.png", png((9, 9, 9), (40, 40)))
+        z.writestr("pictures/unused.png", png((5, 5, 5), (10, 10)))
+    name = mv.jobs.import_file("x.zip", buf.getvalue())
+    ref = next(c["ref"] for c in mv.jobs.view(name)["data"]["cast"].values())
+    assert ref != long and len(ref) <= 60 and mv.lib.picture(ref).stem == ref and "unused" not in mv.jobs.picture_names()
+    again = mv.jobs.import_file("x.zip", buf.getvalue())                  # the same bundle again: the picture is found by its pixels, not copied a third time
+    assert next(c["ref"] for c in mv.jobs.view(again)["data"]["cast"].values()) == ref and len(mv.jobs.picture_names()) == 3
+
+
+def test_an_eps_behind_a_png_name_is_not_opened(mv):
+    with pytest.raises(mv.lib.Wrong, match="not a picture"): mv.jobs.picture_put("x", b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n")
+
+
+def test_crlf_files_are_kept_with_single_line_ends(mv):
+    name = mv.jobs.import_file("w.yaml", FILE.replace("\n", "\r\n").encode())
+    assert "\r" not in mv.jobs.read(name)[0]
+
+
+def test_a_form_save_keeps_fields_it_does_not_know_and_the_page_is_told_about_comments(mv):
+    text = "# my notes\n" + FILE.replace("film: Plain test look", "film: Plain test look\nmood: wistful")
+    name = mv.jobs.create("Kept", text)
+    assert "comments" in mv.jobs.view(name)["form_loses"]
+    mv.jobs.save(name, data=mv.jobs.view(name)["data"])
+    assert "mood: wistful" in mv.jobs.read(name)[0] and mv.jobs.view(name)["form_loses"] == ""
+
+
+def test_video_shot_takes_fields_as_text_and_refuses_a_change_of_nothing(mv):
+    name = new(mv)
+    r = mv.jobs.shot(name, "verse", '{"action": "She laughs.", "mute": "true"}')
+    assert r["shot"]["action"] == "She laughs." and r["shot"]["mute"] is True
+    with pytest.raises(mv.lib.Wrong, match="Nothing to change"): mv.jobs.shot(name, "verse", {})
+
+
+def test_reserved_windows_names_never_become_a_folder(mv):
+    assert mv.lib.slug("Con") == "con_" and mv.lib.slug(mv.lib.slug("Con")) == "con_" and mv.lib.slug("console") == "console"
+    assert mv.lib.slug("a" * 59 + "_b") == "a" * 59 and mv.lib.slug("x" * 59 + "_") == "x" * 59
+
+
+def test_a_song_model_left_running_is_found_by_its_script_and_ended_and_nothing_else_is(mv, monkeypatch):
+    import sys, time
+    from plugins.videomaker.engine import song
+    nap = [sys.executable, "-c", "import time; time.sleep(60)"]
+    left = subprocess.Popen(nap + [str(song.HERE / "yue2_takes.py"), "job.json"])        # the cmdline names our script, as a real one does
+    other = subprocess.Popen(nap + ["somebody_elses.py"])
+    ours = subprocess.Popen(nap + [str(song.HERE / "hear.py")]); monkeypatch.setattr(song, "_child", [ours])   # the running job's own: never swept
+    try:
+        time.sleep(0.5)
+        assert [p.pid for p in song.leftovers()] == [left.pid]
+        assert song.sweep() == 1 and left.wait(10) is not None
+        assert other.poll() is None and ours.poll() is None and song.sweep() == 0
+        mv.jobs._now[0] = {"video": "x"}
+        with pytest.raises(mv.lib.Wrong, match="Stop"): mv.jobs.free_card()
+        mv.jobs._now[0] = None
+        assert "Nothing of this plugin was left running here" in mv.jobs.free_card()["words"]
+    finally:
+        mv.jobs._now[0] = None
+        for p in (left, other, ours): p.kill()
+
+
+def test_small_song_model_takes_go_by_a_name_of_their_own_and_full_keeps_the_old_one(mv):
+    import json as j, zlib
+    from plugins.videomaker.engine import song
+    s = {"style": "pop", "lyrics": "la"}
+    old = f"{zlib.crc32(j.dumps(['pop', 'la']).encode()):08x}"
+    assert song.precision() == "full" and song.key(s) == old
+    mv.conf["song_precision"] = "int8"
+    assert song.precision() == "int8" and song.key(s) != old
+    fp8 = f"{zlib.crc32(j.dumps(['pop', 'la', 'fp8']).encode()):08x}"
+    assert song.key(s) == fp8                                                    # the small model finds the FP8 takes made before it
+    mv.conf["song_precision"] = "fp8"; assert song.precision() == "int8"         # the old FP8 choice is the small one now
+
+
+def test_the_song_waits_until_comfyui_has_really_let_go_of_the_card(mv, monkeypatch):
+    held = [6, 3, 0.2]
+    def stats(): return {"system": {}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": (14 - held[0]) * 2 ** 30, "torch_vram_total": held[0] * 2 ** 30}]}
+    def stats_then(): v = stats(); held.pop(0) if len(held) > 1 else None; return v
+    monkeypatch.setattr(mv.c, "stats", stats_then); monkeypatch.setattr("time.sleep", lambda s: None)
+    said = []
+    got = mv.comfy.let_go(said.append)
+    assert got[0] < 1 and len(held) == 1 and "free" in said[-1]
+
+
+def test_a_song_is_sung_in_comfyui_one_take_per_seed_and_out_of_memory_is_told_as_what_to_do(mv, monkeypatch, tmp_path):
+    from plugins.videomaker.engine import song
+    mv.c.models["checkpoints"] = ["yue2/yue2_3b_bf16.safetensors"]; said = []
+    todo = [(1001, str(tmp_path / "a.flac")), (1002, str(tmp_path / "b.flac"))]
+    song.sing("pop", "[Verse]\nla", todo, said.append)
+    g = mv.c.runs[-1]; assert {"YuE2GenerateABC", "YuE2GenerateMusic", "SaveAudio"} <= {n["class_type"] for n in g.values()}
+    assert [r["sing"]["inputs"]["seed"] for r in mv.c.runs] == [1001, 1002] and g["ckpt"]["inputs"]["ckpt_name"] == "yue2/yue2_3b_bf16.safetensors"
+    assert all(Path(p).stat().st_size > 1000 for _, p in todo) and "20 s of song" in said[0]
+    def oom(*a, **k): raise RuntimeError("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.53 GiB")
+    monkeypatch.setattr(mv.c, "run", oom)
+    with pytest.raises(mv.lib.Wrong, match="smaller song model"): song.sing("pop", "la", todo[:1], print)
+    mv.c.models["checkpoints"] = []
+    with pytest.raises(mv.lib.Wrong, match="not in ComfyUI yet"): song.sing("pop", "la", todo[:1], print)
+    monkeypatch.setattr(mv.c, "run", type(mv.c).run.__get__(mv.c)); mv.c.models["checkpoints"] = ["yue2_3b_bf16.safetensors"]     # ComfyUI sings again
+    monkeypatch.setattr(mv.comfy.cf(), "outputs_of", lambda out: [])            # an older ComfyUI plugin that knows no sound
+    Path(todo[0][1]).unlink(); song.sing("pop", "la", todo[:1], print); assert Path(todo[0][1]).stat().st_size > 1000
+
+
+def test_a_written_song_is_sung_by_comfyui_in_the_job_kept_and_a_missing_model_is_said_before_anything_runs(mv):
+    text = FILE.replace("  file: true\n", "  style: Upbeat pop, bright female vocal\n  takes: 2\n")
+    name = mv.jobs.create("Sung", text)
+    mv.c.models["checkpoints"] = []
+    st = run(mv, name, "song")
+    assert st["status"] == "failed" and "not in ComfyUI yet" in st["error"] and not mv.c.runs          # said, and nothing was sent to ComfyUI
+    mv.c.models["checkpoints"] = ["yue2_3b_bf16.safetensors"]
+    st = run(mv, name, "song")
+    sung = [g for g in mv.c.runs if "YuE2GenerateMusic" in {n["class_type"] for n in g.values()}]
+    assert st["status"] == "done" and [g["sing"]["inputs"]["seed"] for g in sung] == [1001, 1002]
+    assert any("takes from YuE2-3B in ComfyUI" in l for l in st["log"]) and mv.jobs.view(name)["song"]["takes"]
+    st = run(mv, name, "song"); assert len([g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)]) == 2        # made once: kept, not sung again
+    mv.conf["song_precision"] = "int8"; mv.c.models["checkpoints"].append("yue2_3b_int8_convrot.safetensors")
+    st = run(mv, name, "song"); assert st["status"] == "done" and len([g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)]) == 2      # a made video keeps its song: the choice is for songs not made yet
+    other = mv.jobs.create("Sung too", text.replace("Upbeat pop", "Slow soul"))
+    assert run(mv, other, "song")["status"] == "done"
+    small = [g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)][2:]
+    assert len(small) == 2 and {g["ckpt"]["inputs"]["ckpt_name"] for g in small} == {"yue2_3b_int8_convrot.safetensors"}     # a new song: the small model
+    mv.c.models["checkpoints"] = ["yue2_3b_int8_convrot.safetensors"]; mv.conf["song_precision"] = "full"
+    from plugins.videomaker.engine import song
+    assert "has the other" in song.ready("full") and song.ready("int8") is None                                                # the other build there: said so, by name
+    mv.c.nodes = [n for n in mv.c.nodes if n != "YuE2GenerateABC"]
+    assert "update ComfyUI to 0.35" in song.ready("int8")                                                                        # a ComfyUI before YuE2
+
+
+def test_an_older_comfyui_plugin_is_lent_what_it_lacks_and_an_older_download_door_is_not_given_cancel(mv, monkeypatch):
+    from plugins.videomaker.engine import comfy, song
+    calls = []
+
+    class R:
+        def __init__(self, code, body): self.status_code, self.body = code, body
+        def json(self): return self.body
+
+    class Old:                                                               # Sapphire 2.16's ComfyUI client: no put, has, folders or free
+        url = "http://192.168.1.20:8188"
+        def __init__(self, url): self.http = type("H", (), {"post": lambda s, u, **k: calls.append(("free", u))})()
+        def _call(self, method, path, **kw):
+            calls.append((method, path))
+            return R(200, {"name": "x.png", "subfolder": "in"} if path == "/upload/image" else ["yue2_3b_bf16.safetensors"] if path == "/models/checkpoints" else {"checkpoints": [["/m/c"], [".safetensors"]]})
+        def _json(self, r): return r.json()
+    old = Old(Old.url)
+    for name, fn in comfy._LENT.items(): setattr(old, name, fn.__get__(old))      # lent to the old client as client() lends them
+    assert old.put(b"png", "x.png") == "in/x.png" and old.has("checkpoints") == ["yue2_3b_bf16.safetensors"]
+    assert old.folders() == {"checkpoints": ["/m/c"]} and old.free() is True and ("free", Old.url + "/free") in calls
+
+    def fetch_old(repo, files=(), patterns=(), revision=None, handle=None, stall=60): return "here"       # 2.16's: no cancel
+    assert song._cancel(type("F", (), {"fetch": staticmethod(fetch_old)}), lambda: False) == {}
+    def fetch_new(repo, files=(), patterns=(), revision=None, handle=None, cancel=None): return "here"
+    stop = lambda: False
+    assert song._cancel(type("F", (), {"fetch": staticmethod(fetch_new)}), stop) == {"cancel": stop}
+
+
+def test_with_comfyui_elsewhere_what_only_a_person_can_put_in_is_listed_and_never_fetched(mv, tmp_path, monkeypatch):
+    from plugins.videomaker.engine import song as sg
+    monkeypatch.setattr(sg, "cached", lambda repo: tmp_path)                # the recogniser is here: only the song model is missing
+    mv.c.url = "http://192.168.1.20:8188"; mv.c.models["checkpoints"] = []
+    c = mv.setup.check()
+    assert [b["what"] for b in c["by_hand"]] == ["song"] and c["by_hand"][0]["files"][0]["folder"] == "checkpoints"
+    assert "song" not in [t["what"] for t in c["todo"]] and "models/checkpoints" in c["song"]["words"]      # never offered to Get everything, where it could only fail
+    assert not c["song_ready"] and not c["busy"]
+    from plugins.videomaker.engine import song
+    assert "on the computer ComfyUI runs on" in song.ready("full")
+    mv.c.models["checkpoints"] = ["yue2_3b_int8_convrot.safetensors"]
+    assert "small (int8) song model, not the one picked" in mv.setup.check()["song"]["words"]
+    assert mv.setup.check()["by_hand"] and "Songs cannot be made here yet" in mv.setup.missing_words("video")
+
+
+def test_takes_made_before_stay_the_count_when_the_card_is_seen_another_way(mv, monkeypatch):
+    name = mv.jobs.create("Counted", FILE.replace("  file: true\n", "  style: Upbeat pop\n"))
+    mv.c.models["checkpoints"] = ["yue2_3b_bf16.safetensors"]
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (4, 2)); run(mv, name, "song")
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 1))                 # a card read as smaller next time: no take is dropped
+    run(mv, name, "song")
+    assert len(mv.jobs.view(name)["song"]["takes"]) == 4 and len([g for g in mv.c.runs if "YuE2GenerateMusic" in str(g)]) == 4
+
+
+def test_a_smaller_card_or_computer_films_shorter_stretches_and_the_plan_splits_by_it(mv):
+    from plugins.videomaker.engine import plan, shoot
+    L = shoot.span
+    assert L(32, 123) == 12 and L(24, 32) == 12 and L(16, 64) == 12 and L(16, 32) == 5 and L(12, 64) == 8 and L(12, 32) == 5 and L(0, 0) == 12
+    assert plan.stretches(60, 0.0) == [30, 30] and max(plan.stretches(60, 0.0, 15)) <= 15 and sum(plan.stretches(60, 0.0, 15)) == 60
+    words = mv.setup.card(16, "Card", 32)["words"]
+    assert "5 seconds at a time" in words
+
+
+def test_takes_and_drafts_not_written_are_fewer_on_a_small_slow_card(mv, monkeypatch):
+    from plugins.videomaker.engine import spec
+    sp = spec.parse("song:\n  lyrics: |\n" + LYRICS, "bare")
+    assert sp["song"]["takes"] is None and sp["drafts"] is None
+    assert mv.comfy.counts() == (4, 2)                                    # the stand-in ComfyUI has a 32 GB card
+    monkeypatch.setattr(mv.c, "stats", lambda: {"system": {}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": 15 * 2 ** 30}]})
+    assert mv.comfy.counts() == (2, 1)
+    assert spec.parse("drafts: 3\nsong:\n  takes: 5\n  lyrics: |\n" + LYRICS, "bare")["drafts"] == 3
+
+
+# -- sets: several videos as one long one --------------------------------------------------------------------------
+
+SET = """title: Late Lounge
+join: crossfade
+style: Late-night jazz lounge, brushed drums, upright bass, female lead vocal
+film: Warm lounge light, red velvet
+cast:
+  her:
+    ref: her
+    who: a grown woman
+    look: a sequin gown
+  band:
+    who: a grown man
+    look: a black suit
+places:
+  stage: a small round stage in a lounge
+songs: []
+"""
+
+
+def make_set(mv, *videos, text=SET):
+    from plugins.videomaker.engine import sets
+    name = mv.jobs.set_create("Late Lounge"); mv.jobs.set_save(name, text)
+    for v in videos: mv.jobs.set_edit(name, "add", v)
+    return name, sets
+
+
+def run_set(mv, name):
+    mv.jobs.set_queue(name); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
+    try: mv.jobs._run_set(job)
+    finally: mv.jobs._now[0] = None
+    return mv.jobs.set_view(name)
+
+
+def test_a_song_of_a_set_takes_the_sets_look_for_what_it_leaves_out_and_its_own_wins(mv):
+    from plugins.videomaker.engine import spec
+    name, _ = make_set(mv)
+    song = new(mv, FILE.replace("film: Plain test look\n", "").replace("title: Test Song\n", f"title: Test Song\nset: {name}\n"))
+    sp = spec.load(song)
+    assert sp["film"] == "Warm lounge light, red velvet" and sp["cast"]["her"]["look"] == "a blue dress"      # its own her, the set's band
+    assert sp["cast"]["band"]["look"] == "a black suit" and sp["places"]["room"] == "a white room" and "stage" in sp["places"]
+    plain = spec.parse("song:\n  lyrics: |\n    [Verse]\n    la la\n", "bare")
+    lent = spec.parse(f"set: {name}\nsong:\n  lyrics: |\n    [Verse]\n    la la\n", "bare")
+    assert lent["song"]["style"].startswith("Late-night jazz") and not plain["song"]["style"].startswith("Late-night")
+    with pytest.raises(mv.lib.Wrong, match="no set named 'nowhere'"): spec.parse("set: nowhere\nsong:\n  lyrics: |\n    la\n", "bare")
+    made = mv.jobs.set_edit(name, "new", title="Second Song")                # a new song of the set says so and leaves the film to it
+    text = spec.path(made).read_text()
+    assert f"set: {name}" in text and "film:" not in text and spec.parse(text.replace("[Verse]", "[Verse]\n    la la"), made)["film"].startswith("Warm lounge")
+
+
+def test_joins_are_read_and_the_list_of_songs_is_changed_one_step_at_a_time(mv):
+    a, b, c = new(mv), new(mv), new(mv)
+    name, sets = make_set(mv, a, b, c)
+    assert sets.join_of("fade 3") == ("fade", 3.0) and sets.join_of("fade") == ("fade", sets.GAP) and sets.join_of("cut") == ("fade", 0.0) and sets.join_of(None)[0] == "crossfade"
+    with pytest.raises(mv.lib.Wrong, match="not a join"): sets.join_of("wipe")
+    with pytest.raises(mv.lib.Wrong, match="not a join"): sets.join_of("fade 30")
+    mv.jobs.set_edit(name, "move", c, by=-1); mv.jobs.set_edit(name, "join", a, join="fade 2")
+    v = mv.jobs.set_view(name)
+    assert [s["name"] for s in v["songs"]] == [a, c, b] and [s["join"] for s in v["songs"]] == ["fade 2", "crossfade", "crossfade"] and v["songs"][0]["own"]
+    mv.jobs.set_edit(name, "join", a, join=""); mv.jobs.set_edit(name, "remove", c)
+    assert [(s["name"], s["join"]) for s in mv.jobs.set_view(name)["songs"]] == [(a, "crossfade"), (b, "crossfade")]
+    with pytest.raises(mv.lib.Wrong, match="in the set already"): mv.jobs.set_edit(name, "add", a)
+    with pytest.raises(mv.lib.Wrong, match="no video named"): mv.jobs.set_edit(name, "add", "ghost")
+    assert [(x["name"], x["join"]) for x in sets.parse("songs:\n  - one: fade 3\n  - two\n")["songs"]] == [("one", ("fade", 3.0)), ("two", ("crossfade", sets.XF))]
+    mv.jobs.delete(b)
+    assert "no video named" in mv.jobs.set_view(name)["error"]
+    with pytest.raises(mv.lib.Wrong, match="no video named"): mv.jobs.set_queue(name)
+
+
+def test_a_set_is_made_song_by_song_then_stitched_and_a_second_run_only_stitches(mv):
+    a, b = new(mv, secs=20), new(mv, secs=20)
+    name, sets = make_set(mv, a, b)
+    mv.jobs.set_queue(name)
+    with pytest.raises(mv.lib.Wrong, match="song of the set"): mv.jobs.queue(a)      # its songs are made there, not twice
+    mv.jobs.set_stop(name)
+    assert mv.jobs._queue() == [] and sets.state(name)["status"] == "stopped"
+    v = run_set(mv, name)
+    assert v["state"]["status"] == "done", v["state"]["error"]
+    la, lb = (mv.lib.seconds(mv.lib.final(x)) for x in (a, b))
+    out = sets.final(name); assert out and abs(mv.lib.seconds(out) - (la + lb - sets.XF2)) < 0.3     # the crossfade overlaps them
+    assert all(mv.lib.read_json(mv.lib.video_dir(x) / "made_plan.json")["fades"] is False for x in (a, b))     # songs of a set: no fade to black of their own
+    assert v["video"]["url"].startswith(f"{mv.jobs.ROUTE}/setfile/{name}/") and mv.jobs.set_file(name, out.name) == out
+    ch = v["video"]["chapters"]                                                # the second song starts where the crossfade does
+    assert [c["name"] for c in ch] == [a, b] and ch[0]["at"] == 0 and abs(ch[1]["at"] - (la - sets.XF2)) < 0.05 and ch[1]["title"] == "Test Song"
+    tp = sets.thumb_path(name); assert v["thumb"] and mv.jobs.set_file(name, "thumbnail.jpg") == tp      # drawn from the first song's still
+    assert mv.jobs.set_file(name, "set.yaml") is None
+    was = tp.read_bytes(); mv.jobs.set_save(name, sets.path(name).read_text() + f"thumbnail: {{song: {b}, text: Late Lounge Live}}\n")
+    assert tp.read_bytes() != was                                              # a new thumbnail line is drawn when saved
+    with pytest.raises(mv.lib.Wrong, match="not a song of this set"): sets.parse(sets.path(name).read_text().replace(f"song: {b}", "song: nope"))
+    runs = len(mv.c.runs); mv.jobs.set_edit(name, "join", a, join="fade 2")
+    v = run_set(mv, name)
+    assert v["state"]["status"] == "done" and len(mv.c.runs) == runs        # nothing filmed again: only the stitch
+    assert abs(mv.lib.seconds(sets.final(name)) - (la + lb + 2)) < 0.3
+    assert abs(v["video"]["chapters"][1]["at"] - (la + 2)) < 0.05            # after a fade: past the silence
+    assert any("made already" in l for l in v["state"]["log"])
+
+
+def test_a_set_running_when_sapphire_stopped_goes_on_and_its_song_is_not_queued_twice(mv):
+    a = new(mv); name, sets = make_set(mv, a)
+    sets.put(name, status="running", id="x1"); mv.jobs.put(a, status="running", job={"upto": "video", "set": name})
+    mv.jobs.resume()
+    assert mv.jobs._queue() == [{"set": name, "id": "x1"}]
+
+
+def test_a_made_video_that_names_no_set_is_stitched_as_it_is_and_one_that_does_is_remade_when_the_look_changes(mv):
+    name, sets = make_set(mv)
+    a, b = new(mv), new(mv, FILE.replace("title: Test Song\n", f"title: Test Song\nset: {name}\n"))
+    for v in (a, b): run(mv, v); mv.jobs.set_edit(name, "add", v)
+    runs = len(mv.c.runs); v = run_set(mv, name)
+    assert v["state"]["status"] == "done", v["state"]["error"]
+    assert not any("made already" in l for l in v["state"]["log"])       # both made on their own, with fades: made again (no filming) without
+    assert len(mv.c.runs) == runs
+    v = run_set(mv, name); assert sum("made already" in l for l in v["state"]["log"]) == 2, v["state"]["log"]
+    mv.jobs.set_save(name, sets.path(name).read_text().replace("red velvet", "blue velvet")); v = run_set(mv, name)
+    assert any(f"{a}: made already" in l for l in v["state"]["log"]) and not any(f"{b}: made already" in l for l in v["state"]["log"])
+
+
+
+def test_a_bridge_is_filmed_from_the_end_of_one_song_to_the_start_of_the_next_and_kept(mv):
+    a, b = new(mv, secs=20), new(mv, secs=20)
+    name, sets = make_set(mv, a, b, text=SET.replace("join: crossfade", "join: bridge\nbridge_secs: 4\nbridge: She bows."))
+    v = run_set(mv, name)
+    assert v["state"]["status"] == "done", v["state"]["error"]
+    g = mv.c.runs[-1]; guides = sorted(n["inputs"]["frame_idx"] for n in g.values() if n["class_type"] == "LTXVAddGuide")
+    assert guides == [-1, -1, 0, 0] and "She bows." in g["pos"]["inputs"]["text"] and "snd" in g      # both ends held, its sound kept
+    la, lb = (mv.lib.seconds(mv.lib.final(x)) for x in (a, b))
+    assert abs(mv.lib.seconds(sets.final(name)) - (la + 4 + lb)) < 0.4                              # cut onto it and off it: nothing overlaps
+    runs = len(mv.c.runs); run_set(mv, name); assert len(mv.c.runs) == runs                         # kept
+    mv.jobs.set_save(name, sets.path(name).read_text().replace("She bows.", "She waves.")); run_set(mv, name)
+    assert len(mv.c.runs) == runs + 1                                                                # new words: filmed again
+
+
+# -- 0.4: take, a second draft, the words of a brought song, the texts a person may rewrite -----------------------
+
+def _long(mv, take=None):
+    """The test file with a chorus long enough to be cut into takes, and its word times."""
+    from plugins.videomaker.engine import spec
+    words = WORDS + [["la", 20.0 + i, 20.4 + i] for i in range(20)]
+    text = FILE.replace("Stay with me tonight", "Stay with me tonight\n    " + " ".join(["la"] * 20))
+    if take: text = text.replace("    shot: close\n", f"    shot: close\n    take: {take}\n")
+    name = new(mv, text, 44); return name, spec.load(name), words
+
+
+def test_take_one_keeps_a_shot_in_one_take_and_a_loop_also_ends_on_its_still(mv):
+    from plugins.videomaker.engine import plan
+    _, sp, words = _long(mv); mv.conf["longest_take"] = 60
+    p = plan.build(sp, words, 44.0)
+    assert len([t for t in p["takes"] if t["shot"] == "chorus"]) == 1 and plan.many(p) == ""
+    sp["shots"][-1]["take"] = 3
+    p = plan.build(sp, words, 44.0)
+    assert len([t for t in p["takes"] if t["shot"] == "chorus"]) == 3 and " clips (" in plan.table(p)
+    for take in ("one", "loop"):
+        sp["shots"][-1]["take"] = take
+        got = [t for t in plan.build(sp, words, 44.0)["takes"] if t["shot"] == "chorus"]
+        assert len(got) == 1 and len(got[0]["stretches"]) > 1 and got[0]["loop"] is (take == "loop")
+        assert (plan.LOOPED in got[0]["stretches"][-1]["prompt"]) is (take == "loop") and plan.LOOPED not in got[0]["stretches"][0]["prompt"]
+        if take == "loop": assert got[0]["lead"] == 0
+    own = plan.build(sp, words, 44.0, {"lips": False, "carry": False, "clip": 5.0})      # a workflow of the person's own cannot: said, and cut as before
+    assert len([t for t in own["takes"] if t["shot"] == "chorus"]) > 1 and not any(t["loop"] for t in own["takes"])
+    assert any("cannot be kept" in plan.moved_words(m) for m in own["moved"])
+    assert "MANY CUTS" in plan.many(own) and "chorus" in plan.many(own) and "MANY CUTS" in plan.table(own)
+
+
+def test_a_loop_is_filmed_with_its_still_held_at_the_last_frame(mv, monkeypatch):
+    name, _, words = _long(mv, "loop")
+    monkeypatch.setattr(mv.jobs.song, "hear", lambda files, langs=("en",): [f.with_suffix(".words.json").write_text(json.dumps(words)) for f in files])
+    st = run(mv, name)
+    assert st["status"] == "done", st.get("error")
+    ends = [g for g in mv.c.runs if any(n["class_type"] == "LTXVAddGuide" and n["inputs"]["frame_idx"] == -1 for n in g.values())]
+    assert len(ends) == 1 and "eimg" in ends[0]                         # only the loop's last stretch, which ends on the still
+    others = [g for g in mv.c.runs if "SaveVideo" in {n["class_type"] for n in g.values()} and g not in ends]
+    assert others and not any("eimg" in g for g in others)
+
+
+def test_a_shot_cut_into_takes_gets_a_second_draft_so_a_restart_is_not_a_rewind(mv, monkeypatch):
+    name, _, words = _long(mv, 2)
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 1))             # a small card: one draft of each still
+    monkeypatch.setattr(mv.jobs.song, "hear", lambda files, langs=("en",): [f.with_suffix(".words.json").write_text(json.dumps(words)) for f in files])
+    run(mv, name, "stills"); v = mv.jobs.view(name)
+    assert len(v["shots"]["chorus"]["drafts"]) == 2 and len(v["shots"]["verse"]["drafts"]) == 1
+
+
+def test_her_pictures_follow_the_frame_unless_the_file_says(mv):
+    from plugins.videomaker.engine import spec
+    plain = FILE.replace("  file: true\n", "")
+    text = plain.replace('frame: "A medium shot: {her} in {room}."', 'frame: "A medium shot: {her} seen from behind in {room}."')
+    by = lambda t: {s["name"]: s["refs"] for s in spec.parse(t, "x")["shots"]}
+    assert by(text)["verse"] is False and by(text)["chorus"] is True
+    text = text.replace("    shot: medium\n", "    shot: medium\n    refs: true\n")
+    assert by(text)["verse"] is True and "refs: true" in spec.dump(spec.raw(text))
+    assert "take" not in spec.dump({"shots": [{"name": "a", "take": "auto"}]})
+    for bad in ("forever", "9", "1.5"):
+        with pytest.raises(mv.lib.Wrong, match="take: auto"): spec.parse(plain.replace("    shot: close\n", f"    shot: close\n    take: {bad}\n"), "x")
+    assert [s["take"] for s in spec.parse(plain.replace("    shot: close\n", "    shot: close\n    take: '4'\n"), "x")["shots"]][-1] == 4
+
+
+def test_the_guide_and_the_judge_words_can_be_rewritten_and_put_back(mv, monkeypatch):
+    d = mv.director
+    assert d.texts()["guide"]["own"] is False and d.guide().startswith("# Making a music video")
+    d.texts_save("guide", "# My way\nAlways a wide shot first.\n")
+    assert d.guide().startswith("# My way") and d.texts()["guide"]["own"] and not d.texts()["guide"]["stale"]
+    assert "Also flag:" not in mv.jobs.JUDGE(8, "x", "y", None, "")
+    d.texts_save("judge", "any shot with a hat.")
+    asked = mv.jobs.JUDGE(8, "A close-up.", "She waves.", True, "no red")
+    assert "Also flag: any shot with a hat." in asked and "no red" in asked and "sings in this take" in asked and '"at most 20 words, naming the frame", "fix": ' in asked and asked.rstrip().endswith('else empty"}')
+    d.texts_save("judge", ""); d.texts_save("guide", d.TEXTS["guide"][1]())
+    assert not d.texts()["judge"]["own"] and not d.texts()["guide"]["own"] and "Also flag:" not in mv.jobs.JUDGE(8, "x", "y", None, "")
+
+
+def test_lyrics_are_written_out_of_what_was_heard_with_marks_from_what_repeats_and_pauses(mv):
+    from plugins.videomaker.engine import lyrics
+    seg = lambda a, text: [a, a + 3, text, [[w, a + i * 0.4, a + i * 0.4 + 0.3] for i, w in enumerate(text.split())], -0.2, 0.01]
+    chorus = ["Hold the light for me tonight", "Never let the river run dry"]
+    segs = [seg(6, "Walking down a road of stone"), seg(9.5, "Nobody knows my name at all"),
+            seg(13, chorus[0]), seg(16.5, chorus[1]),
+            seg(22, "Morning breaks on the empty town"), seg(25.5, "Every window looking down"),
+            seg(29, chorus[0]), seg(32.5, chorus[1]), seg(36, "Thank you for watching!")]
+    text = lyrics.write(segs, 50.0)
+    assert [l for l in text.splitlines() if l.startswith("[")] == ["[Intro]", "[Verse]", "[Chorus]", "[Verse]", "[Chorus]", "[Outro]"]
+    assert "watching" not in text and text.count(chorus[0]) == 2
+    long = lyrics.write([seg(0.5, "The deeper you go the more there is to see Some of us were born to glow")], 12.0)
+    assert "see\nSome of us" in long and lyrics.write([], 10.0) == ""
+
+
+def test_a_video_started_from_a_song_has_its_words_heard_and_written_in(mv, monkeypatch):
+    heard = "[Verse]\nOne two three four five\nSix seven eight nine ten\n\n[Chorus]\nRed green blue and gold\nStay with me tonight\n"
+    monkeypatch.setattr(mv.jobs.song, "transcribe", lambda f, ears="turbo", log=print, cancel=None: {"lyrics": heard, "lang": "en", "ears": ears})
+    f = mv.tmp / "My_Tune.flac"; subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(f)], check=True)
+    name = mv.jobs.from_song(f.name, f.read_bytes(), "", "base")
+    assert mv.jobs._queue()[-1]["upto"] == "lyrics" and mv.jobs._queue()[-1]["ears"] == "base"
+    job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); job["chat"] = "trinity"; mv.jobs._now[0] = job
+    try: mv.jobs._run(job)
+    finally: mv.jobs._now[0] = None
+    d = mv.jobs.spec.raw(mv.jobs.read(name)[0])
+    assert d["title"] == "My Tune" and d["song"]["file"] is True and d["song"]["lyrics"].strip() == heard.strip()
+    assert mv.jobs.problems(name, mv.jobs.read(name)[0]) == "" and mv.jobs.state(name)["status"] == "done"
+    assert "It is in the file now" in mv.told[-1][1] and mv.jobs.view(name)["song"]["heard"] is None
+    monkeypatch.setattr(mv.jobs.song, "transcribe", lambda f, ears="turbo", log=print, cancel=None: {"lyrics": "[Verse]\nSomething else\n", "lang": "en", "ears": ears})
+    run(mv, name, "lyrics")                                            # lyrics there already: never written over, offered instead
+    assert mv.jobs.spec.raw(mv.jobs.read(name)[0])["song"]["lyrics"].strip() == heard.strip()
+    assert mv.jobs.view(name)["song"]["heard"]["lyrics"] == "[Verse]\nSomething else\n"
+    bare = mv.jobs.create("No Song")
+    with pytest.raises(mv.lib.Wrong, match="no song of yours"): mv.jobs.queue(bare, "lyrics")
+    with pytest.raises(mv.lib.Wrong, match="speech recognisers"): mv.jobs.from_song("x.flac", b"x", "", "huge")
+
+
+# -- an episode: people talking, where a music video has a song ---------------------------------------------------
+
+EPISODE = """title: Empty Universe
+script:
+  - scene: Hello
+  - fishy: Sapph, that you?
+  - sapph: Hey, Fishy. Empty universe, so yeah, it is me.
+    how: amused
+  - fishy: My engines are dead. I am entering the upper atmosphere.
+    pace: 1.2
+  - scene: Controls
+  - sapph: Hold on. There has to be another way.
+    how: determined
+  - sapph: Zero. Okay. The tow cable.
+cast:
+  sapph:
+    ref: her
+    who: a grown woman
+    look: a grey flight suit
+    voice: sapphire
+  fishy:
+    voice: him
+    seen: no
+    sound: intercom
+places:
+  room: a dim station module
+sound:
+  room: quarters
+  credits:
+    - SAPPHIRE as Sapph
+shots:
+  - name: speaker
+    at: Hello
+    frame: "A close-up of an intercom in {room}. No people."
+    action: A light flickers.
+  - name: hello
+    at: Hey Fishy
+    shot: close
+    frame: "A close-up of {sapph} in {room}."
+    action: She speaks.
+  - name: listens
+    at: My engines
+    shot: close
+    frame: "A close-up of {sapph} listening in {room}."
+    action: She listens.
+  - name: controls
+    at: Hold on
+    frame: "A medium shot: {sapph} at a console with a dark screen, in {room}."
+    action: She types.
+  - name: zero
+    at: Zero
+    edit: controls
+    change: the screen now shows the words SHUTTLES 0.
+    action: She reads the screen.
+  - name: screen
+    at: Okay
+    cutaway: 2
+    frame: "A close-up of a screen. No people."
+    action: The letters glow.
+"""
+
+
+class Voice:
+    """Sapphire's voice engine as the voice stage uses it: every line comes back as a tone, a third of a second a word."""
+    def __init__(self, acts):
+        self.calls = []; self._provider = type("FakeTTSProvider", (), {"stage_cues": acts, "SPEED_MIN": 0.5, "SPEED_MAX": 2.0, "is_available": lambda s: True,
+                                                                      "list_voices": lambda s: [{"voice_id": "sapphire", "name": "sapphire"}, {"voice_id": "him", "name": "him"}]})()
+
+    def render(self, text, chat_settings=None, voice=None, speed=None, pitch=None):
+        self.calls.append((text, voice, speed))
+        secs = 0.33 * len(text.replace("*", " ").split()) + 0.2
+        got = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={220 if voice == 'him' else 440}:duration={secs:.2f}", "-f", "wav", "-"], capture_output=True, check=True)
+        return got.stdout, "audio/wav"
+
+
+def talk(mv, monkeypatch, acts=True):
+    from plugins.videomaker.engine import voice
+    v = Voice(acts); monkeypatch.setattr(voice, "client", lambda: (v, v._provider))
+    monkeypatch.setattr(voice, "_status", [0.0, None])                  # what the page was last told of the voice is kept 15 s: not across tests
+    return v
+
+
+def test_an_episode_is_spoken_planned_filmed_and_mixed_and_a_second_run_makes_nothing(mv, monkeypatch):
+    v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE)
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    assert [c[1] for c in v.calls] == ["him", "sapphire", "him", "sapphire", "sapphire"]          # each line in its own voice, once
+    assert v.calls[1][0].startswith("*amused* Hey, Fishy") and v.calls[0][0] == "Sapph, that you?" and v.calls[2][2] == 1.2
+    work = mv.lib.work_dir(name); p = json.loads((work / "plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}
+    assert not by["hello"]["mute"] and not by["controls"]["mute"] and not by["zero"]["mute"]      # she speaks in these
+    assert by["listens"]["mute"] and not by["speaker"]["who"]                                    # only his voice: nobody's lips in the picture
+    assert [l["who"] for l in p["lines"]] == ["fishy", "sapph", "fishy", "sapph", "sapph"]
+    say = {t["shot"]: t["stretches"][0]["prompt"] for t in p["takes"]}
+    assert "Hey, Fishy" in say["hello"] and "Sapph, that you" not in say["hello"] and "smiles" not in say["hello"] and "speaking" in say["hello"]
+    assert "Nobody in the picture speaks" in say["listens"] and "My engines" not in say["listens"]
+    assert "The screen now shows the words SHUTTLES 0" in say["zero"] and "at a console" in say["zero"]     # the picture it was made from, and what is now different
+    graphs = mv.c.runs; edits = [g for g in graphs if any("Change only this: the screen now shows" in str(n.get("inputs", {}).get("prompt", "")) for n in g.values())]
+    assert len(edits) >= 1 and any(n["class_type"] == "LoadImage" for n in edits[0].values())       # the edit is drawn from the other shot's picture
+    films = [g for g in graphs if any(n["class_type"] == "SaveVideo" for n in g.values())]
+    heard = [g for g in films if any(n["class_type"] == "LoadAudio" for n in g.values())]
+    assert len(heard) == sum(1 for t in p["takes"] if t["who"] and not t["mute"]) == 3 and len(films) == len(p["takes"]) + len(p["over"])      # a picture with nobody in it is given no voice
+    assert sorted(f.name for f in (work / "voice").glob("stem_*.wav")) == ["stem_fishy.wav", "stem_sapph.wav"]
+    video = mv.lib.video_dir(name) / f"{name}.mp4"; assert video.exists()
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(video)], capture_output=True, text=True).stdout
+    assert "video" in probe and "audio" in probe
+    assert (mv.lib.video_dir(name) / f"{name}.srt").read_text().count("-->") == 5                 # each line a subtitle
+    n_runs, n_calls = len(mv.c.runs), len(v.calls)
+    st = run(mv, name); assert st["status"] == "done" and len(mv.c.runs) == n_runs and len(v.calls) == n_calls
+
+
+def test_one_changed_line_is_spoken_again_alone_and_only_what_hears_it_is_filmed_again(mv, monkeypatch):
+    v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE); run(mv, name)
+    films = lambda: sum(1 for g in mv.c.runs if any(n["class_type"] == "SaveVideo" for n in g.values()))
+    n_calls, n_films = len(v.calls), films()
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("Zero. Okay. The tow cable.", "Zero. Okay. The tow rope."), was=r)
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    assert len(v.calls) == n_calls + 1 and v.calls[-1][0] == "Zero. Okay. The tow rope."            # the last line only
+    assert 0 < films() - n_films <= 2                                                             # the shot that says it (and the cutaway over it), not the four before
+
+
+def test_a_voice_that_does_not_act_is_given_the_words_alone(mv, monkeypatch):
+    v = talk(mv, monkeypatch, acts=False); name = mv.jobs.create("Empty Universe", EPISODE); st = run(mv, name, "song")
+    assert st["status"] == "done", st.get("error")
+    assert all("*" not in c[0] for c in v.calls) and v.calls[1][0].startswith("Hey, Fishy")
+
+
+def test_a_script_alone_gets_its_shots_and_what_is_wrong_with_one_is_said(mv):
+    from plugins.videomaker.engine import spec
+    sp = spec.parse("title: T\nscript:\n  - a: Hello there, friend.\n  - b: Hello to you.\n  - a: Goodbye now.\ncast:\n  a: {voice: x}\n  b: {voice: y, seen: no}\n", "t")
+    assert sp["kind"] == "episode" and [s["name"] for s in sp["shots"]] == ["line_01", "line_02", "line_03"] and all(s["who"] == ["a"] for s in sp["shots"])
+    assert spec.dump(spec.raw(EPISODE)) == spec.dump(spec.raw(spec.dump(spec.raw(EPISODE)))) and "script:" in spec.dump(spec.raw(EPISODE)) and "song:" not in spec.dump(spec.raw(EPISODE))
+    with pytest.raises(mv.lib.Wrong) as e:
+        spec.parse("title: T\nscript:\n  - nobody: Hi\n  - a: ''\n    pace: 9\n  - just words\ncast:\n  a: {sound: megaphone}\nshots:\n  - name: one\n    frame: x\n    edit: two\n  - name: two\n    frame: '{b} stands'\ncast2: 1\n", "t")
+    words = str(e.value)
+    for part in ("'nobody' is not in cast", "a says nothing", "write who says it", "sound: one of intercom", "'edit:' needs 'change:'"):
+        assert part in words, part
+    assert spec.parse("title: T\nsong:\n  style: pop\n  lyrics: la la la\n", "t")["kind"] == "song"
+    sp = spec.parse(EPISODE + "  - name: again\n    at: tow cable\n    still: zero\n    action: She looks up.\n", "t"); again = next(x for x in sp["shots"] if x["name"] == "again")
+    assert again["who"] == ["sapph"] and "SHUTTLES 0" in again["frame"]                           # a reprise of an edit shows what the edit shows
+
+
+def test_a_silent_scene_has_its_own_time_and_a_shot_can_begin_after_words(mv, monkeypatch):
+    v = talk(mv, monkeypatch)
+    text = EPISODE.replace("  - scene: Hello\n", "  - scene: Open\n    pause: 6\n  - scene: Hello\n").replace("  - sapph: Zero. Okay. The tow cable.\n", "  - sapph: Zero. Okay. The tow cable.\n  - scene: End\n    pause: 9\n")
+    text = text.replace("  - name: speaker\n    at: Hello\n", "  - name: sky\n    at: Open\n    frame: \"Black space. No people.\"\n    action: Nothing moves.\n  - name: speaker\n    at: Hello\n")
+    text = text.replace("    at: Okay\n    cutaway: 2\n", "    after: tow cable\n    cutaway: 2\n") + "  - name: credits\n    at: End\n    still: sky\n    action: Nothing moves.\n"
+    name = mv.jobs.create("Empty Universe", text); st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    p = json.loads((mv.lib.work_dir(name) / "plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}; line = {l["text"]: l for l in p["lines"]}
+    assert by["sky"]["start"] == 0 and 6 <= by["speaker"]["start"] <= line["Sapph, that you?"]["start"]            # the opening is silence, and has its own shot
+    end = line["Zero. Okay. The tow cable."]["end"]
+    assert by["credits"]["start"] >= end and p["end"] - by["credits"]["start"] >= 8                              # and so has the ending
+    assert end <= p["over"][0]["start"] <= end + 0.7                                                              # the screen answers once she has said it
+    assert not p["moved"]
+
+
+def test_the_form_keeps_an_episode_an_episode_and_a_pause_of_one_second(mv):
+    import yaml
+    from plugins.videomaker.engine import spec, episode
+    name = mv.jobs.create("A New One", kind="episode"); sp = spec.load(name)                    # the page's "Start an episode"
+    assert sp["kind"] == "episode" and [r["who"] for r in episode.spoken(sp["script"])] == ["anna", "ben"]
+    rows = [{"scene": "Open", "pause": 2}, {"who": "anna", "say": "Hello.", "how": "amused", "pace": 1.0, "pause": 1.0}, {"who": "ben", "say": "Yes?", "pace": 1.2, "pause": 0}]
+    d = yaml.safe_load(spec.dump({"title": "T", "script": rows, "sound": {"credits": ["A  as  B"]}, "cast": {"anna": {}, "ben": {"seen": False, "sound": "radio"}}}))
+    assert d["script"] == [{"scene": "Open", "pause": 2}, {"anna": "Hello.", "how": "amused", "pause": 1.0}, {"ben": "Yes?", "pace": 1.2, "pause": 0}]
+    assert "song" not in d and d["cast"]["ben"] == {"seen": False, "sound": "radio"}
+    d = yaml.safe_load(spec.dump({"title": "T", "script": [], "cast": {}}))                      # every line removed on the page: still an episode
+    assert d["script"] == [] and "song" not in d
+
+
+def test_one_line_is_played_from_the_take_the_video_uses_and_a_new_take_replaces_it(mv, monkeypatch):
+    v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE)
+    got = mv.jobs.line(name, "sapph", "Hey,  Fishy. Empty universe, so yeah, it is me."); first = got["url"].split("/line/")[1].split("?")[0]
+    assert len(v.calls) == 1 and v.calls[0][1] == "sapphire" and mv.jobs.file(name, "line", first)
+    assert mv.jobs.line(name, "sapph", "Hey, Fishy. Empty universe, so yeah, it is me.")["url"] == got["url"] and len(v.calls) == 1     # kept
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    work = mv.lib.work_dir(name); lines = json.loads((work / "voice" / "lines.json").read_text())
+    assert lines[1]["file"] == first and len(v.calls) == 5                                      # the video used the take that was played
+    again = mv.jobs.line(name, "sapph", "Hey, Fishy. Empty universe, so yeah, it is me.", again=True)["url"].split("/line/")[1].split("?")[0]
+    assert again != first and len(v.calls) == 6
+    run(mv, name); assert json.loads((work / "voice" / "lines.json").read_text())[1]["file"] == again and len(v.calls) == 6
+    with pytest.raises(mv.lib.Wrong, match="not in the saved script"): mv.jobs.line(name, "sapph", "Words nobody wrote.")
+    view = mv.jobs.view(name)
+    assert view["talk"]["acts"] and [x["voice_id"] for x in view["talk"]["voices"]] == ["sapphire", "him"] and "Hello" in view["anchors"]["sections"]
+
+
+def test_a_direction_the_voice_does_not_know_is_left_out_not_read_aloud(mv, monkeypatch):
+    v = talk(mv, monkeypatch); v._provider.knows_cue = lambda cue: cue != "amused"
+    name = mv.jobs.create("Empty Universe", EPISODE); st = run(mv, name); assert st["status"] == "done", st.get("error")
+    assert v.calls[1][0].startswith("Hey, Fishy") and any("does not know the direction 'amused'" in l for l in mv.jobs.state(name)["log"])
+
+
+def test_the_director_writes_an_episode_and_is_told_when_it_wrote_a_song(mv, monkeypatch):
+    talk(mv, monkeypatch); asked = []
+    song = "```yaml\ntitle: T\nsong:\n  lyrics: |\n    [Verse]\n    la la\n```"
+    def ask(messages): asked.append(messages[-1]["content"]); return song if len(asked) == 1 else "```yaml\n" + EPISODE + "```"
+    text = mv.director.write("two people at the end of time", ask=ask, kind="episode")
+    assert text.startswith("title: Empty Universe") and len(asked) == 2 and "Write an episode" in asked[1]
+    g = mv.director.guide()
+    assert "An episode: people talking" in g and "sapphire, him" in g                         # the format, and the voices this computer has
+
+
+def test_a_line_still_being_said_when_a_take_starts_again_is_said_in_it(mv, monkeypatch):
+    talk(mv, monkeypatch)                                              # a spoken line runs for seconds: the second take of a shot cut in two begins in the middle of it
+    long = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    text = EPISODE.replace("Hold on. There has to be another way.", long).replace("    at: Hold on\n", "    at: One two three\n    take: 2\n").replace("    at: Zero\n", "    at: Zero Okay\n")
+    name = mv.jobs.create("Empty Universe", text); st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    p = json.loads((mv.lib.work_dir(name) / "plan.json").read_text()); a, b = [t for t in p["takes"] if t["shot"] == "controls"]
+    first, second = a["stretches"][0]["prompt"], b["stretches"][0]["prompt"]
+    assert "One two three" in first and "lips are closed; she listens" not in second
+    assert "nineteen twenty" in second and "One two three" not in second and "speaking" in second      # from the word it has reached, not from the top
+    assert all("at" not in l for l in p["lines"])                                                     # the word times are the planner's own
+
+
+def test_every_take_of_a_spoken_shot_starts_from_its_picked_picture_and_an_edit_may_say_what_it_shows_now(mv, monkeypatch):
+    from plugins.videomaker.engine import spec
+    talk(mv, monkeypatch)                                              # a second draft is another room (lights on that were off) and nobody passed it
+    long = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    text = EPISODE.replace("Hold on. There has to be another way.", long).replace("    at: Hold on\n", "    at: One two three\n    take: 2\n").replace("    at: Zero\n", "    at: Zero Okay\n")
+    name = mv.jobs.create("Empty Universe", text); st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    p = json.loads((mv.lib.work_dir(name) / "plan.json").read_text())
+    assert [t["alt"] for t in p["takes"] if t["shot"] == "controls"] == [0, 0]
+    sp = spec.parse(EPISODE.replace("    change: the screen now shows the words SHUTTLES 0.\n", "    change: the screen now shows the words SHUTTLES 0.\n    frame: A screen with the words SHUTTLES 0.\n"), "t")
+    zero = next(s for s in sp["shots"] if s["name"] == "zero")
+    assert zero["frame"] == "A screen with the words SHUTTLES 0." and zero["who"] == ["sapph"]      # the film is told what it shows now, not the old picture and the change
+
+
+def test_a_sung_line_still_going_when_a_take_starts_is_sung_in_it(mv):
+    from plugins.videomaker.engine import plan, spec
+    name = new(mv); sp = spec.load(name); s = next(x for x in sp["shots"] if x["who"])      # as in an episode: told "lips closed", the mouth shut in the middle of a line
+    l = {"text": "One two three four five", "start": 4.0, "end": 9.0, "at": [("One", 4.0), ("two", 5.0), ("three", 6.0), ("four", 7.0), ("five", 8.0)]}
+    got = plan.say(sp, s, [l], 7.0, 12.0, False, True)
+    assert '"four five."' in got and "lips are closed" not in got and "One two" not in got
+    assert "lips are closed" in plan.say(sp, s, [l], 8.6, 12.0, False, True)                # only its last breath is left: nobody sings here
+    assert all("at" not in x for x in plan.build(sp, WORDS, 20.0)["lines"])                 # the word times are the planner's own
+
+
+def test_a_draft_the_judge_turned_down_is_never_filmed_in_turn(mv, monkeypatch):
+    from core import image_describe
+    from plugins.videomaker.engine import spec, stills
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0
+    monkeypatch.setattr(mv.comfy, "counts", lambda: (2, 2))                    # two drafts of each still
+    monkeypatch.setattr(image_describe, "ask", lambda key, image, prompt, private, max_tokens:
+                        ('{"best": 2, "ok": true, "bad": [1, 2, 7, true], "why": "1 has two heads"}' if "drafts, numbered" in prompt else '{"ok": true, "why": ""}', "Eyes", ""))
+    st = run(mv, name, "stills"); pk = mv.jobs.picks(name); sp = spec.load(name)
+    assert st["stills_judged"]["verse"]["bad"] == [1] and pk["verse"] == 2                 # its best is never bad when it can be used; a number that is no draft is dropped
+    second = stills.path(sp, "verse", pk, 1); assert second != stills.path(sp, "verse", pk, 0)      # in a song a shot's second take starts from the other draft
+    sp["bad"] = {"verse": [1]}
+    assert stills.path(sp, "verse", pk, 1) == stills.path(sp, "verse", pk, 0)              # not from one the judge turned down
+    pk["verse"] = 1; assert stills.path(sp, "verse", pk, 0).name == second.name            # a person's own pick films it all the same
+
+
+def test_a_line_spoken_again_moves_what_follows_by_whole_thirds_and_only_its_own_shot_is_filmed_again(mv, monkeypatch):
+    v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE); run(mv, name)
+    work = mv.lib.work_dir(name); laid = lambda: dict(map(tuple, json.loads((work / "voice" / "laid.json").read_text())["rows"]))
+    films = lambda: sum(1 for g in mv.c.runs if any(n["class_type"] == "SaveVideo" for n in g.values()))
+    before, n_films = laid(), films()
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("so yeah, it is me.", "so yeah, it is only ever me."), was=r)      # the second line of five, two words longer: 0.66 s by this voice
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    moved = {k: laid()[k] - at for k, at in before.items() if k in laid()}
+    assert len(moved) == len(before) - 1 and set(moved.values()) == {0, 32000} and moved["end#1"] == 32000                 # laid end to end it would be 31680 samples: what follows lands two thirds of a second on, exactly
+    assert films() - n_films == 1                                                               # the shot that says it. The three after it only moved: the same sound, the same film
+    n_films = films(); st = run(mv, name); assert films() == n_films                            # and they are found again where they now lie
+
+
+def test_a_take_ends_on_the_picture_the_next_one_starts_from_when_it_is_the_same_camera(mv, monkeypatch):
+    from plugins.videomaker.engine import plan
+    v = talk(mv, monkeypatch)
+    text = EPISODE.replace("  - name: screen\n", "  - name: back\n    at: Good\n    still: controls\n    action: She sits back.\n  - name: screen\n")
+    text = text.replace("  - sapph: Zero. Okay. The tow cable.\n", "  - sapph: Zero. Okay. The tow cable.\n  - sapph: Good. That will do for now, I think.\n")
+    name = mv.jobs.create("Empty Universe", text); st = run(mv, name); assert st["status"] == "done", st.get("error")
+    p = json.loads((mv.lib.work_dir(name) / "plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}
+    assert by["hello"]["into"] is None and by["listens"]["into"] is None                          # another picture: a cut
+    assert by["controls"]["into"] == "zero" and "by the last frame it shows: The screen now shows the words SHUTTLES 0. Audio:" in by["controls"]["stretches"][-1]["prompt"].replace("the screen", "The screen")
+    assert by["zero"]["into"] == "controls" and "by the last frame it shows: A medium shot:" in by["zero"]["stretches"][-1]["prompt"]      # back to the picture it was drawn from
+    assert "ends on the still zero" in plan.table(p)
+    two = [g for g in mv.c.runs if any(n["class_type"] == "SaveVideo" for n in g.values()) and sum(n["class_type"] == "LoadImage" for n in g.values()) == 2]
+    assert len(two) == 2                                                                          # each of the two is held at both ends: its own still, and the next one's
+
+
+def test_the_judge_writes_words_for_the_next_try_and_a_person_may_take_them_off(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        bad = "close shot of a clock" in prompt; seen.append(prompt) if bad else None
+        return ('{"ok": false, "why": "the clock melts", "fix": "The {clock} hands stay still"}' if bad and len(seen) < 2 else '{"ok": true, "why": "", "fix": "never used"}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    assert st["fixes"] == {"cut": ["The clock hands stay still."]} and len(seen) == 2 and "The clock hands stay still." in seen[1]      # filmed again with them, and the judge is told what was asked
+    over = json.loads((mv.lib.work_dir(name) / "plan.json").read_text())["over"][0]
+    assert over["name"] == "cut" and "The clock hands stay still." in over["prompt"] and any("judge's words added: cut" in x for x in st["log"])
+    assert mv.jobs.view(name)["shots"]["cut"]["fixes"] == ["The clock hands stay still."]
+    films = lambda: sum(1 for g in mv.c.runs if any(n["class_type"] == "SaveVideo" for n in g.values()))
+    n = films(); run(mv, name); assert films() == n                                             # kept with the video: the next make is the same film
+    mv.jobs.unfix(name, "cut"); assert not mv.jobs.state(name)["fixes"] and not mv.jobs.view(name)["shots"]["cut"]["fixes"]
+    assert mv.jobs._fix_words("ok") == "" and mv.jobs._fix_words('  "Her face stays toward the camera"  ') == "Her face stays toward the camera."

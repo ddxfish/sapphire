@@ -101,8 +101,9 @@ class SpeechChunker:
         # Stage direction prosody: how to mark *X* and (X) for Kokoro.
         # Kokoro renders comma/period/ellipsis as natural prosodic pauses.
         # 'none' = strip cleanly (legacy). 'comma' = gentle breath (default).
+        # 'cue' = for a voice that acts (provider.stage_cues): kept as "[X]" for it to perform.
         self.stage_pause_style = stage_pause_style if stage_pause_style in (
-            "none", "comma", "period", "ellipsis"
+            "none", "comma", "period", "ellipsis", "cue"
         ) else "comma"
         self._raw_buf = ""
         self._clean_buf = ""
@@ -178,7 +179,7 @@ class SpeechChunker:
         next words. What follows starts as a reply does: its first sentence
         alone (the audio ahead of it has long played out)."""
         out = self._drain(final=True)
-        text = _finish_chunk(self._clean_buf)
+        text = _finish_chunk(self._clean_buf, self.stage_pause_style == "cue")
         self._clean_buf = ""
         if text:
             chunk = self._emit(text, "paragraph")
@@ -205,7 +206,7 @@ class SpeechChunker:
             self._raw_buf = ""
         out.extend(self._drain(final=True))
         # Final chunk for whatever's left (regardless of min_chars)
-        final_text = _finish_chunk(self._clean_buf)
+        final_text = _finish_chunk(self._clean_buf, self.stage_pause_style == "cue")
         self._clean_buf = ""
         if final_text:
             chunk = self._emit(final_text, "end")
@@ -258,7 +259,7 @@ class SpeechChunker:
             if cut is None:
                 break
             chunk_text, boundary, remainder = cut
-            chunk_text = _finish_chunk(chunk_text)
+            chunk_text = _finish_chunk(chunk_text, self.stage_pause_style == "cue")
             self._clean_buf = remainder
             chunk = self._emit(chunk_text, boundary) if chunk_text else None
             if chunk:
@@ -449,6 +450,7 @@ _STAGE_MARKERS = {
 # Match *X* (bold/italic markdown) — one or more stars wrapping non-star
 # content. Matches **bold**, *italic*, and any star-count Sapphire uses.
 _STAR_WRAP_RE = re.compile(r"\*+([^*]+?)\*+")
+_BOLD_RE = re.compile(r"\*{2,}([^*]+?)\*{2,}")           # **bold**: emphasis, never a stage direction
 
 # Match (X) — parenthetical content, single line. Non-greedy so nested
 # parens still match the inner pair first. Bounded length (max 200 chars)
@@ -463,7 +465,12 @@ def _apply_stage_prosody(text: str, style: str) -> str:
     pairs get wrapped; unclosed *X (still streaming) stay as-is until the
     closer arrives in a later token. After substitution, any stray stars
     are stripped.
+
+    'cue' (a voice that acts, provider.stage_cues) is not handled here: its
+    directions stay as she wrote them until the chunk is whole (_cues).
     """
+    if style == "cue":
+        return text
     before, after = _STAGE_MARKERS.get(style, _STAGE_MARKERS["comma"])
     if before or after:
         text = _STAR_WRAP_RE.sub(lambda m: f"{before}{m.group(1).strip()}{after}", text)
@@ -499,11 +506,24 @@ def _clean_piece(text: str) -> str:
 URL_RE = re.compile(r"\b(?:https?://|www\.)\S+", re.I)
 
 
-def _finish_chunk(text: str) -> str:
+def _cues(text: str) -> str:
+    """For a voice that acts: her stage directions as bracket cues, where she wrote them. Done once, on a whole
+    chunk: on a buffer still growing, a direction that arrived token by token lost its opening star before its
+    closer came. Bold is emphasis, not a direction, so its words stay words. A direction cut in two by a chunk's
+    end is spoken as words, which is what a provider does with a cue it does not know."""
+    text = _BOLD_RE.sub(r"\1", text)
+    text = _STAR_WRAP_RE.sub(lambda m: f"[{m.group(1).strip()}]", text)
+    text = _PAREN_WRAP_RE.sub(lambda m: f"[{m.group(1).strip()}]", text)
+    return text.replace("*", "")
+
+
+def _finish_chunk(text: str, cue: bool = False) -> str:
     """The inline cleanup again, on a WHOLE chunk: on token-sized pieces a
     link, a table row or inline code never matched, so URLs, `| a | b |` rows
     and code were spoken (hunt 21, proven). Then bare URLs go."""
     text = URL_RE.sub(" ", _clean_piece(text))
+    if cue:
+        text = _cues(text)
     return re.sub(r"[ \t]{2,}", " ", text).strip()
 
 

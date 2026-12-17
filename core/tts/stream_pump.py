@@ -395,6 +395,8 @@ class StreamingTTSPump:
         # 'comma' adds gentle breath, 'period' adds full sentence-end pause,
         # 'ellipsis' adds longer narrative pause, 'none' = no marker (legacy).
         stage_pause_style = (getattr(config, "TTS_STREAMING_STAGE_PAUSE_STYLE", "comma") or "comma").strip().lower()
+        if getattr(self.provider, "stage_cues", False):
+            stage_pause_style = "cue"       # a voice that acts performs her directions instead of reading them aloud
         self.chunker = SpeechChunker(
             max_chars=max_chars,
             min_chars=min_chars,

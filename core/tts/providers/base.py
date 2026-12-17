@@ -29,6 +29,11 @@ class BaseTTSProvider(ABC):
     # kwarg). When False, callers that want pitch fall back to the legacy
     # client-side decode→resample→re-encode — never both (double-shift).
     supports_pitch: bool = False
+    # True for a voice that can ACT. Her stage directions (*laughs softly*, (whispering)) then reach the provider
+    # as bracket cues, "[laughs softly]", in the place she wrote them, instead of being turned into a pause and
+    # read aloud. The provider performs the cues it knows and must SPEAK the ones it does not: a bracket may
+    # hold ordinary words (an aside in parentheses, an emphasised *word*), and dropping it would lose them.
+    stage_cues: bool = False
 
     @abstractmethod
     def generate(self, text: str, voice: str, speed: float, **kwargs) -> Optional[bytes]:

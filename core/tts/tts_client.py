@@ -285,7 +285,12 @@ class TTSClient:
         # Transform markdown to speech-friendly punctuation
         processed_text = re.sub(r'\*\*([^*]+)\*\*', r'. \1. ', processed_text)
         processed_text = re.sub(r'__([^_]+)__', r'. \1. ', processed_text)
-        processed_text = re.sub(r'(?<!\w)\*([^*]+)\*(?!\w)', r', \1, ', processed_text)
+        if getattr(self._provider, "stage_cues", False):
+            # a voice that acts: her directions reach it as bracket cues (see BaseTTSProvider.stage_cues)
+            processed_text = re.sub(r'(?<!\w)\*([^*]+)\*(?!\w)', lambda m: f'[{m.group(1).strip()}]', processed_text)
+            processed_text = re.sub(r'\(([^()]{1,200})\)', lambda m: f'[{m.group(1).strip()}]', processed_text)
+        else:
+            processed_text = re.sub(r'(?<!\w)\*([^*]+)\*(?!\w)', r', \1, ', processed_text)
         processed_text = re.sub(r'(?<!\w)_([^_]+)_(?!\w)', r', \1, ', processed_text)
         processed_text = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', processed_text)
         processed_text = re.sub(r'^#+\s*(.+)$', r'\1.', processed_text, flags=re.MULTILINE)
