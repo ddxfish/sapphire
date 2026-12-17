@@ -105,14 +105,18 @@ async function _loadServers(container) {
         list.querySelectorAll('.mcp-remove').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const name = btn.dataset.name;
-                if (!confirm(`Remove MCP server "${name}"?`)) return;
+                if (!confirm(`Remove MCP server "${name}" and clear its tools from saved toolsets?`)) return;
                 btn.disabled = true;
                 try {
-                    await fetch(`/api/plugin/mcp_client/servers/${name}`, {
+                    const response = await fetch(`/api/plugin/mcp_client/servers/${name}`, {
                         method: 'DELETE',
                         headers: { 'X-CSRF-Token': CSRF() }
                     });
-                } catch (e) { console.error('Remove failed:', e); }
+                    const result = await response.json();
+                    if (!response.ok || result.status !== 'removed') {
+                        throw new Error(result.error || result.detail || 'Could not remove the server.');
+                    }
+                } catch (e) { alert(e.message); }
                 _loadServers(container);
             });
         });

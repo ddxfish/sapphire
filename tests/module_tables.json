@@ -358,6 +358,7 @@
   "core/plugins/mcp_client/daemon.py::_servers": "HOUSE server name; one server may carry one person's token (scout unsure) (scout-read 2026-12-04, not re-read by Claude)",
   "core/plugins/mcp_client/daemon.py::_thread": "HOUSE the MCP daemon thread (scout-read 2026-12-05)",
   "core/plugins/mcp_client/daemon.py::_tool_map": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
+  "core/plugins/mcp_client/oauth.py::_generation": "HOUSE daemon lifetime counter invalidating in-flight OAuth operations on reset and shutdown",
   "core/plugins/mcp_client/oauth.py::_pending": "RANDOM single-use state tied to browser session and connection for ten minutes",
   "core/plugins/mcp_client/tools/mcp_tools.py::AVAILABLE_FUNCTIONS": "PURE empty and never filled (scout-read 2026-12-04, not re-read by Claude)",
   "core/plugins/mcp_client/tools/mcp_tools.py::TOOLS": "PURE empty and never filled (scout-read 2026-12-04, not re-read by Claude)",

@@ -10,6 +10,7 @@
   "pip_dependencies": ["mcp"],
   "settingsUI": "plugin",
   "capabilities": {
+    "scoped_accounts": true,
     "browser_only_settings": ["servers"],
     "tools": ["tools/mcp_tools.py"],
     "daemon": {

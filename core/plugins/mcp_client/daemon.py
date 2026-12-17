@@ -21,6 +21,13 @@ _servers: dict = {}       # {name: {config, bridge, tools, status}}
 _tool_map: dict = {}      # {tool_name: server_name} — for routing calls
 _plugin_loader = None
 _stop_event = threading.Event()
+# Route handlers run in worker threads. Keep a connection's lifecycle changes
+# in order without holding the settings file lock during network I/O.
+_connection_locks = tuple(threading.RLock() for _ in range(64))
+
+
+def connection_lock(name):
+    return _connection_locks[hash(name) % len(_connection_locks)]
 
 
 def start(plugin_loader, settings):
@@ -49,6 +56,7 @@ def stop():
     first abandoned _main() mid-way and leaked a child per reload (2026-10-16)."""
     global _loop, _thread
     _stop_event.set()
+    _cancel_logins()
 
     if _thread and _thread.is_alive():
         _thread.join(timeout=8)
@@ -60,6 +68,29 @@ def stop():
     _loop = None
     _thread = None
     logger.info("[MCP] Daemon stopped")
+
+
+def _cancel_logins():
+    # Keep the optional MCP SDK optional for legacy setups.
+    oauth = sys.modules.get("plugins.mcp_client.oauth")
+    if oauth:
+        oauth.cancel_pending()
+
+
+def on_settings_saved(settings):
+    """A reset can delete the entire server list without using the wizard."""
+    configured = settings.get("servers", {})
+    if not configured:
+        _cancel_logins()
+    for name, server in get_all_servers().items():
+        config = configured.get(name)
+        if not config or not config.get("enabled", True) or config != server["config"]:
+            disconnect_and_remove(name)
+    state = _catalog()
+    if state:
+        for key in state.all():
+            if key.startswith("tools:") and key[6:] not in configured:
+                forget_catalog(key[6:])
 
 
 # -- Accessors for routes/tools --
@@ -96,7 +127,7 @@ def _run_loop(server_configs):
             await asyncio.sleep(1)
             if not _stop_event.is_set():
                 await asyncio.gather(*(_maintain(name, server) for name, server in list(_servers.items())
-                                       if server.get("auth")))
+                                       if server.get("auth") or server.get("bridge")))
 
         # Clean up
         for name in list(_servers):
@@ -119,6 +150,10 @@ async def _connect_server(name, config):
     """Connect to one MCP server, discover tools, register them."""
     from plugins.mcp_client.mcp_bridge import MCPBridge
 
+    # Startup and reconnect can wait on another transport while the
+    # connection is disabled, changed or removed.
+    if not config.get("enabled", True) or _get_settings().get("servers", {}).get(name) != config:
+        return
     server = {"config": config, "bridge": None, "tools": [], "status": "connecting"}
     _servers[name] = server
     bridge = None
@@ -130,7 +165,10 @@ async def _connect_server(name, config):
             await asyncio.to_thread(bridge.auth.current)
         await bridge.connect()
         tools = await bridge.list_tools()
-        if _servers.get(name) is not server:
+        if (_servers.get(name) is not server or _stop_event.is_set()
+                or _get_settings().get("servers", {}).get(name) != config):
+            if _servers.get(name) is server:
+                _servers.pop(name, None)
             await bridge.disconnect()
             return
         server.update(bridge=bridge, tools=tools, status="connected")
@@ -149,11 +187,10 @@ async def _connect_server(name, config):
 
 async def _maintain(name, server):
     """Renew while idle. Retry transient outages even when startup was offline."""
-    from plugins.mcp_client.oauth import RETRY
-    auth = server["auth"]
-    if server["status"] == "connecting":
+    if _servers.get(name) is not server or server["status"] == "connecting":
         return
-    if auth.renew_time and auth.renew_time <= time.time():
+    auth = server.get("auth")
+    if auth and auth.renew_time and auth.renew_time <= time.time():
         try:
             await asyncio.to_thread(auth.current)
         except Exception:
@@ -161,14 +198,17 @@ async def _maintain(name, server):
     if _servers.get(name) is not server:
         return
     bridge = server["bridge"]
-    if auth.problem or (bridge and not bridge.connected):
-        server["status"] = auth.problem or "Disconnected. Reconnect to try again."
+    problem = auth.problem if auth else None
+    if problem or (bridge and not bridge.connected):
+        server["status"] = problem or "Disconnected. Reconnect to try again."
         if bridge:
             _unregister_tools(name)
             server.update(bridge=None, tools=[])
             await bridge.disconnect()
-    elif not bridge and server["status"] == RETRY:
-        await _connect_server(name, server["config"])
+    elif auth and not bridge:
+        from plugins.mcp_client.oauth import RETRY
+        if server["status"] == RETRY:
+            await _connect_server(name, server["config"])
 
 
 async def _disconnect_server(name):
@@ -241,8 +281,65 @@ def _register_tools(name, mcp_tools):
 
     from plugins.mcp_client.tools.mcp_tools import execute
     fm.register_dynamic_tools(module_name, sapphire_tools, execute, plugin_name="mcp_client", emoji="\U0001F50C")
-    if sapphire_tools:
-        _tools_changed()
+    # Persist only accepted names, never server descriptions, tokens or schemas.
+    registered = fm.function_modules.get(module_name, {}).get("available_functions", [])
+    try:
+        state = _catalog()
+        if state:
+            current, known = _inventory(state, name)
+            if current != registered:
+                # Only show the last discovery. Retain old names for removal
+                # even if an upgrade temporarily stops advertising a tool.
+                state.save("tools:" + name, {"current": list(registered),
+                                             "known": sorted(set(known).union(registered))})
+    except Exception:
+        logger.warning("[MCP] Could not cache the offline tool list for %s", name)
+    _tools_changed()
+
+
+def _catalog():
+    if _plugin_loader and hasattr(_plugin_loader, "get_plugin_state"):
+        return _plugin_loader.get_plugin_state("mcp_client")
+    return None
+
+
+def _inventory(state, name):
+    entry = state.get("tools:" + name, {})
+    if isinstance(entry, list):  # early development cache
+        return entry, entry
+    return entry.get("current", []), entry.get("known", [])
+
+
+def offline_tool_modules():
+    """Editor hints only. Never feed these names into the execution registry."""
+    state = _catalog()
+    if not state:
+        return {}
+    result = {}
+    for name, config in _get_settings().get("servers", {}).items():
+        if config.get("enabled", True) and (_servers.get(name) or {}).get("status") == "connected":
+            continue
+        names, _ = _inventory(state, name)
+        if names:
+            result["mcp:" + name] = names
+    return result
+
+
+def forget_catalog(name):
+    """Explicit removal retires selections. Sign-out and reconnect keep them."""
+    from core.toolsets import toolset_manager
+    state = _catalog()
+    key = "tools:" + name
+    if not state or state.get(key) is None:
+        return
+    _, names = _inventory(state, name)
+    # Another server or native tool may now own a legacy unprefixed name.
+    fm = _plugin_loader._function_manager
+    retired = set(names).difference(fm.execution_map if fm else ())
+    if not toolset_manager.remove_functions(retired):
+        raise RuntimeError("Could not update saved toolsets.")
+    state.delete(key)
+    _tools_changed()
 
 
 def _tools_changed():
@@ -273,9 +370,7 @@ def _unregister_tools(name):
 async def reconnect_server_async(name):
     """Disconnect + reconnect + re-discover tools for one server."""
     config = _get_settings().get("servers", {}).get(name)
-    if not config and name in _servers and not _servers[name].get("auth"):
-        config = _servers[name]["config"]
-    if not config:
+    if not config or not config.get("enabled", True):
         logger.error(f"[MCP] Cannot reconnect '{name}' — no config found")
         return
     await _disconnect_server(name)

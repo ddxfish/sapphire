@@ -194,11 +194,25 @@ def add_server(**kwargs):
 
 def remove_server(**kwargs):
     """DELETE /api/plugin/mcp_client/servers/{name} — disconnect and remove."""
+    from plugins.mcp_client.daemon import connection_lock
+    with connection_lock(kwargs.get("name", "")):
+        return _remove_server(**kwargs)
+
+
+def _remove_server(**kwargs):
     name = kwargs.get("name", "")
     if not name:
         return {"error": "Server name required"}
 
-    if _get_settings().get("servers", {}).get(name, {}).get("oauth_id"):
+    config = _get_settings().get("servers", {}).get(name, {})
+    if config.get("oauth_id"):
+        # Preserve token-based management of legacy connections. Removing
+        # an OAuth connection also deletes credentials, just like sign-out.
+        from core.auth import token_caller
+        from fastapi import HTTPException
+        request = kwargs.get("request")
+        if request is not None and token_caller(request):
+            raise HTTPException(status_code=403, detail="Removing an OAuth connection requires a signed-in browser.")
         result = sign_out(name=name)
         if result.get("error"):
             return result
@@ -212,6 +226,10 @@ def remove_server(**kwargs):
     # Remove from config — atomic RMW
     def _remove(srvs):
         srvs = dict(srvs or {})
+        if srvs.get(name, {}) != config:
+            raise ValueError("Connection changed during removal. Reload the server list.")
+        from plugins.mcp_client.daemon import forget_catalog
+        forget_catalog(name)
         srvs.pop(name, None)
         return srvs
     try:
@@ -224,11 +242,20 @@ def remove_server(**kwargs):
 
 def reconnect_server(**kwargs):
     """POST /api/plugin/mcp_client/servers/{name}/reconnect — re-discover tools."""
+    from plugins.mcp_client.daemon import connection_lock
+    with connection_lock(kwargs.get("name", "")):
+        return _reconnect_server(**kwargs)
+
+
+def _reconnect_server(**kwargs):
     name = kwargs.get("name", "")
     if not name:
         return {"error": "Server name required"}
 
     try:
+        config = _get_settings().get("servers", {}).get(name)
+        if not config or not config.get("enabled", True):
+            return {"error": "Choose an enabled MCP server."}
         from plugins.mcp_client.daemon import reconnect_server as _reconnect
         _reconnect(name)
         from plugins.mcp_client.daemon import get_server
@@ -257,11 +284,12 @@ async def get_server_tools(**kwargs):
 
 def _connect_authorized(name, config):
     from plugins.mcp_client import daemon
-    if _get_settings().get("servers", {}).get(name) != config:
-        return {"error": "Connection changed during sign-in."}
-    daemon.disconnect_and_remove(name)
-    daemon.add_and_connect(name, config)
-    server = daemon.get_server(name) or {}
+    with daemon.connection_lock(name):
+        if _get_settings().get("servers", {}).get(name) != config:
+            return {"error": "Connection changed during sign-in."}
+        daemon.disconnect_and_remove(name)
+        daemon.add_and_connect(name, config)
+        server = daemon.get_server(name) or {}
     return {"status": server.get("status", "connecting"), "tool_count": len(server.get("tools", []))}
 
 
@@ -311,8 +339,9 @@ def sign_out(name, **kwargs):
     if not config.get("oauth_id"):
         return {"error": "Choose an OAuth connection."}
     try:
-        oauth.forget(name, config)
-        daemon.disconnect_and_remove(name)
+        with daemon.connection_lock(name):
+            oauth.forget(name, config)
+            daemon.disconnect_and_remove(name)
         return {"status": oauth.SIGN_IN}
     except oauth.AuthError as exc:
         return {"error": str(exc)}

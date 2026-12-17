@@ -49,14 +49,15 @@ def test_browser_login_idle_renewal_reconnect_and_signout():
         page.select_option("#mcp-auth", "oauth")
         # Seed a pre-existing selection before either connection is available.
         toolsets = origin + "/api/toolsets"
-        original = ["double", name + "__double"]
+        hidden = name + "_unavailable"
+        original = ["double", hidden, name + "__double"]
         assert ctx.request.post(toolsets + "/custom", headers=headers, data={
             "name": name, "functions": original,
         }).json()["functions"] == original
 
-        def saved():
+        def saved(key=name):
             sets = ctx.request.get(toolsets).json()["toolsets"]
-            return next(ts["functions"] for ts in sets if ts["name"] == name)
+            return next((ts["functions"] for ts in sets if ts["name"] == key), None)
 
         try:
             with ctx.expect_page() as pending:
@@ -100,10 +101,24 @@ def test_browser_login_idle_renewal_reconnect_and_signout():
             finally:
                 assert ctx.request.delete(servers + "/" + second, headers=headers).json()["status"] == "removed"
             second_group.wait_for(state="detached", timeout=5000)
-            # Editing the online group must retain the offline selection.
+            # A delayed edit from before removal must not revive the old tool.
+            stale = ctx.request.post(toolsets + "/custom", headers=headers, data={
+                "name": name, "functions": original, "expected_functions": original,
+            })
+            assert stale.status == 409
+            original = [hidden, name + "__double"]
+            assert saved() == original
+            assert not pane.locator('[data-func="double"]').count()
+            # A second editor may be adding a previously unchecked tool. Its
+            # baseline still matches, but that tool has since been removed.
+            stale = ctx.request.post(toolsets + "/custom", headers=headers, data={
+                "name": name, "functions": original + ["double"], "expected_functions": original,
+            })
+            assert stale.status == 409
+            assert saved() == original
             with page.expect_response(toolsets + "/custom") as save:
                 pane.locator(group).locator('[data-action="toggle-module"]').evaluate("el => el.click()")
-            assert save.value.ok and saved() == ["double"]
+            assert save.value.ok and saved() == [hidden]
             with page.expect_response(toolsets + "/custom") as save:
                 pane.locator(selector).evaluate("el => el.click()")
             assert save.value.ok and saved() == original
@@ -115,10 +130,85 @@ def test_browser_login_idle_renewal_reconnect_and_signout():
             assert peer.seen[-1][1] == "Bearer private-access-2"
             page.click(f'.mcp-logout[data-name="{name}"]')
             page.locator(f'.mcp-login[data-name="{name}"]').wait_for()
-            pane.locator(group).wait_for(state="detached", timeout=5000)
-            assert not pane.locator(selector).count()
-            assert not pane.locator(group).count()
+            offline = pane.locator(group).locator('.ts-func-item.offline')
+            offline.wait_for(state="attached", timeout=5000)
+            assert offline.locator(selector).is_checked() and offline.locator(selector).is_enabled()
+            assert "Offline" in offline.inner_text()
             assert saved() == original
+            # Read the last-known server inventory again, independent of the live registry.
+            page.evaluate("async () => (await import('/static/views/toolsets.js')).default.show()")
+            assert offline.locator(selector).is_checked()
+            with page.expect_response(toolsets + "/custom") as save:
+                offline.locator(selector).evaluate("el => el.click()")
+            assert save.value.ok and saved() == [hidden]
+            with page.expect_response(toolsets + "/custom") as save:
+                offline.locator(selector).evaluate("el => el.click()")
+            assert save.value.ok and saved() == original
+            with page.expect_response(toolsets + "/custom") as save:
+                pane.locator("#ts-uncheck-all").evaluate("el => el.click()")
+            assert save.value.ok and saved() == []
+            assert not offline.locator(selector).is_checked()
+            # Re-authorize and connect a second account to the same service.
+            # Uncheck All survives, including the name with no rendered row.
+            original = [name + "__double"]
+            page.click(f'.mcp-login[data-name="{name}"]')
+            with ctx.expect_page() as again:
+                page.click("#mcp-connect")
+            again.value.get_by_text("Connected.", exact=False).wait_for()
+            again.value.close()
+            page.bring_to_front()
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+            offline.wait_for(state="detached", timeout=5000)
+            assert not pane.locator(selector).is_checked() and saved() == []
+            account = name + "account"
+            assert ctx.request.post(servers, headers=headers, data={
+                "type": "http", "auth": "oauth", "name": account, "url": peer.url,
+            }).ok
+            try:
+                consent = ctx.request.post(servers + "/" + account + "/oauth", headers=headers, data={})
+                popup = ctx.new_page()
+                popup.goto(consent.json()["authorization_url"])
+                popup.get_by_text("Connected.", exact=False).wait_for()
+                popup.close()
+                account_group = pane.locator(f'.ts-module:has([data-module="mcp:{account}"])')
+                account_tool = f'[data-func="{account}__double"]'
+                account_group.locator(account_tool).wait_for(state="attached", timeout=5000)
+                assert pane.locator(account_tool).count() == pane.locator(selector).count() == 1
+                with page.expect_response(toolsets + "/custom") as save:
+                    account_group.locator('[data-action="toggle-module"]').evaluate("el => el.click()")
+                assert save.value.ok and saved() == [account + "__double"]
+                assert not pane.locator(selector).is_checked()
+            finally:
+                assert ctx.request.delete(servers + "/" + account, headers=headers).json()["status"] == "removed"
+            account_group.wait_for(state="detached", timeout=5000)
+            assert saved() == []
+            # Switch toolsets before either debounce timer expires.
+            extra = name + "copy"
+            assert ctx.request.post(toolsets + "/custom", headers=headers, data={
+                "name": extra, "functions": [],
+            }).ok
+            try:
+                page.evaluate("async () => (await import('/static/views/toolsets.js')).default.show()")
+                pane.evaluate("""(el, [first, second, selector]) => {
+                    for (const id of [first, second]) {
+                        el.querySelector('[data-pl-id="' + id + '"]').click();
+                        el.querySelector(selector).click();
+                    }
+                }""", [name, extra, selector])
+                wait_for(lambda: saved(name) == original and saved(extra) == original)
+                # Delete the selected set in the same tick as a new edit.
+                page.once("dialog", lambda dialog: dialog.accept())
+                with page.expect_response(toolsets + "/" + extra) as deletion:
+                    pane.evaluate("""(el, selector) => {
+                        el.querySelector(selector).click();
+                        el.querySelector('[data-pl-action="delete"]').click();
+                    }""", selector)
+                assert deletion.value.ok
+                page.wait_for_timeout(500)  # past the 300 ms debounce
+                assert saved(extra) is None and saved() == original
+            finally:
+                if saved(extra) is not None:
+                    assert ctx.request.delete(toolsets + "/" + extra, headers=headers).ok
         finally:
             assert ctx.request.delete(toolsets + "/" + name, headers=headers).ok
             assert ctx.request.delete(origin + path, headers=headers).json()["status"] == "removed"

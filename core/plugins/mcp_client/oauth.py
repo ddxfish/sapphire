@@ -19,9 +19,9 @@ from mcp.client.auth.oauth2 import PKCEParameters
 from mcp.client.auth import utils
 from mcp.shared.auth import OAuthToken
 from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_server_url
+from mcp.types import LATEST_PROTOCOL_VERSION
 
-from core import net
-from core.credentials_manager import credentials
+from core import net, paths, plugin_settings
 
 PLUGIN = "mcp_client"
 CALLBACK = "/api/plugin/mcp_client/oauth/callback"
@@ -74,6 +74,16 @@ def _discover(client, server, issuer, scope):
     with client.stream("GET", server, headers={"Accept": "text/event-stream"}) as response:
         hint = utils.extract_resource_metadata_from_www_auth(response)
         challenge = utils.extract_scope_from_www_auth(response)
+    if not hint:
+        # Streamable HTTP servers may reject GET (405) and advertise their
+        # metadata only on an unauthenticated initialize. Never probe a tool.
+        probe = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": {"protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {},
+                            "clientInfo": {"name": "Sapphire MCP Client", "version": "1.0.0"}}}
+        with client.stream("POST", server, json=probe,
+                           headers={"Accept": "application/json, text/event-stream"}) as response:
+            hint = utils.extract_resource_metadata_from_www_auth(response)
+            challenge = utils.extract_scope_from_www_auth(response) or challenge
     resource = _metadata(client, utils.build_protected_resource_metadata_discovery_urls(hint, server),
                          server, "protected resource")
     audience = _url(resource.get("resource"), relative_to=server)
@@ -151,18 +161,35 @@ def _key(name, config):
 
 
 def _load(key):
-    value = credentials.get_plugin_account(PLUGIN, key).get("secrets", {}).get("grant")
+    value = plugin_settings.account_secret(PLUGIN, key, "grant")
     return json.loads(value) if value else None
 
 
-def _save(key, grant):
-    if not credentials.set_plugin_account(PLUGIN, key, secrets={"grant": json.dumps(grant)}):
-        raise AuthError("Could not save OAuth credentials. Check the credential store.")
+def _save(key, grant, generation=None):
+    # Reset takes this same lock. A refresh that finishes after reset, purge
+    # or unload must not recreate the credentials that were just cleared.
+    with plugin_settings.lock(PLUGIN):
+        if generation is not None and generation != _generation:
+            raise AuthError(SIGN_IN)
+        path = paths.user("webui", "plugins", "mcp_client.json")
+        config = plugin_settings.read_for_write(path, PLUGIN).get("servers", {}).get(grant["name"])
+        if not config or not config.get("oauth_id") or _key(grant["name"], config) != key:
+            raise AuthError(SIGN_IN)
+        if not plugin_settings.keep_account_secret(PLUGIN, key, "grant", json.dumps(grant)):
+            raise AuthError("Could not save OAuth credentials. Check the credential store.")
+
+
+def cancel_pending():
+    global _generation
+    with plugin_settings.lock(PLUGIN), _pending_lock:
+        _generation += 1
+        _pending.clear()
 
 
 # Browser handlers and the daemon run on different threads. Keep refresh,
 # rotation, callback and sign-out serialized per connection, including reloads.
 _locks = tuple(threading.RLock() for _ in range(64))
+_generation = 0
 _pending = {}
 _pending_lock = threading.Lock()
 
@@ -182,7 +209,7 @@ def forget(name, config):
     key = _key(name, config)
     with _lock(key):
         _discard(key)
-        if credentials.has_plugin_account(PLUGIN, key) and not credentials.delete_plugin_account(PLUGIN, key):
+        if not plugin_settings.drop_account(PLUGIN, key):
             raise AuthError("Could not delete OAuth credentials. Check the credential store.")
 
 
@@ -195,6 +222,7 @@ def _browser(request):
 
 
 def begin(name, config, body, request):
+    generation = _generation
     callback, session = _browser(request)
     server = _url(config["url"])
     key = _key(name, config)
@@ -217,9 +245,9 @@ def begin(name, config, body, request):
             method = next((m for m in ("client_secret_basic", "client_secret_post") if m in methods), None)
             if not method:
                 raise AuthError("This issuer does not accept client secrets.")
-        grant.update(client_id=client_id, secret=secret, method=method, service=service)
+        grant.update(name=name, client_id=client_id, secret=secret, method=method, service=service)
         if service:
-            _save(key, _exchange(client, grant, grant_type="client_credentials"))
+            _save(key, _exchange(client, grant, grant_type="client_credentials"), generation)
             return None
         if "S256" not in (meta.get("code_challenge_methods_supported") or []):
             raise AuthError("The issuer must advertise PKCE S256 support.")
@@ -234,7 +262,9 @@ def begin(name, config, body, request):
         if grant["scope"]:
             params["scope"] = grant["scope"]
         with _pending_lock:
-            _pending[state] = dict(key=key, name=name, grant=grant, callback=callback, session=session,
+            if generation != _generation:
+                raise AuthError(SIGN_IN)
+            _pending[state] = dict(generation=generation, key=key, name=name, grant=grant, callback=callback, session=session,
                                    require_iss=meta.get("authorization_response_iss_parameter_supported"),
                                    verifier=pkce.code_verifier, until=time.monotonic() + 600)
         return str(httpx.URL(auth_url).copy_merge_params(params))
@@ -260,11 +290,11 @@ def complete(request, settings):
         if "error" in query or not query.get("code"):
             raise AuthError("Authorization was declined or cancelled. You can sign in again.")
         config = settings().get("servers", {}).get(name)
-        if not config or config.get("auth") not in MODES or _key(name, config) != key:
+        if not config or not config.get("enabled", True) or config.get("auth") not in MODES or _key(name, config) != key:
             raise AuthError("The connection changed during sign-in. Start again.")
         with httpx.Client(timeout=10, follow_redirects=False) as client:
             _save(key, _exchange(client, grant, grant_type="authorization_code", code=query["code"],
-                                 redirect_uri=callback, code_verifier=flow["verifier"]))
+                                 redirect_uri=callback, code_verifier=flow["verifier"]), flow["generation"])
     return name, config
 
 
@@ -272,6 +302,7 @@ class Bearer(httpx.Auth):
     """One connection. All requests, including SSE and session cleanup, use this grant."""
 
     def __init__(self, name, config):
+        self.generation = _generation
         self.key = _key(name, config)
         self.url = _url(config["url"])
         self.renew_time = None
@@ -297,7 +328,7 @@ class Bearer(httpx.Auth):
                               else dict(grant_type="refresh_token", refresh_token=grant["refresh"]))
                     with httpx.Client(timeout=10, follow_redirects=False) as client:
                         _exchange(client, grant, **params)
-                    _save(self.key, grant)
+                    _save(self.key, grant, self.generation)
                     deadline = grant["renew"]
                 self.renew_time = deadline
                 self.problem = None
@@ -311,8 +342,8 @@ class Bearer(httpx.Auth):
                     self.renew_time = self.retry_at
                 else:
                     self.renew_time = None
-                    if isinstance(exc, Refused) or (message == SIGN_IN and grant):
-                        credentials.delete_plugin_account(PLUGIN, self.key)
+                    if self.generation == _generation and (isinstance(exc, Refused) or (message == SIGN_IN and grant)):
+                        plugin_settings.drop_account(PLUGIN, self.key)
                         self.problem = SIGN_IN
                 raise AuthError(self.problem) from None
 
@@ -334,7 +365,7 @@ class Bearer(httpx.Auth):
         with _lock(self.key):
             grant = _load(self.key)
             if grant and grant["access"] == token:
-                credentials.delete_plugin_account(PLUGIN, self.key)
+                plugin_settings.drop_account(PLUGIN, self.key)
                 self.problem = SIGN_IN
                 self.renew_time = None
 

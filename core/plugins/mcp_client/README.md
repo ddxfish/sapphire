@@ -79,17 +79,19 @@ The callback uses the address you opened in the browser, for example `https://sa
 ### Renewal and recovery
 
 - OAuth tools use a connection prefix such as `work__search`. Two accounts on one service can have separate toolsets. Treat each connection as shared with everyone allowed to use its tools.
-- Sapphire stores each grant, issuer, resource and any client secret in its encrypted credential store. The connection settings carry a random reference. The daemon refreshes before known expiry, checks on startup and before requests, saves rotated refresh tokens and retries a rejected request once. Service accounts obtain fresh access tokens directly.
+- Sapphire stores each grant, issuer, resource and any client secret in its encrypted credential store, scoped to the Sapphire data folder and connection. The connection settings carry a random reference. Under Sapphire’s data folder rules, copying a folder on the same host can also copy its grants on first use. Sign out in the copy if it should not have access. Subsequent sign-outs and resets affect only that folder. The daemon refreshes before known expiry, checks on startup and before requests, saves rotated refresh tokens and retries a rejected request once. Service accounts obtain fresh access tokens directly.
 - **Reconnect** keeps the grant and rediscovers tools. A temporary token service outage is retried after 30 seconds. A revoked grant or an expired token without a refresh token requires sign-in. Check the URL, registration, issuer and scopes before retrying. Declined, expired or interrupted consent can be restarted from the saved connection.
-- **Sign out** clears this connection's local grant and unregisters its tools. **Remove** also deletes the connection. To revoke the provider's authorization, use its account settings.
+- **Sign out** clears this connection's local grant and unregisters its tools. **Remove** also deletes the connection and clears its known tools from saved toolsets. Resetting MCP Client settings removes all connections and their local OAuth grants for this data folder. To revoke the provider's authorization, use its account settings.
 
 ### Upgrades and tests
 
 Existing stdio, open HTTP and bearer configurations keep their settings, tool names and permissions. No database migration is required. To change a bearer connection to OAuth, add a new connection and select its tools before retiring the old one. Sign out and remove OAuth connections before rolling back to a version without OAuth. A release build needs a fresh plugin signature.
 
+If you ran an early OAuth development build that stored grants without a data folder identifier, sign in again. Sapphire cannot safely assign those encrypted records to an installation, so it leaves them untouched. Revoke any obsolete authorization at the provider.
+
 Run `python -m pytest tests/test_mcp_client_transports.py tests/test_mcp_client_oauth.py` from the project root. The tests use the bundled stdio server and temporary loopback HTTP servers without external accounts.
 
-The optional `tests/test_mcp_client_browser.py` runs against an already running development instance with MCP Client enabled. Run it on the Sapphire host with Playwright and Chromium installed. Set `MCP_TEST_ORIGIN` to its HTTPS origin and supply the test password through `MCP_TEST_PASSWORD`. Use `MCP_TEST_CHROMIUM` for a custom browser executable and `MCP_TEST_SELF_SIGNED=1` only with a trusted development instance using a self-signed certificate. The test creates and removes a temporary OAuth connection and checks idle renewal.
+The optional `tests/test_mcp_client_browser.py` runs against an already running development instance with MCP Client enabled. Run it on the Sapphire host with Playwright and Chromium installed. Set `MCP_TEST_ORIGIN` to its HTTPS origin and supply the test password through `MCP_TEST_PASSWORD`. Use `MCP_TEST_CHROMIUM` for a custom browser executable and `MCP_TEST_SELF_SIGNED=1` only with a trusted development instance using a self-signed certificate. The test creates and removes temporary connections and toolsets. It checks idle renewal, live updates in the editor, offline selections and cleanup after removal.
 
 ## How It Works
 
@@ -106,7 +108,11 @@ MCP Server advertises tools
 
 ## Managing Tools
 
-Each connected server has a collapsible heading such as `mcp:work` in **Toolsets**. The editor reads the current tool list on opening and refreshes when servers connect or disconnect. Headings only affect display. Existing tool names, permission categories and saved selections carry over. Editing other tools while a server is offline preserves its selections for when it returns.
+Each server has a collapsible heading such as `mcp:work` in **Toolsets**. The editor refreshes when servers connect or disconnect. The headings preserve existing tool names, permission categories and saved selections.
+
+Once Sapphire has discovered a server’s tools, it keeps their names for the editor. If the server goes offline, is disabled or is signed out, the names appear in grey with an **Offline** label. You can still edit the checkboxes in custom toolsets. These tools cannot run until the server reconnects. Editing other tools preserves those selections. **Uncheck All** clears the entire selection, including unavailable tools.
+
+Removing a connection clears its cached list and its known selections from saved toolsets. A tool name now supplied by another active provider stays selected. A server that has never been discovered on this version may have no list to show or clean up.
 
 - Toggle individual tools on/off
 - Module header shows server name and tool count

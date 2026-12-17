@@ -15,7 +15,7 @@ export async function getCurrentToolset() {
 }
 
 export async function getFunctions() {
-  return fetchWithTimeout('/api/functions');
+  return fetchWithTimeout('/api/functions?include_offline=1');
 }
 
 export async function activateToolset(name) {
@@ -26,11 +26,11 @@ export async function activateToolset(name) {
   return await res.json();
 }
 
-export async function saveCustomToolset(name, functionList) {
+export async function saveCustomToolset(name, functionList, expected) {
   const res = await fetch('/api/toolsets/custom', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, functions: functionList })
+    body: JSON.stringify({ name, functions: functionList, expected_functions: expected })
   });
   if (!res.ok) throw await responseError(res);
   const data = await res.json();

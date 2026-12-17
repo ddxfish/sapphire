@@ -2054,6 +2054,9 @@ def _propagate_settings_change(plugin_name: str, effective: dict):
 async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(require_browser)):
     """Reset plugin settings to manifest defaults (delete the stored file)."""
     _require_known_plugin(plugin_name)
+    from core.plugin_loader import plugin_loader
+    info = plugin_loader.get_plugin_info(plugin_name) or {}
+    scoped = (info.get("manifest", {}).get("capabilities") or {}).get("scoped_accounts")
     settings_file = USER_PLUGIN_SETTINGS_DIR / f"{plugin_name}.json"
     # Same lock as PUT — otherwise a concurrent save can resurrect the file
     # mid-reset and the reset silently loses.
@@ -2066,6 +2069,8 @@ async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(re
             why = _creds.corrupt_error or (plugin_settings.NO_HOME if not plugin_settings.home() else "the store could not be written")
             raise HTTPException(status_code=409, detail=(
                 f"The plugin's keys could not be removed from the encrypted store ({why}). Nothing was reset."))
+        if scoped and not plugin_settings.forget_accounts(plugin_name):
+            raise HTTPException(status_code=409, detail="Could not clear this installation’s plugin accounts.")
         if settings_file.exists():
             settings_file.unlink()
     try:
@@ -2073,7 +2078,12 @@ async def reset_plugin_settings(plugin_name: str, request: Request, _=Depends(re
         effective = plugin_loader.get_plugin_settings(plugin_name)
     except Exception:
         effective = {}
-    _propagate_settings_change(plugin_name, effective)
+    if scoped:
+        # Disconnecting live transports can wait for their shutdown handshakes.
+        import asyncio
+        await asyncio.to_thread(_propagate_settings_change, plugin_name, effective)
+    else:
+        _propagate_settings_change(plugin_name, effective)
     return {"status": "success", "plugin": plugin_name, "message": "Settings reset"}
 
 

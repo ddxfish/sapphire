@@ -1449,6 +1449,8 @@ body {
     font-size: var(--font-sm);
     border-bottom: 1px solid var(--border);
 }
+.ts-func-item.offline .ts-func-name, .ts-offline { color: var(--text-muted); }
+.ts-offline { font-size: var(--font-xs); font-weight: normal; }
 .ts-func-item:last-child { border-bottom: none; }
 
 .ts-func-name { font-family: var(--font-mono); min-width: 140px; flex-shrink: 0; }
