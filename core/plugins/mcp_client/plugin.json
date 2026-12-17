@@ -10,6 +10,7 @@
   "pip_dependencies": ["mcp"],
   "settingsUI": "plugin",
   "capabilities": {
+    "scoped_accounts": true,
     "browser_only_settings": ["servers"],
     "tools": ["tools/mcp_tools.py"],
     "daemon": {
@@ -18,6 +19,9 @@
     "routes": [
       {"method": "GET",    "path": "servers",                  "handler": "routes/servers.py:list_servers", "class": "config"},
       {"method": "POST",   "path": "servers",                  "handler": "routes/servers.py:add_server", "browser": true},
+      {"method": "POST",   "path": "servers/{name}/oauth",    "handler": "routes/servers.py:start_oauth", "browser": true},
+      {"method": "POST",   "path": "servers/{name}/signout",  "handler": "routes/servers.py:sign_out", "browser": true},
+      {"method": "GET",    "path": "oauth/callback",          "handler": "routes/servers.py:oauth_callback", "browser": true},
       {"method": "DELETE", "path": "servers/{name}",           "handler": "routes/servers.py:remove_server", "class": "shape"},
       {"method": "POST",   "path": "servers/{name}/reconnect", "handler": "routes/servers.py:reconnect_server", "class": "shape"},
       {"method": "GET",    "path": "servers/{name}/tools",     "handler": "routes/servers.py:get_server_tools", "class": "read"}

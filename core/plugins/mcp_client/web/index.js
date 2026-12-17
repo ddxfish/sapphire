@@ -60,11 +60,30 @@ async function _loadServers(container) {
                     <div class="setting-help">${s.type} ${_esc(detail)} \u00B7 ${statusText}</div>
                 </div>
                 <div class="setting-input" style="display:flex;gap:4px">
+                    ${['oauth', 'client_credentials'].includes(s.auth) ? `
+                        ${s.status !== 'connected' ? `<button class="btn btn-sm mcp-login" data-name="${_esc(s.name)}">${s.auth === 'oauth' ? 'Sign in' : 'Authorize'}</button>` : ''}
+                        ${s.status !== 'Sign in required' ? `<button class="btn btn-sm mcp-logout" data-name="${_esc(s.name)}">Sign out</button>` : ''}
+                    ` : ''}
                     <button class="btn btn-sm mcp-reconnect" data-name="${_esc(s.name)}" title="Reconnect">\u21BB</button>
                     <button class="btn btn-sm btn-danger mcp-remove" data-name="${_esc(s.name)}" title="Remove">\u2715</button>
                 </div>
             </div>`;
         }).join('');
+
+        list.querySelectorAll('.mcp-login').forEach(btn => {
+            btn.onclick = () => _showWizard(container, 'http', servers.find(s => s.name === btn.dataset.name));
+        });
+        list.querySelectorAll('.mcp-logout').forEach(btn => {
+            btn.onclick = async () => {
+                btn.disabled = true;
+                try {
+                    await _post(`/${encodeURIComponent(btn.dataset.name)}/signout`, {});
+                } catch (error) {
+                    alert(error.message);
+                }
+                _loadServers(container);
+            };
+        });
 
         // Reconnect buttons
         list.querySelectorAll('.mcp-reconnect').forEach(btn => {
@@ -86,14 +105,18 @@ async function _loadServers(container) {
         list.querySelectorAll('.mcp-remove').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const name = btn.dataset.name;
-                if (!confirm(`Remove MCP server "${name}"?`)) return;
+                if (!confirm(`Remove MCP server "${name}" and clear its tools from saved toolsets?`)) return;
                 btn.disabled = true;
                 try {
-                    await fetch(`/api/plugin/mcp_client/servers/${name}`, {
+                    const response = await fetch(`/api/plugin/mcp_client/servers/${name}`, {
                         method: 'DELETE',
                         headers: { 'X-CSRF-Token': CSRF() }
                     });
-                } catch (e) { console.error('Remove failed:', e); }
+                    const result = await response.json();
+                    if (!response.ok || result.status !== 'removed') {
+                        throw new Error(result.error || result.detail || 'Could not remove the server.');
+                    }
+                } catch (e) { alert(e.message); }
                 _loadServers(container);
             });
         });
@@ -102,7 +125,18 @@ async function _loadServers(container) {
     }
 }
 
-function _showWizard(container, type) {
+async function _post(path, body) {
+    const res = await fetch('/api/plugin/mcp_client/servers' + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF() },
+        body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'Request failed. Reload Sapphire and try again.');
+    return data;
+}
+
+function _showWizard(container, type, existing = null) {
     const wizard = container.querySelector('#mcp-wizard');
     if (!wizard) return;
     wizard.style.display = 'block';
@@ -133,9 +167,33 @@ function _showWizard(container, type) {
                 <div class="setting-label"><label>URL</label><div class="setting-help">MCP server endpoint</div></div>
                 <div class="setting-input"><input type="text" id="mcp-url" placeholder="https://mcp.example.com" style="width:100%"></div>
             </div>
-            <div class="setting-row" style="padding:4px 0">
-                <div class="setting-label"><label>API Key</label><div class="setting-help">Optional — for servers using bearer auth</div></div>
-                <div class="setting-input"><input type="text" id="mcp-apikey" placeholder="optional" style="width:100%"></div>
+            <label for="mcp-auth">Authentication</label>
+            <select id="mcp-auth" style="width:100%">
+                <option value="key">None or fixed bearer token</option>
+                <option value="oauth">OAuth · Browser sign-in</option>
+                <option value="client_credentials">OAuth · Service account</option>
+            </select>
+            <div id="mcp-fixed">
+                <label for="mcp-apikey">API key (optional)</label>
+                <input type="password" id="mcp-apikey" autocomplete="off" style="width:100%">
+            </div>
+            <div id="mcp-oauth" hidden>
+                <div id="mcp-consent" class="setting-help">
+                    Approve access in a new tab. Leave the client ID blank for automatic registration.
+                    For manual registration use this exact callback address.
+                    <code style="display:block;overflow-wrap:anywhere;user-select:all">${_esc(location.origin)}/api/plugin/mcp_client/oauth/callback</code>
+                </div>
+                <details id="mcp-manual">
+                    <summary>Client registration and scopes</summary>
+                    <label for="mcp-client-id">Client ID</label>
+                    <input id="mcp-client-id" type="text" style="width:100%">
+                    <label for="mcp-issuer">Trusted issuer (required with a secret)</label>
+                    <input id="mcp-issuer" type="url" placeholder="https://auth.example.com" style="width:100%">
+                    <label for="mcp-secret">Client secret</label>
+                    <input id="mcp-secret" type="password" autocomplete="off" style="width:100%">
+                    <label for="mcp-scope">Scopes (optional, space-separated)</label>
+                    <input id="mcp-scope" type="text" style="width:100%">
+                </details>
             </div>
             `}
             <div style="display:flex;gap:8px;margin-top:10px">
@@ -145,6 +203,28 @@ function _showWizard(container, type) {
             <div id="mcp-status" class="text-muted" style="margin-top:8px;font-size:0.85em"></div>
         </div>
     `;
+
+    const auth = wizard.querySelector('#mcp-auth');
+    const btn = wizard.querySelector('#mcp-connect');
+    if (auth) {
+        if (existing) {
+            wizard.querySelector('h5').textContent = 'Authorize remote server';
+            for (const field of ['name', 'url', 'auth']) {
+                const input = wizard.querySelector('#mcp-' + field);
+                input.value = existing[field];
+                input.disabled = true;
+            }
+        }
+        auth.onchange = () => {
+            const service = auth.value === 'client_credentials';
+            wizard.querySelector('#mcp-fixed').hidden = auth.value !== 'key';
+            wizard.querySelector('#mcp-oauth').hidden = auth.value === 'key';
+            wizard.querySelector('#mcp-consent').hidden = service;
+            wizard.querySelector('#mcp-manual').open = service;
+            btn.textContent = auth.value === 'oauth' ? 'Sign in' : 'Connect';
+        };
+        auth.onchange();
+    }
 
     wizard.querySelector('#mcp-cancel')?.addEventListener('click', () => {
         wizard.style.display = 'none';
@@ -166,23 +246,54 @@ function _showWizard(container, type) {
             const url = wizard.querySelector('#mcp-url')?.value?.trim();
             if (!url) { _setStatus(wizard, 'URL required', true); return; }
             body.url = url;
-            body.api_key = wizard.querySelector('#mcp-apikey')?.value?.trim() || '';
+            if (auth.value === 'key') body.api_key = wizard.querySelector('#mcp-apikey').value.trim();
+            else body.auth = auth.value;
         }
 
-        const btn = wizard.querySelector('#mcp-connect');
+        const tab = body.auth === 'oauth' ? window.open('about:blank', '_blank') : null;
+        if (tab) tab.opener = null;
         btn.disabled = true;
         btn.textContent = 'Connecting...';
         _setStatus(wizard, 'Connecting to MCP server...');
 
         try {
-            const res = await fetch('/api/plugin/mcp_client/servers', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF() },
-                body: JSON.stringify(body)
-            });
-            const data = await res.json();
-            if (data.error) throw new Error(data.error);
-
+            let data = existing || await _post('', body);
+            if (body.auth) {
+                existing = data;
+                const credentials = {
+                    client_id: wizard.querySelector('#mcp-client-id').value.trim(),
+                    issuer: wizard.querySelector('#mcp-issuer').value.trim(),
+                    client_secret: wizard.querySelector('#mcp-secret').value,
+                    scope: wizard.querySelector('#mcp-scope').value.trim(),
+                };
+                wizard.querySelector('#mcp-secret').value = '';
+                for (const id of ['name', 'url', 'auth']) wizard.querySelector('#mcp-' + id).disabled = true;
+                data = await _post(`/${encodeURIComponent(existing.name)}/oauth`, credentials);
+                if (data.authorization_url) {
+                    _setStatus(wizard, 'Finish sign-in in the new tab, then close it and return here. ');
+                    if (tab && !tab.closed) {
+                        tab.location.replace(data.authorization_url);
+                    } else {
+                        const link = document.createElement('a');
+                        link.href = data.authorization_url;
+                        link.target = '_blank';
+                        link.rel = 'noopener noreferrer';
+                        link.textContent = 'Open sign-in';
+                        wizard.querySelector('#mcp-status').append(link);
+                    }
+                    btn.disabled = false;
+                    btn.textContent = 'Restart sign-in';
+                    window.addEventListener('focus', () => {
+                        if (btn.isConnected) {
+                            wizard.style.display = 'none';
+                            wizard.innerHTML = '';
+                        }
+                        _loadServers(container);
+                    }, { once: true });
+                    _loadServers(container);
+                    return;
+                }
+            }
             const msg = data.status === 'connected'
                 ? `Connected \u2014 ${data.tool_count} tools discovered`
                 : `Status: ${data.status}`;
@@ -194,9 +305,11 @@ function _showWizard(container, type) {
                 _loadServers(container);
             }, 1500);
         } catch (e) {
+            tab?.close();
+            _loadServers(container);
             _setStatus(wizard, e.message, true);
             btn.disabled = false;
-            btn.textContent = 'Connect';
+            btn.textContent = body.auth === 'oauth' ? 'Sign in' : 'Connect';
         }
     });
 }
@@ -212,7 +325,7 @@ function _esc(str) {
     if (!str) return '';
     const d = document.createElement('div');
     d.textContent = str;
-    return d.innerHTML;
+    return d.innerHTML.replaceAll('"', '&quot;');
 }
 
 export default { init() {} };

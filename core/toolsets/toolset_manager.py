@@ -406,9 +406,12 @@ class ToolsetManager:
     
     # === CRUD for user toolsets ===
     
-    def save_toolset(self, name: str, functions: list) -> bool:
-        """Save or update a toolset (writes to user file)."""
+    def save_toolset(self, name: str, functions: list, *, expected=None) -> bool | None:
+        """A stale editor gets None. Older callers can still create or overwrite."""
         with self._lock:
+            if expected is not None and (name not in self._toolsets or
+                                         self._toolsets[name].get("functions", []) != expected):
+                return None
             existing = self._toolsets.get(name, {})
             self._toolsets[name] = {"functions": functions}
             # Preserve emoji if it existed
@@ -416,6 +419,25 @@ class ToolsetManager:
                 self._toolsets[name]['emoji'] = existing['emoji']
             return self._save_to_user()
     
+    def remove_functions(self, names) -> bool:
+        """Remove retired functions in one write, preserving order and metadata."""
+        if not names:
+            return True
+        with self._lock:
+            if self.corrupt_error:
+                return False
+            previous = {}
+            for name, toolset in self._toolsets.items():
+                funcs = toolset.get("functions", [])
+                if names.intersection(funcs):
+                    previous[name] = funcs
+                    toolset["functions"] = [fn for fn in funcs if fn not in names]
+            if not previous or self._save_to_user():
+                return True
+            for name, funcs in previous.items():
+                self._toolsets[name]["functions"] = funcs
+            return False
+
     def delete_toolset(self, name: str) -> bool:
         """Delete a toolset."""
         if name not in self._toolsets:

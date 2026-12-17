@@ -166,6 +166,9 @@ PLUGIN_BROWSER_ONLY = {
     # what removes a memory's way back (hunt 6): a key may put one in the trash and take it out, never empty it
     ('mindpalace', 'POST', 'trash/empty'), ('mindpalace', 'DELETE', 'trash/{tid}'), ('mindpalace', 'DELETE', 'days'),
     ('mcp_client', 'POST', 'servers'),             # its body names a command, and the plugin launches it
+    ('mcp_client', 'POST', 'servers/{name}/oauth'),
+    ('mcp_client', 'POST', 'servers/{name}/signout'),
+    ('mcp_client', 'GET', 'oauth/callback'),
     ('status', 'GET', 'logs'),                      # the log file holds chat names (private ones too): never over a key (Blue hunt)
     ('bitcoin', 'DELETE', 'wallet/{scope}'),
 
@@ -233,11 +236,19 @@ PLUGIN_SETTINGS_BROWSER_ONLY = {
 }
 
 
+def _app_routes():
+    """Newer FastAPI groups included routers. Inspect their effective dependencies too."""
+    import core.api_fastapi as api
+    from fastapi import routing
+    if hasattr(routing, 'iter_route_contexts'):
+        return routing.iter_route_contexts(api.app.routes)
+    return api.app.routes
+
+
 def _routes():
     """(method, path) -> the dependencies the app really runs for it."""
-    import core.api_fastapi as api
     out = {}
-    for r in api.app.routes:
+    for r in _app_routes():
         dependant = getattr(r, 'dependant', None)
         if dependant is None or not getattr(r, 'methods', None):
             continue
@@ -326,9 +337,8 @@ NO_LOGIN = {
 
 def _doors():
     """Every door of the app, sockets and file mounts too: (method or kind, path) -> (dependencies, handler)."""
-    import core.api_fastapi as api
     out = {}
-    for r in api.app.routes:
+    for r in _app_routes():
         dependant = getattr(r, 'dependant', None)
 
         def walk(d, seen):
@@ -337,7 +347,8 @@ def _doors():
                 walk(sub, seen)
             return seen
         deps = walk(dependant, set()) if dependant is not None else set()
-        for m in (getattr(r, 'methods', None) or {type(r).__name__}) - {'HEAD', 'OPTIONS'}:
+        kind = type(getattr(r, 'original_route', r)).__name__
+        for m in (getattr(r, 'methods', None) or {kind}) - {'HEAD', 'OPTIONS'}:
             key = (m, r.path)
             out[key] = (deps & out[key][0] if key in out else deps, getattr(r, 'endpoint', None))
     return out

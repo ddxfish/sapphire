@@ -2433,7 +2433,12 @@ class PluginLoader:
         # purges believes the passwords are gone.
         try:
             from core.credentials_manager import credentials
-            gone = credentials.forget_plugin_accounts(name)
+            capabilities = ((self._plugins.get(name) or {}).get("manifest") or {}).get("capabilities") or {}
+            if capabilities.get("scoped_accounts"):
+                # Never purge an OS-wide account table for a data-folder-scoped plugin.
+                gone = 0 if plugin_settings.forget_accounts(name) else -1
+            else:
+                gone = credentials.forget_plugin_accounts(name)
             if gone < 0:
                 logger.error(f"[PLUGINS] purge {name}: its accounts are still in the credential store "
                              f"(it could not be changed)")

@@ -52,6 +52,7 @@ class MCPBridge:
         self._task: Optional[asyncio.Task] = None
         self._ready = asyncio.Event()
         self._stop = asyncio.Event()
+        self.auth = None
         self._error: Optional[str] = None
         self._tools: list = []
 
@@ -81,7 +82,10 @@ class MCPBridge:
                 self._error = f"Unknown transport: {self.transport_type}"
                 self._ready.set()
         except Exception as e:
-            if not self._connected:
+            if self.auth:
+                self._error = self.auth.problem or "MCP connection failed. Check the URL and permissions."
+                self._ready.set()
+            elif not self._connected:
                 self._error = str(e) or repr(e)   # NotImplementedError stringifies to ""
                 self._ready.set()
             else:
@@ -137,9 +141,15 @@ class MCPBridge:
         if not url:
             raise ValueError("URL required for HTTP MCP server")
 
-        headers = dict(self.config.get("headers", {}))
-
-        async with streamablehttp_client(url, headers=headers) as (read, write, _):
+        from contextlib import AsyncExitStack
+        async with AsyncExitStack() as stack:
+            if self.auth:
+                from mcp.client.streamable_http import streamable_http_client
+                client = await stack.enter_async_context(self.auth.client())
+                transport = streamable_http_client(url, http_client=client)
+            else:
+                transport = streamablehttp_client(url, headers=dict(self.config.get("headers", {})))
+            read, write, _ = await stack.enter_async_context(transport)
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 self._session = session
@@ -169,11 +179,27 @@ class MCPBridge:
                 pass
         self._task = None
 
+    async def _request(self, operation):
+        if not self.auth:
+            return await operation
+        # A rejected POST can terminate the SDK transport while ClientSession
+        # is still waiting for the JSON-RPC response that will never arrive.
+        pending = asyncio.create_task(operation)
+        try:
+            await asyncio.wait((pending, self._task), return_when=asyncio.FIRST_COMPLETED)
+            if pending.done():
+                return pending.result()
+            raise RuntimeError(self.auth.problem or "MCP session ended.")
+        finally:
+            if not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+
     async def list_tools(self) -> list:
         """Discover available tools from the MCP server."""
         if not self._session:
             raise RuntimeError("Not connected")
-        result = await self._session.list_tools()
+        result = await self._request(self._session.list_tools())
         tools = []
         for t in result.tools:
             schema = t.inputSchema if hasattr(t, 'inputSchema') else {}
@@ -192,7 +218,7 @@ class MCPBridge:
         """Call a tool and return the text result."""
         if not self._session:
             raise RuntimeError("Not connected")
-        result = await self._session.call_tool(tool_name, arguments)
+        result = await self._request(self._session.call_tool(tool_name, arguments))
         parts = []
         for block in (result.content or []):
             if hasattr(block, 'text'):

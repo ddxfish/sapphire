@@ -60,14 +60,38 @@ Local servers that use `npx` require [Node.js](https://nodejs.org) to be install
 
 ## Remote Servers (HTTP)
 
-Remote MCP servers are hosted by third parties (Canva, Slack, Notion, etc.). Enter the URL and optional API key.
+Choose **+ Add Remote**, give the connection a unique name and enter the final Streamable HTTP endpoint. Select one of the following authentication methods.
 
-```
-URL: https://mcp.example.com
-API Key: your-key (if required)
-```
+| Method | Setup |
+|---|---|
+| None or fixed bearer token | Leave the API key empty for an open server or enter the fixed token. Replace expired keys manually. |
+| OAuth · Browser sign-in | Choose **Sign in** and approve access in the new tab. Return to Sapphire and enable the desired tools in the active toolset. |
+| OAuth · Service account | Enter a registered client ID, secret and exact trusted issuer, then choose **Connect**. The issuer must allow the client credentials grant. This uses the service account's permissions. |
 
-Many remote servers use OAuth for authentication — support for OAuth flows is planned for a future update.
+### Browser setup
+
+Use HTTPS for the MCP endpoint and Sapphire. Plain HTTP is allowed only on loopback. Use a trusted server without credentials, query strings or fragments in its URL. Discovery follows the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization). The server needs protected resource metadata and a matching authorization server. Browser sign-in uses an authorization code with PKCE S256.
+
+Sapphire tries dynamic registration when the client ID is blank. If the provider requires manual registration, copy the callback shown in the wizard into the provider's application settings. Enter the resulting ID under **Client registration and scopes**. Public clients need no secret. Confidential clients and service accounts require the provider's exact issuer URL and a token endpoint on that host. Sapphire supports HTTP Basic or form-based client secrets. Enter space-separated scopes to override the server's suggestions. Some providers require a specific scope for offline access.
+
+The callback uses the address you opened in the browser, for example `https://sapphire.example.org/api/plugin/mcp_client/oauth/callback`. The browser can run on a different machine. It must trust the certificate, reach that address and return in the same signed-in browser session within ten minutes. A reverse proxy must preserve the public scheme and host. If the provider rejects LAN addresses, use a provider-approved HTTPS address. Avoid logging callback query strings at the proxy.
+
+### Renewal and recovery
+
+- OAuth tools use a connection prefix such as `work__search`. Two accounts on one service can have separate toolsets. Treat each connection as shared with everyone allowed to use its tools.
+- Sapphire stores each grant, issuer, resource and any client secret in its encrypted credential store, scoped to the Sapphire data folder and connection. The connection settings carry a random reference. Under Sapphire’s data folder rules, copying a folder on the same host can also copy its grants on first use. Sign out in the copy if it should not have access. Subsequent sign-outs and resets affect only that folder. The daemon refreshes before known expiry, checks on startup and before requests, saves rotated refresh tokens and retries a rejected request once. Service accounts obtain fresh access tokens directly.
+- **Reconnect** keeps the grant and rediscovers tools. A temporary token service outage is retried after 30 seconds. A revoked grant or an expired token without a refresh token requires sign-in. Check the URL, registration, issuer and scopes before retrying. Declined, expired or interrupted consent can be restarted from the saved connection.
+- **Sign out** clears this connection's local grant and unregisters its tools. **Remove** also deletes the connection and clears its known tools from saved toolsets. Resetting MCP Client settings removes all connections and their local OAuth grants for this data folder. To revoke the provider's authorization, use its account settings.
+
+### Upgrades and tests
+
+Existing stdio, open HTTP and bearer configurations keep their settings, tool names and permissions. No database migration is required. To change a bearer connection to OAuth, add a new connection and select its tools before retiring the old one. Sign out and remove OAuth connections before rolling back to a version without OAuth. A release build needs a fresh plugin signature.
+
+If you ran an early OAuth development build that stored grants without a data folder identifier, sign in again. Sapphire cannot safely assign those encrypted records to an installation, so it leaves them untouched. Revoke any obsolete authorization at the provider.
+
+Run `python -m pytest tests/test_mcp_client_transports.py tests/test_mcp_client_oauth.py` from the project root. The tests use the bundled stdio server and temporary loopback HTTP servers without external accounts.
+
+The optional `tests/test_mcp_client_browser.py` runs against an already running development instance with MCP Client enabled. Run it on the Sapphire host with Playwright and Chromium installed. Set `MCP_TEST_ORIGIN` to its HTTPS origin and supply the test password through `MCP_TEST_PASSWORD`. Use `MCP_TEST_CHROMIUM` for a custom browser executable and `MCP_TEST_SELF_SIGNED=1` only with a trusted development instance using a self-signed certificate. The test creates and removes temporary connections and toolsets. It checks idle renewal, live updates in the editor, offline selections and cleanup after removal.
 
 ## How It Works
 
@@ -84,7 +108,11 @@ MCP Server advertises tools
 
 ## Managing Tools
 
-Connected MCP servers appear as collapsible modules in the **Toolsets** view:
+Each server has a collapsible heading such as `mcp:work` in **Toolsets**. The editor refreshes when servers connect or disconnect. The headings preserve existing tool names, permission categories and saved selections.
+
+Once Sapphire has discovered a server’s tools, it keeps their names for the editor. If the server goes offline, is disabled or is signed out, the names appear in grey with an **Offline** label. You can still edit the checkboxes in custom toolsets. These tools cannot run until the server reconnects. Editing other tools preserves those selections. **Uncheck All** clears the entire selection, including unavailable tools.
+
+Removing a connection clears its cached list and its known selections from saved toolsets. A tool name now supplied by another active provider stays selected. A server that has never been discovered on this version may have no list to show or clean up.
 
 - Toggle individual tools on/off
 - Module header shows server name and tool count

@@ -680,6 +680,15 @@ async def activate_toolset(toolset_name: str, request: Request, _=Depends(requir
     return {"status": "success", "toolset": toolset_name}
 
 
+def _offline_tool_modules():
+    from core.plugin_loader import plugin_loader
+    info = plugin_loader._plugins.get("mcp_client") or {}
+    daemon = info.get("daemon_module")
+    if info.get("loaded") and hasattr(daemon, "offline_tool_modules"):
+        return daemon.offline_tool_modules()
+    return {}
+
+
 @router.get("/api/functions")
 async def list_functions(request: Request, _=Depends(require_login), system=Depends(get_system)):
     """List all available functions."""
@@ -709,7 +718,12 @@ async def list_functions(request: Request, _=Depends(require_login), system=Depe
             })
             slot["count"] += 1
             slot["emoji"] = slot["emoji"] or module_info.get('emoji', '')
-    return {"modules": modules}
+    result = {"modules": modules}
+    # Keep offline names separate from callable functions and out of API-key
+    # answers. The browser editor alone needs them to edit saved selections.
+    if request.query_params.get("include_offline") == "1" and not token_caller(request):
+        result["offline_modules"] = _offline_tool_modules()
+    return result
 
 
 @router.post("/api/toolsets/custom")
@@ -734,7 +748,32 @@ async def save_custom_toolset(request: Request, _=Depends(require_login), system
     if name in ('all', 'none', 'custom') or (
             name in fm.function_modules and not toolset_manager.toolset_exists(name)):
         raise HTTPException(status_code=400, detail=f"'{name}' is a built-in name - pick another")
-    if toolset_manager.save_toolset(name, functions):
+    # Don't let a pending edit resurrect a deleted set or an uninstalled
+    # server's permissions. Creation and old API clients omit this field.
+    expected = data.get("expected_functions")
+    if expected is None:
+        saved = toolset_manager.save_toolset(name, functions)
+    else:
+        if not all(isinstance(items, list) and all(isinstance(fn, str) for fn in items)
+                   for items in (functions, expected)):
+            raise HTTPException(status_code=400, detail="Expected lists of tool names.")
+        # An unchecked tool can disappear without changing the saved list.
+        # Serialize validation and save with MCP removal. Allow additions from
+        # configured offline connections and leave existing hidden names alone.
+        from core import plugin_settings
+        from contextlib import nullcontext
+        added = set(functions).difference(expected)
+        with plugin_settings.lock("mcp_client") if added else nullcontext():
+            missing = added.difference(fm.execution_map)
+            if missing and not token_caller(request):
+                for cached in _offline_tool_modules().values():
+                    missing.difference_update(cached)
+            if missing:
+                raise HTTPException(status_code=409, detail="Tools changed. Reload and try again.")
+            saved = toolset_manager.save_toolset(name, functions, expected=expected)
+    if saved is None:
+        raise HTTPException(status_code=409, detail="This toolset changed. Reload and try again.")
+    if saved:
         reapply_if_active(system, 'toolset', name)
         # Echo the canonical accepted function list so the UI can re-sync from
         # server-truth rather than trusting its own optimistic checkbox state.

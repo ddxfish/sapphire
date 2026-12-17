@@ -6,6 +6,7 @@ import { renderPanelList, bindPanelList } from '../shared/panel-list.js';
 import { helpPills } from '../features/video-link.js';
 import { showExportDialog, showImportDialog } from '../shared/import-export.js';
 import * as ui from '../ui.js';
+import * as eventBus from '../core/event-bus.js';
 import { updateScene } from '../features/scene.js';
 import { snapScroll } from '../shared/dom-guard.js';
 import { escapeHtml as quoteSafe } from '../shared/modal.js';
@@ -43,7 +44,19 @@ let toolsets = [];
 let currentToolset = null;
 let functions = null;
 let selectedName = null;
-let saveTimer = null;
+const pendingSaves = new Map();
+const deleting = new Set();
+let refreshPending = false;
+let loadVersion = 0;
+
+async function refreshTools() {
+    if (!container?.getClientRects().length) return;
+    if (pendingSaves.size) {
+        refreshPending = true;
+        return;
+    }
+    if (await loadData()) render();
+}
 
 function getCollapsed() {
     try { return JSON.parse(localStorage.getItem('ts-collapsed') || '{}'); } catch { return {}; }
@@ -55,8 +68,9 @@ function setCollapsed(state) {
 export default {
     init(el) {
         container = el;
-        window.addEventListener('functions-changed', () => {
-            if (container?.offsetParent !== null) loadData().then(render);
+        window.addEventListener('functions-changed', refreshTools);
+        eventBus.on(eventBus.Events.TOOLSET_CHANGED, data => {
+            if (data?.action === 'mcp_tools_changed') refreshTools();
         });
     },
 
@@ -70,20 +84,58 @@ export default {
 };
 
 async function loadData() {
+    const version = ++loadVersion;
     try {
         const [tsList, cur, funcs] = await Promise.all([
             getToolsets(),
             getCurrentToolset(),
             getFunctions()
         ]);
+        // Reconnect can send removal and discovery events in quick succession.
+        if (version !== loadVersion) return false;
         toolsets = (tsList || []).filter(t => t.type !== 'module').sort((a, b) => a.name.localeCompare(b.name));
         currentToolset = cur;
-        functions = funcs;
+        functions = groupMcpConnections(funcs, tsList);
         if (!selectedName || !toolsets.some(t => t.name === selectedName))
             selectedName = currentToolset?.name || 'all';
+        return true;
     } catch (e) {
         console.warn('Toolsets load failed:', e);
     }
+}
+
+// The API groups tools by permission category. Split only the editor display
+// by the owning MCP module, keeping names, permissions and saved selections.
+function groupMcpConnections(funcs, tsList) {
+    const mcp = funcs?.modules?.mcp_client;
+    if (!mcp && !funcs?.offline_modules) return funcs;
+
+    const owners = new Map();
+    for (const ts of tsList || []) {
+        if (ts.type !== 'module' || !ts.name.startsWith('mcp:')) continue;
+        for (const name of ts.functions) owners.set(name, ts.name);
+    }
+    const modules = { ...funcs.modules };
+    delete modules.mcp_client;
+    for (const tool of mcp?.functions || []) {
+        const key = owners.get(tool.name) || 'mcp_client';
+        const group = modules[key] ??= { emoji: mcp.emoji, functions: [], count: 0 };
+        group.functions.push(tool);
+        group.count++;
+    }
+    // Use the exact saved names. A connected tool always wins a collision
+    // with cached metadata, including unprefixed tools on older servers.
+    const seen = new Set(Object.values(modules).flatMap(mod => mod.functions.map(f => f.name)));
+    for (const [key, names] of Object.entries(funcs.offline_modules || {})) {
+        const rows = [];
+        for (const name of names) {
+            if (seen.has(name)) continue;
+            seen.add(name);
+            rows.push({ name, offline: true });
+        }
+        if (rows.length) modules[key] = { emoji: '🔌', offline: true, functions: rows, count: rows.length };
+    }
+    return { ...funcs, modules };
 }
 
 function getEmoji(t) {
@@ -242,15 +294,17 @@ function renderFunctions(selected, isEditable) {
                             ${allChecked ? 'checked' : ''} ${someChecked ? 'data-indeterminate="true"' : ''}
                             ${!isEditable ? 'disabled' : ''}>
                         <span class="ts-module-name">${escapeHtml(mod.emoji || '\u{1F527}')} ${escapeHtml(modName)}</span>
+                        ${mod.offline ? '<span class="ts-offline">Offline</span>' : ''}
                         <span class="ts-module-count">(${enabledCount}/${funcs.length})</span>
                     </label>
                 </div>
                 <div class="ts-func-list">
                     ${funcs.map(f => `
-                        <label class="ts-func-item">
+                        <label class="ts-func-item${f.offline ? ' offline' : ''}">
                             <input type="checkbox" data-action="toggle-func" data-func="${escapeHtml(f.name)}"
                                 ${enabledSet.has(f.name) ? 'checked' : ''} ${!isEditable ? 'disabled' : ''}>
                             <span class="ts-func-name">${escapeHtml(f.name)}</span>
+                            ${f.offline ? '<span class="ts-func-desc">Offline</span>' : ''}
                             ${f.description ? `<span class="ts-func-desc">${escapeHtml(f.description)}</span>` : ''}
                         </label>
                     `).join('')}
@@ -280,13 +334,22 @@ function bindEvents() {
         },
         onDelete: async () => {
             if (!confirm(`Delete toolset "${selectedName}"?`)) return;
+            const name = selectedName;
+            deleting.add(name);
             try {
-                await deleteToolset(selectedName);
-                ui.showToast(`Deleted: ${selectedName}`, 'success');
-                selectedName = 'all';
+                const pending = pendingSaves.get(name);
+                if (pending) {
+                    clearTimeout(pending.timer);
+                    pendingSaves.delete(name);
+                    await pending.running;
+                }
+                await deleteToolset(name);
+                ui.showToast(`Deleted: ${name}`, 'success');
+                if (selectedName === name) selectedName = 'all';
                 await loadData();
                 render();
             } catch (e) { ui.showToast(`Couldn't delete the toolset. ${e.message}`, 'error'); }
+            finally { deleting.delete(name); }
         },
     });
 
@@ -379,7 +442,8 @@ function bindEvents() {
     });
     container.querySelector('#ts-uncheck-all')?.addEventListener('click', () => {
         container.querySelectorAll('[data-action="toggle-func"]').forEach(cb => cb.checked = false);
-        updateCounts(); debouncedSave();
+        const selected = toolsets.find(t => t.name === selectedName);
+        updateCounts(); debouncedSave({ clearAll: true });
     });
 
     // Module collapse toggles
@@ -423,12 +487,17 @@ function bindEvents() {
     });
 }
 
-function collectEnabled() {
-    const enabled = [];
-    container.querySelectorAll('[data-action="toggle-func"]:checked').forEach(cb => {
-        enabled.push(cb.dataset.func);
+function collectEnabled(previous = []) {
+    // Preserve hidden selections on ordinary edits and keep the saved order.
+    const shown = new Map();
+    container.querySelectorAll('[data-action="toggle-func"]').forEach(cb => {
+        shown.set(cb.dataset.func, cb.checked);
     });
-    return enabled;
+    const enabled = new Set(previous.filter(name => shown.get(name) !== false));
+    for (const [name, checked] of shown) {
+        if (checked) enabled.add(name);
+    }
+    return [...enabled];
 }
 
 function findFuncModule(funcName) {
@@ -467,34 +536,43 @@ function updateCounts() {
     });
 }
 
-function debouncedSave() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-        const enabled = collectEnabled();
-        try {
-            const selected = toolsets.find(t => t.name === selectedName);
-            if (selected?.type === 'user') {
-                const resp = await saveCustomToolset(selectedName, enabled);
-                // Re-sync from server-truth instead of trusting our optimistic
-                // checkbox state. Server may filter out tool names whose plugins
-                // aren't currently loaded — without this, UI showed checkboxes
-                // checked while the server-side toolset didn't include them.
-                // 2026-05-20.
-                const acceptedFunctions = (resp && resp.functions) || enabled;
-                selected.functions = acceptedFunctions;
-                selected.function_count = acceptedFunctions.length;
+function debouncedSave({ clearAll = false } = {}) {
+    const selected = toolsets.find(t => t.name === selectedName);
+    if (selected?.type !== 'user' || deleting.has(selected.name)) return;
+    const name = selected.name;
+    const previous = selected.functions || [];
+    const enabled = clearAll ? [] : collectEnabled(previous);
+    selected.functions = enabled;
+    selected.function_count = enabled.length;
+    ++loadVersion;
 
-                // Saving is all it takes: a chat's next turn resolves its
-                // tools from the saved toolset, the open chat's included.
-                const isActive = currentToolset && currentToolset.name === selectedName;
-                if (isActive) {
-                    updateScene();
-                }
-            }
-        } catch (e) {
+    // Independent timers for different sets. Serialize writes for the same
+    // set, so a late response never replaces a more recent change.
+    const pending = pendingSaves.get(name) || { running: Promise.resolve(), expected: previous };
+    pendingSaves.set(name, pending);
+    clearTimeout(pending.timer);
+    const timer = setTimeout(() => {
+        pending.running = pending.running.then(async () => {
+            if (deleting.has(name)) return;
+            const resp = await saveCustomToolset(name, enabled, pending.expected);
+            pending.expected = resp?.functions || enabled;
+            if (pending.timer !== timer) return;
+            selected.functions = resp?.functions || enabled;
+            selected.function_count = selected.functions.length;
+            if (currentToolset?.name === name) updateScene();
+        }).catch(() => {
+            refreshPending = true;
             ui.showToast('Save failed', 'error');
-        }
+        }).finally(() => {
+            if (pending.timer !== timer) return;
+            pendingSaves.delete(name);
+            if (!pendingSaves.size && refreshPending) {
+                refreshPending = false;
+                refreshTools();
+            }
+        });
     }, 300);
+    pending.timer = timer;
 }
 
 function escapeHtml(str) {
