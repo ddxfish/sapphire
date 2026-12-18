@@ -1,26 +1,30 @@
 {
   "plugin": "twilio-voice",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "files": {
-    "README.md": "sha256:90d10a921b955aa1461719d3e4af18b088aa0fe52e2093bea9f491a1ff57bee2",
+    "README.md": "sha256:f60e2e1ad51ce1d3b252204cdb09f5ba50888460f9c0e68b8a134147dbd2da5e",
     "codec.py": "sha256:8bea0022c1fac3aa023ca275446a96ca647901217e28a4b0919c614a93f29abb",
-    "daemon.py": "sha256:539861253ced02337b00e6788bf10e1ac844a7ac25b0accdebd92d24175c4d9e",
+    "daemon.py": "sha256:fc8ba4f851149b3ce5f98646d1ecfcf9f657cf9a42ce1c6dfd8c99e783b55f59",
     "hooks/caller_stamp.py": "sha256:64c7880ce923fa9546917affa2c7958272ba182077b1c618a6359e700439e950",
     "hooks/hangup_sentinel.py": "sha256:7cc72f92ee1a45ff71b937e413464298ee19eb2d809d5c4872dd3d7e20e6f0c9",
-    "hooks/phone_context.py": "sha256:483c127ac50dd6db7962d2a19a89bbd8607d6f1911084daee4f7b51462ff311d",
-    "plugin.json": "sha256:fef47f67c5e4d4078335e0bfa85b66b99e7a86dec84246c76a6a870ecd41132e",
+    "hooks/phone_context.py": "sha256:9d5093890db0987757c9f0914fefb2978afcb560fc238ff5d1340c1b015bb450",
+    "plugin.json": "sha256:07a95946469ea096355a7960a185f5111822884fc0206d4a44d5b8de68848f4a",
     "routes/accounts.py": "sha256:b022d07560425b2c47306f8fdfcb25a554439dbb7454dd2d1a65c34205b06208",
+    "routes/elevate.py": "sha256:b1ea27194f010ec1f120e973e2920a8b5776c36dc4d64fe6260f4d8c48085c72",
     "sip_endpoint.py": "sha256:089320f1acdc7514f5dd8edfad1b659d853541fc14c63a34e82b20b7ec49902c",
-    "tests/conftest.py": "sha256:f8ed516b8df922ab32ea901437920e901ff3d61917ff8287f9217893da2bebf0",
+    "spoken_key.py": "sha256:6a15de29960a1dda30fa9cf9092477a7e86188d6d84f013a257d4a333a06b83d",
+    "tests/conftest.py": "sha256:9a24c8ac2aa82c30678447e2f4ee47899272eac104d04b6638a8c56ed1f59e3c",
     "tests/test_codec.py": "sha256:1b04054d68a51ee3fa3d4281423972a50617c923942d61ee987a4001726d874f",
     "tests/test_elevate_key.py": "sha256:93078e2b255d9f97500247c21f5e11d8ebab2272263c3dd3ca2747bac8a01261",
+    "tests/test_elevate_kinds.py": "sha256:63b8e30c94cdb6d9acf4882b40f429ae5d68b2e50e84cb2a7c18dd6bcbeb3243",
     "tests/test_inbound_isolation.py": "sha256:0d3c3993d559be8b62ab3f456717e42a7cabaaa8945d1f73a37850b047e63a5b",
     "tests/test_key_tool.py": "sha256:b376c9587c05c7329fc37c5450ca4e71f1a0bb8db8a8fe6ab0252ecece50599a",
     "tests/test_phone_context.py": "sha256:d9eb6bc75288066f74a47b92039fa340db5cd0bef4d49dd9d59bd28dad63505a",
-    "tools/elevate_tool.py": "sha256:b00a94121deb6465de437eae46dee6accf31f7001f6be40ca5e50eaf905a72d5",
+    "tests/test_spoken_key.py": "sha256:8ab063d5590713ef8238e20b71f09d7431afc31e8c45a6e7adf8036da4c4c1f6",
+    "tools/elevate_tool.py": "sha256:2299d44c0d61d5974e8fa09324a832829393a91b14a17cd25660a83c8eebcd57",
     "tools/phone_tool.py": "sha256:15f860a99bde1f1596a1129d99857999d263f4f4276e04d3d2368dc0bf2f99a7",
     "twilio_source.py": "sha256:14150e3d1ac9acff08bc9d834723ecf79d08f5a6f041b9f137b3785c28fee89c",
     "web/index.js": "sha256:1d18a283e31e3e186fb8b734f2b61979338c8ed71341f894d75dce1379eef12b"
   },
-  "signature": "3tXY/2W/+BN6OXiHHPf0OprJTOAkgAH7kHYgRbwmzH49Bl/l6v741qMh4WN88JzyGbxfnW4wE3VwVpPAfuKDCQ=="
+  "signature": "QOuzzHzsLxmMjmSQZf9ejn8kuaiHwLnnztENMrbA43q9wz7MeUCJiqxJsf69VrKUSSSg32Vqycq5v2iYY/PYAQ=="
 }

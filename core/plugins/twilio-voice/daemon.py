@@ -574,6 +574,26 @@ def _heal_holds():
             logger.warning(f"[TWILIO] start-up check of call chats skipped: {e}")
 
 
+# The kinds of key a rule can take (tools/elevate_tool.py) and where each one's
+# secret is in the rule's trigger_config.
+_KEY_FIELDS = {"password": "elevate_key", "authenticator": "elevate_totp", "mental": "elevate_phrase"}
+
+
+def _elevate_keys(tc):
+    """{kind: secret} of the keys a rule takes: the kinds ticked on it
+    (`elevate_methods`) that have a secret set. A rule from before the ticks
+    has a passphrase and nothing else."""
+    ticked = tc.get("elevate_methods")
+    if not isinstance(ticked, list):
+        ticked = ["password"]
+    out = {}
+    for kind, field in _KEY_FIELDS.items():
+        secret = tc.get(field)
+        if kind in ticked and isinstance(secret, str) and secret.strip():
+            out[kind] = secret.strip()
+    return out
+
+
 def _digits(s):
     return "".join(c for c in str(s or "") if c.isdigit())
 
@@ -725,9 +745,9 @@ def _serve_call(scope, caller, session, ob=None):
     # old rule means ON (strangers stay guarded); outbound always ON.
     _public = True if direction == "outbound" else bool(_tc.get("public_line", True))
     _allow_elev = direction != "outbound" and bool(_tc.get("allow_elevation"))
-    # Elevation key + lock live on the rule; stamped here so the elevate tool
+    # Elevation keys + lock live on the rule; stamped here so the elevate tool
     # reads the live call record only (no credentials lookups mid-call).
-    _elev_key = (_tc.get("elevate_key") or "").strip() if _allow_elev else ""
+    _keys = _elevate_keys(_tc) if _allow_elev else {}
     # Who the number belongs to, for the line stamp and the ghost: the callee's
     # name on a call she placed, else a People match in the call chat's scope.
     _who = (ob.get("to_name") or "") if ob else _caller_contact(system, chat, caller)
@@ -744,8 +764,12 @@ def _serve_call(scope, caller, session, ob=None):
                            "scope": scope, "session_id": sid,
                            "rails": _safety_rails() if _public else "",
                            "public": _public, "caller_name": _who, "verified": False,
-                           "allow_elevation": _allow_elev and bool(_elev_key),
-                           "elevate_key": _elev_key,
+                           "allow_elevation": bool(_keys),
+                           "elevate_methods": list(_keys),
+                           "elevate_key": _keys.get("password", ""),
+                           "elevate_totp": _keys.get("authenticator", ""),
+                           "elevate_phrase": _keys.get("mental", ""),
+                           "rule": str((task or {}).get("id") or ""),
                            "elevate_toolset": (_tc.get("elevate_toolset") or "").strip(),
                            "goal": (ob or {}).get("goal", "")}
     if busy:

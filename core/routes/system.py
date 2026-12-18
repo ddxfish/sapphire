@@ -638,8 +638,8 @@ def _mask_locked_target(system, task: dict) -> dict:
 # task list. A token could also SET them, and the switches beside them: the
 # toolset the passphrase unlocks, and `chat_from_payload`, which lets an outside
 # caller pick the chat that answers (and with it that chat's tools and memory).
-_TASK_SECRETS = ('secret', 'elevate_key')
-_TASK_GRANTS = _TASK_SECRETS + ('allow_elevation', 'elevate_toolset', 'chat_from_payload')
+_TASK_SECRETS = ('secret', 'elevate_key', 'elevate_totp', 'elevate_phrase')
+_TASK_GRANTS = _TASK_SECRETS + ('allow_elevation', 'elevate_methods', 'elevate_toolset', 'chat_from_payload')
 
 
 def _task_private(system, task) -> bool:

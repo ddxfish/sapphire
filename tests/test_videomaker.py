@@ -866,6 +866,29 @@ def test_the_lyrics_go_on_screen_as_a_track_burned_in_or_not_at_all(mv):
     assert spec.parse(FILE.replace("film: Plain", "captions: off\nfilm: Plain"), name)["captions"] == "off"            # YAML's bare off
 
 
+def test_a_thumbnail_is_set_in_a_look_whose_options_the_file_may_change_and_is_drawn_again_when_saved(mv):
+    import io
+    from PIL import Image
+    from plugins.videomaker.engine import spec, thumb
+    o, bad = thumb.style({}); assert not bad and o["look"] == thumb.DEFAULT == "bold" and o["edge"] == "thick" and o["words"] is True
+    o, bad = thumb.style({"look": "Neon", "side": "center", "color": "FFE600", "glow": False, "still": "verse", "text": "Hi"})
+    assert not bad and (o["side"], o["colour"], o["glow"], o["back"]) == ("centre", "#ffe600", "none", "dim")       # the look's own where the entry says nothing
+    assert [b.split(":")[0] for b in thumb.style({"look": "nope", "side": "up", "colour": "red", "shine": 1})[1]] == ["thumbnail.look", "thumbnail.side", "thumbnail.colour", "thumbnail.shine"]
+    assert {l["key"] for l in thumb.table()["looks"]} == set(thumb.LOOKS) and set(thumb.table()["choices"]) == set(thumb.CHOICES)
+    with pytest.raises(mv.lib.Wrong, match="thumbnail.look"): spec.parse(FILE + "thumbnail: {look: nope}\n", "x")
+    name = new(mv); st = run(mv, name); tp = mv.lib.video_dir(name) / "thumbnail.jpg"; was = tp.read_bytes(); runs = len(mv.c.runs)
+    seen = {k: mv.jobs.thumb_preview(name, {"look": k, "text": "Two\nLines"}, 320) for k in thumb.LOOKS}
+    assert len(set(seen.values())) == len(thumb.LOOKS) and Image.open(io.BytesIO(seen["neon"])).size == (320, 180) and tp.read_bytes() == was      # every look its own picture, nothing written
+    assert seen["picture"] == mv.jobs.thumb_preview(name, {"look": "picture", "text": "Other words"}, 320)                              # the picture alone
+    assert mv.jobs.thumb_preview(name, {"look": "bold", "side": "left"}, 320) != mv.jobs.thumb_preview(name, {"look": "bold", "side": "right"}, 320)
+    with pytest.raises(mv.lib.Wrong, match="thumbnail.size"): mv.jobs.thumb_preview(name, {"size": "huge"})
+    text, r = mv.jobs.read(name); d = spec.raw(text); d["thumbnail"] = {"look": "scifi", "text": "Stay"}; new_rev = mv.jobs.save(name, data=d, was=r)["rev"]
+    assert tp.read_bytes() != was and mv.jobs.state(name)["rev"] == new_rev != st["rev"] and len(mv.c.runs) == runs       # drawn at once, and the video is still up to date
+    assert Image.open(tp).size == (1280, 720) and spec.load(name)["thumbnail"]["glow"] == "#18b4ff"
+    text, r = mv.jobs.read(name); d = spec.raw(text); d["title"] = "Another"; d["thumbnail"]["look"] = "band"; mv.jobs.save(name, data=d, was=r)
+    assert mv.jobs.state(name)["rev"] == new_rev                                                                          # more than the thumbnail changed: that is a make's to bring up to date
+
+
 def test_the_judge_picks_the_best_draft_of_each_still_and_draws_again_one_with_none(mv, monkeypatch):
     from core import image_describe
     name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; asked = []
@@ -884,6 +907,20 @@ def test_the_judge_picks_the_best_draft_of_each_still_and_draws_again_one_with_n
     mv.jobs.pick(name, "verse", 1); n = len(asked)                                      # a person's pick: kept, and nothing asked again for drafts it saw
     run(mv, name, "stills")
     assert mv.jobs.picks(name)["verse"] == 1 and len(asked) == n
+
+
+def test_a_still_the_judge_refused_is_drawn_again_by_the_make_that_refused_it_and_by_no_later_one(mv, monkeypatch):
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; asked = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" not in prompt: return '{"ok": true, "why": ""}', "Eyes", ""
+        asked.append(prompt); return ('{"best": 1, "ok": false, "why": "the clock melts"}' if "clock" in prompt else '{"best": 1, "ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
+    st = run(mv, name, "stills")
+    assert sum("clock" in a for a in asked) == 2 and st["stills_judged"]["cut"]["ok"] is False       # refused, drawn again once, refused again: kept and flagged
+    drawn, n = len(mv.c.runs), len(asked); run(mv, name, "stills")                                  # a later make (or Film again on another shot)
+    assert len(mv.c.runs) == drawn and len(asked) == n
 
 
 def test_a_song_brought_gets_its_look_and_shots_written_around_its_words(mv, monkeypatch):
@@ -2101,7 +2138,7 @@ def test_an_engine_picked_for_videos_is_held_for_its_lines_and_let_go_and_hers_i
     voice.release(); assert asked == [("hold", "other"), ("let go", "other")] and voice._sh.timer is None and not voice._sh.held
     mv.conf["voice_engine"] = "house"; assert voice.client(False)[0] is s.tts             # the one she speaks with was picked: hers is used, nothing is held
     st = mv.setup.check()["voice"]
-    assert st["engine"] == "house" and st["own"] == "House" and [e["key"] for e in st["engines"]] == ["house", "other", "cloud"] and st["free"] is False
+    assert st["engine"] == "house" and st["own"] == "House" and [e["key"] for e in st["engines"]] == ["house", "other", "cloud", "comfy:higgs"] and st["free"] is False
     monkeypatch.delattr(type(s), "hold_voice"); mv.conf["voice_engine"] = "other"         # a Sapphire from before the hold: said, not a voice that never comes
     with pytest.raises(mv.lib.Wrong, match="needs an update"): voice.awake(voice.client(False)[1])
 
@@ -2110,6 +2147,7 @@ def test_free_the_card_rests_her_voice_and_hearing_and_brings_back_what_the_sett
     from core import provider_switch
     voice, s, asked = engines(mv, monkeypatch); said = []; back = []
     monkeypatch.setattr(provider_switch, "start", lambda items, **kw: back.append((items, kw)))
+    monkeypatch.setattr(mv.comfy, "let_go", lambda *a, **k: back.append("ComfyUI lets go"))
     voice.rest(said.append); assert not asked and not said                               # not asked for: nothing is touched
     mv.conf["free_card"] = True
     voice.rest(said.append, voice=False); assert asked == [("hearing", "none")]          # an episode: her voice has the talk to speak first
@@ -2117,8 +2155,8 @@ def test_free_the_card_rests_her_voice_and_hearing_and_brings_back_what_the_sett
     assert asked == [("hearing", "none"), ("voice", "none")] and voice._sh.rested == {"hearing", "voice"} and "unloaded while videos are made" in said[0]
     tts, p = voice.client(False); assert tts == ("ours", p) and type(p).__name__ == "HouseTTSProvider"      # a line spoken now goes through a client of ours, her engine held for it
     voice.rouse(said.append)
-    assert back == [([("STT_PROVIDER", "ears"), ("TTS_PROVIDER", "house")], {"persist": False, "keep": True})] and not voice._sh.rested      # as the settings say, and nothing saved
-    voice.rouse(said.append); assert len(back) == 1
+    assert back == ["ComfyUI lets go", ([("STT_PROVIDER", "ears"), ("TTS_PROVIDER", "house")], {"persist": False, "keep": True})] and not voice._sh.rested      # the card first (a film leaves its models there), then as the settings say, and nothing saved
+    voice.rouse(said.append); assert len(back) == 2
 
 
 def test_a_voice_in_the_cloud_or_one_being_changed_is_left_alone(mv, monkeypatch):
@@ -2134,3 +2172,103 @@ def test_a_client_of_ours_opens_no_speaker():
     assert "_init_output_device" in vars(TTSClient)                                      # what ours leaves out: renamed in core, ours would open and test the speakers again
     c = voice._quiet(type("FakeTTSProvider", (), {})())
     assert isinstance(c, TTSClient) and c.audio_available is False and c.output_device is None
+
+
+# -- Higgs inside ComfyUI: an episode spoken with nothing of Sapphire's --------------------------------------------
+
+def comfy_higgs(mv, monkeypatch, have=True):
+    """A ComfyUI with (or without) the Higgs node pack, as it describes its two nodes; no clip but the ones a test adds."""
+    from plugins.videomaker.engine import comfyvoice, voice
+    spec = {"HiggsV3LoadModel": {"input": {"required": {"model": [["Higgs (auto-download)", "mine"], {"default": "Higgs (auto-download)"}], "dtype": [["auto", "bf16"], {"default": "auto"}],
+                                                        "download_if_missing": ["BOOLEAN", {"default": True}]}}},
+            "HiggsV3VoiceClone": {"input": {"required": {"higgs_model": ["HIGGSV3TTS_MODEL"], "text": ["STRING", {"default": "Hello"}], "reference_audio": ["AUDIO", {}], "reference_text": ["STRING", {"default": ""}],
+                                                         "max_new_tokens": ["INT", {"default": 2048}], "temperature": ["FLOAT", {"default": 1.0}], "seed": ["INT", {"default": 0}], "a_newer_input": [["x", "y"]]}}}}
+    monkeypatch.setattr(type(mv.c), "info", lambda self: spec if have else {"SaveAudio": {}})
+    monkeypatch.setattr(comfyvoice, "_info", [0.0, None]); monkeypatch.setattr(comfyvoice, "PROJECT_ROOT", mv.tmp / "nowhere")
+    monkeypatch.setattr(voice, "_own", {}); monkeypatch.setattr(voice, "_status", [0.0, None]); monkeypatch.setattr(voice, "_system", lambda: None)
+    for k, v in (("held", set()), ("rested", set()), ("timer", None)): monkeypatch.setattr(voice._sh, k, v)
+    mv.conf["voice_engine"] = comfyvoice.KEY
+    return comfyvoice, voice
+
+
+def tone(secs=2):
+    return subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=200:duration={secs}", "-f", "wav", "-"], capture_output=True, check=True).stdout
+
+
+def test_higgs_in_comfyui_is_said_to_be_missing_until_its_nodes_are_there(mv, monkeypatch):
+    cv, voice = comfy_higgs(mv, monkeypatch, have=False)
+    assert voice.engine() == cv.KEY and any(e["key"] == cv.KEY for e in mv.setup.check()["voice"]["engines"])
+    st = voice.status(); assert "Higgs v3 TTS" in st["why"] and "Manager" in st["why"] and st["engine"] == cv.TITLE and st["picked"]
+    assert "Higgs v3 TTS" in mv.setup.check()["voice"]["comfy"]["why"]
+    name = mv.jobs.create("Empty Universe", EPISODE); st = run(mv, name, "song")
+    assert st["status"] == "failed" and "Higgs v3 TTS" in st["error"] and not mv.c.runs      # said in words, and nothing was sent
+
+
+def test_higgs_in_comfyui_speaks_an_episode_from_clips_with_the_packs_own_values(mv, monkeypatch):
+    cv, voice = comfy_higgs(mv, monkeypatch)
+    with pytest.raises(mv.lib.Wrong, match="exact words"): cv.put("him", tone(), "")
+    with pytest.raises(mv.lib.Wrong, match="could not be read as sound"): cv.put("him", b"not sound at all", "Hello there.")
+    assert cv.put("Him", tone(), "Hello  there.") == "him" and cv.put("sapphire", tone(), "Good morning.") == "sapphire"
+    got = mv.setup.check()["voice"]["comfy"]
+    assert got["why"] == "" and got["download"] is False and [(v["name"], v["mine"], v["words"]) for v in got["voices"]] == [("him", True, True), ("sapphire", True, True)]
+    assert [v["voice_id"] for v in voice.status()["voices"]] == ["him", "sapphire"] and voice.status()["acts"] and not voice.status()["why"]
+    name = mv.jobs.create("Empty Universe", EPISODE); st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    said = [g for g in mv.c.runs if any(n["class_type"] == "HiggsV3VoiceClone" for n in g.values())]; assert len(said) == 5      # a line, a run
+    g = said[1]; clone = g["v"]["inputs"]; load = g["m"]["inputs"]
+    assert "<|emotion:amusement|>" in clone["text"] and "*" not in clone["text"] and "[" not in clone["text"] and "Fishy" in clone["text"]      # *amused* became Higgs's own token, after a word
+    assert clone["reference_text"] == "Good morning." and clone["higgs_model"] == ["m", 0] and clone["reference_audio"] == ["a", 0] and clone["temperature"] == 0.8
+    assert clone["max_new_tokens"] == 2048 and clone["a_newer_input"] == "x"                 # the pack's own values, one it added since included
+    assert load == {"download_if_missing": False, "model": "Higgs (auto-download)", "dtype": "auto"}      # nothing is downloaded that nobody agreed to
+    assert g["a"]["class_type"] == "LoadAudio" and g["a"]["inputs"]["audio"].startswith("mvm_voice_") and g["s"]["class_type"] == "SaveAudio"
+    assert not voice._sh.held                                                                 # no engine of Sapphire's was started for it
+    mv.conf["comfy_higgs_download"] = True; cv.speak("Hi there.", "him"); assert mv.c.runs[-1]["m"]["inputs"]["download_if_missing"] is True
+    with pytest.raises(mv.lib.Wrong, match="no voice clip named 'nobody'"): cv.speak("Hi.", "nobody")
+
+    def no_model(self, graph, timeout, queued=None): raise RuntimeError("Missing model.safetensors. Put it in /x or /y, or enable download_if_missing.")
+    monkeypatch.setattr(type(mv.c), "run", no_model)
+    with pytest.raises(mv.lib.Wrong, match="may download the Higgs model"): cv.speak("Hi there.", "him")
+    cv.drop("him"); assert "him" not in cv.clips()
+    import numpy as np, soundfile as sf
+    quiet = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=200:duration=2", "-af", "volume=0.1", "-f", "wav", "-"], capture_output=True, check=True).stdout
+    cv.put("mouse", quiet, "Hello there."); line = tone(1)
+    loud = lambda b: float(np.sqrt((sf.read(io.BytesIO(b), dtype="float32", always_2d=True)[0] ** 2).mean()))
+    assert loud(cv.level(line, cv.clips()["mouse"][0])) > 2.5 * loud(line)                        # a quiet clip's lines are raised, by what its clip lacks
+    assert 0.8 < loud(cv.level(line, cv.clips()["sapphire"][0])) / loud(line) < 1.25             # a clip near the mark hardly moves
+
+
+def test_the_cue_helpers_are_the_acting_voices_own():
+    from core.paths import PROJECT_ROOT
+    a, b = PROJECT_ROOT / "user" / "plugins" / "higgs" / "cues.py", PROJECT_ROOT / "user" / "plugins" / "videomaker" / "engine" / "cues.py"
+    if not a.is_file(): pytest.skip("the Acting Voice plugin is not in this tree")
+    assert a.read_text(encoding="utf-8").split('"""', 2)[2] == b.read_text(encoding="utf-8").split('"""', 2)[2]      # one text in two plugins: a change goes in both
+
+
+# -- a thing with a picture of its own ----------------------------------------------------------------------------
+
+THING = FILE.replace("places:\n", "places:\n  relic:\n    ref: relic\n    what: a black shard as tall as a house\n", 1)
+
+
+def test_a_thing_with_a_picture_is_drawn_from_a_card_of_it_wherever_a_frame_names_it(mv, monkeypatch):
+    from plugins.videomaker.engine import spec, stills
+    assert "relic:" in THING
+    with pytest.raises(mv.lib.Wrong, match="no picture named 'relic'"): spec.parse(THING, "x")
+    mv.jobs.picture_put("relic", png((10, 10, 10)))
+    d = spec.raw(THING); text = spec.dump(d)
+    assert spec.raw(text)["places"]["relic"] == {"ref": "relic", "what": "a black shard as tall as a house"} and spec.dump(spec.raw(text)) == text      # the form keeps it as written
+    with pytest.raises(mv.lib.Wrong, match="places.relic.what"): spec.parse(THING.replace("    what: a black shard as tall as a house\n", ""), "x")
+    name = new(mv, THING.replace("  room: a white room\n", "  room: a white room\n  yard: a walled yard\n").replace('frame: "A white room. No people."', 'frame: "A white room with {relic} in it, seen from {yard}. No people."')
+                        .replace('frame: "A medium shot: {her} in {room}."', 'frame: "A medium shot: {her} in {room}, beside {relic}."'))
+    sp = spec.parse(mv.jobs.read(name)[0], name); assert sp["pics"]["relic"].name == "relic.png" and sp["places"]["relic"] == "a black shard as tall as a house"
+    st = run(mv, name, "stills"); assert st["status"] == "done", st.get("error")
+    said = lambda g: next((n["inputs"].get("prompt", "") for n in g.values() if n["class_type"] == "TextEncodeQwenImage21"), "")
+    pics = lambda g: sum(n["class_type"] == "LoadImage" for n in g.values())
+    card = [g for g in mv.c.runs if "taken out of that picture's plain backdrop" in said(g)]
+    assert len(card) == 1 and pics(card[0]) == 1 and "A black shard as tall as a house, the very thing shown in image 1" in said(card[0]) and "this scene, with room around it: a walled yard." in said(card[0])      # itself, once, in the place it is first seen in (not the video's first place)
+    alone = [g for g in mv.c.runs if "A white room with a black shard as tall as a house, exactly as it looks in image 1 in it, seen from a walled yard" in said(g)]
+    both = [g for g in mv.c.runs if "beside a black shard as tall as a house, exactly as it looks in image 2" in said(g)]
+    assert alone and all(pics(g) == 1 for g in alone) and both and all(pics(g) == 2 for g in both)      # with her in the frame her card is image 1 and the thing's card image 2
+    assert not any("black shard" in said(g) for g in mv.c.runs if g not in card + alone + both)        # a shot that does not name it is drawn as ever
+    assert (mv.lib.work_dir(name) / "stills" / "cast_relic_card-1.png").is_file()
+    fname, data, kind = mv.jobs.export(name, whole=True)
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(data)) as z: assert "pictures/relic.png" in z.namelist()      # its picture travels with the file, as a person's does

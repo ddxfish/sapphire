@@ -73,7 +73,7 @@ Each rule on a number carries the call's whole behavior:
   Blank = a sensible built-in default.
 - **Public line** — checked by default; appends the safety rails (below). Uncheck only for
   a trusted line, like a rule filtered to your own number.
-- **Allow toolset elevation by passphrase** — see Elevation below.
+- **Elevate** (Password, Authenticator, Mental key) — see Elevation below.
 
 ### Per-caller ephemeral chats
 
@@ -121,9 +121,30 @@ arbitrary number — a person card with Allow phone calls is the only path to a 
 An inbound line defaults to zero tools. If you want to call your own number and unlock real
 capability mid-call:
 
-1. On the Realtime rule, check **Allow toolset elevation by passphrase**, set a
-   **Passphrase**, and pick the toolset it **Unlocks**.
-2. On the call, say something like: *"switch toolset, the key is alligator three."*
+1. On the Realtime rule, under **Elevate**, tick a kind of key, set it up, and pick the
+   toolset it **Unlocks**.
+2. On the call, say the key: *"the key is alligator three"*, the six digits from your
+   authenticator app, or your mental key's two words and count.
+
+Tick one or more kinds of key under **Elevate**; a caller may use any that is ticked:
+
+- **Password (insecure)**: a fixed passphrase (*"the key is alligator three"*). The phone
+  company, and anyone else who hears one call, can say it again.
+- **Authenticator**: the six digits an authenticator app shows. Click **Set up**, scan the
+  QR code (or type the setup key in), check it with one code, save the rule. On a call:
+  *"the key is four eight one nine zero three"*. Each code works once. The strongest.
+- **Mental key**: a phrase of 31 or more words you know by heart, nothing to carry. You
+  say the **word of the day** (on the 16th, word 16), the **word of the hour** (1 pm =
+  word 13, midnight = word 24) and the **count** (1 the first time in that hour):
+  *"pebble meadow one"*. A second key in the same hour uses the word *after* the hour's
+  word and the count 2. Every word counts, small ones too; the rule's page numbers them
+  and greys the weak ones. The day and the hour are on your profile's time zone.
+
+What the mental key cannot do: every call gives two of its words away, and the same day
+and hour ask for the same words next month. Someone who hears every call has the phrase
+in about a month, and two words of a famous line are enough to find the rest. Use a line
+nobody would look for, and change it now and then. It stops a recording being played
+back, and it stops strangers.
 
 It works for both kinds of rule (a saved chat or a per-caller chat) and beside any toolset
 the rule or the chat already has: a rule can give her a small set such as `read_self` from
@@ -133,7 +154,8 @@ public-line rails come off for the rest of the call, and her lines' stamps say s
 
 The passphrase check is built for voice: the word part tolerates transcription noise, but
 any digits must be heard exactly — so a word + number key (e.g. `alligator3`) is both
-speakable and hard to guess. Three attempts per call, then the lock is dead until hangup.
+speakable and hard to guess. Three attempts per call, then the lock is dead until hangup; six wrong keys on one rule
+within an hour close it to every caller until they age out.
 Every failure gets the same flat refusal, revealing nothing. The rule's configured toolset
 is a lock, not a suggestion: a caller naming a different toolset is overridden. Elevation
 dies with the call — the chat's previous toolset is restored at hangup, and at the next
@@ -281,7 +303,7 @@ OUTBOUND (phone_call tool):
 - Dial-from account = chat sidebar Mind "twilio number" scope; None = outbound disabled. Needs account SID/token + number + the number registered (enabled rule).
 
 ELEVATION (elevate_toolset tool, hidden):
-- Inbound calls only, rule must have "Allow elevation" + passphrase. Caller speaks key; word part fuzzy, digits exact. 3 attempts/call. Rule's toolset is a lock (caller-named toolset overridden). Reverts at hangup (and at start after a restart mid-call). All failures → same generic refusal.
+- Inbound calls only, rule must have a kind ticked under Elevate and set: password (fixed passphrase, insecure), authenticator (6 digits, RFC 6238, a code opens once), mental key (31+ word phrase: word of day-of-month, word of hour (24 at midnight), count; n-th key of an hour moves the hour word n-1 on). Used keys kept in plugin state (`elevate`, by rule). Password: word part fuzzy, digits exact. 3 attempts/call, 6 wrong/hour closes the rule. Rule's toolset is a lock (caller-named toolset overridden). Reverts at hangup (and at start after a restart mid-call). All failures → same generic refusal.
 - The tool is added to the call chat for the call only (chat setting `extra_tools`), saved chat or per-caller, on top of the chat's toolset. Good key = caller verified, rails dropped. Unlock toolset `none` = verify only, tools unchanged.
 
 CALLER IDENTITY:

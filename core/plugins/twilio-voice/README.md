@@ -62,20 +62,42 @@ The name is a People match on the caller's number, looked up in the call chat's 
 
 Calls never use the hands-free start word from Settings > Conversation: everything said on a call is said to her.
 
-## Passphrase elevation
+## Elevate: proving on a call that it is you
 
-A call rule's toolset is `none` unless you pick one. On the Realtime rule, check **Allow
-toolset elevation by passphrase**, set a **Passphrase** and the toolset it
-**Unlocks**. For the length of the call, the call's chat then carries one hidden tool,
-`elevate_toolset(key, toolset?)`, on top of whatever toolset the rule or the saved chat
-has (a small toolset with `read_self` and the key work together). You say the passphrase
-on the call, she passes it on, and the next turn has the unlocked toolset. A good key
-also verifies you: the stranger rails come off for the rest of the call. With **Unlocks**
-left on `none`, the key verifies you and her tools stay as they are.
+A call rule's toolset is `none` unless you pick one. On the Realtime rule, under
+**Elevate**, tick a kind of key and pick the toolset it **Unlocks**. For the length of
+the call, the call's chat then carries one hidden tool, `elevate_toolset(key, toolset?)`,
+on top of whatever toolset the rule or the saved chat has (a small toolset with
+`read_self` and the key work together). You say the key on the call, she passes it on,
+and the next turn has the unlocked toolset. A good key also verifies you: the stranger
+rails come off for the rest of the call. With **Unlocks** left on `none`, the key
+verifies you and her tools stay as they are.
+
+Tick one or more kinds of key under **Elevate**; a caller may use any that is ticked:
+
+- **Password (insecure)**: a fixed passphrase (*"the key is alligator three"*). The phone
+  company, and anyone else who hears one call, can say it again.
+- **Authenticator**: the six digits an authenticator app shows. Click **Set up**, scan the
+  QR code (or type the setup key in), check it with one code, save the rule. On a call:
+  *"the key is four eight one nine zero three"*. Each code works once. The strongest.
+- **Mental key**: a phrase of 31 or more words you know by heart, nothing to carry. You
+  say the **word of the day** (on the 16th, word 16), the **word of the hour** (1 pm =
+  word 13, midnight = word 24) and the **count** (1 the first time in that hour):
+  *"pebble meadow one"*. A second key in the same hour uses the word *after* the hour's
+  word and the count 2. Every word counts, small ones too; the rule's page numbers them
+  and greys the weak ones. The day and the hour are on your profile's time zone.
+
+What the mental key cannot do: every call gives two of its words away, and the same day
+and hour ask for the same words next month. Someone who hears every call has the phrase
+in about a month, and two words of a famous line are enough to find the rest. Use a line
+nobody would look for, and change it now and then. It stops a recording being played
+back, and it stops strangers.
 
 The match tolerates transcription noise (case, punctuation, spoken digits); 3 tries per
-call, every failure gets the same answer. A configured unlock toolset always wins over
-one the caller names. The chat's own tools come back at hangup, and after a restart that
+call, and 6 wrong keys within an hour close the rule to every caller until they age out.
+Every failure gets the same answer. A configured unlock toolset always wins over one the
+caller names. The QR code needs the small `segno` package (**Install it** on the rule's
+page); without it the setup key is shown to type in. The chat's own tools come back at hangup, and after a restart that
 cut a call short. It works the same for a rule that routes to a saved chat and for a
 per-caller chat. Full detail: `docs/PHONE-CALLS.md`.
 

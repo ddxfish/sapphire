@@ -167,7 +167,8 @@ def test_a_new_webhooks_secret_is_not_echoed_to_a_token(routes):
 
 
 @pytest.mark.parametrize('grant', [{'secret': 'mine'}, {'elevate_key': 'mine'}, {'allow_elevation': True},
-                                   {'elevate_toolset': 'all'}, {'chat_from_payload': True}])
+                                   {'elevate_toolset': 'all'}, {'chat_from_payload': True},
+                                   {'elevate_totp': 'mine'}, {'elevate_phrase': 'mine'}, {'elevate_methods': ['password']}])
 def test_a_token_cannot_make_a_task_with_a_secret_a_passphrase_or_a_callers_choice_of_chat(routes, grant):
     with pytest.raises(HTTPException) as e:
         routes.call(routes.sr.create_continuity_task, body={'name': 'x', 'type': 'webhook', 'trigger_config': {'path': 'x', **grant}})
@@ -294,3 +295,14 @@ def test_every_request_door_that_writes_chat_settings_drops_them():
         assert 'from_a_request(' in inspect.getsource(door), door.__name__
     assert 'from_a_request(' in inspect.getsource(history.get_user_defaults), \
         "a defaults file or a default persona written before this cannot seed them into every new chat either"
+
+
+def test_a_token_is_served_no_authenticator_secret_and_no_mental_key(routes):
+    """The phone rule's two other keys (2026-12-17) are secrets like its passphrase."""
+    routes.sched.tasks['p1'] = {**PHONE, 'trigger_config': {**PHONE['trigger_config'], 'elevate_methods': ['mental'],
+                                                            'elevate_totp': 'the-seed', 'elevate_phrase': 'the phrase'}}
+    served = routes.call(routes.sr.get_continuity_task, 'p1')['trigger_config']
+    assert 'elevate_totp' not in served and 'elevate_phrase' not in served and 'elevate_key' not in served
+    assert served['elevate_methods'] == ['mental'], "which kinds are ticked is told, and not a token's to change"
+    whole = routes.call(routes.sr.get_continuity_task, 'p1', token=False)['trigger_config']
+    assert whole['elevate_totp'] == 'the-seed' and whole['elevate_phrase'] == 'the phrase'

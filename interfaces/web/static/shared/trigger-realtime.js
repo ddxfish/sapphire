@@ -40,9 +40,16 @@ function _phoneStyle(source) {
 }
 
 // The source's remaining task_fields (everything but the sub-source picker).
+// A phone-style source's `ephemeral` pair is NOT among them: the phone block
+// draws those itself (the two radios and "Keep chat for"). Drawn here too,
+// they were a second, unticked checkbox that won at save: a rule made with
+// "per caller chat history" was saved as a saved-chat rule with no chat, and
+// such a rule refuses every call.
+const PHONE_OWNED = ['ephemeral', 'ephemeral_minutes'];
 function _extraFields(source) {
     const sub = _subSourceField(source);
-    return (source?.task_fields || []).filter(f => f !== sub);
+    const phone = _phoneStyle(source);
+    return (source?.task_fields || []).filter(f => f !== sub && !(phone && PHONE_OWNED.includes(f.key)));
 }
 
 function _renderExtraFields(container, source, tc) {
@@ -111,6 +118,9 @@ export async function openRealtimeEditor(task, refresh) {
     const filterCaller = (tc.filter && tc.filter.caller) || '';
     const callersMode = filterCaller ? 'only' : 'anyone';
     const ephemeral = !!tc.ephemeral;
+    // The kinds of key a caller may use. A rule from before the ticks has a passphrase and nothing else.
+    const elevKinds0 = Array.isArray(tc.elevate_methods) ? tc.elevate_methods : (tc.allow_elevation ? ['password'] : []);
+    const kindBox = (value, label, tip) => `<label style="${RADLBL}"><input type="checkbox" class="rt-elev-kind" value="${value}" ${elevKinds0.includes(value) ? 'checked' : ''}> ${label} <span class="help-tip" data-tip="${tip}">?</span></label>`;
     const chatNames = (chats || []).map(c => (typeof c === 'string' ? c : c.name)).filter(Boolean);
 
     const promptOpts = (cur) => `<option value="default" ${(!cur || cur === 'default') ? 'selected' : ''}>default</option>` +
@@ -217,19 +227,39 @@ export async function openRealtimeEditor(task, refresh) {
                 <div class="sched-checkbox rt-phone-only">
                     <label><input type="checkbox" id="rt-public" ${tc.public_line === false ? '' : 'checked'}> Public line — apply safety rails <span class="help-tip" data-tip="Appends the conduct rails from Settings > Plugins > Twilio Voice (bait defense, stranger posture — the 'don't repeat stuff' text). Uncheck for a trusted line like your own number, so she can be fully herself.">?</span></label>
                 </div>
-                <div class="sched-checkbox rt-phone-only">
-                    <label><input type="checkbox" id="rt-allow-elev" ${tc.allow_elevation ? 'checked' : ''}> Allow toolset elevation by passphrase <span class="help-tip" data-tip="A caller on this rule can unlock tools by speaking the passphrase (&quot;switch toolset, the key is alligator three&quot;). Word part fuzzy for voice transcription, number exact. 3 tries per call; elevation ends at hangup.">?</span></label>
+                <div class="sched-field rt-phone-only">
+                    <label>Elevate <span class="help-tip" data-tip="How a caller on this rule proves by voice that they are you, and unlocks tools. Tick one or more: a caller may use any that is ticked. 3 tries per call, and 6 wrong keys within an hour close the rule to everyone until they age out. Elevation ends at hangup.">?</span></label>
+                    <div style="${RADROW}">
+                        ${kindBox('password', 'Password (insecure)', 'A fixed passphrase (&quot;the key is alligator three&quot;). The phone company, and anyone else who hears one call, can say it again.')}
+                        ${kindBox('authenticator', 'Authenticator', 'The 6 digits an authenticator app on your phone shows. New every 30 seconds, and each code works once. The strongest of the three.')}
+                        ${kindBox('mental', 'Mental key', 'A phrase of 31 or more words you know by heart. You say the word of the day, the word of the hour and a count. Nothing to carry. Each call gives two of its words away, so change the phrase now and then.')}
+                    </div>
                 </div>
-                <div id="rt-elev-fields" class="rt-phone-only" style="display:${tc.allow_elevation ? 'block' : 'none'};margin:2px 0 8px 22px">
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-                        <div class="sched-field">
-                            <label>Passphrase <span class="help-tip" data-tip="Use a word + a number (e.g. alligator3) — the number must be heard exactly, which is what makes it hard to guess.">?</span></label>
-                            <input type="password" id="rt-elev-key" value="${_esc(tc.elevate_key || '')}" placeholder="e.g. alligator3" autocomplete="new-password">
+                <div id="rt-elev-fields" class="rt-phone-only" style="display:${elevKinds0.length ? 'block' : 'none'};margin:2px 0 8px 22px">
+                    <div class="sched-field" data-elev="password">
+                        <label>Passphrase <span class="help-tip" data-tip="Use a word + a number (e.g. alligator3) — the number must be heard exactly, which is what makes it hard to guess.">?</span></label>
+                        <input type="password" id="rt-elev-key" value="${_esc(tc.elevate_key || '')}" placeholder="e.g. alligator3" autocomplete="new-password">
+                    </div>
+                    <div class="sched-field" data-elev="authenticator">
+                        <label>Authenticator <span class="help-tip" data-tip="Scan the QR code once with an authenticator app (Aegis, Google Authenticator, 1Password...). On a call, read her the 6 digits it shows: &quot;the key is four eight one nine zero three&quot;.">?</span></label>
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                            <span id="rt-totp-state" class="text-muted" style="font-size:var(--font-sm)"></span>
+                            <button type="button" class="btn-sm" id="rt-totp-show">Set up</button>
+                            <button type="button" class="btn-sm" id="rt-totp-new">New setup</button>
                         </div>
-                        <div class="sched-field">
-                            <label>Unlocks toolset <span class="help-tip" data-tip="The key opens THIS toolset and nothing else (a caller naming another one is overridden). 'none' = the caller must name a toolset — not recommended.">?</span></label>
-                            <select id="rt-elev-toolset">${toolsetOpts(tc.elevate_toolset || 'none')}</select>
-                        </div>
+                        <div id="rt-totp-box" style="display:none;margin-top:8px"></div>
+                    </div>
+                    <div class="sched-field" data-elev="mental">
+                        <label>Mental key <span class="help-tip" data-tip="On a call you say three things: the word of the day (on the 16th, word 16), the word of the hour (1 pm = word 13, midnight = word 24) and the count (1 the first time in that hour). A second key in the same hour uses the word AFTER the hour's word, and the count 2. Every word counts, the small ones too. Pick a line nobody would look for: two words of a famous one are enough to find the rest.">?</span></label>
+                        <details id="rt-phrase-wrap" ${tc.elevate_phrase ? '' : 'open'}>
+                            <summary class="text-muted" style="cursor:pointer;font-size:var(--font-sm)" id="rt-phrase-sum">${tc.elevate_phrase ? 'Your phrase (saved, click to show)' : 'Your phrase'}</summary>
+                            <textarea id="rt-elev-phrase" rows="3" placeholder="31 or more words you know by heart" autocomplete="off" spellcheck="false" style="margin-top:6px">${_esc(tc.elevate_phrase || '')}</textarea>
+                            <div id="rt-phrase-report" style="font-size:var(--font-sm);margin-top:6px"></div>
+                        </details>
+                    </div>
+                    <div class="sched-field">
+                        <label>Unlocks toolset <span class="help-tip" data-tip="The key opens THIS toolset and nothing else (a caller naming another one is overridden). 'none' = the caller must name a toolset — not recommended.">?</span></label>
+                        <select id="rt-elev-toolset">${toolsetOpts(tc.elevate_toolset || 'none')}</select>
                     </div>
                 </div>
 
@@ -288,6 +318,125 @@ export async function openRealtimeEditor(task, refresh) {
     const subSel = modal.querySelector('#rt-subsource');
     const extraBox = modal.querySelector('#rt-extra-fields');
     const currentSource = () => sources.find(s => s.name === modal.querySelector('#rt-source').value);
+    // ── Elevate: the kinds of key a caller may use, and each one's setup ──
+    // The checking and the QR code are the source plugin's (its routes
+    // elevate/phrase and elevate/authenticator); what is set here is saved
+    // with the rule.
+    let totpSeed = tc.elevate_totp || '';
+    const elevKinds = () => [...modal.querySelectorAll('.rt-elev-kind:checked')].map(b => b.value);
+    async function elevAsk(path, body) {
+        const res = await fetch(`/api/plugin/${currentSource()?.plugin || 'twilio-voice'}/elevate/${path}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) throw await responseError(res);
+        return res.json();
+    }
+    function syncElev() {
+        const kinds = elevKinds();
+        modal.querySelector('#rt-elev-fields').style.display = (_phoneStyle(currentSource()) && kinds.length) ? 'block' : 'none';
+        modal.querySelectorAll('[data-elev]').forEach(el => { el.style.display = kinds.includes(el.dataset.elev) ? '' : 'none'; });
+        modal.querySelector('#rt-totp-state').textContent = totpSeed ? '✓ set up' : 'not set up yet';
+        modal.querySelector('#rt-totp-show').textContent = totpSeed ? 'Show QR code' : 'Set up';
+        modal.querySelector('#rt-totp-new').style.display = totpSeed ? '' : 'none';
+    }
+    async function showTotp(fresh) {
+        const box = modal.querySelector('#rt-totp-box');
+        box.style.display = 'block';
+        box.textContent = 'Loading…';
+        let data;
+        try {
+            data = await elevAsk('authenticator', {
+                seed: fresh ? '' : totpSeed,
+                label: subSel.selectedOptions[0]?.value ? subSel.selectedOptions[0].textContent : modal.querySelector('#rt-name').value.trim() });
+        } catch (e) { box.textContent = e.message; return; }
+        if (!data.ok) { box.textContent = data.error || 'Could not set up the authenticator.'; return; }
+        totpSeed = data.seed;
+        syncElev();
+        box.textContent = '';
+        if (data.png) {
+            const img = document.createElement('img');
+            img.src = `data:image/png;base64,${data.png}`;
+            img.alt = 'QR code for your authenticator app';
+            img.style.cssText = 'display:block;width:190px;height:190px;border-radius:8px;image-rendering:pixelated';
+            box.append(img);
+        } else if (data.missing) {
+            const note = document.createElement('div');
+            note.className = 'text-muted';
+            note.style.fontSize = 'var(--font-sm)';
+            note.textContent = 'The QR code maker is not installed. Type the setup key into your app, or ';
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.className = 'btn-sm'; btn.textContent = 'Install it';
+            btn.addEventListener('click', async () => {
+                try {
+                    const { ensureExtra } = await import('./extras.js');
+                    if (await ensureExtra(`plugin:${currentSource()?.plugin || 'twilio-voice'}`)) showTotp(false);
+                } catch (e) { showToast(e.message, 'error'); }
+            });
+            note.append(btn);
+            box.append(note);
+        }
+        const key = document.createElement('div');
+        key.style.cssText = 'margin-top:6px;font-size:var(--font-sm)';
+        key.textContent = 'Setup key: ';
+        const code = document.createElement('code');
+        code.textContent = (data.seed.match(/.{1,4}/g) || []).join(' ');
+        code.style.cssText = 'user-select:all;word-break:break-all';
+        key.append(code);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap';
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.inputMode = 'numeric'; inp.placeholder = '6 digits from the app'; inp.autocomplete = 'off';
+        inp.style.cssText = 'width:170px';
+        const check = document.createElement('button');
+        check.type = 'button'; check.className = 'btn-sm'; check.textContent = 'Check';
+        const said = document.createElement('span');
+        said.style.fontSize = 'var(--font-sm)';
+        check.addEventListener('click', async () => {
+            if (!inp.value.trim()) return;
+            try {
+                const r = await elevAsk('authenticator', { seed: totpSeed, code: inp.value.trim() });
+                said.textContent = r.checked ? '✓ That is the right code. Save the rule to keep this setup.'
+                    : '✗ Not the code for this setup. Scan again, and check the phone’s clock.';
+            } catch (e) { said.textContent = e.message; }
+        });
+        row.append(inp, check, said);
+        box.append(key, row);
+    }
+    let phraseTimer = null, phraseAsk = 0;
+    async function phraseReport() {
+        const box = modal.querySelector('#rt-phrase-report');
+        const sum = modal.querySelector('#rt-phrase-sum');
+        const text = modal.querySelector('#rt-elev-phrase').value.trim();
+        const mine = ++phraseAsk;
+        if (!text) { box.textContent = ''; sum.textContent = 'Your phrase'; return; }
+        let data;
+        try { data = await elevAsk('phrase', { phrase: text }); }
+        catch (e) { if (mine === phraseAsk) box.textContent = e.message; return; }
+        if (mine !== phraseAsk) return;               // typed on meanwhile
+        sum.textContent = `Your phrase (${data.count} words)`;
+        box.textContent = '';
+        const list = document.createElement('div');
+        list.style.cssText = 'display:flex;flex-wrap:wrap;gap:2px 12px;line-height:1.6';
+        for (const w of data.words || []) {
+            const el = document.createElement('span');
+            const n = document.createElement('span');
+            n.className = 'text-muted';
+            n.textContent = `${w.n} `;
+            el.append(n, w.word);
+            if (w.weak) { el.style.opacity = '.6'; el.title = `A weak place (${w.weak}): it is matched loosely on a phone line, so it guards less.`; }
+            list.append(el);
+        }
+        const note = document.createElement('div');
+        note.style.marginTop = '6px';
+        if (data.ok) {
+            note.textContent = `Right now you would say word ${data.day}, then word ${data.hour}, then “1”. `
+                + 'A second time in the same hour: the word after the hour’s, and “2”.';
+        } else {
+            note.textContent = data.error;
+            note.style.color = 'var(--error)';
+        }
+        box.append(list, note);
+    }
+
     // Phone-style sources keep the caller / routing / greeting blocks; any
     // other realtime source shows its own declared fields and the session
     // config (prompt / tools / provider / model) with no routing choice.
@@ -295,9 +444,9 @@ export async function openRealtimeEditor(task, refresh) {
         const src = currentSource();
         const phone = _phoneStyle(src);
         modal.querySelectorAll('.rt-phone-only').forEach(el => {
-            if (el.id === 'rt-elev-fields') el.style.display = (phone && modal.querySelector('#rt-allow-elev').checked) ? 'block' : 'none';
-            else el.style.display = phone ? '' : 'none';
+            if (el.id !== 'rt-elev-fields') el.style.display = phone ? '' : 'none';
         });
+        syncElev();
         _renderExtraFields(extraBox, src, tc.source === src?.name ? tc : {});
         // Daemon-style filter rows say WHERE a non-phone rule applies (the phone
         // keeps its Callers sugar). The first build seeds from the saved rule; a
@@ -439,11 +588,17 @@ export async function openRealtimeEditor(task, refresh) {
         } catch (e) { showToast('Could not create chat', 'error'); }
     });
 
-    // ── Elevation fields reveal on check ──
-    const elevCheck = modal.querySelector('#rt-allow-elev');
-    elevCheck.addEventListener('change', () => {
-        modal.querySelector('#rt-elev-fields').style.display = elevCheck.checked ? 'block' : 'none';
+    // ── Elevate: each kind's fields show when it is ticked ──
+    modal.querySelectorAll('.rt-elev-kind').forEach(b => b.addEventListener('change', syncElev));
+    modal.querySelector('#rt-totp-show').addEventListener('click', () => showTotp(false));
+    modal.querySelector('#rt-totp-new').addEventListener('click', () => {
+        if (confirm('Make a new authenticator setup? Once you save, the one in your app stops working and you scan the new code.')) showTotp(true);
     });
+    modal.querySelector('#rt-elev-phrase').addEventListener('input', () => {
+        clearTimeout(phraseTimer);
+        phraseTimer = setTimeout(phraseReport, 400);
+    });
+    modal.querySelector('#rt-phrase-wrap').addEventListener('toggle', e => { if (e.target.open) phraseReport(); });
 
     // ── Tools orange when armed (per-caller) ──
     const toolSel = modal.querySelector('#rt-toolset');
@@ -513,9 +668,18 @@ export async function openRealtimeEditor(task, refresh) {
         const callerList = modal.querySelector('#rt-callers-list').value.trim();
         const filter = (callersOnly && callerList) ? { caller: callerList } : null;
 
-        const allowElev = modal.querySelector('#rt-allow-elev').checked;
+        const kinds = elevKinds();
+        const allowElev = kinds.length > 0;
         const elevKey = modal.querySelector('#rt-elev-key').value.trim();
-        if (allowElev && !elevKey) { alert('Elevation is on but no passphrase is set.'); return; }
+        const elevPhrase = modal.querySelector('#rt-elev-phrase').value.trim();
+        if (kinds.includes('password') && !elevKey) { alert('Password is ticked but no passphrase is set.'); return; }
+        if (kinds.includes('authenticator') && !totpSeed) { alert('Authenticator is ticked but not set up yet: click Set up and scan the code.'); return; }
+        if (kinds.includes('mental')) {
+            try {
+                const counted = await elevAsk('phrase', { phrase: elevPhrase });
+                if (!counted.ok) { alert(counted.error || 'The mental key needs a longer phrase.'); return; }
+            } catch (e) { alert(e.message); return; }
+        }
         // 'none' in the unlock dropdown means NO lock (caller names the toolset) — store as blank.
         const elevTsRaw = modal.querySelector('#rt-elev-toolset').value || '';
         const elevTs = elevTsRaw === 'none' ? '' : elevTsRaw;
@@ -529,7 +693,10 @@ export async function openRealtimeEditor(task, refresh) {
             phone_note: modal.querySelector('#rt-phone-note').value.trim(),
             public_line: modal.querySelector('#rt-public').checked,
             allow_elevation: allowElev,
-            elevate_key: allowElev ? elevKey : '',
+            elevate_methods: kinds,
+            elevate_key: kinds.includes('password') ? elevKey : '',
+            elevate_totp: kinds.includes('authenticator') ? totpSeed : '',
+            elevate_phrase: kinds.includes('mental') ? elevPhrase : '',
             elevate_toolset: allowElev ? elevTs : '',
             ephemeral: eph,
             ephemeral_minutes: eph ? (parseInt(modal.querySelector('#rt-ttl').value) || 0) : 10,

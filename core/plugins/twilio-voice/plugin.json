@@ -2,12 +2,17 @@
   "name": "twilio-voice",
   "privacy_aware": true,
   "short_display_name": "Twilio Voice",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Sapphire answers real phone calls over Twilio SIP — no open ports (outbound SIP registration). Multi-account; per-number on/off via Triggers > Daemon.",
   "author": "Sapphire Trinity",
   "icon": "📞",
   "priority": 50,
   "default_enabled": true,
+  "extra": {
+    "label": "QR codes for the authenticator",
+    "pip": ["segno>=1.6"],
+    "note": "segno, one small pure-Python package that draws the QR code an authenticator app scans. Without it the setup key is shown as text to type in."
+  },
   "capabilities": {
     "browser_only_settings": ["safety_rails"],
     "tools": ["tools/phone_tool.py", "tools/elevate_tool.py"],
@@ -92,7 +97,9 @@
     "routes": [
       {"method": "GET", "path": "accounts", "handler": "routes/accounts.py:list_accounts", "class": "read"},
       {"method": "POST", "path": "accounts", "handler": "routes/accounts.py:save_account", "browser": true},
-      {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/accounts.py:delete_account", "class": "accounts"}
+      {"method": "DELETE", "path": "accounts/{scope}", "handler": "routes/accounts.py:delete_account", "class": "accounts"},
+      {"method": "POST", "path": "elevate/phrase", "handler": "routes/elevate.py:phrase", "browser": true},
+      {"method": "POST", "path": "elevate/authenticator", "handler": "routes/elevate.py:authenticator", "browser": true}
     ],
     "hooks": {
       "ghost_inject": "hooks/phone_context.py",

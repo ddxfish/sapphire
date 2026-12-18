@@ -178,6 +178,8 @@ PLUGIN_BROWSER_ONLY = {
     ('email', 'POST', 'trust'),                                 # pins whatever certificate a host shows right now
     ('social', 'PUT', 'profiles/{profile}/connections/{conn}'),
     ('twilio-voice', 'POST', 'accounts'),
+    ('twilio-voice', 'POST', 'elevate/phrase'),             # a mental key's phrase passes through it
+    ('twilio-voice', 'POST', 'elevate/authenticator'),      # makes and returns an authenticator secret
     ('wordpress', 'PUT', 'accounts/{scope}'),
     ('wordpress', 'GET', 'accounts'),                           # returns each site's one-use PIN
     # an account, a bot, a browser or a phone that then acts for her and outlives the token

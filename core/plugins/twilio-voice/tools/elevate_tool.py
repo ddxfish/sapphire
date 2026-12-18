@@ -1,11 +1,21 @@
-# Elevate tool — spoken-passphrase toolset elevation for live phone calls.
+# Elevate tool — spoken-key toolset elevation for live phone calls.
 """
-elevate_toolset: the owner calls Sapphire, speaks the passphrase set on the
-Realtime rule ("switch toolset, the key is alligator three"), and the call's
-chat gets a real toolset — next turn. Mirror of functions/meta.py switch_toolset
-with a phone-shaped lock on it. Key, unlock toolset, and the allow switch ALL
-live on the Realtime rule (one config surface, 2026-07-16); the daemon stamps
-them onto the live call record at setup.
+elevate_toolset: the owner calls Sapphire, speaks a key set on the Realtime
+rule, and the call's chat gets a real toolset — next turn. Mirror of
+functions/meta.py switch_toolset with a phone-shaped lock on it. The keys, the
+unlock toolset and the switches ALL live on the Realtime rule (one config
+surface, 2026-07-16); the daemon stamps them onto the live call record at setup.
+
+Three kinds of key, each ticked on the rule (2026-12-17). A call takes any
+kind its rule has ticked and set:
+  password        a fixed passphrase ("the key is alligator three"). Whoever
+                  hears one call has it: the rule's page says "insecure".
+  authenticator   the six digits an authenticator app shows; a code opens once.
+  mental key      two words of a phrase the owner knows by heart, picked by
+                  the date and the hour, then a count ("scottish gone 1").
+The last two are checked by spoken_key.py, beside this plugin's daemon, and
+what was used is kept in the plugin's state (`elevate`, by rule): a key heard
+on the line is spent, across calls and across a restart.
 
 Security posture:
 - The tool schema reveals NOTHING: no toolset names, no capability hints. It is
@@ -18,7 +28,9 @@ Security posture:
   rule not allowed, wrong key, attempts exhausted — return the same generic
   line (no oracle). Guessed keys are never logged.
 - Key match is fuzzy (VOIP transcription: normalize case/punctuation, spoken
-  digits) but rate-limited: 3 attempts per call, then dead until hangup.
+  digits) but rate-limited: 3 attempts per call, then dead until hangup. And
+  across calls: 6 wrong keys on one rule within an hour close it to every
+  caller until they age out (a new call used to bring 3 fresh tries).
 - The rule's elevate_toolset is a LOCK, not a suggestion: when set, the key
   unlocks that toolset and nothing else — a caller-named toolset is overridden
   (the owner decided the destination in config, not mid-call over a noisy
@@ -32,6 +44,8 @@ Security posture:
 import difflib
 import logging
 import re
+import threading
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -52,15 +66,15 @@ TOOLS = [
         "function": {
             "name": "elevate_toolset",
             "description": (
-                "Check a passphrase the caller speaks on this phone call. A correct one verifies them as your user "
-                "and unlocks the call's tools. Call it whenever they give a key or passphrase."
+                "Check a passphrase, key words or code the caller speaks on this phone call. A correct one verifies "
+                "them as your user and unlocks the call's tools. Call it whenever they give one."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "key": {
                         "type": "string",
-                        "description": "Exactly as the caller said it",
+                        "description": "Exactly as the caller said it: every word and number, in their order",
                     },
                     "toolset": {
                         "type": "string",
@@ -126,6 +140,153 @@ def _key_matches(spoken, stored):
     return difflib.SequenceMatcher(None, sa, ta).ratio() >= 0.85
 
 
+_STATE = "elevate"              # in the plugin's state: {rule: {"used": {hour: n}, "totp_step": n, "fails": [when]}}
+_lock = threading.Lock()        # one key is checked and spent at a time
+
+
+def _sk():
+    """spoken_key.py: the keys that change with every use."""
+    import importlib
+    import sys
+    name, by_path = "plugins.twilio-voice.spoken_key", "twilio_voice_spoken_key"
+    mod = sys.modules.get(name) or sys.modules.get(by_path)
+    if mod is None:
+        try:
+            mod = importlib.import_module(name)
+        except Exception:               # this file was loaded by path (the tests): the file beside its folder
+            import importlib.util
+            from pathlib import Path
+            spec = importlib.util.spec_from_file_location(
+                by_path, Path(__file__).absolute().parent.parent / "spoken_key.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules[by_path] = mod
+    return mod
+
+
+def _state():
+    from core.plugin_loader import plugin_loader
+    return plugin_loader.get_plugin_state("twilio-voice")
+
+
+def _now():
+    """(now on the person's clock, now in seconds): the day and the hour a
+    mental key is counted by are theirs, not UTC's."""
+    from core import clock
+    return clock.now(), time.time()
+
+
+def _kinds(call):
+    """The kinds of key this call takes: those its rule ticked that have a
+    secret. A record with no ticks (a rule from before them) has a passphrase
+    and nothing else."""
+    ticked = call.get("elevate_methods")
+    if not isinstance(ticked, (list, tuple)):
+        ticked = ["password"]
+    have = {"authenticator": call.get("elevate_totp"), "mental": call.get("elevate_phrase"),
+            "password": call.get("elevate_key")}
+    return [kind for kind, secret in have.items() if kind in ticked and secret]
+
+
+def _check(key, call, row, now, ts):
+    """Which kind of key this was, or None. A key that changes with use is
+    written into `row` as spent: the caller saves the row BEFORE anyone is
+    let in."""
+    sk, kinds = _sk(), _kinds(call)
+    if "authenticator" in kinds:
+        step = sk.code_step(key, call.get("elevate_totp"), ts, row.get("totp_step"))
+        if step:
+            row["totp_step"] = step
+            return "authenticator"
+    if "mental" in kinds:
+        used = row.get("used") if isinstance(row.get("used"), dict) else {}
+        slot = sk.mental_slot(key, call.get("elevate_phrase"), now, used)
+        if slot:
+            try:
+                spent = int(used.get(slot, 0)) + 1
+            except (TypeError, ValueError):
+                return None
+            row["used"] = {**used, slot: spent}
+            return "mental"
+    if "password" in kinds and _key_matches(key, call.get("elevate_key", "")):
+        return "password"
+    return None
+
+
+def _rows():
+    rows = _state().get(_STATE)
+    return dict(rows) if isinstance(rows, dict) else {}
+
+
+def _keep_row(rule, row, now, ts):
+    """Write one rule's row. Only what can still matter is kept: the counts
+    of the hours a key can be asked for, a code step not yet past, the wrong
+    keys of the last hour. A row with none of them (a deleted rule's) goes."""
+    sk, rows = _sk(), _rows()
+    rows[rule] = row
+    hours, step = {sk.slot_of(now), sk.slot_of(now - sk.GRACE)}, int(ts // sk.STEP)
+    kept = {}
+    for name, r in rows.items():
+        if not isinstance(r, dict):
+            continue
+        out = {}
+        used = {k: v for k, v in (r.get("used") or {}).items() if k in hours} if isinstance(r.get("used"), dict) else {}
+        if used:
+            out["used"] = used
+        try:
+            last = int(r.get("totp_step") or 0)
+        except (TypeError, ValueError):
+            last = 0
+        if last and last >= step - 1:
+            out["totp_step"] = last
+        fails = sk.recent_fails(r.get("fails"), ts)
+        if fails:
+            out["fails"] = fails
+        if out:
+            kept[name] = out
+    _state().save(_STATE, kept)
+
+
+def _take_key(key, call, attempts, chat):
+    """Is this spoken key good, once? Counts a wrong one (this call's three,
+    and the rule's six an hour) and spends a right one. True = let them in."""
+    rule = str(call.get("rule") or call.get("scope") or "")
+    with _lock:
+        now, ts = _now()
+        sk = _sk()
+        try:
+            row = _rows().get(rule)
+            row = dict(row) if isinstance(row, dict) else {}
+        except Exception as e:
+            logger.error(f"[TWILIO] elevate: the plugin's state could not be read ({e}): no key is taken")
+            return False
+        if sk.closed(row.get("fails"), ts):
+            logger.warning(f"[TWILIO] elevate is closed on '{call.get('scope')}' (chat={chat}): "
+                           f"{sk.MAX_FAILS} wrong keys within the hour, across calls")
+            return False
+        before = dict(row)
+        how = _check(key, call, row, now, ts)
+        if how:
+            if row.get("fails"):
+                row["fails"] = []
+        else:
+            call["elevate_attempts"] = attempts + 1
+            row["fails"] = sk.recent_fails(row.get("fails"), ts) + [ts]
+        try:
+            if row != before:
+                _keep_row(rule, row, now, ts)
+        except Exception as e:
+            # A key that cannot be marked spent is not taken: it would open again.
+            logger.error(f"[TWILIO] elevate: the plugin's state could not be written ({e}): no key is taken")
+            return False
+        if not how:
+            logger.warning(f"[TWILIO] elevate attempt {attempts + 1}/{_MAX_ATTEMPTS} "
+                           f"failed on '{call.get('scope')}' (chat={chat})")
+            return False
+        call["elevate_how"] = how
+        return True
+
+
 def _verified(call):
     """The caller knew the passphrase: this call is the owner's now. The
     stranger rails come off and the line stamp says verified."""
@@ -155,12 +316,9 @@ def _elevate(key, toolset=None):
         logger.warning(f"[TWILIO] elevate locked out (attempts exhausted) on chat '{chat}'")
         return _REFUSAL, False
 
-    # Key + lock live on the Realtime rule, stamped onto the call record by the
+    # Keys + lock live on the Realtime rule, stamped onto the call record by the
     # daemon at call setup — no credentials lookup mid-call.
-    if not _key_matches(key, call.get("elevate_key", "")):
-        call["elevate_attempts"] = attempts + 1
-        logger.warning(f"[TWILIO] elevate attempt {attempts + 1}/{_MAX_ATTEMPTS} "
-                       f"failed on '{call.get('scope')}' (chat={chat})")
+    if not _take_key(key, call, attempts, chat):
         return _REFUSAL, False
 
     # Key accepted — the caller is the owner now; errors past here can be honest.
@@ -170,7 +328,7 @@ def _elevate(key, toolset=None):
         # the key still proves who is calling. Her tools stay as the rule set
         # them - switching to 'none' here took a rule's own toolset away.
         _verified(call)
-        logger.info(f"[TWILIO] caller on chat '{chat}' verified by passphrase on "
+        logger.info(f"[TWILIO] caller on chat '{chat}' verified by {call.get('elevate_how') or 'key'} on "
                     f"'{call.get('scope')}' (no toolset to unlock)")
         return ("The key matched: this caller is verified as your user. No toolset is set to "
                 "unlock on this line, so your tools stay as they are."), True
@@ -202,7 +360,7 @@ def _elevate(key, toolset=None):
         return "The key matched, but the switch failed — check the logs.", False
     _verified(call)
     logger.info(f"[TWILIO] call chat '{chat}' elevated to toolset '{target}' "
-                f"(was '{prior}') by passphrase on '{call.get('scope')}'")
+                f"(was '{prior}') by {call.get('elevate_how') or 'key'} on '{call.get('scope')}'")
     msg = (f"The key matched: this caller is verified as your user. Toolset '{target}' is "
            "active from your next message and lasts until this call ends.")
     if overrode:

@@ -591,3 +591,24 @@ def test_a_locked_secret_can_be_cleared_and_a_locked_task_can_be_deleted_for_goo
     assert not json.loads(store._kept.path.read_text(encoding='utf-8'))['folders'], "what could not be read is gone too"
     again = _boot(path)
     again.said.assert_not_called()
+
+
+# ── the phone rule's other two keys (2026-12-17) ──
+
+def test_a_phone_rules_authenticator_secret_and_mental_key_never_sit_in_the_file(store, path):
+    """They are keys like the passphrase: tasks.json is in every backup."""
+    tasks = _tasks()
+    tasks['tasks'][1]['trigger_config'].update(elevate_methods=['authenticator', 'mental'],
+                                               elevate_totp='GEZDGNBVGY3TQOJQ-not-real',
+                                               elevate_phrase='amber brook cedar not-real')
+    path.write_text(json.dumps(tasks, indent=2), encoding='utf-8')
+    s = _boot(path)
+    assert _secret(s, 'phone-1', 'elevate_totp') == 'GEZDGNBVGY3TQOJQ-not-real'
+    assert _secret(s, 'phone-1', 'elevate_phrase') == 'amber brook cedar not-real'
+    assert 'not-real' not in path.read_text(encoding='utf-8')
+    on_disk = _file(path)['phone-1']['trigger_config']
+    assert MARK.fullmatch(on_disk['elevate_totp']) and MARK.fullmatch(on_disk['elevate_phrase'])
+    assert on_disk['elevate_methods'] == ['authenticator', 'mental'], "which kinds are ticked is no secret"
+    assert store.get_kept(_at('phone-1', 'elevate_phrase')) == 'amber brook cedar not-real'
+    again = _boot(path)
+    assert _secret(again, 'phone-1', 'elevate_totp') == 'GEZDGNBVGY3TQOJQ-not-real'

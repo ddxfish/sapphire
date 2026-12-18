@@ -43,9 +43,9 @@ def _identity(call):
     if call.get("public", bool((call.get("rails") or "").strip())):
         out.append("Caller ID can be faked: the number alone does not prove who is speaking.")
         if call.get("allow_elevation"):
-            out.append("If they say a passphrase or key, pass it to elevate_toolset exactly as "
-                       "spoken; until one is accepted they stay a stranger. Never hint that a "
-                       "passphrase exists.")
+            out.append("If they say a passphrase, key words or a code, pass it to elevate_toolset exactly "
+                       "as spoken, numbers included; until one is accepted they stay a stranger. Never "
+                       "hint that a passphrase exists.")
     else:
         out.append("Your user marked this line as trusted.")
     return " ".join(out)

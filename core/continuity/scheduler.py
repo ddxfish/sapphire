@@ -423,9 +423,10 @@ class ContinuityScheduler:
                             "secret box shows a value starting 'locked-': that is a stand-in for this run, not a "
                             "secret to hand out.)")
                 else:
-                    title = f"Phone rule '{name}': its passphrase can't be read"
-                    body = ("Its passphrase is kept in the encrypted store, which could not give it back on this "
-                            "computer. Callers cannot unlock tools until you set the passphrase again on the rule.")
+                    what = {'elevate_totp': 'authenticator', 'elevate_phrase': 'mental key'}.get(field, 'passphrase')
+                    title = f"Phone rule '{name}': its {what} can't be read"
+                    body = (f"Its {what} is kept in the encrypted store, which could not give it back on this "
+                            f"computer. Callers cannot unlock tools until you set the {what} again on the rule.")
                 notify.notify(title, 'warning', body, source='continuity', key=f"task-secret-locked:{task_id}:{field}",
                               go={'view': 'webhooks'} if field == 'secret' else None,
                               owner=acting.task_owner(self._tasks.get(task_id)),

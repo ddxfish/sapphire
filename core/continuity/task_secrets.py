@@ -1,6 +1,7 @@
 # core/continuity/task_secrets.py - A task's secrets are not kept in tasks.json (v3 rung 4-9f-4).
 #
-# A webhook's secret and the phone rule's passphrase are part of the task, in
+# A webhook's secret and the phone rule's keys (its passphrase, its
+# authenticator secret, its mental key) are part of the task, in
 # `trigger_config`. tasks.json is in user/, so both sat in every backup in
 # plain text. They are kept in the credential store, under this data folder's
 # id (core/plugin_settings.home), at ('tasks', task id, field).
@@ -38,7 +39,7 @@ import time
 
 logger = logging.getLogger(__name__)
 
-FIELDS = ('secret', 'elevate_key')      # of a task's trigger_config
+FIELDS = ('secret', 'elevate_key', 'elevate_totp', 'elevate_phrase')      # of a task's trigger_config
 MARK = 'kept:'
 _MARK_RE = re.compile(r'kept:[A-Za-z0-9_-]{32}')     # exactly what _mark() makes: a typed secret is not taken for one
 LOCKED = 'locked-set-a-new-one-'                     # how a stand-in begins: what the task's page shows says what to do
