@@ -1384,3 +1384,19 @@ def test_a_voice_switch_stops_the_old_voices_server_and_starts_the_new(monkeypat
     loader._plugins["clone"]["services_blocked"] = "missing"                    # its environment is not built: not ours to start
     loader.sync_voice_services("clone")
     assert len(calls) == 2
+
+
+def test_a_held_voice_keeps_its_server_beside_the_voice_in_use(monkeypatch):
+    loader = _voice_loader(monkeypatch, "kokoro"); calls = []
+    loader._stop_services = lambda name: (calls.append(("stop", name)), loader._plugins[name].pop("service_managers", None))
+    loader._start_services = lambda name: (calls.append(("start", name)), loader._plugins[name].__setitem__("service_managers", {"server": object()}))
+    loader.sync_voice_services("kokoro")
+    loader.hold_voice("clone")                                                  # the video maker speaks a film with it
+    assert calls == [("start", "clone")]
+    loader.sync_voice_services("none")                                          # her own voice rests: the held one stays
+    loader.hold_voice("clone")
+    assert calls == [("start", "clone")]
+    loader.hold_voice("clone", False)
+    assert calls == [("start", "clone"), ("stop", "clone")] and loader._plugins["clone"]["services_blocked"] == "idle"
+    loader.sync_voice_services("clone"); loader.hold_voice("clone"); loader.hold_voice("clone", False)
+    assert calls == [("start", "clone"), ("stop", "clone"), ("start", "clone")]       # letting go of the voice in use stops nothing

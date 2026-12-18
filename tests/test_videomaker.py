@@ -148,6 +148,20 @@ def new(mv, text=FILE, secs=20):
     return name
 
 
+def agreeing(ask):
+    """A test's stand-in judge whose second look at a flagged take (the same frames and words, asked at once) says
+    what its first did: a flag stands only when two looks agree, and these tests are about what follows a flag."""
+    last = [None, None]
+
+    def both(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return ask(key, image, prompt, private, max_tokens)      # the stills: one look each
+        if last[0] == prompt: got, last[0] = last[1], None; return got
+        got = ask(key, image, prompt, private, max_tokens)
+        last[:] = [prompt if '"ok": false' in got[0] and '"minor": true' not in got[0] else None, got]
+        return got
+    return both
+
+
 def run(mv, name, upto="video", **kw):
     mv.jobs.queue(name, upto, **kw); job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._now[0] = job
     try: mv.jobs._run(job)
@@ -692,7 +706,7 @@ def test_a_judge_that_reasons_first_is_given_room_to_answer(mv, monkeypatch):
         if max_tokens < 1000: return "", "Eyes", "returned nothing"
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
         return '{"ok": true, "why": ""}', "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     run(mv, name)
     st = mv.jobs.state(name)
     assert budgets and min(budgets) >= 1000 and not st.get("judge_note") and st["stills_judged"] and st["notes"]
@@ -715,7 +729,7 @@ def test_the_judge_the_ai_and_a_person_each_keep_their_own_note_on_a_shot(mv, mo
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
         asked.append(prompt); bad = "close-up" in prompt
         return ('{"ok": false, "why": "the face changed by frame 6"}' if bad else 'Looks right. {"ok": true, "why": ""}'), "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     run(mv, name)
     assert len(asked) == 4 and mv.jobs.state(name)["notes"]["chorus"]["ai"]["ok"] is False and mv.jobs.state(name)["notes"]["verse"]["ai"]["ok"] is True
     mv.jobs.verdict(name, "chorus", True, by="her")                     # she says fine: the judge's word stays beside hers
@@ -739,7 +753,7 @@ def test_the_judge_level_sets_what_it_looks_for_and_how_many_frames_and_it_can_l
     def ask(key, image, prompt, private, max_tokens):
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
         asked.append(prompt); return reply[0], "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     run(mv, name)
     said = next(a for a in asked if "a grown woman (a blue dress)" in a)                 # who she is, written out; and that she sings
     assert "{her}" not in said and "sings in this take" in said and "minor" not in said
@@ -762,7 +776,7 @@ def test_a_shot_the_judge_flags_is_filmed_again_up_to_the_budget(mv, monkeypatch
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""      # the stills: not what this test is about
         bad = "close shot of a clock" in prompt; seen.append(bad)
         return ('{"ok": false, "why": "the clock melts"}' if bad and seen.count(True) < 3 else '{"ok": true, "why": ""}'), "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     st = run(mv, name)
     assert seen.count(True) == 3 and st["notes"]["cut"]["ai"]["ok"] is True                   # the clock cutaway: flagged, filmed again twice, fine the third time
     assert any("Filmed again" in x and "cut" in x for x in st["makers"])
@@ -770,29 +784,35 @@ def test_a_shot_the_judge_flags_is_filmed_again_up_to_the_budget(mv, monkeypatch
     st = run(mv, name, shots_again=["cut"])                                                    # 0: only flagged
     assert seen.count(True) == 1 and st["notes"]["cut"]["ai"]["ok"] is False and not any("Filmed again" in x for x in st.get("makers") or [])
     plan_ = mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")
-    assert mv.jobs._flagged_by_judge(name, plan_) == ["cut"]
+    was = st["notes"]["cut"]["ai"]["run"]
+    assert mv.jobs._flagged_by_judge(name, plan_, was) == ["cut"]
+    mv.conf["judge_redo"] = 2; runs = len(mv.c.runs); seen.clear()
+    st = run(mv, name)                                                                         # a later make: the flag an earlier one left is a note, and is not filmed again by itself
+    assert len(mv.c.runs) == runs and not seen and st["notes"]["cut"]["ai"]["ok"] is False and st["notes"]["cut"]["ai"]["run"] == was
+    assert mv.jobs._flagged_by_judge(name, plan_, st["job"]["id"]) == []
     mv.jobs.verdict(name, "cut", True)                                                            # a person said fine: never filmed again for the judge
-    assert mv.jobs._flagged_by_judge(name, plan_) == []
+    assert mv.jobs._flagged_by_judge(name, plan_, was) == []
 
 
 def test_a_shot_the_camera_creeps_in_is_filmed_again_in_more_takes_and_kept_so(mv, monkeypatch):
     """The same words creep the same way: the judge's flag on a push-in cuts the shot into one take more instead."""
     from core import image_describe
-    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen = []
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; mv.conf["judge_level"] = "picky"; seen = []      # only the Picky judge minds it
 
     def ask(key, image, prompt, private, max_tokens):
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
         bad = "A medium shot" in prompt; seen.append(bad)
-        assert '"moved": true when the camera moved in' in prompt
+        assert '"moved": true when the camera moved in' in prompt and "the camera moved in until the face fills" in prompt
         return ('{"ok": false, "moved": true, "why": "the camera pushes in"}' if bad and seen.count(True) == 1 else '{"ok": true, "why": ""}'), "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     st = run(mv, name)
     takes = [t["name"] for t in mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")["takes"] if t["shot"] == "verse"]
-    assert takes == ["verse_a", "verse_b"] and st["split"]["verse"] == [2, "auto"]
+    assert takes == ["verse-a", "verse-b"] and st["split"]["verse"] == [2, "auto"]
     assert any("moved in on verse (2 takes)" in x for x in st["makers"]) and st["notes"]["verse"]["ai"]["ok"] is True
     runs = len(mv.c.runs); run(mv, name)                                                          # kept: a later make plans it the same and films nothing
-    assert len(mv.c.runs) == runs and "verse_a" in (mv.jobs.spec.load(name)["work"] / "plan.txt").read_text()
-    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("    shot: medium\n", "    shot: medium\n    take: one\n"))
+    assert len(mv.c.runs) == runs and "verse-a" in (mv.jobs.spec.load(name)["work"] / "plan.txt").read_text()
+    assert mv.jobs.view(name)["shots"]["verse"]["cut"] == 2                                       # the page says so on the shot's Take, where a person can put it back
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("    shot: medium\n", "    shot: medium\n    take: one\n")); assert not mv.jobs.view(name)["shots"]["verse"]["cut"]
     sp = mv.jobs._split(name, mv.jobs.spec.load(name))                                            # the person's own take: theirs wins
     assert next(x for x in sp["shots"] if x["name"] == "verse")["take"] == "one"
 
@@ -855,7 +875,7 @@ def test_the_judge_picks_the_best_draft_of_each_still_and_draws_again_one_with_n
         if "drafts, numbered" not in prompt: return '{"ok": true, "why": ""}', "Eyes", ""
         asked.append(prompt); bad = "clock" in prompt and sum("clock" in a for a in asked) == 1
         return ('{"best": 1, "ok": false, "why": "the clock melts in both"}' if bad else '{"best": 2, "ok": true, "why": "sharp"}'), "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     st = run(mv, name, "stills"); pk = mv.jobs.picks(name)
     assert pk["verse"] == 2 and pk["chorus"] == 2 and pk["cut"] == 2                     # its best, and the clock drawn again then picked
     assert sum("clock" in a for a in asked) == 2 and st["stills_judged"]["cut"]["ok"] is True
@@ -994,7 +1014,7 @@ def test_a_describer_that_refuses_pictures_hands_over_to_the_judge(mv, monkeypat
     def ask(key, img, prompt, private, max_tokens):
         asked.append(key)
         return ("", key, "failed (400 Invalid image)") if key == "blind" else ("1: fine. Worst: none", "Eyes", "")
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     name = new(mv); run(mv, name, "stills"); asked.clear(); words = describe.stills(name)      # the still judge looked first: not counted here
     assert asked == ["blind", "eyes"] and "describer (eyes) saw (blind (failed (400 Invalid image)) could not read" in words and "could not read pictures 1" not in words
 
@@ -1511,6 +1531,28 @@ def test_take_one_keeps_a_shot_in_one_take_and_a_loop_also_ends_on_its_still(mv)
     assert "MANY CUTS" in plan.many(own) and "chorus" in plan.many(own) and "MANY CUTS" in plan.table(own)
 
 
+def test_a_piece_of_a_shot_never_has_a_name_another_shot_could_have(mv):
+    import re
+    from plugins.videomaker.engine import plan
+    _, sp, words = _long(mv); mv.conf["longest_take"] = 60
+    for take in ("one", 3):                                                                # one take in pieces, then a shot cut into takes
+        sp["shots"][-1]["take"] = take
+        p = plan.build(sp, words, 44.0); mine = [t for t in p["takes"] if t["shot"] == "chorus"]
+        names = [t["name"] for t in mine if len(mine) > 1] + [x["name"] for t in mine for x in t["stretches"] if len(t["stretches"]) > 1]
+        assert names and not [n for n in names if re.fullmatch(r"[a-z0-9_]+", n)]          # 'plan' in two pieces and a shot named plan_2 were one file: the film came out short
+        every = [x["name"] for t in p["takes"] for x in t["stretches"]]; assert len(every) == len(set(every))
+
+
+def test_a_picture_shorter_than_its_plan_is_never_handed_over(mv):
+    import json
+    name = new(mv); st = run(mv, name); assert st["status"] == "done"
+    film = mv.lib.final(name); was = film.read_bytes(); d = mv.lib.work_dir(name) / "shots"
+    mp = json.loads((mv.lib.video_dir(name) / "made_plan.json").read_text())                 # the video knows which filming of each piece is in it: the judge's "seen" goes by that
+    assert mp["made"] == {x["name"]: json.loads((d / f"{x['name']}.json").read_text())["made"] for x in [x for t in mp["takes"] for x in t["stretches"]] + mp["over"]}
+    note = sorted(d.glob("*.json"))[0]; n = json.loads(note.read_text()); n["keep"] -= 8; note.write_text(json.dumps(n))      # a piece a third of a second short, as two pieces under one name were
+    st = run(mv, name); assert st["status"] == "failed" and "would not lie under its sound" in st["error"] and film.read_bytes() == was
+
+
 def test_a_loop_is_filmed_with_its_still_held_at_the_last_frame(mv, monkeypatch):
     name, _, words = _long(mv, "loop")
     monkeypatch.setattr(mv.jobs.song, "hear", lambda files, langs=("en",): [f.with_suffix(".words.json").write_text(json.dumps(words)) for f in files])
@@ -1671,16 +1713,22 @@ class Voice:
 
 def talk(mv, monkeypatch, acts=True):
     from plugins.videomaker.engine import voice
-    v = Voice(acts); monkeypatch.setattr(voice, "client", lambda: (v, v._provider))
+    v = Voice(acts); monkeypatch.setattr(voice, "client", lambda ready=True: (v, v._provider))
     monkeypatch.setattr(voice, "_status", [0.0, None])                  # what the page was last told of the voice is kept 15 s: not across tests
     return v
+
+
+def test_a_voice_the_engine_does_not_have_is_said_and_never_spoken_in_another(mv, monkeypatch):
+    v = talk(mv, monkeypatch); type(v._provider).list_voices = lambda s: [{"voice_id": "ash", "name": "ash"}]      # the voice engine was changed in Settings: this one has no 'him'
+    name = mv.jobs.create("Empty Universe", EPISODE); st = run(mv, name, "song")
+    assert st["status"] == "failed" and "is not a voice of Fake" in st["error"] and "ash" in st["error"] and not v.calls      # it would have spoken the whole cast in a voice of its own, and said nothing
 
 
 def test_an_episode_is_spoken_planned_filmed_and_mixed_and_a_second_run_makes_nothing(mv, monkeypatch):
     v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE)
     st = run(mv, name); assert st["status"] == "done", st.get("error")
     assert [c[1] for c in v.calls] == ["him", "sapphire", "him", "sapphire", "sapphire"]          # each line in its own voice, once
-    assert v.calls[1][0].startswith("*amused* Hey, Fishy") and v.calls[0][0] == "Sapph, that you?" and v.calls[2][2] == 1.2
+    assert v.calls[1][0].startswith("*amused* Hey, Fishy") and v.calls[0][0] == "Sapph, that you?" and {c[2] for c in v.calls} == {1.0}
     work = mv.lib.work_dir(name); p = json.loads((work / "plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}
     assert not by["hello"]["mute"] and not by["controls"]["mute"] and not by["zero"]["mute"]      # she speaks in these
     assert by["listens"]["mute"] and not by["speaker"]["who"]                                    # only his voice: nobody's lips in the picture
@@ -1853,6 +1901,14 @@ def test_a_line_spoken_again_moves_what_follows_by_whole_thirds_and_only_its_own
     moved = {k: laid()[k] - at for k, at in before.items() if k in laid()}
     assert len(moved) == len(before) - 1 and set(moved.values()) == {0, 32000} and moved["end#1"] == 32000                 # laid end to end it would be 31680 samples: what follows lands two thirds of a second on, exactly
     assert films() - n_films == 1                                                               # the shot that says it. The three after it only moved: the same sound, the same film
+    from plugins.videomaker.engine import voice as voice_; monkeypatch.setattr(voice_, "WAIT", 0)
+    v._provider.is_available = lambda: False; calls = len(v.calls)                             # the voice asleep: every line is spoken already, so the film is made all the same
+    st = run(mv, name); assert st["status"] == "done", st.get("error"); assert len(v.calls) == calls
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("Zero. Okay.", "Zero. Right."), was=r)
+    st = run(mv, name); assert st["status"] == "failed" and "not ready yet" in st["error"]      # a line to speak: said plainly, nothing made
+    seq = iter([False, False, True]); v._provider.is_available = lambda: next(seq); freed = []      # with time to wait: the card is handed over once, and the voice is waited for
+    monkeypatch.setattr(mv.comfy, "let_go", lambda *a, **k: freed.append(1)); monkeypatch.setattr(voice_.time, "sleep", lambda s: None)
+    voice_.awake(v._provider, 60); assert freed == [1]
     n_films = films(); st = run(mv, name); assert films() == n_films                            # and they are found again where they now lie
 
 
@@ -1879,7 +1935,7 @@ def test_the_judge_writes_words_for_the_next_try_and_a_person_may_take_them_off(
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
         bad = "close shot of a clock" in prompt; seen.append(prompt) if bad else None
         return ('{"ok": false, "why": "the clock melts", "fix": "The {clock} hands stay still"}' if bad and len(seen) < 2 else '{"ok": true, "why": "", "fix": "never used"}'), "Eyes", ""
-    monkeypatch.setattr(image_describe, "ask", ask)
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
     st = run(mv, name); assert st["status"] == "done", st.get("error")
     assert st["fixes"] == {"cut": ["The clock hands stay still."]} and len(seen) == 2 and "The clock hands stay still." in seen[1]      # filmed again with them, and the judge is told what was asked
     over = json.loads((mv.lib.work_dir(name) / "plan.json").read_text())["over"][0]
@@ -1889,3 +1945,192 @@ def test_the_judge_writes_words_for_the_next_try_and_a_person_may_take_them_off(
     n = films(); run(mv, name); assert films() == n                                             # kept with the video: the next make is the same film
     mv.jobs.unfix(name, "cut"); assert not mv.jobs.state(name)["fixes"] and not mv.jobs.view(name)["shots"]["cut"]["fixes"]
     assert mv.jobs._fix_words("ok") == "" and mv.jobs._fix_words('  "Her face stays toward the camera"  ') == "Her face stays toward the camera."
+
+
+def test_the_camera_moving_in_is_the_picky_judges_alone_and_no_shot_is_cut_for_it_otherwise(mv, monkeypatch):
+    from core import image_describe
+    from plugins.videomaker import director
+    talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen, asked = [], []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        assert "camera moved in" not in prompt and "a short film" in prompt and "broken or melted" in prompt
+        bad = "at a console" in prompt and "SHUTTLES" not in prompt; seen.append(bad); asked.append(prompt)
+        return ('{"ok": false, "moved": true, "why": "her hand melts"}' if bad and seen.count(True) == 1 else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    assert seen.count(True) == 2 and st["redone"] == {"controls": 1} and not st.get("split")      # filmed again for what the judge did flag, in one take as before
+    assert [t["name"] for t in mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")["takes"] if t["shot"] == "controls"] == ["controls"]
+    ours = [x for x in asked if "title or credits are written over this take" in x]             # the take under the title and the one under the credits: its own letters are no flaw
+    assert any("an intercom" in x for x in ours) and any("SHUTTLES" in x for x in ours) and any("listening" in x for x in asked) and not any("listening" in x for x in ours)
+    assert all("camera moved in" not in director.look(lv, k) for lv in ("easy", "normal") for k in (False, True)) and "(3) a picture that is broken" in director.look("normal", True)
+    assert "camera moved in" in director.look("picky") and "camera moved in" in director.look("picky", True)                 # a song and an episode alike
+    assert '"moved"' not in mv.jobs.JUDGE(8, "f", "a", True, "", "normal") and '"moved": true' in mv.jobs.JUDGE(8, "f", "a", True, "", "picky", talk=True)
+
+
+def test_a_take_with_none_of_its_shots_words_is_quiet_and_the_judge_is_not_told_she_speaks(mv, monkeypatch):
+    from core import image_describe
+    from plugins.videomaker.engine import plan
+    talk(mv, monkeypatch); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; asked = {}
+    name = mv.jobs.create("Empty Universe", EPISODE.replace("  - scene: Controls\n", "  - scene: Controls\n    pause: 9\n").replace("    at: Hold on\n", "    at: Controls\n    take: 2\n"))
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        if "at a console" in prompt and "SHUTTLES" not in prompt: asked[len(asked)] = prompt
+        return '{"ok": true, "why": ""}', "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    a, b = [t for t in mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")["takes"] if t["shot"] == "controls"]
+    assert a.get("quiet") and not a["mute"] and "lips are closed; she listens" in a["stretches"][0]["prompt"] and not b.get("quiet") and "Hold on" in b["stretches"][0]["prompt"]
+    assert "Nobody in the picture speaks in this take, whatever is written above" in asked[0] and "A person in the picture speaks in this take" in asked[1]
+
+
+def test_a_flag_on_one_take_of_a_shot_stays_when_its_other_take_is_fine(mv, monkeypatch):
+    """The fine take was never marked as seen, so the next make asked about it again and its "fine" replaced the flag."""
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 0; asked = []
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("    shot: medium\n", "    shot: medium\n    take: 2\n"))
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        asked.append(prompt); first = "A medium shot" in prompt and sum("A medium shot" in x for x in asked) == 1
+        return ('{"ok": false, "why": "a second head"}' if first else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", agreeing(ask))
+    st = run(mv, name); n = len(asked)
+    assert sum("A medium shot" in x for x in asked) == 2 and st["notes"]["verse"]["ai"]["ok"] is False and st["notes"]["verse"]["ai"]["take"] == "verse-a"
+    st = run(mv, name); assert len(asked) == n and st["notes"]["verse"]["ai"]["ok"] is False      # nothing new to look at: the flag is still the shot's note
+
+
+def test_a_flag_stands_only_when_a_second_look_agrees(mv, monkeypatch):
+    """One look in ten flags a fine take, and a flag costs a refilm: the judge is asked again before it counts."""
+    from core import image_describe
+    name = new(mv); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; asked = []
+
+    def ask(key, image, prompt, private, max_tokens):
+        if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
+        asked.append("clock" if "close shot of a clock" in prompt else "verse" if "A medium shot" in prompt else "other")
+        if asked[-1] == "clock": return '{"ok": false, "why": "the clock melts", "fix": "The hands stay still"}', "Eyes", ""      # both looks
+        return ('{"ok": false, "why": "a second head"}' if asked[-1] == "verse" and asked.count("verse") == 1 else '{"ok": true, "why": ""}'), "Eyes", ""
+    monkeypatch.setattr(image_describe, "ask", ask)
+    films = lambda: sum(1 for g in mv.c.runs if any(n["class_type"] == "SaveVideo" for n in g.values()))
+    st = run(mv, name)
+    assert asked.count("verse") == 2 and st["notes"]["verse"]["ai"]["ok"] is True and "verse" not in st["redone"]      # the second look said fine: no flag, nothing filmed again
+    assert st["redone"] == {"cut": 1} and asked.count("clock") == 4 and st["notes"]["cut"]["ai"]["ok"] is False      # two looks agreed, before the redo and after it
+    assert asked.count("other") == len(set(t["name"] for t in mv.lib.read_json(mv.lib.video_dir(name) / "made_plan.json")["takes"])) - 1      # a fine take is looked at once
+
+
+def test_a_persons_pace_is_exact_and_a_new_pace_keeps_the_same_take(mv, monkeypatch):
+    import soundfile as sf
+    v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE.replace("    voice: him\n", "    voice: him\n    pace: 1.25\n"))
+    st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    assert {c[2] for c in v.calls} == {1.0} and len(v.calls) == 5                                 # the voice speaks at its own speed: an engine's speed setting is not trusted
+    ls = json.loads((mv.lib.work_dir(name) / "voice" / "lines.json").read_text()); secs = lambda i: ls[i]["end"] - ls[i]["start"]
+    assert abs(secs(0) - (0.33 * 3 + 0.2) / 1.25) < 0.06 and abs(secs(1) - (0.33 * 10 + 0.2)) < 0.06      # his line a quarter quicker, hers as spoken
+    assert abs(secs(2) - (0.33 * 10 + 0.2) / 1.5) < 0.06                                          # his own 1.25 times that line's 1.2
+    text, r = mv.jobs.read(name); mv.jobs.save(name, text.replace("    pace: 1.25\n", "    pace: 1.1\n"), was=r)
+    st = run(mv, name, "song"); assert st["status"] == "done" and len(v.calls) == 5                # another pace: the same takes, nothing spoken again
+    ls = json.loads((mv.lib.work_dir(name) / "voice" / "lines.json").read_text()); assert abs(secs(0) - (0.33 * 3 + 0.2) / 1.1) < 0.06
+    with pytest.raises(mv.jobs.Wrong, match="cast.fishy.pace"): mv.jobs.spec.parse(EPISODE.replace("    voice: him\n", "    voice: him\n    pace: 3\n"), "x")
+
+
+def test_a_scene_changes_the_air_names_open_the_film_and_a_shot_fades_in(mv, monkeypatch):
+    import soundfile as sf
+    from plugins.videomaker.engine import check, episode, plan, shoot, spec, voice
+    talk(mv, monkeypatch)
+    text = (EPISODE.replace("  - scene: Controls\n", "  - scene: Controls\n    room: wind\n    pause: 4\n").replace("  credits:\n", "  opening:\n    - SAPPHIRE\n    - A FISH\n  credits:\n")
+            .replace("  - name: controls\n", "  - name: controls\n    fade: yes\n"))
+    name = mv.jobs.create("Empty Universe", text); st = run(mv, name); assert st["status"] == "done", st.get("error")
+    work = mv.lib.work_dir(name); facts = json.loads((work / "song.json").read_text()); sp = spec.load(name)
+    assert [r for _, r in facts["rooms"]] == ["quarters", "wind"] and facts["rooms"][0][0] == 0 and abs(facts["rooms"][1][0] - facts["scenes"][1][0]) < 0.01      # the ship's room, then the storm from where its scene begins
+    assert any("the air of quarters, then wind" in l for l in st["log"]) and len(list((work / "voice").glob("room_wind_*.flac"))) == 1
+    y, sr = sf.read(next((work / "voice").glob("room_wind_*.flac")), dtype="float32"); assert y.shape[1] == 2 and sr == 48000 and 0.005 < float((y ** 2).mean()) ** 0.5 < 0.2
+    for bad in ("    room: wind\n", "  room: quarters\n"):
+        with pytest.raises(mv.jobs.Wrong, match="room: one of"): spec.parse(text.replace(bad, bad.replace("wind", "gale").replace("quarters", "gale")), "x")
+    cards = shoot.lettering({**sp, "title_at": None}, 60.0)                                     # the names one at a time, then the title, then the credits at the end
+    assert [(c[0], c[3]) for c in cards[:3]] == [("SAPPHIRE", 1.5), ("A FISH", 5.5), ("E M P T Y   U N I V E R S E", 8.8)] and cards[0][4] < cards[1][3] and cards[-1][3] > 50
+    for shade, ink in (("white", "fontcolor=0x14181c"), ("black", "fontcolor=white")):        # letters take the colour that reads on the picture under them: white names over a blizzard were hardly there
+        f = work / f"{shade}.mp4"; subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color={shade}:s=1920x1088:d=60:r=1", str(f)], check=True)
+        assert all(ink in w for w in shoot.titles({**sp, "title_at": None}, 60.0, film=f)) and shoot.bright(f, 30, 0.5, 50) == (1.0 if shade == "white" else 0.0)
+    p = json.loads((mv.lib.video_dir(name) / "made_plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}
+    assert by["controls"].get("fade") is True and not any(t.get("fade") for t in p["takes"] if t["shot"] != "controls")
+    assert check.dissolves(p) == [(by["controls"]["start"] - 1.5, by["controls"]["start"])]      # the judge is not shown two pictures at once
+    assert abs(mv.lib.seconds(mv.lib.final(name)) - p["end"]) < 0.1                                # nothing moved in time for it
+    again = plan.build(spec.parse(text.replace("    edit: controls\n", "    edit: controls\n    fade: yes\n"), "x") | {"scenes": facts["scenes"]}, json.loads((work / facts["file"]).with_suffix(".words.json").read_text()), facts["secs"], mv.jobs.shoot.maker())
+    assert not next(t for t in again["takes"] if t["shot"] == "controls")["into"]                 # a take never flows into a shot that fades in
+    rows = episode.dump(episode.read([{"scene": "A", "room": "cave", "pause": 3}], {}, [])); assert rows == [{"scene": "A", "pause": 3.0, "room": "cave"}]
+
+
+# -- a voice engine of the videos' own, and the card left to them ---------------------------------------------------
+
+def engines(mv, monkeypatch, own="house"):
+    """A Sapphire with two voice engines and ears, as the voice stage sees her: what she is asked is kept in `asked`."""
+    import config
+    from core.tts.providers import tts_registry
+    from core.stt.providers import stt_registry
+    from plugins.videomaker.engine import voice
+    made = lambda n, **kw: type(n, (), {"stage_cues": False, "is_available": lambda s: True, "list_voices": lambda s: [], **kw})
+    House, Other, Null, Ears, NoEars = made("HouseTTSProvider"), made("OtherTTSProvider"), made("NullTTSProvider"), made("Ears"), made("NullWhisperClient")
+    classes = {"house": House, "other": Other, "cloud": House}
+    monkeypatch.setattr(tts_registry, "get_all", lambda: [{"key": "house", "display_name": "House", "is_local": True}, {"key": "other", "display_name": "Other", "is_local": True},
+                                                          {"key": "cloud", "display_name": "Cloud", "is_local": False}, {"key": "none", "display_name": "None", "is_local": True}])
+    monkeypatch.setattr(tts_registry, "get_entry", lambda k: {"class": classes[k]} if k in classes else None)
+    monkeypatch.setattr(tts_registry, "create", lambda k, **kw: classes[k]())
+    monkeypatch.setattr(stt_registry, "get_all", lambda: [{"key": "ears", "display_name": "Ears", "is_local": True}])
+    monkeypatch.setattr(config, "TTS_PROVIDER", own, raising=False); monkeypatch.setattr(config, "STT_PROVIDER", "ears", raising=False)
+    asked = []
+
+    class System:
+        tts = type("Client", (), {"_provider": classes[own]()})(); whisper_client = Ears()
+        def hold_voice(self, key, on=True): asked.append(("hold" if on else "let go", key))
+        def switch_tts_provider(self, k): asked.append(("voice", k)); self.tts = type("Client", (), {"_provider": (Null if k == "none" else classes[k])()})()
+        def switch_stt_provider(self, k): asked.append(("hearing", k)); self.whisper_client = (NoEars if k == "none" else Ears)()
+    s = System(); monkeypatch.setattr(voice, "_system", lambda: s); monkeypatch.setattr(voice, "_quiet", lambda p: ("ours", p)); monkeypatch.setattr(voice, "_own", {})
+    for k, v in (("held", set()), ("rested", set()), ("timer", None)): monkeypatch.setattr(voice._sh, k, v)
+    return voice, s, asked
+
+
+def test_an_engine_picked_for_videos_is_held_for_its_lines_and_let_go_and_hers_is_not_touched(mv, monkeypatch):
+    voice, s, asked = engines(mv, monkeypatch)
+    assert voice.client(False) == (s.tts, s.tts._provider) and not asked                 # none picked: Sapphire's own, as ever
+    mv.conf["voice_engine"] = "gone"; assert voice.engine() == "" and voice.client(False)[0] is s.tts      # its plugin was turned off: hers again
+    mv.conf["voice_engine"] = "other"; tts, p = voice.client(False)
+    assert tts == ("ours", p) and type(p).__name__ == "OtherTTSProvider" and not asked   # a client of ours; nothing starts until a line is asked of it
+    assert voice.client(False)[1] is p                                                   # the same one each time
+    voice.awake(p); voice.awake(p)
+    assert asked == [("hold", "other")] and voice._sh.timer is not None                  # held once, and a clock runs for the day nobody lets it go
+    voice.release(); assert asked == [("hold", "other"), ("let go", "other")] and voice._sh.timer is None and not voice._sh.held
+    mv.conf["voice_engine"] = "house"; assert voice.client(False)[0] is s.tts             # the one she speaks with was picked: hers is used, nothing is held
+    st = mv.setup.check()["voice"]
+    assert st["engine"] == "house" and st["own"] == "House" and [e["key"] for e in st["engines"]] == ["house", "other", "cloud"] and st["free"] is False
+    monkeypatch.delattr(type(s), "hold_voice"); mv.conf["voice_engine"] = "other"         # a Sapphire from before the hold: said, not a voice that never comes
+    with pytest.raises(mv.lib.Wrong, match="needs an update"): voice.awake(voice.client(False)[1])
+
+
+def test_free_the_card_rests_her_voice_and_hearing_and_brings_back_what_the_settings_say(mv, monkeypatch):
+    from core import provider_switch
+    voice, s, asked = engines(mv, monkeypatch); said = []; back = []
+    monkeypatch.setattr(provider_switch, "start", lambda items, **kw: back.append((items, kw)))
+    voice.rest(said.append); assert not asked and not said                               # not asked for: nothing is touched
+    mv.conf["free_card"] = True
+    voice.rest(said.append, voice=False); assert asked == [("hearing", "none")]          # an episode: her voice has the talk to speak first
+    voice.rest(said.append); voice.rest(said.append)
+    assert asked == [("hearing", "none"), ("voice", "none")] and voice._sh.rested == {"hearing", "voice"} and "unloaded while videos are made" in said[0]
+    tts, p = voice.client(False); assert tts == ("ours", p) and type(p).__name__ == "HouseTTSProvider"      # a line spoken now goes through a client of ours, her engine held for it
+    voice.rouse(said.append)
+    assert back == [([("STT_PROVIDER", "ears"), ("TTS_PROVIDER", "house")], {"persist": False, "keep": True})] and not voice._sh.rested      # as the settings say, and nothing saved
+    voice.rouse(said.append); assert len(back) == 1
+
+
+def test_a_voice_in_the_cloud_or_one_being_changed_is_left_alone(mv, monkeypatch):
+    from core import provider_switch
+    voice, s, asked = engines(mv, monkeypatch, own="cloud"); mv.conf["free_card"] = True
+    monkeypatch.setattr(provider_switch, "busy", lambda key: {"value": "x"} if key == "STT_PROVIDER" else None)
+    voice.rest(lambda m: None); assert not asked and not voice._sh.rested                 # it holds nothing on this card; and her hearing is being switched in Settings this minute
+
+
+def test_a_client_of_ours_opens_no_speaker():
+    from core.tts.tts_client import TTSClient
+    from plugins.videomaker.engine import voice
+    assert "_init_output_device" in vars(TTSClient)                                      # what ours leaves out: renamed in core, ours would open and test the speakers again
+    c = voice._quiet(type("FakeTTSProvider", (), {})())
+    assert isinstance(c, TTSClient) and c.audio_available is False and c.output_device is None

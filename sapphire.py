@@ -263,6 +263,7 @@ class VoiceChatSystem:
 
         # Initialize TTS via provider system
         self.tts_server_manager = None
+        self._voices_held = set()             # voice engines kept running beside her own (hold_voice)
         self._kokoro_gen = 0                  # bumped by every Kokoro start/stop: a fetch thread spawns only for its own generation
         self._kokoro_lock = threading.Lock()
         tts_provider = getattr(config, 'TTS_PROVIDER', 'none')
@@ -1326,8 +1327,25 @@ class VoiceChatSystem:
         logger.info(f"Kokoro files to fetch before the worker starts: {', '.join(need)}")
         acting.house(target=_fetch_then_spawn, name='kokoro-fetch', daemon=True).start()
 
+    def hold_voice(self, key, on=True):
+        """A voice engine other than her own is wanted for a while (the video
+        maker speaks a film with it): its model server runs until it is let
+        go (on=False), whichever voice is in use. Kept in memory only, so a
+        restart forgets every hold. Blocks while a server stops: call it off
+        the event loop."""
+        (self._voices_held.add if on else self._voices_held.discard)(key)
+        if key == 'kokoro':
+            if on:
+                self._start_kokoro_server(Path(__file__).parent.resolve())
+            elif type(getattr(self.tts, '_provider', None)).__name__ != 'KokoroTTSProvider':
+                self._stop_kokoro_server()
+        from core.plugin_loader import plugin_loader
+        plugin_loader.hold_voice(key, on)
+
     def _stop_kokoro_server(self):
         """Stop Kokoro subprocess if running, and void a model fetch still in flight."""
+        if 'kokoro' in getattr(self, '_voices_held', ()):
+            return
         with self._kokoro_lock:
             self._kokoro_gen += 1
         if self.tts_server_manager:

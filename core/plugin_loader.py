@@ -3007,13 +3007,30 @@ class PluginLoader:
         if active is None:
             import config
             active = getattr(config, "TTS_PROVIDER", "none")
-        return decl["key"] != active
+        return decl["key"] != active and decl["key"] not in getattr(self, "_voices_held", ())
 
     def sync_voice_services(self, active):
         """The voice changed to `active` (a provider key, or 'none'): the
         services of a plugin whose voice it is start, every other voice
         plugin's stop. Blocks while they stop: call it off the event loop."""
         self._voice_in_use = active or "none"
+        with self._voice_sync:
+            self._sync_voices()
+
+    def hold_voice(self, key, on=True):
+        """A voice that is not the one in use is wanted for a while (the video
+        maker speaks a film with it): the services of the plugin that brings
+        it run until it is let go (on=False). Kept in memory only, so a
+        restart forgets every hold. Blocks like sync_voice_services."""
+        with self._voice_sync:
+            held = set(getattr(self, "_voices_held", ()))
+            (held.add if on else held.discard)(key)
+            self._voices_held = held
+            self._sync_voices()
+
+    _voice_sync = threading.Lock()      # a switch and a hold at once would start one server twice
+
+    def _sync_voices(self):
         with self._lock:
             names = list(self._plugins.keys())
         for name in names:
