@@ -113,9 +113,13 @@ class Comfy:
 
 @pytest.fixture
 def mv(monkeypatch, tmp_path):
-    from plugins.videomaker import director, jobs, setup
-    from plugins.videomaker.engine import comfy, lib, shoot, song
+    from plugins.videomaker import director, jobs, setup, takeover
+    from plugins.videomaker.engine import comfy, lib, shoot, song, thumb
     monkeypatch.setattr(lib, "DATA", tmp_path / "data"); monkeypatch.setattr(lib, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(takeover, "old", lambda: tmp_path / "old"); monkeypatch.setattr(takeover, "old_models", lambda: tmp_path / "old_models")      # never the real install's old plugin
+    monkeypatch.setattr(takeover, "_st", {"running": False, "text": "", "done": 0, "total": 0, "error": "", "result": "", "stop": False})
+    thumb.face.cache_clear(); lacking = thumb.lacking                 # no lettering fetched by another test,
+    monkeypatch.setattr(thumb, "lacking", lambda: [])                 # and none to fetch: no test goes out for fonts (the one about them puts this back)
     monkeypatch.setattr(lib, "env_python", lambda: None)
     conf = {}
     monkeypatch.setattr(lib, "settings", lambda: conf)
@@ -137,6 +141,7 @@ def mv(monkeypatch, tmp_path):
     setup._nodes[:] = [0.0, None]; setup._dl.update(running=False, error="", stop=False)
     comfy.go()
     ns = type("MV", (), {})(); ns.jobs, ns.lib, ns.setup, ns.director, ns.comfy, ns.c, ns.conf, ns.told, ns.tmp = jobs, lib, setup, director, comfy, c, conf, told, tmp_path
+    ns.lacking = lacking
     jobs.picture_put("her", png((200, 150, 120), (80, 160)))
     return ns
 
@@ -2226,7 +2231,7 @@ def test_higgs_in_comfyui_speaks_an_episode_from_clips_with_the_packs_own_values
 
     def no_model(self, graph, timeout, queued=None): raise RuntimeError("Missing model.safetensors. Put it in /x or /y, or enable download_if_missing.")
     monkeypatch.setattr(type(mv.c), "run", no_model)
-    with pytest.raises(mv.lib.Wrong, match="may download the Higgs model"): cv.speak("Hi there.", "him")
+    with pytest.raises(mv.lib.Wrong, match="The Higgs model may be downloaded"): cv.speak("Hi there.", "him")
     cv.drop("him"); assert "him" not in cv.clips()
     import numpy as np, soundfile as sf
     quiet = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=200:duration=2", "-af", "volume=0.1", "-f", "wav", "-"], capture_output=True, check=True).stdout
@@ -2234,6 +2239,166 @@ def test_higgs_in_comfyui_speaks_an_episode_from_clips_with_the_packs_own_values
     loud = lambda b: float(np.sqrt((sf.read(io.BytesIO(b), dtype="float32", always_2d=True)[0] ** 2).mean()))
     assert loud(cv.level(line, cv.clips()["mouse"][0])) > 2.5 * loud(line)                        # a quiet clip's lines are raised, by what its clip lacks
     assert 0.8 < loud(cv.level(line, cv.clips()["sapphire"][0])) / loud(line) < 1.25             # a clip near the mark hardly moves
+
+
+def test_the_higgs_model_is_fetched_from_here_only_when_agreed_and_comfyui_is_on_this_computer(mv, monkeypatch):
+    cv, voice = comfy_higgs(mv, monkeypatch)
+    c = mv.setup.check(); m = c["voice"]["comfy"]["model"]
+    assert m["local"] is False and m["have"] is False and not c["higgs"]["can_download"] and "bosonai/higgs-tts-3-4b/resolve/main/model.safetensors" in m["url"]      # ComfyUI did not say where it lives
+    home = mv.tmp / "ComfyUI"; (home / "custom_nodes").mkdir(parents=True); (home / "models").mkdir(); mv.c.paths = {"custom_nodes": [str(home / "custom_nodes")], "checkpoints": [str(mv.tmp / "elsewhere")]}
+    place = home / "models" / "higgsv3tts" / "higgs-audio-v3-tts-4b"
+    c = mv.setup.check(); assert c["voice"]["comfy"]["model"]["to"] == str(place) and not c["higgs"]["can_download"] and "Tick the box" in c["higgs"]["words"]      # found, and nobody agreed yet
+    assert not any(t["what"] == "higgs" for t in c["todo"])
+    mv.conf["comfy_higgs_download"] = True
+    c = mv.setup.check(); assert c["higgs"]["can_download"] and [t["gb"] for t in c["todo"] if t["what"] == "higgs"] == [9.3]      # Get everything takes it along
+    got = []
+    monkeypatch.setattr(mv.setup, "_fetch", lambda f, tell: (got.append(f), (Path(f["to"]) / f["name"]).write_bytes(b"x")))
+    mv.setup._one("higgs", mv.setup._ready("higgs")); assert got[0]["to"] == str(place) and (place / "model.safetensors").is_file()      # the pack's own folder, made for it
+    c = mv.setup.check(); assert c["higgs"]["ok"] and c["voice"]["comfy"]["model"]["have"] and not c["higgs"]["can_download"]
+    mv.conf["voice_engine"] = ""; c = mv.setup.check(); assert c["higgs"]["ok"] and not any(t["what"] == "higgs" for t in c["todo"])      # another voice: nothing of Higgs is asked for
+
+
+def test_a_pack_that_did_not_load_is_told_apart_and_the_command_is_for_this_comfyui(mv, monkeypatch):
+    cv, voice = comfy_higgs(mv, monkeypatch, have=False)
+    c = mv.setup.check()["voice"]["comfy"]
+    assert "does not have" in c["why"] and "Manager" in c["why"] and "transformers 5.3 to 5.5" in c["why"] and c["fix"][1] == 'python -m pip install "transformers==5.5.0"'
+    logs = type("R", (), {"status_code": 200})()
+    monkeypatch.setattr(type(mv.c), "_call", lambda self, how, path, **kw: logs, raising=False)
+    monkeypatch.setattr(type(mv.c), "_json", lambda self, r: "x\nCannot import /c/custom_nodes/Higgs_v3-TTS-ComfyUI module for custom nodes: cannot import name 'HiggsAudioV2TokenizerConfig'\n", raising=False)
+    monkeypatch.setattr(type(mv.c), "stats", lambda self: {"system": {"os": "nt", "embedded_python": True}, "devices": [{"vram_total": 32 * 2 ** 30}]})
+    monkeypatch.setattr(cv, "_info", [0.0, None, False])
+    c = mv.setup.check()["voice"]["comfy"]
+    assert "did not load" in c["why"] and "Manager" not in c["why"] and c["fix"][1] == 'python_embeded\\python.exe -m pip install "transformers==5.5.0"' and "ComfyUI_windows_portable" in c["fix"][0]
+    cv2, _ = comfy_higgs(mv, monkeypatch); assert mv.setup.check()["voice"]["comfy"]["fix"] is None      # the nodes are there: nothing to fix
+
+
+def test_a_first_voice_clip_is_made_by_sapphires_own_voice(mv, monkeypatch):
+    cv, voice = comfy_higgs(mv, monkeypatch)
+    assert voice.own_voices() == {"engine": "", "voices": []} and mv.setup.check()["voice"]["comfy"]["own"]["voices"] == []
+    with pytest.raises(mv.lib.Wrong, match="no voice turned on"): voice.starter("", "amy")
+    asked = []
+
+    class PiperTTSProvider:
+        def list_voices(self): return [{"voice_id": "amy", "name": "Amy"}, {"voice_id": "joe", "name": "Joe"}]
+
+    class Tts:
+        _provider = PiperTTSProvider()
+        def render(self, text, chat_settings=None, voice=None, speed=None, pitch=None): asked.append((text, voice, speed)); return tone(), "audio/wav"
+    monkeypatch.setattr(voice, "_system", lambda: type("S", (), {"tts": Tts()})()); monkeypatch.setattr(voice, "_ownv", [0.0, None, []])
+    assert voice.own_voices() == {"engine": "Piper", "voices": [{"voice_id": "amy", "name": "Amy"}, {"voice_id": "joe", "name": "Joe"}]}
+    with pytest.raises(mv.lib.Wrong, match="no voice 'nobody'"): voice.starter("", "nobody")
+    assert voice.starter("", "amy") == "amy" and voice.starter("The Captain", "joe") == "the_captain" and asked[0] == (voice.STARTER, "amy", 1.0)
+    clips = cv.clips(); assert clips["amy"][1] == " ".join(voice.STARTER.split()) and clips["the_captain"][0].is_file()      # the clip and its exact words: a voice Higgs can copy
+    assert [v["voice_id"] for v in voice.status()["voices"]] == ["amy", "the_captain"]
+
+
+# -- the lettering, fetched and never shipped ------------------------------------------------------------------------
+
+def test_the_lettering_is_fetched_checked_and_used_and_the_computers_own_serves_until_then(mv, monkeypatch):
+    import hashlib
+    from core import net
+    from plugins.videomaker.engine import thumb
+    monkeypatch.setattr(thumb, "lacking", mv.lacking)
+    assert thumb.lacking() == list(thumb.FETCHED) and thumb.table()["lacking"] == 6 and not mv.setup.check()["letters"]["ok"]
+    assert [t["what"] for t in mv.setup.check()["todo"]][0] == "letters" and set(thumb.FETCHED) == set(thumb.CHOICES["font"]) == set(thumb.FACES)
+    was = thumb.face("heavy"); assert was is None or "videomaker" not in str(was)              # this computer's own, or none
+    real = {path: b"font " + kind.encode() for kind, (path, _) in thumb.FETCHED.items()}
+    monkeypatch.setattr(thumb, "FETCHED", {kind: (path, hashlib.sha256(real[path]).hexdigest()) for kind, (path, _) in thumb.FETCHED.items()})
+    asked = []
+
+    def get(url, **kw):
+        asked.append(url); path = url.split("/ofl/")[1]; first = url.startswith("https://raw.githubusercontent.com/")
+        bad = (path.startswith("anton") and first) or path.startswith("bangers")              # one address hands over something else; one file is wrong at both
+        return type("R", (), {"status_code": 404 if path.startswith("lato") and first else 200, "content": b"<html>" if bad else real[path]})()
+    monkeypatch.setattr(net, "get", get)
+    with pytest.raises(mv.lib.Wrong, match=r"Bangers-Regular.ttf \(not the file it should be\)"): thumb.fetch()
+    assert thumb.lacking() == ["comic"] and all(thumb.COMMIT in u for u in asked) and thumb.fetched("narrow").read_bytes() == real["anton/Anton-Regular.ttf"]      # the second address served two of them
+    assert thumb.face("heavy") == str(thumb.fetched("heavy")) and thumb.fetched("heavy").parent == mv.lib.MODELS / "fonts"      # used from now on, and kept where backups do not go
+    monkeypatch.setattr(net, "get", lambda url, **kw: type("R", (), {"status_code": 200, "content": real[url.split("/ofl/")[1]]})())
+    mv.setup._one("letters", mv.setup._ready("letters")); assert not thumb.lacking() and mv.setup.check()["letters"]["ok"]      # Get everything's step brings the rest
+    thumb.face.cache_clear()
+
+
+# -- the old Music Video plugin's videos, copied in ---------------------------------------------------------------
+
+def old_plugin(mv, names=("beach",), status="done"):
+    """What the Music Video plugin left: a video with a take cut in two and a take in two pieces, a set, a picture."""
+    from plugins.videomaker import takeover
+    old, work = takeover.old(), takeover.old_models() / "work"
+    plan = {"takes": [{"name": "open", "shot": "open", "stretches": [{"name": "open"}]},
+                      {"name": "verse_a", "shot": "verse", "stretches": [{"name": "verse_a_1"}, {"name": "verse_a_2"}]}, {"name": "verse_b", "shot": "verse", "stretches": [{"name": "verse_b"}]}],
+            "over": [{"name": "amp"}]}
+    for n in names:
+        v, w = old / n, work / n; (w / "shots").mkdir(parents=True); (w / "stills").mkdir(); v.mkdir(parents=True)
+        (v / "video.yaml").write_text(FILE, encoding="utf-8"); (v / f"{n}.mp4").write_bytes(b"film " * 50); (v / "made_plan.json").write_text(json.dumps(plan))
+        (v / "state.json").write_text(json.dumps({"status": status, "rev": "abc", "made": 1.0, "judged": {"verse_a": 3, "open": 1}, "notes": {"verse": {"judge": {"ok": False, "take": "verse_b"}}}}))
+        (w / "plan.json").write_text(json.dumps(plan)); (w / "stills" / "verse.png").write_bytes(b"still")
+        for f in ("open.mp4", "verse_a_1.raw.mp4", "verse_a_2.mp4", "verse_b.mp4", "_over_amp.mp4"): (w / "shots" / f).write_bytes(f.encode())
+        (w / "shots" / "verse_a_1.json").write_text(json.dumps({"name": "verse_a_1", "raw": "verse_a_1.raw.mp4", "tail": ["verse_a_1.tail0.png"]}))
+    (old / "_sets" / "night").mkdir(parents=True); (old / "_sets" / "night" / "set.yaml").write_text("title: Night\n")
+    (old / "_pictures").mkdir(); (old / "_pictures" / "her.png").write_bytes(png((10, 20, 30), (80, 160))); (old / "_pictures" / "him.png").write_bytes(png((1, 2, 3), (80, 160)))
+    (old / "_guide.md").write_text("my guide"); (old / "_queue.json").write_text("[]")
+    return old, work
+
+
+def test_the_old_plugins_videos_are_copied_in_renamed_to_our_names_and_the_old_ones_untouched(mv, monkeypatch):
+    import os
+    from plugins.videomaker import takeover
+    from plugins.videomaker.engine import spec
+    assert takeover.there() is None and mv.setup.check()["old"] is None                       # no old plugin: the page shows nothing of it
+    old, work = old_plugin(mv, ("beach", "taken"), status="running"); mine = new(mv)          # "test_song" is ours; "taken" is made ours below
+    mv.jobs.create("Taken", FILE)
+    before = {p: p.read_bytes() for p in list(old.rglob("*")) + list(work.rglob("*")) if p.is_file()}
+    got = mv.setup.check()["old"]; assert (got["videos"], got["new"], got["sets"], got["running"]) == (2, 1, 1, False)
+    patched = []
+    monkeypatch.setattr(takeover, "_settings", lambda: patched.append(1) or ["judge"])
+    monkeypatch.setattr(takeover.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())      # the copy, run here
+    assert takeover.start() == {"videos": 1, "sets": 1, "gb": 0.0} and takeover._st["error"] == "", takeover._st
+    assert "1 video and 1 set copied" in takeover._st["result"] and "came in under a new one" in takeover._st["result"] and patched
+    assert {p: p.read_bytes() for p in before} == before and sorted(mv.jobs.names()) == ["beach", "taken", mine]      # nothing of the old plugin changed
+    v, w = mv.lib.video_dir("beach"), mv.lib.work_dir("beach")
+    assert os.stat(v / "beach.mp4").st_ino != os.stat(old / "beach" / "beach.mp4").st_ino and (v / "beach.mp4").read_bytes() == b"film " * 50      # a copy of its own, never a link
+    p = json.loads((w / "plan.json").read_text())
+    assert [(t["name"], [x["name"] for x in t["stretches"]]) for t in p["takes"]] == [("open", ["open"]), ("verse-a", ["verse-a-1", "verse-a-2"]), ("verse-b", ["verse-b"])]
+    assert sorted(f.name for f in (w / "shots").iterdir()) == ["_over_amp.mp4", "open.mp4", "verse-a-1.json", "verse-a-1.raw.mp4", "verse-a-2.mp4", "verse-b.mp4"]
+    assert json.loads((w / "shots" / "verse-a-1.json").read_text()) == {"name": "verse-a-1", "raw": "verse-a-1.raw.mp4", "tail": ["verse-a-1.tail0.png"]}
+    assert [t["name"] for t in json.loads((v / "made_plan.json").read_text())["takes"]] == ["open", "verse-a", "verse-b"]
+    st = mv.jobs.state("beach")
+    assert st["status"] == "stopped" and st["judged"] == {"verse-a": 3, "open": 1} and st["notes"]["verse"]["judge"]["take"] == "verse-b"      # not taken for a job of ours broken off
+    assert mv.lib.final("beach") and (w / "stills" / "verse.png").read_bytes() == b"still"
+    assert mv.lib.picture("him") and mv.lib.picture("her_2") and spec.raw((v / "video.yaml").read_text(encoding="utf-8"))["cast"]["her"]["ref"] == "her_2"      # our "her" is another picture: theirs came under a new name
+    assert (mv.lib.sets_dir() / "night" / "set.yaml").is_file() and (mv.lib.DATA / "_guide.md").read_text() == "my guide"
+    assert not [x for x in mv.lib.DATA.iterdir() if x.name.startswith(takeover.COMING)] and not (mv.lib.video_dir("taken") / "taken.mp4").exists()      # ours of that name was left alone
+    got = mv.setup.check()["old"]; assert (got["new"], got["sets"]) == (0, 0) and got["result"]
+    with pytest.raises(mv.lib.Wrong, match="here already"): takeover.start()
+    mv.jobs.resume(); assert not mv.jobs._queue()                                              # and the plugin's start makes nothing of it
+
+
+def test_a_copy_that_has_no_room_or_is_stopped_leaves_nothing_half_here(mv, monkeypatch):
+    from plugins.videomaker import takeover
+    old, work = old_plugin(mv, ("beach", "dune")); room = shutil.disk_usage
+    monkeypatch.setattr(takeover.shutil, "disk_usage", lambda p: type("U", (), {"free": 2 ** 30})())
+    with pytest.raises(mv.lib.Wrong, match="this disk has 1.0 GB free"): takeover.start()
+    assert not takeover._st["running"] and mv.jobs.names() == []
+    monkeypatch.setattr(takeover.shutil, "disk_usage", room)
+    (old / "_queue.json").write_text('[{"video": "beach"}]'); monkeypatch.setattr(takeover, "_busy", lambda: True)
+    with pytest.raises(mv.lib.Wrong, match="making a video"): takeover.start()
+    monkeypatch.setattr(takeover, "_busy", lambda: False); monkeypatch.setattr(takeover, "_settings", lambda: [])
+    monkeypatch.setattr(takeover.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())
+    real = takeover._copy
+
+    def copy(src, dst):
+        if Path(src).name == "dune" and Path(src).parent.name != "work": takeover._st["stop"] = True      # a Stop as the second video's own folder begins
+        real(src, dst)
+    monkeypatch.setattr(takeover, "_copy", copy)
+    takeover.start()
+    assert "Stopped after 1 of 2" in takeover._st["result"] and mv.jobs.names() == ["beach"]
+    assert not [x for d in (mv.lib.DATA, mv.lib.MODELS / "work") for x in d.iterdir() if x.name.startswith(takeover.COMING)]
+    assert mv.lib.work_dir("dune").is_dir() and takeover.there()["new"] == 1                   # its working files came whole; the video itself did not, so it is not listed
+    monkeypatch.setattr(takeover, "_copy", real); takeover.start()                            # Copy again goes on with the rest, and keeps the working files that came
+    assert mv.jobs.names() == ["beach", "dune"] and mv.jobs.state("dune")["judged"] == {"verse-a": 3, "open": 1}
+    assert sorted(f.name for f in (mv.lib.work_dir("dune") / "shots").iterdir())[2] == "verse-a-1.json"
+    with pytest.raises(mv.lib.Wrong, match="here already"): takeover.start()
 
 
 def test_the_cue_helpers_are_the_acting_voices_own():
