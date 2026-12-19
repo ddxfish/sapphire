@@ -138,10 +138,11 @@ def mv(monkeypatch, tmp_path):
     for fn in ("_row", "_row_tick", "_row_end"): monkeypatch.setattr(jobs, fn, lambda *a, **k: None)
     monkeypatch.setattr(jobs, "_start", lambda: None)                 # no worker thread: a test runs the job itself
     monkeypatch.setattr(setup, "_env", lambda: "missing")
+    desktop = setup.desktop; monkeypatch.setattr(setup, "desktop", lambda now=None: "")      # no test knocks on this computer's port 8000 (the one about it puts this back)
     setup._nodes[:] = [0.0, None]; setup._dl.update(running=False, error="", stop=False)
     comfy.go()
     ns = type("MV", (), {})(); ns.jobs, ns.lib, ns.setup, ns.director, ns.comfy, ns.c, ns.conf, ns.told, ns.tmp = jobs, lib, setup, director, comfy, c, conf, told, tmp_path
-    ns.lacking = lacking
+    ns.lacking, ns.desktop = lacking, desktop
     jobs.picture_put("her", png((200, 150, 120), (80, 160)))
     return ns
 
@@ -604,14 +605,27 @@ def test_a_model_file_is_picked_up_where_it_left_off_and_never_written_over(mv, 
         if len(calls) == 1: return R(200, whole[:3000], total=len(whole))        # the line drops after 3000 bytes
         return R(206, whole[at:])
     monkeypatch.setattr(net, "get", get); monkeypatch.setattr(mv.setup.time, "sleep", lambda s: None)
-    mv.conf["hf_token"] = "hf_test"; f = {"to": str(tmp_path), "name": "m.safetensors", "url": "https://huggingface.co/x/resolve/main/m.safetensors"}
+    mv.conf["hf_token"] = "hf_test"; f = {"to": str(tmp_path), "name": "m.safetensors", "url": mv.setup.PAGES["video"] + "/resolve/main/m.safetensors"}      # the repo that asks for an account
     mv.setup._fetch(f, lambda done, total: None)
     assert (tmp_path / "m.safetensors").read_bytes() == whole and not (tmp_path / "m.safetensors.part").exists()
     assert calls[1]["Range"] == "bytes=3000-" and all(c["Authorization"] == "Bearer hf_test" for c in calls)
     n = len(calls); mv.setup._fetch(f, lambda done, total: None)
     assert len(calls) == n                                               # there already: left alone
+    # the token goes to that repo alone: one mistyped or run out is refused by Hugging Face on every file, open ones too
+    n = len(calls); mv.setup._fetch({**f, "name": "open.safetensors", "url": "https://huggingface.co/Comfy-Org/x/resolve/main/open.safetensors"}, lambda d, t: None)
+    assert len(calls) > n and not any("Authorization" in c for c in calls[n:])
     monkeypatch.setattr(net, "get", lambda url, **kw: R(401))
     with pytest.raises(mv.lib.Wrong, match="press Agree"): mv.setup._fetch({**f, "name": "gated.safetensors"}, lambda d, t: None)
+    seen = []; monkeypatch.setattr(net, "get", lambda url, headers=None, **kw: seen.append(dict(headers or {})) or R(401))
+    with pytest.raises(mv.lib.Wrong, match=r"Open https://huggingface.co/Comfy-Org/x while signed in"):   # an open repo that began to ask: tried once more with the token, and the refusal names the file's own page
+        mv.setup._fetch({**f, "name": "o2.safetensors", "url": "https://huggingface.co/Comfy-Org/x/resolve/main/o2.safetensors"}, lambda d, t: None)
+    assert ["Authorization" in h for h in seen] == [False, True]
+    monkeypatch.setattr(net, "get", lambda url, **kw: R(404))                                               # moved by its makers: said at once, not tried six times
+    with pytest.raises(mv.lib.Wrong, match="no longer where it was"): mv.setup._fetch({**f, "name": "gone.safetensors"}, lambda d, t: None)
+    page = R(200, b"<html>sign in</html>"); page.headers["Content-Type"] = "text/html; charset=utf-8"
+    monkeypatch.setattr(net, "get", lambda url, **kw: page)                                                 # a network's sign-in page is never kept as a model
+    with pytest.raises(RuntimeError, match="would not come down"): mv.setup._fetch({**f, "name": "page.safetensors"}, lambda d, t: None)
+    assert not (tmp_path / "page.safetensors").exists()
 
 
 # -- found by the review --------------------------------------------------------------------------------------------
@@ -2290,6 +2304,34 @@ def test_a_first_voice_clip_is_made_by_sapphires_own_voice(mv, monkeypatch):
     assert voice.starter("", "amy") == "amy" and voice.starter("The Captain", "joe") == "the_captain" and asked[0] == (voice.STARTER, "amy", 1.0)
     clips = cv.clips(); assert clips["amy"][1] == " ".join(voice.STARTER.split()) and clips["the_captain"][0].is_file()      # the clip and its exact words: a voice Higgs can copy
     assert [v["voice_id"] for v in voice.status()["voices"]] == ["amy", "the_captain"]
+    with pytest.raises(mv.lib.Wrong, match="A voice named amy is here already"): voice.starter("", "amy")      # a clip is never laid over another: lines it spoke would stay in the old voice
+    long = cv.put("Recording 2026-12-19 at 14.32.11 my voice sample", tone(), "one two three")
+    assert len(long) <= 40 and long in cv.clips()                                                             # a name as long as the list shows: saved and then never listed, before
+
+
+def test_comfyui_desktop_on_its_own_port_is_found_and_taken_with_one_press(mv, monkeypatch):
+    """ComfyUI Desktop listens on 8000 and Sapphire's first address is 8188: the page then said nothing answers."""
+    import sys
+    up = [mv.setup.DESKTOP]
+
+    class Desk:
+        def __init__(self, url): self.url = url
+        def stats(self):
+            if self.url not in up: raise RuntimeError("nothing answers")
+            return {"system": {}}
+    monkeypatch.setattr(mv.comfy.cf(), "Comfy", Desk)
+    monkeypatch.setattr(mv.setup, "desktop", mv.desktop)
+    assert mv.desktop("http://127.0.0.1:8188") == mv.setup.DESKTOP and mv.desktop("http://localhost:8000") == "" and mv.desktop("http://192.168.1.5:8188") == ""
+    assert "found" not in mv.setup.check()["comfy"]                                           # ComfyUI answers where Sapphire looks: nobody is asked
+    monkeypatch.setattr(mv.c, "stats", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    c = mv.setup.check()["comfy"]
+    assert c["ok"] is False and c["found"] == mv.setup.DESKTOP and "ComfyUI answers at http://127.0.0.1:8000" in c["words"]
+    saved = {}
+    monkeypatch.setitem(sys.modules, "core.routes.plugins", type("M", (), {"patch_plugin_settings": staticmethod(lambda name, patch: saved.update({name: patch}))}))      # the app's own save, stood in for
+    assert mv.setup.use_desktop() == {"url": mv.setup.DESKTOP} and saved == {"comfyui": {"comfy_url": mv.setup.DESKTOP}}
+    up.clear(); saved.clear()
+    with pytest.raises(mv.lib.Wrong, match="does not answer there any more"): mv.setup.use_desktop()
+    assert saved == {} and mv.setup.check()["comfy"]["found"] == ""
 
 
 # -- the lettering, fetched and never shipped ------------------------------------------------------------------------
@@ -2399,6 +2441,53 @@ def test_a_copy_that_has_no_room_or_is_stopped_leaves_nothing_half_here(mv, monk
     assert mv.jobs.names() == ["beach", "dune"] and mv.jobs.state("dune")["judged"] == {"verse-a": 3, "open": 1}
     assert sorted(f.name for f in (mv.lib.work_dir("dune") / "shots").iterdir())[2] == "verse-a-1.json"
     with pytest.raises(mv.lib.Wrong, match="here already"): takeover.start()
+
+
+def test_a_video_that_came_from_the_old_plugin_is_not_filmed_again(mv, monkeypatch):
+    """The old plugin kept each filmed piece by other marks than this one: without the mark the copy leaves on them,
+    the first Make of a copied video films every piece again and lays the new film over the finished one."""
+    from plugins.videomaker import takeover
+    name = new(mv); run(mv, name); v, w = mv.lib.video_dir(name), mv.lib.work_dir(name)
+    old, work = takeover.old() / name, takeover.old_models() / "work" / name
+    shutil.copytree(v, old); shutil.copytree(w, work); mv.jobs.delete(name); assert not v.exists() and not w.exists()
+    notes = sorted((work / "shots").glob("*.json")); assert notes
+    for f in notes:                                                     # as the old plugin wrote them: a key this plugin never computes
+        n = json.loads(f.read_text()); n["key"] = "kept-the-old-way"; f.write_text(json.dumps(n))
+    monkeypatch.setattr(takeover, "_settings", lambda: [])
+    monkeypatch.setattr(takeover.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())
+    takeover.start(); assert takeover._st["error"] == "" and mv.jobs.names() == [name], takeover._st
+    assert all(json.loads(f.read_text()).get("adopt") for f in (w / "shots").glob("*.json") if "raw" in json.loads(f.read_text()))
+    film = (v / f"{name}.mp4").read_bytes(); runs = len(mv.c.runs)
+    st = run(mv, name)
+    assert st["status"] == "done" and len(mv.c.runs) == runs, mv.c.runs[runs:]      # no song, still or take made again: only the stitch
+    assert not any(json.loads(f.read_text()).get("adopt") for f in (w / "shots").glob("*.json"))      # taken once: from here on they are kept as any other
+    assert all(json.loads(f.read_text())["key"] != "kept-the-old-way" for f in (w / "shots").glob("*.json") if "raw" in json.loads(f.read_text()))
+    run(mv, name, shots_again=["verse"]); assert len(mv.c.runs) == runs + 1        # and a shot asked for again is one take filmed, as ever
+    assert all(json.loads(f.read_text())["key"] == "kept-the-old-way" for f in notes) and film      # the old plugin's own notes were never written
+
+
+def test_a_copy_goes_on_past_a_video_that_will_not_come_and_sets_and_the_guide_come_right(mv, monkeypatch):
+    from plugins.videomaker import director, takeover
+    from plugins.videomaker.engine import spec
+    old, work = old_plugin(mv, ("beach", "dune")); new(mv)                                    # ours has a "her" of its own: theirs comes in as her_2
+    (old / "_sets" / "night" / "set.yaml").write_text("title: Night\ncast:\n  her:\n    ref: her\n    look: [a woman]\n")
+    (old / "_sets" / "night" / "state.json").write_text(json.dumps({"status": "running", "text": "song 2 of 5"}))      # the old plugin was closed half way through the set
+    (old / "_texts.json").write_text(json.dumps({"guide": "sha-of-the-old-built-in"}))
+    monkeypatch.setattr(takeover, "_settings", lambda: [])
+    monkeypatch.setattr(takeover.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())
+    real = takeover._video
+    monkeypatch.setattr(takeover, "_video", lambda n, r: (_ for _ in ()).throw(OSError("the path is too long")) if n == "beach" else real(n, r))
+    takeover.start()
+    assert mv.jobs.names()[:1] == ["dune"] and "beach" not in mv.jobs.names() and takeover._st["error"] == ""
+    assert "1 video and 1 set copied" in takeover._st["result"] and "NOT copied: beach (OSError: the path is too long)" in takeover._st["result"]
+    assert takeover.there()["new"] == 1                                                        # and Copy again tries it once more
+    st = json.loads((mv.lib.sets_dir() / "night" / "state.json").read_text())
+    assert st["status"] == "stopped"                                                           # not begun again by itself at the next start
+    assert spec.raw((mv.lib.sets_dir() / "night" / "set.yaml").read_text(encoding="utf-8"))["cast"]["her"]["ref"] == "her_2"
+    assert director.texts()["guide"]["own"] and director.texts()["guide"]["stale"]             # her guide was written from the old built-in one: the page says ours has changed
+    (mv.lib.sets_dir() / "_in_ghost").mkdir(); (mv.lib.sets_dir() / "_in_ghost" / "set.yaml").write_text("title: G\n")
+    from plugins.videomaker.engine import sets
+    assert sets.names() == ["night"]                                                           # a half-made copy of a set is never listed
 
 
 def test_the_cue_helpers_are_the_acting_voices_own():
