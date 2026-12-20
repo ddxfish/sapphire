@@ -43,6 +43,11 @@ Auto fallback order
 Per-chat model
 Prompt caching
 Token metrics
+### Decisions
+Decision engine door
+SystemOne/OpenAI/Gemini
+LLM-provider ⚖ tick
+Cloud caps, log
 ### TTS
 Kokoro local
 Sentence streaming
@@ -241,7 +246,7 @@ sidebar_accordion
 widgets dashboard
 themes
 motions
-providers TTS/STT/LLM/embed
+providers TTS/STT/LLM/embed/decision
 daemon event sources
 schedule cron
 scopes

@@ -1,0 +1,394 @@
+# core/decisions/wire.py - the wire: three dialects, two kinds of decider.
+#
+# Dialects (verified 2026-12-19, tmp/decisions/PLAN.md):
+#   systemone  POST {root}/v1/systemone  {model, state, questions: {id: ...}}
+#              llama.cpp, Ollama, LM Studio, Kev serve, TypeSafe
+#   gemini     POST {host}/v1beta/decisions  the same questions, `input` for `state`,
+#              the x-goog-api-key header
+#   openai     POST {base}/decisions  {model, input, questions: [{name, ...}]}
+#              OpenAI, OpenRouter, LM Studio
+#
+# Deciders:
+#   ManualDecider    the Decisions tab's own server: DECISION_API_URL / _MODEL / key
+#   LLMHostDecider   an LLM provider with the Decisions tick (its `capabilities.decisions`):
+#                    that provider's server, key and network lane, a decision model named
+#                    on the tick. Decision models are their own models (no server answers a
+#                    decision with a chat model), so the tick reuses the HOST, not the model.
+import logging
+import re
+from urllib.parse import urlparse
+
+import config
+from core.decisions.base import BaseDecider, DecisionError
+
+logger = logging.getLogger(__name__)
+
+DIALECTS = ('systemone', 'gemini', 'openai')
+GEMINI_HOST = 'https://generativelanguage.googleapis.com'
+
+# (url, model) a server said can't see: refused before the next call, until restart
+_BLIND = set()
+
+
+class WireError(DecisionError):
+    def __init__(self, words, status=None, said=''):
+        super().__init__(words)
+        self.status, self.said = status, said
+
+
+# ── endpoints ───────────────────────────────────────────────────────────────
+
+def _parts(base):
+    base = (base or '').strip()
+    if base and not base.startswith(('http://', 'https://')):
+        base = 'http://' + base
+    p = urlparse(base)
+    return p.scheme, p.netloc, p.path.rstrip('/')
+
+
+def endpoint(dialect, base) -> str:
+    """The URL a dialect posts to, from whatever base the user typed
+    (a server root, its /v1, or the full endpoint)."""
+    if dialect == 'gemini':
+        scheme, host, _ = _parts(base or GEMINI_HOST)
+        return f"{scheme}://{host}/v1beta/decisions" if host else ''
+    scheme, host, path = _parts(base)
+    if not host:
+        return ''
+    if dialect == 'systemone':
+        path = re.sub(r'(/v1)?/systemone$', '', path)
+        path = re.sub(r'/v1$', '', path)
+        return f"{scheme}://{host}{path}/v1/systemone"
+    path = re.sub(r'/decisions$', '', path)
+    if not re.search(r'/v\d+[a-z]*$', path):
+        path += '/v1'
+    return f"{scheme}://{host}{path}/decisions"
+
+
+# ── the post ────────────────────────────────────────────────────────────────
+
+def _said(r) -> str:
+    try:
+        j = r.json()
+        e = j.get('error') if isinstance(j, dict) else None
+        if isinstance(e, dict):
+            return str(e.get('message') or e)[:300]
+        if e:
+            return str(e)[:300]
+        if isinstance(j, dict) and j.get('detail'):
+            return str(j['detail'])[:300]
+    except Exception:
+        pass
+    return (r.text or '')[:300]
+
+
+def post(url, body, headers, timeout):
+    from core import net
+    host = urlparse(url).netloc
+    try:
+        r = net.post(url, json=body, headers=headers, timeout=timeout)
+    except Exception as e:
+        if 'timed out' in str(e).lower() or type(e).__name__.endswith('Timeout'):
+            raise WireError(f"no answer from {host} in {timeout:g}s")
+        raise WireError(f"could not reach {host}: {e}")
+    if r.status_code != 200:
+        said = re.sub(r'\x1b\[[0-9;]*m', '', _said(r))        # LM Studio colours its errors
+        raise WireError(f"{host} said {r.status_code}: {said}", r.status_code, said)
+    try:
+        return r.json()
+    except Exception:
+        raise WireError(f"{host} did not answer in JSON")
+
+
+# ── bodies and answers ──────────────────────────────────────────────────────
+
+def _probs(x):
+    """Probabilities as {key: p}, from a map or OpenAI's [{value, probability}]."""
+    if isinstance(x, dict):
+        return {str(k): v for k, v in x.items()}
+    if isinstance(x, list):
+        return {str(i.get('value')): i.get('probability') for i in x if isinstance(i, dict)}
+    return {}
+
+
+def _so_questions(qs):
+    out = {}
+    for qid, q in qs.items():
+        w = {'type': q['type'], 'instructions': q['instructions']}
+        if q['type'] == 'choice':
+            w['criteria'] = q['options']
+        elif q['type'] == 'score':
+            w['criteria'] = q['levels']
+        elif q['true'] or q['false']:
+            w['criteria'] = {'true_description': q['true'], 'false_description': q['false']}
+        out[qid] = w
+    return out
+
+
+def _so_answers(j, qs):
+    from core.decisions.base import finish
+    ans = (j or {}).get('answers') if isinstance(j, dict) else None
+    out = {}
+    for qid, q in qs.items():
+        a = (ans or {}).get(qid)
+        if not isinstance(a, dict) or a.get('type') == 'refusal':
+            continue
+        if q['type'] == 'noul':
+            out[qid] = finish(q, p_true=a.get('noul', a.get('probability')), confidence=a.get('confidence'))
+        else:
+            out[qid] = finish(q, probs=_probs(a.get('probabilities')), confidence=a.get('confidence'))
+    return out
+
+
+def _oa_questions(qs):
+    out = []
+    for qid, q in qs.items():
+        if q['type'] == 'noul':
+            out.append({'type': 'predicate', 'name': qid, 'instructions': q['instructions']})
+        elif q['type'] == 'choice':
+            out.append({'type': 'choice', 'name': qid, 'instructions': q['instructions'],
+                        'choices': [{'value': k, 'description': d or k} for k, d in q['options'].items()]})
+        else:
+            out.append({'type': 'score', 'name': qid, 'instructions': q['instructions'],
+                        'levels': [{'label': lv, 'description': lv} for lv in q['levels']]})
+    return out
+
+
+def _oa_answers(j, qs):
+    from core.decisions.base import finish
+    by = {a.get('name'): a for a in ((j or {}).get('answers') or []) if isinstance(a, dict)}
+    out = {}
+    for qid, q in qs.items():
+        a = by.get(qid)
+        if not a or a.get('type') == 'refusal':
+            continue
+        if q['type'] == 'noul':
+            out[qid] = finish(q, p_true=a.get('probability'), confidence=a.get('confidence'))
+        else:
+            out[qid] = finish(q, probs=_probs(a.get('probabilities')), confidence=a.get('confidence'))
+    return out
+
+
+def _blind(url, model, e):
+    _BLIND.add((url, model))
+    raise DecisionError(f"this model can't see images ({e.said or e})")
+
+
+def call(dialect, target, state, qs, images, timeout):
+    """One decision over the wire. target = {base, model, key}."""
+    from core.decisions.base import data_url
+    url = endpoint(dialect, target.get('base'))
+    model = target.get('model') or ''
+    if not url:
+        raise DecisionError("no server address is set")
+    if not model:
+        raise DecisionError("no decision model is named")
+    if images and (url, model) in _BLIND:
+        raise DecisionError(f"{model} can't see images")
+    key = target.get('key') or ''
+    headers = {}
+    if dialect == 'gemini':
+        if key:
+            headers['x-goog-api-key'] = key
+    elif key and key != 'not-needed':
+        headers['Authorization'] = f'Bearer {key}'
+
+    if dialect == 'openai':
+        inp = state
+        if images:
+            inp = [{'role': 'user', 'content': [{'type': 'input_text', 'text': state}]
+                    + [{'type': 'input_image', 'image_url': data_url(m, b)} for m, b in images]}]
+        body = {'model': model, 'input': inp, 'questions': _oa_questions(qs)}
+        try:
+            return _oa_answers(post(url, body, headers, timeout), qs)
+        except WireError as e:
+            if images and (e.status == 501 or 'image' in e.said.lower()):
+                _blind(url, model, e)
+            raise
+
+    if dialect == 'gemini':
+        inp = state if not images else (
+            [{'type': 'text', 'text': state}] + [{'type': 'image', 'data': b, 'mime_type': m} for m, b in images])
+        body = {'model': model, 'input': inp, 'questions': _so_questions(qs)}
+        try:
+            return _so_answers(post(url, body, headers, timeout), qs)
+        except WireError as e:
+            if images and (e.status == 501 or 'image' in e.said.lower()):
+                _blind(url, model, e)
+            raise
+
+    # systemone. Images: LM Studio takes data: URLs, Ollama's docs say raw base64.
+    # NEVER image blocks inside `state`: LM Studio answers 200 and is blind (spike).
+    body = {'model': model, 'state': state, 'questions': _so_questions(qs)}
+    if images:
+        body['images'] = [data_url(m, b) for m, b in images]
+    try:
+        return _so_answers(post(url, body, headers, timeout), qs)
+    except WireError as e:
+        if not images:
+            raise
+        if e.status == 501 or 'not support image' in e.said.lower():
+            _blind(url, model, e)
+        if e.status == 400 and 'image' in e.said.lower():
+            body['images'] = [b for _, b in images]           # the raw base64 form
+            try:
+                return _so_answers(post(url, body, headers, timeout), qs)
+            except WireError:
+                raise e
+        raise
+
+
+# ── deciders ────────────────────────────────────────────────────────────────
+
+class ManualDecider(BaseDecider):
+    """The Decisions tab's own server (DECISION_API_URL, DECISION_MODEL, key in
+    credentials). Read at every call: a settings change is the next call."""
+    DIALECT = 'systemone'
+
+    def target(self):
+        key = ''
+        try:
+            from core.credentials_manager import credentials
+            key = credentials.get_service_api_key('decision')
+        except Exception:
+            pass
+        return {'base': getattr(config, 'DECISION_API_URL', '') or (GEMINI_HOST if self.DIALECT == 'gemini' else ''),
+                'model': getattr(config, 'DECISION_MODEL', '') or '',
+                'key': key or getattr(config, 'DECISION_API_KEY', '') or ''}
+
+    def url(self):
+        return endpoint(self.DIALECT, self.target()['base'])
+
+    @property
+    def available(self):
+        t = self.target()
+        return bool(self.url() and t['model'])
+
+    def describe(self):
+        t = self.target()
+        return f"{t['model'] or '(no model)'} at {urlparse(self.url()).netloc or '(no server)'}"
+
+    def decide(self, state, questions, images, timeout):
+        return call(self.DIALECT, self.target(), state, questions, images, timeout)
+
+
+class SystemOneDecider(ManualDecider):
+    PROVIDER_ID = 'systemone'
+    DIALECT = 'systemone'
+
+
+class GeminiDecider(ManualDecider):
+    PROVIDER_ID = 'gemini'
+    DIALECT = 'gemini'
+
+
+class OpenAIDecider(ManualDecider):
+    PROVIDER_ID = 'openai'
+    DIALECT = 'openai'
+
+
+class NullDecider(BaseDecider):
+    PROVIDER_ID = 'none'
+
+    @property
+    def available(self):
+        return False
+
+    def describe(self):
+        return 'off'
+
+    def decide(self, state, questions, images, timeout):
+        raise DecisionError("no decision provider is chosen (Settings > Decisions)")
+
+
+def guess_dialect(provider_key, conf) -> str:
+    """Which dialect an LLM provider's server speaks, from what it is. '' = none
+    known (Anthropic has no decision API)."""
+    kind = (conf.get('template') or conf.get('provider') or '').lower()
+    base = (conf.get('base_url') or '').lower()
+    if kind == 'gemini' or 'generativelanguage.googleapis.com' in base:
+        return 'gemini'
+    if kind in ('claude', 'anthropic', 'anthropic_compat'):
+        return ''
+    if 'api.openai.com' in base or 'openrouter.ai' in base or (kind in ('openai', 'openai_responses') and not base):
+        return 'openai'
+    return 'systemone'
+
+
+class LLMHostDecider(BaseDecider):
+    """An LLM provider with the Decisions tick: its server and key, the decision
+    model on the tick. Key `llm:<provider_key>` in the Decisions dropdown."""
+    PROVIDER_ID = 'llm'
+
+    def __init__(self, provider_key):
+        self.provider_key = provider_key
+
+    def _conf(self):
+        from core.chat.llm_providers.resolve import providers_config
+        return providers_config().get(self.provider_key) or {}
+
+    def _cap(self, conf=None):
+        conf = conf if conf is not None else self._conf()
+        cap = (conf.get('capabilities') or {}).get('decisions') or {}
+        return cap if isinstance(cap, dict) else {}
+
+    def dialect(self, conf=None):
+        conf = conf if conf is not None else self._conf()
+        return self._cap(conf).get('dialect') or guess_dialect(self.provider_key, conf)
+
+    def target(self):
+        conf = self._conf()
+        key = ''
+        try:
+            from core.chat.llm_providers import provider_registry
+            key = provider_registry.get_api_key(self.provider_key, conf)
+        except Exception:
+            pass
+        base = conf.get('base_url') or ''
+        if self.provider_key == 'sapphire_launcher':
+            try:
+                from core.launcher_llm import live_url
+                base = live_url(base)
+            except Exception:
+                pass
+        return {'base': base, 'model': self._cap(conf).get('model') or '', 'key': key}
+
+    def url(self):
+        d = self.dialect()
+        return endpoint(d, self.target()['base']) if d else ''
+
+    @property
+    def is_far(self):
+        if not self.url():
+            return True
+        return super().is_far
+
+    @property
+    def available(self):
+        return bool(self._cap().get('enabled') and self.url() and self._cap().get('model'))
+
+    def describe(self):
+        t = self.target()
+        return f"{t['model'] or '(no model)'} on LLM provider {self.provider_key}"
+
+    def decide(self, state, questions, images, timeout):
+        conf = self._conf()
+        if not conf:
+            raise DecisionError(f"LLM provider {self.provider_key!r} is gone")
+        if not self._cap(conf).get('enabled'):
+            raise DecisionError(f"the Decisions tick is off on LLM provider {self.provider_key!r}")
+        d = self.dialect(conf)
+        if not d:
+            raise DecisionError(f"{self.provider_key!r} has no decision API (pick a dialect on its card)")
+        return call(d, self.target(), state, questions, images, timeout)
+
+
+CORE = (
+    ('none', NullDecider, 'Disabled', True, 'No decision engine. Callers use their own fallback.'),
+    ('systemone', SystemOneDecider, 'SystemOne server', True,
+     'LM Studio, llama.cpp, Ollama or Kev serve, at the address below (/v1/systemone).'),
+    ('openai', OpenAIDecider, 'OpenAI-style Decisions', False,
+     'OpenAI, OpenRouter, or LM Studio\'s /v1/decisions, at the address below.'),
+    ('gemini', GeminiDecider, 'Gemini Decisions', False,
+     'Google\'s Decisions API (gemini-decision-2) with its own key.'),
+)

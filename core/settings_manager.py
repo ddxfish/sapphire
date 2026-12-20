@@ -792,7 +792,8 @@ class SettingsManager:
         # service API keys that now live in credentials
         for section in nested.values():
             if isinstance(section, dict):
-                for ck in ('STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY'):
+                for ck in ('STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY',
+                           'DECISION_API_KEY'):
                     if section.get(ck):
                         section[ck] = ''
 
@@ -1121,6 +1122,9 @@ class SettingsManager:
             'SOCKS_ROUTE_LLM', 'SOCKS_NO_PROXY_EXTRA', 'SOCKS_REMOTE_DNS',
             # Providers hot-swap at runtime via switch_*_provider() methods
             'STT_PROVIDER', 'TTS_PROVIDER', 'EMBEDDING_PROVIDER', 'STT_LANGUAGE',
+            # Decisions - core/decisions reads them at every call, no switch job
+            'DECISION_PROVIDER', 'DECISION_API_URL', 'DECISION_API_KEY', 'DECISION_MODEL',
+            'DECISION_TIMEOUT', 'DECISION_SOFT_CAP', 'DECISION_HARD_CAP', 'DECISION_LOG',
             # Play speech here - read at every speak()/render()/pump chunk
             'TTS_LOCAL_PLAYBACK',
             # Kokoro primary/fallback - properties read on every sentence (kokoro.py)

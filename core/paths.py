@@ -154,6 +154,7 @@ HOMES = {
     'ssl': SYSTEM, 'metrics': SYSTEM, 'public': SYSTEM, 'wakeword': SYSTEM, 'worker_door': SYSTEM,
     'firmware_cache': SYSTEM, 'ir': SYSTEM, 'piper-voices': SYSTEM, 'game-room': SYSTEM,
     'logs': SYSTEM, 'notifications.json': SYSTEM, 'notifications-once.json': SYSTEM,
+    'decisions': SYSTEM,                                        # the decision log, off by default (core/decisions/guard.py)
     'update_choice.json': SYSTEM,                               # the release the person skipped (core/updater.py)
     'plugin_signing_key.pem': SYSTEM, 'authorized_plugin_keys.json': SYSTEM,
     'device_signed.json': SYSTEM, 'sapphire-health.token': SYSTEM,

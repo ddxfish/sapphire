@@ -3,6 +3,7 @@
 
 import { fetchWithTimeout } from './fetch.js';
 import { wordsOf } from './fetch.js';
+import { decisionCapHtml } from './decision-cap.js';
 
 // ============================================================================
 // API Functions
@@ -141,6 +142,7 @@ export function renderProviderCard(key, config, meta, idx, genProfiles = {}) {
             <span>Include in Auto fallback</span>
           </label>
         </div>
+        ${decisionCapHtml(key, config)}
       </div>
     </div>
   `;

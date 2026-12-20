@@ -1061,6 +1061,7 @@ from core.routes.tts import router as tts_router
 from core.routes.settings import router as settings_router
 from core.routes.content import router as content_router
 from core.routes.knowledge import router as knowledge_router
+from core.routes.decisions import router as decisions_router
 from core.routes.system import router as system_router
 from core.routes.plugins import router as plugins_router
 from core.routes.media import router as media_router
@@ -1091,6 +1092,7 @@ app.include_router(tts_router)
 app.include_router(settings_router)
 app.include_router(content_router)
 app.include_router(knowledge_router)
+app.include_router(decisions_router)
 app.include_router(system_router)
 app.include_router(plugins_router)
 app.include_router(media_router)

@@ -130,6 +130,14 @@
     "EMBEDDING_PROVIDER": "system",
     "EMBEDDING_API_URL": "system",
     "EMBEDDING_API_KEY": "system",
+    "DECISION_PROVIDER": "system",
+    "DECISION_API_URL": "system",
+    "DECISION_API_KEY": "system",
+    "DECISION_MODEL": "system",
+    "DECISION_TIMEOUT": "system",
+    "DECISION_SOFT_CAP": "system",
+    "DECISION_HARD_CAP": "system",
+    "DECISION_LOG": "system",
     "SAPPHIRE_ROUTER_URL": "system",
     "SAPPHIRE_ROUTER_TENANT_ID": "system",
     "WEB_UI_HOST": "system",
@@ -254,6 +262,10 @@
     "SETUP_PENDING",
     "STT_FIREWORKS_API_KEY",
     "TTS_ELEVENLABS_API_KEY",
-    "EMBEDDING_API_KEY"
+    "EMBEDDING_API_KEY",
+    "DECISION_PROVIDER",
+    "DECISION_API_URL",
+    "DECISION_API_KEY",
+    "DECISION_LOG"
   ]
 }

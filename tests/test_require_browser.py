@@ -116,6 +116,7 @@ BROWSER_ONLY = {
     ('POST', '/api/llm/test/{provider_key}'),
     ('POST', '/api/llm/test-thinking/{provider_key}'),
     ('PUT', '/api/llm/providers/{provider_key}'),
+    ('POST', '/api/decision/detect'),                         # probes a saved server with its stored key
     ('POST', '/api/llm/custom-providers'),
     ('DELETE', '/api/llm/custom-providers/{provider_key}'),
     ('PUT', '/api/credentials/llm/{provider}'),                 # her key swapped for the caller's: her turns in their dashboard
@@ -387,6 +388,8 @@ CORE_SETTINGS_BROWSER_ONLY = {
     # 4T-0: three credentials that are plain settings (a swapped key puts her speech in the caller's account)
     'STT_FIREWORKS_API_KEY', 'TTS_ELEVENLABS_API_KEY', 'EMBEDDING_API_KEY',
     'LOCAL_MIC_PERSON',                                         # R4-8c: whose voice turns this computer's mic's are
+    # core decisions: where decision states go, its key, and the log of them on disk
+    'DECISION_PROVIDER', 'DECISION_API_URL', 'DECISION_API_KEY', 'DECISION_LOG',
 }
 
 

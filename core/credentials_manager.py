@@ -699,6 +699,7 @@ class CredentialsManager:
         'STT_FIREWORKS_API_KEY': 'stt_fireworks',
         'TTS_ELEVENLABS_API_KEY': 'tts_elevenlabs',
         'EMBEDDING_API_KEY': 'embedding',
+        'DECISION_API_KEY': 'decision',
     }
 
     def _migrate_service_api_keys(self):

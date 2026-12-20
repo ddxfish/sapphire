@@ -1852,6 +1852,52 @@ def test_a_silent_scene_has_its_own_time_and_a_shot_can_begin_after_words(mv, mo
     assert not p["moved"]
 
 
+def test_the_tempo_times_the_silences_and_the_speech_and_a_scene_can_have_its_own(mv, monkeypatch):
+    import yaml
+    from plugins.videomaker.engine import spec, episode
+    v = talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE)
+    lines = lambda: json.loads((mv.lib.work_dir(name) / "voice" / "lines.json").read_text())
+    gaps = lambda ls: [round(b["start"] - a["end"], 2) for a, b in zip(ls, ls[1:])]
+    def edit(old, new, upto="song"):
+        text, r = mv.jobs.read(name); assert old in text; mv.jobs.save(name, text.replace(old, new), was=r)
+        st = run(mv, name, upto); assert st["status"] == "done", st.get("error"); return lines()
+    st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    nat = lines(); assert gaps(nat) == [0.58, 0.45, 1.2, 0.32]             # natural, with nothing written: about half a second between two people
+    once = edit("  - fishy: Sapph, that you?\n", "  - fishy: Sapph, that you?\n    pause: 1.0\n")
+    assert gaps(once) == [1.0, 0.45, 1.2, 0.32]                            # nothing is filmed yet, so nothing is held in place: every silence is as asked
+    st = run(mv, name); assert st["status"] == "done", st.get("error")     # now it is filmed
+    held = edit("    pause: 1.0\n", "    pause: 2.0\n")
+    assert gaps(held)[0] == 2.0 and gaps(held)[2:] == gaps(once)[2:]       # the silence that was changed is exact, and what comes after it moved by whole thirds of a
+    assert all(abs((b["start"] - a["start"]) * 3 - round((b["start"] - a["start"]) * 3)) < 0.01 for a, b in zip(once[2:], held[2:]))      # second: the same plan, moved
+    slow = edit("sound:\n", "sound:\n  tempo: slow\n")
+    assert gaps(slow) == [2.0, 0.7, 1.6, 0.5]                              # slow, filmed or not: to the hundredth how every episode was laid before there was a tempo
+    n = len(v.calls); quick = edit("  tempo: slow\n", "  tempo: quick\n")
+    assert gaps(quick) == [2.0, 0.25, 0.9, 0.18] and len(v.calls) == n     # quick, and nobody spoke again: the same performance,
+    assert all(abs((q["end"] - q["start"]) * 1.1 - (s["end"] - s["start"])) < 0.03 for q, s in zip(quick, slow))      # a tenth quicker (a line's own pace and the person's still count)
+    one = edit("  tempo: quick\n", ""); one = edit("  - scene: Controls\n", "  - scene: Controls\n    tempo: quick\n")
+    assert gaps(one) == [2.0, 0.45, 1.2, 0.18]                             # one scene quick: the scene before it is talked as the episode is
+    sp = spec.load(name); assert [r.get("tempo") for r in sp["script"]] == [None, "natural", "natural", "natural", "quick", "quick", "quick"] and sp["sound"]["tempo"] == "natural"
+    d = yaml.safe_load(spec.dump(spec.raw(mv.jobs.read(name)[0]))); assert {"scene": "Controls", "tempo": "quick"} in d["script"] and all("tempo" not in x for x in d["script"] if "scene" not in x)
+    with pytest.raises(mv.lib.Wrong) as e: spec.parse(EPISODE.replace("sound:\n", "sound:\n  tempo: brisk\n").replace("  - scene: Controls\n", "  - scene: Controls\n    tempo: allegro\n"), "t")
+    assert "sound.tempo: one of quick, natural, slow" in str(e.value) and "script[5]: tempo: one of" in str(e.value)
+    assert episode.gap({"say": "Well...", "who": "a", "pause": None, "tempo": "slow"}, {"who": "b"}) == 1.0 and episode.gap({"say": "No.", "who": "a", "pause": 2.5, "tempo": "quick"}, {"who": "b"}) == 2.5      # a pause of its own wins
+
+
+def test_a_quick_answer_is_cut_to_with_no_hidden_lead_and_somebody_who_goes_on_speaking_keeps_theirs(mv):
+    from plugins.videomaker.engine import spec, plan, voice
+    text = ("title: T\nscript:\n  - a: Did you take the last one?\n  - b: No. Absolutely not. I would never do that.\n  - a: You did. I can see it on your face right now.\n  - a: And another thing. You never ask first.\n"
+            "cast:\n  a: {voice: x, who: a woman}\n  b: {voice: y, who: a man}\nshots:\n  - {name: asks, at: Did you, frame: 'A close-up of {a}.', action: She speaks.}\n"
+            "  - {name: denies, at: No Absolutely, frame: 'A close-up of {b}.', action: He speaks.}\n  - {name: sure, at: You did, frame: 'A close-up of {a}.', action: She speaks.}\n"
+            "  - {name: more, at: And another, frame: 'A wider shot of {a}.', action: She speaks.}\n")
+    sp = spec.parse(text, "t"); t, words, at = 0.6, [], []
+    for r in sp["script"]:                                              # laid as the voice stage lays a quick talk: a quarter of a second between any two lines
+        d = 0.3 * len(r["say"].split()); words += voice._spread(r["say"], t, t + d); at.append(t); t += d + 0.25
+    p = plan.build(sp, words, t + 3); by = {x["shot"]: x for x in p["takes"]}
+    assert by["denies"]["lead"] == 0 and by["sure"]["lead"] == 0 and not p["moved"]                # somebody else's last word is no reason to begin out of sight:
+    assert all(0.1 <= at[i] - by[n]["start"] <= 0.5 for i, n in ((1, "denies"), (2, "sure")))     # the cut falls just before the answer, on the grid
+    assert by["more"]["lead"] == 2.0                                                              # she is still talking when her own next shot begins: as in a song, she is filmed from 2 s before
+
+
 def test_the_form_keeps_an_episode_an_episode_and_a_pause_of_one_second(mv):
     import yaml
     from plugins.videomaker.engine import spec, episode
@@ -2307,6 +2353,26 @@ def test_a_first_voice_clip_is_made_by_sapphires_own_voice(mv, monkeypatch):
     with pytest.raises(mv.lib.Wrong, match="A voice named amy is here already"): voice.starter("", "amy")      # a clip is never laid over another: lines it spoke would stay in the old voice
     long = cv.put("Recording 2026-12-19 at 14.32.11 my voice sample", tone(), "one two three")
     assert len(long) <= 40 and long in cv.clips()                                                             # a name as long as the list shows: saved and then never listed, before
+
+
+def test_the_test_episode_is_made_in_two_of_the_voices_the_engine_has(mv, monkeypatch):
+    from plugins.videomaker.engine import spec, voice
+    said = {"voices": [{"voice_id": "af_heart", "name": "Heart"}, {"voice_id": "af_bella", "name": "Bella"}, {"voice_id": "bm_george", "name": "George"}], "why": ""}
+    monkeypatch.setattr(voice, "status", lambda: said); monkeypatch.setattr(voice, "engine", lambda: "")
+    asked = []; monkeypatch.setattr(mv.setup, "missing_words", lambda upto="video", name=None, talk=False: asked.append(talk) or "")
+    name = mv.jobs.test_episode(); sp = spec.load(name); assert asked == [True]                # asked as an episode: the song model is not among what it needs
+    assert name == "test_episode" and sp["kind"] == "episode" and [j["video"] for j in mv.jobs._queue()] == [name]
+    assert (sp["cast"]["mara"]["voice"], sp["cast"]["tom"]["voice"]) == ("af_heart", "bm_george") and sp["cast"]["tom"]["seen"] is False      # a man's voice for him where the names tell one
+    assert [s["name"] for s in sp["shots"]] == ["point", "keeper", "radio", "answer", "lamp", "steady", "home"]
+    assert mv.setup._talks(name) and not mv.setup._talks(new(mv))                              # an episode asks for no song model: its music is extra
+    piper = [{"voice_id": f"en_US-{n}-medium", "name": n} for n in ("hfc_female", "kristin", "hfc_male")]
+    assert mv.jobs._two(piper) == ("en_US-hfc_female-medium", "en_US-hfc_male-medium") and mv.jobs._two(piper[:2]) == ("en_US-hfc_female-medium", "en_US-kristin-medium")
+    said["voices"] = []; other = mv.jobs.test_episode()                                        # an engine that lists no voices: both speak in the one it has
+    assert other == "test_episode_2" and spec.load(other)["cast"]["mara"]["voice"] is None
+    said["why"] = "Sapphire has no voice turned on."
+    with pytest.raises(mv.lib.Wrong, match="no voice turned on"): mv.jobs.test_episode()
+    said["why"] = ""; monkeypatch.setattr(voice, "engine", lambda: "comfy:higgs")
+    with pytest.raises(mv.lib.Wrong, match="it has no voice yet"): mv.jobs.test_episode()
 
 
 def test_comfyui_desktop_on_its_own_port_is_found_and_taken_with_one_press(mv, monkeypatch):

@@ -8,6 +8,7 @@ import {
     handleModelSelectChange, runTestConnection
 } from '../../shared/llm-providers.js';
 import { showToast } from '../../shared/toast.js';
+import { decisionCapHtml, bindDecisionCaps } from '../../shared/decision-cap.js';
 import { responseError, fetchWithTimeout } from '../../shared/fetch.js';
 
 let generationProfiles = {};
@@ -63,6 +64,7 @@ export default {
         }
 
         refreshProviderKeyStatus(el);
+        bindDecisionCaps(el, ctx, k => _mapFor(ctx, k));
         el.querySelector('#llm-to-behavior')?.addEventListener('click', e => { e.preventDefault(); ctx.navigate('behavior'); });
 
         // Collapse toggle (core cards + custom edit accordions). Ignore clicks
@@ -366,7 +368,7 @@ function _renderCustomRow(k, c, i) {
                 </div>
             </div>
             <div class="provider-fields collapsed" data-open-on-arrive>
-                ${_providerFormHtml('pf-' + k, c, { mode: 'edit' })}
+                ${_providerFormHtml('pf-' + k, c, { mode: 'edit', key: k })}
             </div>
         </div>
     `;
@@ -547,6 +549,7 @@ function _providerFormHtml(prefix, config = {}, opts = {}) {
             extra_body: config.extra_body,
             extra_headers: config.extra_headers,
         })}
+        ${opts.key ? decisionCapHtml(opts.key, config) : ''}
         <div style="display:flex;gap:8px;align-items:center">
             ${isAdd ? `<button class="btn btn-primary btn-sm" id="${prefix}-save">Add</button>` : ''}
             ${isAdd

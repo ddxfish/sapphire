@@ -1986,7 +1986,7 @@ class PluginLoader:
             return None
 
     def _get_provider_registry(self, system_name: str):
-        """Get the provider registry for a system (tts, stt, embedding, llm)."""
+        """Get the provider registry for a system (tts, stt, embedding, llm, decision)."""
         try:
             if system_name == 'tts':
                 from core.tts.providers import tts_registry
@@ -2000,6 +2000,9 @@ class PluginLoader:
             elif system_name == 'llm':
                 from core.chat.llm_providers import provider_registry
                 return provider_registry
+            elif system_name == 'decision':
+                from core.decisions import decision_registry
+                return decision_registry
         except ImportError as e:
             logger.error(f"[PLUGINS] Failed to import {system_name} provider registry: {e}")
         return None
@@ -2095,7 +2098,9 @@ class PluginLoader:
             registry = self._get_provider_registry(system_name)
             if registry:
                 live = self._LIVE_PROVIDERS.get(system_name)
-                if registry.get_active_key() == prov_key and (forget or not live):
+                if registry.get_active_key() == prov_key and system_name in self._LOOKUP_PROVIDERS and not forget:
+                    pass        # looked up at every call: the choice stays, nothing live to detach
+                elif registry.get_active_key() == prov_key and (forget or not live):
                     # Wrapped like every sibling leg: this used to import a
                     # name that doesn't exist (`settings_manager`) and blow
                     # the whole unload half-way whenever the disabled plugin
@@ -2755,6 +2760,10 @@ class PluginLoader:
         "stt": ("STT_PROVIDER", lambda s: getattr(s, "whisper_client", None),
                 "switch_stt_provider"),
     }
+
+    # Systems whose provider is looked up from its setting at every call
+    # (core/decisions): a reload keeps the choice and has nothing to rebind.
+    _LOOKUP_PROVIDERS = ("decision",)
 
     @staticmethod
     def _live_system():

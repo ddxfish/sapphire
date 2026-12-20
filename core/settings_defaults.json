@@ -163,6 +163,17 @@
     "EMBEDDING_API_KEY": ""
   },
 
+  "decision": {
+    "DECISION_PROVIDER": "none",
+    "DECISION_API_URL": "",
+    "DECISION_API_KEY": "",
+    "DECISION_MODEL": "",
+    "DECISION_TIMEOUT": 5.0,
+    "DECISION_SOFT_CAP": 120,
+    "DECISION_HARD_CAP": 600,
+    "DECISION_LOG": false
+  },
+
   "sapphire_router": {
     "SAPPHIRE_ROUTER_URL": "",
     "SAPPHIRE_ROUTER_TENANT_ID": ""

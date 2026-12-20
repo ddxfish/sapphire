@@ -1,5 +1,5 @@
 /**
- * Reusable provider selector for service tabs (STT, TTS, Embeddings).
+ * Reusable provider selector for service tabs (STT, TTS, Embeddings, Decisions).
  *
  * Each service tab declares:
  *   providerKey   – setting key (e.g. 'STT_PROVIDER')
@@ -31,6 +31,7 @@ export async function mergeRegistryProviders(tabConfig) {
         'TTS_PROVIDER': '/api/tts/providers',
         'STT_PROVIDER': '/api/stt/providers',
         'EMBEDDING_PROVIDER': '/api/embedding/providers',
+        'DECISION_PROVIDER': '/api/decision/providers',
     };
     const url = apiMap[tabConfig.providerKey];
     if (!url) return tabConfig;

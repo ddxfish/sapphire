@@ -1,5 +1,7 @@
 # 2.18.0 - v3 Bridge
 - Includes all prepwork needed to go to and back from v3
+- Added decision engine to core
+- Twilio pass can be TOTP (authenticator)
 # 2.17.14 - Time machine invented
 ## Dec 11, 2026
 - Can roll back to older sapphire versions

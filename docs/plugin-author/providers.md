@@ -1,6 +1,6 @@
 # Provider Plugins
 
-Plugins can register custom providers for Sapphire's core inference systems: **TTS**, **STT**, **Embedding**, and **LLM**. When a provider plugin is enabled, it appears in the system's settings dropdown alongside core providers.
+Plugins can register custom providers for Sapphire's core inference systems: **TTS**, **STT**, **Embedding**, **LLM**, and **Decision**. When a provider plugin is enabled, it appears in the system's settings dropdown alongside core providers.
 
 ## Supported Systems
 
@@ -10,6 +10,7 @@ Plugins can register custom providers for Sapphire's core inference systems: **T
 | STT | `core.stt.providers.base.BaseSTTProvider` | `STT_PROVIDER` | Settings > STT |
 | Embedding | `core.embeddings.base.BaseEmbeddingProvider` | `EMBEDDING_PROVIDER` | Settings > Embedding |
 | LLM | `core.chat.llm_providers.base.BaseProvider` | `LLM_PROVIDERS` | Settings > LLM |
+| Decision | `core.decisions.BaseDecider` | `DECISION_PROVIDER` | Settings > Decisions |
 
 ## Quick Start
 
@@ -293,6 +294,33 @@ class MyProvider(BaseProvider):
     def chat_completion_stream(self, messages, tools=None, generation_params=None): ...
     def format_tool_result(self, tool_call_id, function_name, result) -> dict: ...
 ```
+
+### Decision — `BaseDecider`
+
+A decision engine answers closed questions (yes/no, pick one, a rating) with probabilities. Most plugins don't provide one, they *call* the door (see [DECISIONS.md](../DECISIONS.md#for-plugin-authors)). To ship an engine of your own (a different server protocol, an in-process model), subclass `core.decisions.BaseDecider` and declare it under `capabilities.providers.decision`:
+
+```python
+from core.decisions import BaseDecider, DecisionError
+from core.decisions.base import finish
+
+class MyDecider(BaseDecider):
+    PROVIDER_ID = 'my-decider'
+    supports_images = False          # None = unknown (try), False = refused before the call
+
+    def url(self):                   # where the state's words go; '' = in this process
+        return 'http://127.0.0.1:9000'
+
+    def decide(self, state, questions, images, timeout):
+        # questions: {id: {'type': 'noul'|'choice'|'score', 'instructions', 'options'|'levels'|'true'/'false'}}
+        # images: [(mime, base64)]. Return {id: finish(q, probs=...|p_true=..., confidence=...)}.
+        # Raise DecisionError('honest words') when you can't answer.
+        ...
+```
+
+- The class must subclass `BaseDecider` (anything else is refused at registration), and its key must not start with `llm:` (that prefix is the LLM page's ⚖ engines).
+- Build answers with `finish()`: it derives the pick, the expected score and the top probability from YOUR probabilities, so every engine answers in one shape.
+- `url()` decides privacy: a private chat's state never goes to a URL off this machine and its network. In-process (`''`) is always allowed.
+- The registry builds your class with no arguments, and the active one is looked up at every call: a reload of your plugin keeps the user's choice, with no restart.
 
 ## Settings Integration
 

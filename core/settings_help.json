@@ -376,6 +376,38 @@
     "short": "API key for remote server (optional)",
     "long": "Sent as Bearer token. Leave blank if your server has no auth."
   },
+  "DECISION_PROVIDER": {
+    "short": "Which decision engine answers decisions",
+    "long": "A decision model answers yes/no, pick-one and rating questions with probabilities, in milliseconds, instead of writing text. Plugins call it; nothing in core uses it yet. A cloud engine is never used for a private chat's words."
+  },
+  "DECISION_API_URL": {
+    "short": "The decision server's address",
+    "long": "SystemOne: the server root or its /v1 (LM Studio http://127.0.0.1:1234/v1, llama.cpp, Ollama :11434). OpenAI-style: the API base (https://api.openai.com/v1, https://openrouter.ai/api/v1). Gemini: leave blank."
+  },
+  "DECISION_API_KEY": {
+    "short": "API key for the decision server (optional for local ones)",
+    "long": "Kept in the credentials store, never in settings.json. Bearer token, or Google's key for Gemini."
+  },
+  "DECISION_MODEL": {
+    "short": "The decision model's name",
+    "long": "A DECISION model, not a chat model: servers refuse decisions from chat models. E.g. d1-omni-2b, kev-4b, gemini-decision-2, gpt-6-luna. Detect on an LLM card lists what a local server has."
+  },
+  "DECISION_TIMEOUT": {
+    "short": "Seconds to wait for one decision",
+    "long": "A decision is usually 10-200 ms on a local GPU. Past this the caller gets no answer and uses its own fallback."
+  },
+  "DECISION_SOFT_CAP": {
+    "short": "Warn past this many cloud decisions a minute (0 = never)",
+    "long": "Counts cloud decision engines only (a local one costs nothing). Past it, a warning in the notification center, at most every ten minutes."
+  },
+  "DECISION_HARD_CAP": {
+    "short": "Refuse past this many cloud decisions a minute (0 = no cap)",
+    "long": "At the cap the engine refuses cloud decisions until the minute passes, so a runaway loop can't run up a bill. Callers get no answer and use their fallback."
+  },
+  "DECISION_LOG": {
+    "short": "Record every decision to user/decisions/ (off by default)",
+    "long": "One JSON line per decision (the state, the questions, the answers, who asked) in user/decisions/YYYY-MM.jsonl, for training a decision model on your own picks later. A private chat's decisions are never written."
+  },
   "LLM_MAX_HISTORY": {
     "short": "Maximum conversation messages to send (0 = unlimited)",
     "long": "How many past messages to send to LLM. Single messages count, not assistant/user pairs. Truncates earlier messages when exceeded. Set to 0 to disable message-based trimming and rely only on CONTEXT_LIMIT for token-based trimming."
