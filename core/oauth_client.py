@@ -1,25 +1,29 @@
 """Outbound OAuth 2.0 for core and plugins. All network calls are synchronous.
 
-Construct Client from trusted server-side configuration, using an immutable
-account id (new on delete/re-add). Resolve the acting person on EVERY call.
-A worker must enter acting.as_(owner, ...) before using a person's grant.
+Construct Client from trusted server-side configuration. Give each account a
+stable ID and assign a new ID if the account is deleted and added again.
+Client resolves the acting person on every call. Background workers must
+enter acting.as_(owner, ...) before using a person's grant.
 
 An authenticated, CSRF-protected route redirects to client.begin(request,
 redirect_uri). The registered GET route uses pending_account(consumer, request)
 to look up the still-enabled configuration and calls client.complete(request).
+
 Provider endpoints require HTTPS. Register a fixed callback without a query.
 For web or remote access, use the same HTTPS origin as the initiating Sapphire
 session so the browser returns its cookie. Reserve HTTP for native loopback
 redirects on the browser's machine (prefer 127.0.0.1 or [::1] to localhost).
 Use distinct callbacks for multiple issuers unless they supply the checked iss
-parameter. The browser never needs the client secret or tokens. Device sign-in
-and client credentials need no callback. Only the consumer knows where a bearer
-may be sent.
+parameter. Device sign-in and client credentials need no callback.
 
-Use access_token() per request, or pass the rejected token once after a 401.
-For idle renewal call access_token() when status().get('renew_at') is due. Disconnect before
-replacing configuration. Consent state and refresh locks are process-local.
-Run one worker per credential store. Saved grants survive a restart.
+Keep secrets and tokens out of the browser. The consumer decides where to
+send the bearer token. Call access_token() per request and pass the rejected
+token once after a 401. For idle renewal, call access_token() when the time
+in status().get('renew_at') arrives.
+
+Disconnect before replacing the configuration. Pending consent and refresh
+locks are process-local. Run one worker per credential store. Saved grants
+survive a restart.
 """
 import hashlib
 import json
@@ -64,8 +68,8 @@ def _url(url, *, query=False, allow_loopback_http=False):
     except ValueError:
         raise OAuthError("Invalid OAuth URL.") from None
 
-    if parts.scheme != 'https' and not (allow_loopback_http and parts.scheme == 'http'
-                                       and parts.hostname in ('127.0.0.1', '::1', 'localhost')):
+    loopback_http = parts.scheme == 'http' and parts.hostname in ('127.0.0.1', '::1', 'localhost')
+    if parts.scheme != 'https' and not (allow_loopback_http and loopback_http):
         raise OAuthError("OAuth requires HTTPS for this URL.")
     if parts.username is not None or port == 0:
         raise OAuthError("OAuth URLs cannot contain credentials or port zero.")
@@ -76,7 +80,8 @@ def _url(url, *, query=False, allow_loopback_http=False):
 
 def _origin(parts):
     """Compare origins without changing the registered issuer or redirect URI."""
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == 'https' else 80)
+    default_port = 443 if parts.scheme == 'https' else 80
+    return parts.scheme, parts.hostname, parts.port or default_port
 
 
 def _request(method, url, *, auth=None, **kwargs):
@@ -153,31 +158,44 @@ def discover(issuer):
     base = _url(issuer)
     origin = f'{base.scheme}://{base.netloc}'
     path = base.path.rstrip('/')
-    for url in (origin + '/.well-known/oauth-authorization-server' + path,
-                origin + path + '/.well-known/openid-configuration'):
+    metadata_urls = (
+        origin + '/.well-known/oauth-authorization-server' + path,
+        origin + path + '/.well-known/openid-configuration',
+    )
+    for url in metadata_urls:
         response = _request('GET', url)
         if response.status_code in (404, 405):
             continue
+
         data = _body(response)
         if response.status_code != 200 or data.get('issuer') != issuer:
             raise OAuthError("OAuth discovery failed or returned a different issuer.")
+
         endpoints = {}
         for name in ('token_endpoint', 'authorization_endpoint', 'registration_endpoint',
                      'device_authorization_endpoint', 'revocation_endpoint'):
-            if name in data:
-                value = _required(data, name)
-                target = _url(value, query=True)
-                if _origin(target) != _origin(base):
-                    raise OAuthError("Configure cross-origin OAuth endpoints explicitly.")
-                endpoints[name] = value
+            if name not in data:
+                continue
+            value = _required(data, name)
+            target = _url(value, query=True)
+            if _origin(target) != _origin(base):
+                raise OAuthError("Configure cross-origin OAuth endpoints explicitly.")
+            endpoints[name] = value
         _required(data, 'token_endpoint')
+
         methods = data.get('token_endpoint_auth_methods_supported', ['client_secret_basic'])
         pkce = data.get('code_challenge_methods_supported', ['S256'])
         if not isinstance(methods, list) or not isinstance(pkce, list):
             raise OAuthError("Invalid authorization server metadata.")
-        method = next((m for m in ('client_secret_basic', 'client_secret_post') if m in methods), '')
-        return Provider(issuer, **endpoints, secret_method=method, supports_s256='S256' in pkce,
-                        require_iss=data.get('authorization_response_iss_parameter_supported') is True)
+
+        preferred = ('client_secret_basic', 'client_secret_post')
+        secret_method = next((method for method in preferred if method in methods), '')
+        return Provider(
+            issuer, **endpoints,
+            secret_method=secret_method,
+            supports_s256='S256' in pkce,
+            require_iss=data.get('authorization_response_iss_parameter_supported') is True,
+        )
     raise OAuthError("Authorization server metadata unavailable.")
 
 
@@ -204,20 +222,22 @@ def _owner():
 
 def _session(request):
     csrf = request.session.get('csrf_token')
-    if not csrf or not acting.who() or acting.who().door != 'browser':
+    actor = acting.who()
+    if not csrf or not actor or actor.door != 'browser':
         raise OAuthError("Sign in from the same browser.")
     return hashlib.sha256(csrf.encode()).digest()
 
 
 def _callback(request):
-    q = request.query_params
-    if any(len(q.getlist(k)) > 1 for k in ('state', 'code', 'iss', 'error')):
+    query = request.query_params
+    if any(len(query.getlist(name)) > 1 for name in ('state', 'code', 'iss', 'error')):
         raise OAuthError("Duplicate OAuth callback parameters.")
+
     # Browsers omit default ports. Match the origin and the exact path, then
     # send the original registered string (never the incoming URL) to the issuer.
     parts = _url(str(request.url.replace(path='', query='')), allow_loopback_http=True)
     path = request.scope.get('raw_path') or request.url.path.encode()
-    return q.get('state'), _session(request), _origin(parts), path
+    return query.get('state'), _session(request), _origin(parts), path
 
 
 def pending_account(consumer, request):
@@ -225,15 +245,33 @@ def pending_account(consumer, request):
     _, owner = _owner()
     binding = _callback(request)
     with _pending_lock:
-        for (who, name, account), flow in _pending.items():
-            if (who == owner and name == consumer and flow.get('callback') == binding
-                    and flow['until'] > time.monotonic()):
+        for (flow_owner, flow_consumer, account), flow in _pending.items():
+            if flow_owner != owner or flow_consumer != consumer:
+                continue
+            if flow.get('callback') == binding and flow['until'] > time.monotonic():
                 return account
     raise OAuthError("Invalid or expired sign-in.")
 
 
+def _authorization_extras(endpoint, extra):
+    """Keep provider options without letting them override OAuth parameters."""
+    extras = parse_qsl(urlsplit(endpoint).query, keep_blank_values=True)
+    extras.extend((extra or {}).items())
+    reserved = {
+        'client_id', 'client_secret', 'scope', 'resource', 'request', 'request_uri',
+        'response_type', 'response_mode', 'redirect_uri', 'state', 'code_verifier',
+        'code_challenge', 'code_challenge_method',
+    }
+    for name, value in extras:
+        if not isinstance(name, str) or name in reserved or not isinstance(value, str):
+            raise OAuthError("Invalid or conflicting authorization parameter.")
+        reserved.add(name)
+    return extras
+
+
 @dataclass(frozen=True)
 class Client:
+    """Shared configuration for one account. Each operation uses the acting person's grant."""
     consumer: str
     account: str
     provider: Provider
@@ -242,7 +280,8 @@ class Client:
     resource: str = ''    # RFC 8707
 
     def __post_init__(self):
-        if not all(isinstance(s, str) and 0 < len(s) <= 200 for s in (self.consumer, self.account)):
+        identifiers = (self.consumer, self.account)
+        if not all(isinstance(name, str) and 0 < len(name) <= 200 for name in identifiers):
             raise OAuthError("A consumer and stable account id are required.")
         if not isinstance(self.client_id, str) or not isinstance(self.scope, str):
             raise OAuthError("Client id and scope must be strings.")
@@ -261,23 +300,35 @@ class Client:
         url = self.provider.registration_endpoint
         if not url:
             raise OAuthError("Provide a registered client ID.")
-        payload = dict(client_name='Sapphire ' + self.consumer, redirect_uris=[redirect_uri],
-                       grant_types=['authorization_code', 'refresh_token'], response_types=['code'],
-                       token_endpoint_auth_method='none')
+
+        payload = {
+            'client_name': 'Sapphire ' + self.consumer,
+            'redirect_uris': [redirect_uri],
+            'grant_types': ['authorization_code', 'refresh_token'],
+            'response_types': ['code'],
+            'token_endpoint_auth_method': 'none',
+        }
         if self.scope:
             payload['scope'] = self.scope
+
         response = _request('POST', url, json=payload)
         data = _body(response)
-        if (response.status_code not in (200, 201) or data.get('token_endpoint_auth_method') != 'none'
+        if (response.status_code not in (200, 201)
+                or data.get('token_endpoint_auth_method') != 'none'
                 or data.get('redirect_uris') != [redirect_uri]):
             raise OAuthError("Public client registration failed.")
         return _required(data, 'client_id')
 
     def _params(self):
-        return {k: v for k, v in [('scope', self.scope), ('resource', self.resource)] if v}
+        params = {}
+        if self.scope:
+            params['scope'] = self.scope
+        if self.resource:
+            params['resource'] = self.resource
+        return params
 
     def begin(self, request, redirect_uri, *, secret='', extra=None):
-        """Start browser consent. Extra authorization parameters can request e.g. offline access."""
+        """Return the consent URL. Use extra for provider options such as offline access."""
         session = _session(request)
         target = _url(redirect_uri, allow_loopback_http=True)
         endpoint = self.provider.authorization_endpoint
@@ -285,29 +336,30 @@ class Client:
             raise OAuthError("Browser sign-in requires an authorization endpoint and S256 PKCE.")
         if secret and not (self.client_id and self.provider.secret_method):
             raise OAuthError("A client secret requires a registered confidential client.")
-        extras = parse_qsl(urlsplit(endpoint).query, keep_blank_values=True) + list((extra or {}).items())
-        reserved = {'client_id', 'client_secret', 'scope', 'resource', 'request', 'request_uri',
-                    'response_type', 'response_mode', 'redirect_uri', 'state', 'code_verifier',
-                    'code_challenge', 'code_challenge_method'}
-        for name, value in extras:
-            if not isinstance(name, str) or name in reserved or not isinstance(value, str):
-                raise OAuthError("Invalid or conflicting authorization parameter.")
-            reserved.add(name)
+
+        extras = _authorization_extras(endpoint, extra)
+        base_url = endpoint.split('?', 1)[0]
         slot = self._slot()
         with slot.lock:
-            cid = self.client_id or self._register(redirect_uri)
-            client = WebApplicationClient(cid)
+            client_id = self.client_id or self._register(redirect_uri)
+            client = WebApplicationClient(client_id)
             verifier = client.create_code_verifier(64)
             state = generate_token(43)
-            params = dict(redirect_uri=redirect_uri, state=state, code_challenge_method='S256',
-                          code_challenge=client.create_code_challenge(verifier, 'S256'), **self._params())
-            base = add_params_to_uri(endpoint.split('?', 1)[0], extras)
-            url = client.prepare_request_uri(base, **params)
+            url = client.prepare_request_uri(
+                add_params_to_uri(base_url, extras),
+                redirect_uri=redirect_uri,
+                state=state,
+                code_challenge_method='S256',
+                code_challenge=client.create_code_challenge(verifier, 'S256'),
+                **self._params(),
+            )
+
             callback = (state, session, _origin(target), (target.path or '/').encode())
             slot.remember(600, callback=callback, redirect_uri=redirect_uri, verifier=verifier,
-                          client_id=cid, secret=secret)
+                          client_id=client_id, secret=secret)
+
             # URL builders can strip a literal trailing semicolon from a path.
-            return endpoint.split('?', 1)[0] + '?' + urlsplit(url).query
+            return base_url + '?' + urlsplit(url).query
 
     def complete(self, request):
         """Consume a browser callback exactly once. No tokens in the return value."""
@@ -316,24 +368,28 @@ class Client:
         with slot.lock:
             flow = slot.pending('callback', binding)
             slot.cancel()
+
             query = request.query_params
-            if (self.provider.require_iss or 'iss' in query) and query.get('iss') != self.provider.issuer:
+            check_issuer = self.provider.require_iss or 'iss' in query
+            if check_issuer and query.get('iss') != self.provider.issuer:
                 raise OAuthError("Unexpected OAuth issuer.")
             if 'error' in query or not query.get('code'):
                 raise OAuthError("Authorization declined.")
+
             grant = dict(client_id=flow['client_id'], secret=flow['secret'])
             self._exchange(slot, grant, code=query['code'],
                            redirect_uri=flow['redirect_uri'], code_verifier=flow['verifier'])
 
     def _post(self, endpoint, grant, data):
-        auth = None
-        cid, secret = grant['client_id'], grant['secret']
-        if not cid or (secret and not self.provider.secret_method):
+        client_id, secret = grant['client_id'], grant['secret']
+        if not client_id or (secret and not self.provider.secret_method):
             raise OAuthError("Unsupported OAuth client credentials.")
+
+        auth = None
         if secret and self.provider.secret_method == 'client_secret_basic':
-            auth = (quote_plus(cid), quote_plus(secret))
+            auth = (quote_plus(client_id), quote_plus(secret))
         else:
-            data['client_id'] = cid
+            data['client_id'] = client_id
             if secret:
                 data['client_secret'] = secret
         return _request('POST', endpoint, auth=auth, data=data)
@@ -342,10 +398,10 @@ class Client:
         """Obtain a client credentials grant for the acting person."""
         if not secret:
             raise OAuthError("Service accounts require a client secret.")
+        grant = dict(client_id=self.client_id, secret=secret, service=True)
         slot = self._slot()
         with slot.lock:
-            self._exchange(slot, dict(client_id=self.client_id, secret=secret, service=True),
-                           **self._params())
+            self._exchange(slot, grant, **self._params())
             slot.cancel()
 
     def begin_device(self, request, *, secret=''):
@@ -354,6 +410,7 @@ class Client:
         endpoint = self.provider.device_authorization_endpoint
         if not endpoint:
             raise OAuthError("Device authorization is unavailable.")
+
         slot = self._slot()
         grant = dict(client_id=self.client_id, secret=secret)
         with slot.lock:
@@ -361,14 +418,22 @@ class Client:
             data = _body(response)
             if response.status_code != 200:
                 raise OAuthError("Device authorization failed.")
-            url = _required(data, 'verification_uri')
-            _url(url, query=True)
+
+            verification_uri = _required(data, 'verification_uri')
+            _url(verification_uri, query=True)
             user_code = _required(data, 'user_code')
             interval = _seconds(data.get('interval', 5))
             lifetime = _seconds(data.get('expires_in'))
-            slot.remember(lifetime, device=session, grant=grant, code=_required(data, 'device_code'),
+            device_code = _required(data, 'device_code')
+            slot.remember(lifetime, device=session, grant=grant, code=device_code,
                           interval=interval, next_poll=time.monotonic() + interval)
-            return dict(verification_uri=url, user_code=user_code, expires_in=lifetime, interval=interval)
+
+            return {
+                'verification_uri': verification_uri,
+                'user_code': user_code,
+                'expires_in': lifetime,
+                'interval': interval,
+            }
 
     def poll_device(self, request):
         """Return seconds until the next poll, or zero when connected. Never sleep here."""
@@ -379,6 +444,7 @@ class Client:
             wait = flow['next_poll'] - time.monotonic()
             if wait > 0:
                 return wait
+
             try:
                 result = self._exchange(slot, flow['grant'], device_code=flow['code'])
             except Unavailable:
@@ -388,6 +454,7 @@ class Client:
             except OAuthError:
                 slot.cancel()
                 raise
+
             if result is None:
                 slot.cancel()
                 return 0
@@ -396,54 +463,76 @@ class Client:
             flow['next_poll'] = time.monotonic() + flow['interval']
             return flow['interval']
 
-    def _exchange(self, slot, grant, **params):
-        # Keep OAuthLib's mutable protocol state local to this exchange. Client
-        # authentication and the network request belong to Sapphire's _post.
-        if self.resource:
-            params['resource'] = self.resource
-        refreshing = 'refresh_token' in params
-        client_type = DeviceClient if 'device_code' in params else WebApplicationClient
+    @staticmethod
+    def _token_form(grant, params):
+        """Build the grant fields with a fresh OAuthLib client for each exchange."""
+        client_id = grant['client_id']
         if grant.get('service'):
-            client_type = BackendApplicationClient
-        client = client_type(grant['client_id'])
-        if refreshing:
+            client = BackendApplicationClient(client_id)
+        elif 'device_code' in params:
+            client = DeviceClient(client_id)
+        else:
+            client = WebApplicationClient(client_id)
+
+        # _post adds the client credentials using the provider's configured method.
+        if 'refresh_token' in params:
             body = client.prepare_refresh_body(**params)
         else:
             body = client.prepare_request_body(include_client_id=False, **params)
-        response = self._post(self.provider.token_endpoint, grant, dict(parse_qsl(body, keep_blank_values=True)))
+        return dict(parse_qsl(body, keep_blank_values=True))
+
+    def _exchange(self, slot, grant, **params):
+        """Save a successful grant or return the device polling instruction."""
+        if self.resource:
+            params['resource'] = self.resource
+        refreshing = 'refresh_token' in params
+        form = self._token_form(grant, params)
+        response = self._post(self.provider.token_endpoint, grant, form)
         data = _body(response)
-        if response.status_code != 200 or 'error' in data:
-            error = data.get('error')
-            if response.status_code == 400 and 'device_code' in params and error in ('authorization_pending', 'slow_down'):
+
+        if response.status_code == 200 and 'error' not in data:
+            self._apply_token(grant, data, refreshing=refreshing)
+            slot.save(grant)
+            return None
+
+        error = data.get('error')
+        if response.status_code == 400:
+            if 'device_code' in params and error in ('authorization_pending', 'slow_down'):
                 return error
-            if error in ('temporarily_unavailable', 'server_error'):
-                raise Unavailable("Authorization service unavailable.")
-            if response.status_code == 400 and error == 'invalid_grant' and refreshing:
+            if refreshing and error == 'invalid_grant':
                 slot.delete()
                 raise SignInRequired("Refresh grant refused. Sign in again.")
-            raise OAuthError("OAuth token request refused.")
+        if error in ('temporarily_unavailable', 'server_error'):
+            raise Unavailable("Authorization service unavailable.")
+        raise OAuthError("OAuth token request refused.")
+
+    def _apply_token(self, grant, data, *, refreshing):
+        """Validate the bearer token and update the grant before saving it."""
         access = _required(data, 'access_token')
-        if _required(data, 'token_type').lower() != 'bearer' or not re.fullmatch(r'[A-Za-z0-9._~+/-]+=*', access):
+        token_type = _required(data, 'token_type').lower()
+        if token_type != 'bearer' or not re.fullmatch(r'[A-Za-z0-9._~+/-]+=*', access):
             raise OAuthError("Invalid bearer token.")
+
         # RFC 6749 §§5.1 and 6. A refresh requests the original grant, even
         # if an intervening access token carried narrower permissions.
-        scope = grant.get('original_scope') if refreshing else self.scope or None
+        scope = grant.get('original_scope') if refreshing else (self.scope or None)
         if 'scope' in data:
             scope = _required(data, 'scope')
             _validate_scope(scope)
         if not refreshing:
             grant['original_scope'] = scope
         grant['granted_scope'] = scope
+
         if 'refresh_token' in data and not grant.get('service'):
             grant['refresh'] = _required(data, 'refresh_token')
+
         expires = renew = None
         if 'expires_in' in data:
             lifetime = _seconds(data['expires_in'])
             expires = time.time() + lifetime
             if grant.get('service') or grant.get('refresh'):
-                renew = expires - min(60, lifetime * .15)
+                renew = expires - min(60, lifetime * 0.15)
         grant.update(access=access, expires=expires, renew=renew)
-        slot.save(grant)
 
     def status(self):
         """No network requests or secrets. Times are Unix seconds.
@@ -455,17 +544,23 @@ class Client:
             grant = slot.load()
             if not grant:
                 return {'connected': False}
+
             expired = grant['expires'] is not None and time.time() >= grant['expires']
-            return dict(connected=not expired or bool(grant['renew']), expires_at=grant['expires'],
-                        renew_at=grant['renew'], service=bool(grant.get('service')),
-                        requested_scope=self.scope, granted_scope=grant.get('granted_scope'))
+            return {
+                'connected': not expired or bool(grant['renew']),
+                'expires_at': grant['expires'],
+                'renew_at': grant['renew'],
+                'service': bool(grant.get('service')),
+                'requested_scope': self.scope,
+                'granted_scope': grant.get('granted_scope'),
+            }
 
     def access_token(self, *, rejected=None):
         """Renew when due or after a 401, coalescing concurrent failures for the old token."""
         return self._token(rejected=rejected)
 
     def refresh(self):
-        """Force one renewal, leaving a valid non-renewable token alone."""
+        """Force renewal. Raise OAuthError without deleting a non-renewable grant."""
         return self._token(force=True)
 
     def _token(self, *, rejected=None, force=False):
@@ -474,17 +569,22 @@ class Client:
             grant = slot.load()
             if not grant:
                 raise SignInRequired("Sign in required.")
+
             deadline = grant['renew'] or grant['expires']
-            if force or grant['access'] == rejected or (deadline is not None and time.time() >= deadline):
-                if grant.get('service'):
-                    self._exchange(slot, grant, **self._params())
-                elif grant.get('refresh'):
-                    self._exchange(slot, grant, refresh_token=grant['refresh'])
-                elif force:
-                    raise OAuthError('This grant cannot be renewed.')
-                else:
-                    slot.delete()
-                    raise SignInRequired("Sign in required.")
+            needs_renewal = (force or grant['access'] == rejected
+                             or (deadline is not None and time.time() >= deadline))
+            if not needs_renewal:
+                return grant['access']
+
+            if grant.get('service'):
+                self._exchange(slot, grant, **self._params())
+            elif grant.get('refresh'):
+                self._exchange(slot, grant, refresh_token=grant['refresh'])
+            elif force:
+                raise OAuthError("This grant cannot be renewed.")
+            else:
+                slot.delete()
+                raise SignInRequired("Sign in required.")
             return grant['access']
 
     def disconnect(self, *, revoke=False):
@@ -500,6 +600,7 @@ class Client:
                 slot.delete()
             if not grant:
                 return
+
             url = self.provider.revocation_endpoint
             if not url:
                 raise OAuthError("Disconnected locally. Revocation is unavailable.")
@@ -527,7 +628,9 @@ class _Slot:
             if grant['binding'] == self.binding:
                 return grant
             if for_revocation:
-                raise OAuthError("Disconnected locally. Configuration changed, skipping remote revocation.")
+                raise OAuthError(
+                    "Disconnected locally. Configuration changed, skipping remote revocation."
+                )
         except (credentials_manager.DecryptionError, ValueError, TypeError, KeyError):
             raise OAuthError("Cannot read the saved OAuth grant.") from None
         return None
@@ -548,7 +651,8 @@ class _Slot:
     def remember(self, lifetime, **flow):
         with _pending_lock:
             now = time.monotonic()
-            for key in [k for k, f in _pending.items() if f['until'] <= now]:
+            expired = [key for key, pending in _pending.items() if pending['until'] <= now]
+            for key in expired:
                 del _pending[key]
             _pending[self.key] = dict(flow, binding=self.binding, until=now + lifetime)
 
