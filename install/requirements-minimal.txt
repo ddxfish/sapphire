@@ -2,11 +2,13 @@
 # Pin fastapi<1.0 to avoid breaking Starlette changes
 # FastAPI manages its own starlette dep — don't install starlette separately
 fastapi>=0.109.0,<1.0.0
+pydantic>=2.11.0,<3.0.0
 uvicorn[standard]>=0.27.0
 python-multipart>=0.0.6
 jinja2>=3.1.0
 itsdangerous>=2.1.0
 cryptography>=41.0.0
+oauthlib>=4.0.1,<5.0.0
 
 # LLM API Client — <3: see root requirements.txt (2026-09-20 release check)
 openai>=1.12.0,<3.0.0
