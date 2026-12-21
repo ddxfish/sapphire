@@ -1107,6 +1107,26 @@ def test_a_still_of_one_person_drawn_from_her_two_cards_says_there_is_one_of_her
     assert "exactly one woman in the picture" in verse and not any("exactly one" in p for p in prompts if "No people" in p)
 
 
+def test_a_place_people_are_in_is_drawn_once_and_every_still_set_there_is_drawn_from_it(mv, monkeypatch):
+    import yaml
+    from plugins.videomaker.engine import spec
+    talk(mv, monkeypatch); text = EPISODE.replace("  room: a dim station module\n", "  room:\n    card: yes\n    what: a dim station module\n")
+    name = mv.jobs.create("Empty Universe", text); sp = spec.load(name); assert sp["rooms"] == ["room"] and sp["places"]["room"] == "a dim station module" and not sp["pics"]
+    assert yaml.safe_load(spec.dump(spec.raw(text)))["places"]["room"] == {"what": "a dim station module", "card": True}      # the form keeps it
+    st = run(mv, name, "stills"); assert st["status"] == "done", st.get("error")
+    runs = [g for g in mv.c.runs if "enc" in g]; prompts = [g["enc"]["inputs"]["prompt"] for g in runs]
+    card = [p for p in prompts if p.startswith("The whole of a dim station module, empty. The camera stands at the front of it and looks back")]
+    assert len(card) == 2 and "Nobody is in the picture" in card[0]                               # the place, empty, drawn from its words: two drafts, since a wrong one is in every still after it
+    v = mv.jobs.view(name); assert len(v["rooms"]["room"]["drafts"]) == 2 and v["rooms"]["room"]["picked"] == 1      # shown on the page, to pick or draw again
+    hello = next(g for g in runs if g["enc"]["inputs"]["prompt"].startswith("A close-up of the woman from image 1"))
+    assert "in a dim station module (the very place shown in image 2: the same walls" in hello["enc"]["inputs"]["prompt"] and sum(n["class_type"] == "LoadImage" for n in hello.values()) == 2      # her card, then the room's
+    speaker = next(g for g in runs if g["enc"]["inputs"]["prompt"].startswith("A close-up of an intercom"))
+    assert "the very place shown in image 1" in speaker["enc"]["inputs"]["prompt"]                # a picture with nobody in it is drawn from the room too
+    n = len(mv.c.runs); run(mv, name, "stills"); assert len(mv.c.runs) == n                       # kept: nothing is drawn twice
+    plain = mv.jobs.create("Empty Universe", EPISODE); run(mv, plain, "stills")                   # a place that is only a sentence: as it always was
+    assert not [p for p in [g["enc"]["inputs"]["prompt"] for g in mv.c.runs[n:] if "enc" in g] if "the very place" in p or p.startswith("The whole of")] and not mv.jobs.view(plain)["rooms"]
+
+
 # -- models a person already has, Get everything, damaged downloads ----------------------------------------------------
 
 def test_a_model_the_person_has_under_another_name_or_in_a_subfolder_is_used_and_never_fetched(mv, tmp_path):
@@ -1792,7 +1812,7 @@ def test_an_episode_is_spoken_planned_filmed_and_mixed_and_a_second_run_makes_no
     say = {t["shot"]: t["stretches"][0]["prompt"] for t in p["takes"]}
     assert "Hey, Fishy" in say["hello"] and "Sapph, that you" not in say["hello"] and "smiles" not in say["hello"] and "speaking" in say["hello"]
     assert "Nobody in the picture speaks" in say["listens"] and "My engines" not in say["listens"]
-    assert "The screen now shows the words SHUTTLES 0" in say["zero"] and "at a console" in say["zero"]     # the picture it was made from, and what is now different
+    assert say["zero"].startswith('A woman says, the words clear, her lips and jaw moving with every syllable: "Zero.') and "SHUTTLES" not in say["zero"] and "at a console" not in say["zero"]      # a take somebody speaks in: who speaks, the words, what happens. The picture is given, and told again in words the face did not speak
     graphs = mv.c.runs; edits = [g for g in graphs if any("Change only this: the screen now shows" in str(n.get("inputs", {}).get("prompt", "")) for n in g.values())]
     assert len(edits) >= 1 and any(n["class_type"] == "LoadImage" for n in edits[0].values())       # the edit is drawn from the other shot's picture
     films = [g for g in graphs if any(n["class_type"] == "SaveVideo" for n in g.values())]
@@ -1805,6 +1825,7 @@ def test_an_episode_is_spoken_planned_filmed_and_mixed_and_a_second_run_makes_no
     assert (mv.lib.video_dir(name) / f"{name}.srt").read_text().count("-->") == 5                 # each line a subtitle
     n_runs, n_calls = len(mv.c.runs), len(v.calls)
     st = run(mv, name); assert st["status"] == "done" and len(mv.c.runs) == n_runs and len(v.calls) == n_calls
+    row = next(x for x in mv.jobs.listing() if x["name"] == name); assert row["made"] and row["at"] > 1e9      # when it was made, for the list: what tells two videos of one title apart
 
 
 def test_one_changed_line_is_spoken_again_alone_and_only_what_hears_it_is_filmed_again(mv, monkeypatch):
@@ -1845,7 +1866,7 @@ def test_a_silent_scene_has_its_own_time_and_a_shot_can_begin_after_words(mv, mo
     text = text.replace("    at: Okay\n    cutaway: 2\n", "    after: tow cable\n    cutaway: 2\n") + "  - name: credits\n    at: End\n    still: sky\n    action: Nothing moves.\n"
     name = mv.jobs.create("Empty Universe", text); st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
     p = json.loads((mv.lib.work_dir(name) / "plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}; line = {l["text"]: l for l in p["lines"]}
-    assert by["sky"]["start"] == 0 and 6 <= by["speaker"]["start"] <= line["Sapph, that you?"]["start"]            # the opening is silence, and has its own shot
+    assert by["sky"]["start"] == 0 and 6 <= by["speaker"]["start"] <= line["Sapph, that you?"]["start"] + 0.07     # the opening is silence, and has its own shot (cut to within two frames of the words)
     end = line["Zero. Okay. The tow cable."]["end"]
     assert by["credits"]["start"] >= end and p["end"] - by["credits"]["start"] >= 8                              # and so has the ending
     assert end <= p["over"][0]["start"] <= end + 0.7                                                              # the screen answers once she has said it
@@ -1883,19 +1904,198 @@ def test_the_tempo_times_the_silences_and_the_speech_and_a_scene_can_have_its_ow
     assert episode.gap({"say": "Well...", "who": "a", "pause": None, "tempo": "slow"}, {"who": "b"}) == 1.0 and episode.gap({"say": "No.", "who": "a", "pause": 2.5, "tempo": "quick"}, {"who": "b"}) == 2.5      # a pause of its own wins
 
 
-def test_a_quick_answer_is_cut_to_with_no_hidden_lead_and_somebody_who_goes_on_speaking_keeps_theirs(mv):
+def test_a_take_somebody_speaks_in_is_told_who_speaks_and_not_the_picture_again(mv):
+    """Object 47, episode 2: half of the talk had no lip-sync. The film model was told each still again in words (the
+    room in full, the face as drawn, 'her lips closed') and filmed faces that did not speak; with only those words
+    gone 16 of 19 dead takes spoke (2026-12-20). An episode planned before keeps its words: other words are other takes."""
+    from plugins.videomaker.engine import spec, plan, voice
+    text = ("title: T\nscript:\n  - a: Did you take the last one?\n  - b: No. Absolutely not.\n  - a: You did.\n  - b: Fine. I did.\n"
+            "cast:\n  a: {voice: x, who: 'a woman in her thirties, red hair', look: a green coat}\n  b: {voice: y, noun: man, who: 'an old man, white beard', look: a grey suit}\n"
+            "places:\n  hall: 'the long hall of an old house, a row of tall windows down one side, a worn red carpet'\n"
+            "shots:\n  - {name: empty, at: 0, frame: 'A wide view of {hall}, empty.', action: Dust drifts.}\n  - {name: asks, at: Did you, frame: 'A close-up of {a} in {hall}, her lips closed.', action: 'She looks at {b} in {hall}.'}\n"
+            "  - {name: denies, at: No Absolutely, frame: 'A close-up of {b} in {hall}.', action: He shakes his head.}\n"
+            "  - {name: both, at: You did, frame: 'A two-shot of {a} on the left and {b} on the right in {hall}.', action: They face each other.}\n"
+            )
+    sp = spec.parse(text, "t"); t, words = 4.0, []
+    for r in sp["script"]: d = 0.4 * len(r["say"].split()); words += voice._spread(r["say"], t, t + d); t += d + 0.6
+    words_all = words
+    old = {x["shot"]: x["stretches"][0]["prompt"] for x in plan.build(sp, words, t + 8)["takes"]}
+    sp["cuts"] = "near"; near = {x["shot"]: x["stretches"][0]["prompt"] for x in plan.build(sp, words, t + 8)["takes"]}
+    sp["cuts"] = "lean"; p = plan.build(sp, words, t + 8); lean = {x["shot"]: x["stretches"][0]["prompt"] for x in p["takes"]}
+    for was in (old, near): assert "a row of tall windows" in was["asks"] and "her lips closed" in was["asks"] and "a green coat" in was["asks"]      # as it always was
+    assert lean["asks"].startswith('A woman says, the words clear, her lips and jaw moving with every syllable: "Did you take the last one?" She looks at an old man in the long hall of an old house.')
+    assert lean["denies"].startswith('A man says, the words clear, his lips and jaw moving') and "Audio: a man speaking" in lean["denies"]
+    assert lean["both"].startswith('A woman and a man. The woman says: "You did." The man says: "Fine. I did." Whoever is speaking moves lips and jaw')
+    for v in (lean["asks"], lean["denies"], lean["both"]): assert "tall windows" not in v and "lips closed." not in v.split("Whoever")[0] and "green coat" not in v and "does not move or zoom" in v
+    assert [(x["shot"], x["start"], x["lead"]) for x in p["takes"]] == [(x["shot"], x["start"], x["lead"]) for x in plan.build({**sp, "cuts": "near"}, words, t + 8)["takes"]]      # only the words differ
+    assert "a row of tall windows" in lean["empty"] and lean["empty"] == near["empty"]              # nobody speaks in it: told its picture, as before
+    by = {x["name"]: x for x in sp["shots"]}; words = lambda: {x["shot"]: x["stretches"][0]["prompt"] for x in plan.build(sp, words_, t + 8)["takes"]}; words_ = words_all
+    sp["cuts"] = "near"; by["asks"]["lipwords"] = 1; w = words()                                   # an older episode, a shot whose mouth did not follow (jobs._relip): that shot alone is told in the new words
+    assert w["asks"] == lean["asks"] and w["denies"] == near["denies"] and w["both"] == near["both"]
+    ways = lambda: {x["shot"]: (x["stretches"][0]["prompt"], bool(x.get("close"))) for x in plan.build(sp, words_, t + 8)["takes"]}
+    by["asks"]["lipwords"] = by["both"]["lipwords"] = 2; w = ways()                                # its next try (plan.lipway): the same words, filmed from a closer cut of its picture
+    assert w["asks"] == (lean["asks"], True) and w["both"] == (lean["both"], False) and w["denies"] == (near["denies"], False)      # never two people: a cut on one face cuts the other out
+    by["asks"]["lipwords"] = by["both"]["lipwords"] = 3; w = ways()                                # the next: who speaks and the words, nothing of what happens
+    assert w["asks"][0].startswith('A woman says, the words clear, her lips and jaw moving with every syllable: "Did you take the last one?" The camera is locked off') and not w["asks"][1]
+    assert w["both"][0].startswith('A woman and a man. The woman says: "You did." The man says: "Fine. I did." Whoever is speaking') and "lips closed. The camera is locked off" in w["both"][0]
+    by["asks"]["lipwords"] = 4; assert ways()["asks"] == (lean["asks"], False)                       # and round again: as written (the job gives every try a new seed)
+    sp["cuts"] = "lean"; by["both"]["lipwords"] = 0                                                  # a new episode is in the lean words from the start: its first try is the closer cut
+    for n, want in ((0, (lean["asks"], False)), (1, (lean["asks"], True)), (3, (lean["asks"], False))): by["asks"]["lipwords"] = n; assert ways()["asks"] == want
+    assert plan.lipway({"cuts": "near"}, {"who": ["a"], "lipwords": 0}) == (False, False, False) and plan.lipway({"cuts": "lean"}, {"who": ["a"], "lipwords": 2}) == (True, False, True)
+
+
+def test_the_checks_measure_whether_each_mouth_follows_its_own_voice_and_only_measure_a_take_once(mv, monkeypatch, tmp_path):
+    import types
+    import numpy as np
+    from plugins.videomaker.engine import check, lips
+    sp = {"kind": "episode", "work": tmp_path / "w", "dir": tmp_path / "v"}; (sp["work"] / "voice").mkdir(parents=True); sp["dir"].mkdir()
+    for w in ("a", "b"): (sp["work"] / "voice" / f"stem_{w}.wav").write_bytes(b"x")
+    take = lambda n, at, who, mute=False: {"name": n, "shot": n, "start": at, "who": who, "mute": mute, "stretches": [{"name": n, "secs": 4.0}]}
+    p = {"takes": [take("one", 0.0, ["a"]), take("two", 4.0, ["a", "b"]), take("quiet", 8.0, ["a"], True), take("room", 12.0, [])], "over": []}
+    assert check.lips(sp, p, "v.mp4") == (None, "the plugin's environment is not built")           # the fixture has no env
+    monkeypatch.setattr(mv.lib, "env_python", lambda: tmp_path / "python")
+    got, why = check.lips(sp, p, "v.mp4"); assert got is None and why == "the lip-sync check is not installed (it is optional: Settings, Judge tab)"      # said, never a guess, and no path of the person's
+    monkeypatch.setattr(mv.lib, "MODELS", tmp_path / "m"); (tmp_path / "m" / "lipsync").mkdir(parents=True)
+    for f in check.LIPS: (tmp_path / "m" / "lipsync" / f).write_bytes(b"x")
+    calls = []
+    def worker(cmd, **k):
+        ask = json.loads(cmd[3]); calls.append([t[0] for t in ask["takes"]]); assert cmd[1].endswith("lips.py") and all(Path(x[1]).name.startswith("stem_") for t in ask["takes"] for x in t[3])
+        ans = {"one": {"a": {"conf": 0.4, "shift": -3, "speech": 2.0, "parts": [0.4, 0.5], "seen": 1.0, "face": 0.15}},
+               "two": {"a": {"conf": 7.5, "shift": -2, "speech": 2.0, "parts": [7.5, 7.0], "seen": 1.0, "face": 0.2}, "b": {"conf": None, "seen": 0.2}}}
+        return types.SimpleNamespace(stdout=json.dumps({n: ans[n] for n in calls[-1]}), stderr="", returncode=0)
+    monkeypatch.setattr(subprocess, "run", worker)
+    sync, why = check.lips(sp, p, "v.mp4", {"one": 1.0, "two": 1.0}); assert why == "" and calls == [["one", "two"]] and set(sync) == {"one", "two"}      # the takes somebody speaks in, each with the voices of the people in it
+    bad, said = check.lip_lines(p, sync)
+    assert [b[0] for b in bad] == ["one"] and bad[0][1] == "a's mouth does not follow the voice in the take at 0.0 s (lip-sync 0.4 of 10, in sync from 4). The face is small (15% of the picture's height): lips rarely follow one under a quarter, so frame it closer"
+    assert said[0].startswith("lip-sync: 50% of the talk in sync, 50% not, over 2 takes. Film those shots again (the Video tab)") and said[1] == "lip-sync: no face found to measure in two"
+    half = {"one": {"a": {"conf": 4.0, "speech": 3.0, "parts": [1.1, 7.0, 0.6], "at": [0.4, 2.0, 5.1], "seen": 1.0, "face": 0.3}}, "two": {"a": {"conf": 0.2, "speech": 0.6, "parts": [0.2], "at": [1.0], "seen": 1.0, "face": 0.3},
+                                                                                                                              "b": {"conf": 9.0, "speech": 2.4, "parts": [9.0, 8.0], "at": [0.0, 2.0], "seen": 1.0, "face": 0.3}}}
+    bad, said = check.lip_lines(p, half)                                                             # a take that follows on the whole and leaves the voice for a second or two is said, with where; so is a short line
+    assert bad == [("one", "a's mouth leaves the voice for a while in the take at 0.0 s (0 s and 5 s into it)"), ("two", "a's mouth does not follow the voice in the take at 4.0 s (lip-sync 0.2 of 10, in sync from 4)")]
+    assert said[0].startswith("lip-sync: 57% of the talk in sync, 43% not, over 3 takes (a 28%, b 100%).")      # counted by the second of speech, and each speaker's own share
+    assert check.lip_scores(p, half) == {"one": 2.57, "two": 4.07}                                    # each second held between 0 and 6: one fine second does not hide a dead one
+    check.lips(sp, p, "v.mp4", {"one": 1.0, "two": 1.0}); assert len(calls) == 1                    # nothing was filmed again: nothing is measured again
+    check.lips(sp, p, "v.mp4", {"one": 2.0, "two": 1.0}); assert calls[-1] == ["one"]                # one take filmed again: that one
+    m = lips.mfcc(np.sin(np.arange(16000) * 2 * np.pi * 440 / 16000) * 8000)                          # the worker's sums need only numpy: a second of a tone, 13 numbers every hundredth of a second
+    assert m.shape == (99, 13) and abs(m[50, 0] - 19.066) < 0.01 and np.allclose(m[40], m[60], atol=0.2)
+    y = lips.resample(np.sin(np.arange(48000) * 2 * np.pi * 440 / 48000), 48000); assert len(y) == 16000 and abs(np.abs(y[2000:14000]).max() - 1.0) < 0.02
+
+
+def test_a_shot_whose_mouth_did_not_follow_is_filmed_again_another_way_and_the_take_that_follows_best_is_kept(mv, monkeypatch):
+    import zlib
+    from plugins.videomaker.engine import check, spec
+    talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE); real = check.look; script = []; seen = []; W = mv.lib.work_dir(name)
+    def look(sp, p, video, log=print):                                   # the checks, with the lip-sync a test says: ([shots whose mouth did not follow], {shot: how well})
+        out = real(sp, p, video, log); out["lips"], out["sync"] = script.pop(0) if script else ([], {}); n = mv.lib.read_json(W / "shots" / "hello.json"); t = next(t for t in p["takes"] if t["shot"] == "hello")
+        seen.append({"made": n.get("made"), "turn": n.get("turn"), "zero": mv.lib.read_json(W / "shots" / "zero.json").get("made"), "words": t["stretches"][0]["prompt"], "close": bool(t.get("close"))}); return out
+    monkeypatch.setattr(mv.jobs.check, "look", look)
+    films = lambda: sum(any(n["class_type"] == "SaveVideo" for n in g.values()) for g in mv.c.runs)
+    base = zlib.crc32(b"hello") % 1000000; seeds = lambda: [g["n1"]["inputs"]["noise_seed"] for g in mv.c.runs if "n1" in g and base <= g["n1"]["inputs"]["noise_seed"] < base + 9]
+    script += [(["hello"], {"hello": 1.0}), (["hello"], {"hello": 0.5}), (["hello"], {"hello": 1.0}), ([], {"hello": 5.0})]
+    st = run(mv, name); assert st["status"] == "done", st.get("error")
+    a, b, c, d = seen; assert st["lipdead"] == [] and st["lipsync"] == {"hello": 5.0}
+    assert (a["close"], b["close"], c["close"], d["close"]) == (False, True, False, False) and b["words"] == a["words"] == c["words"]      # the first try: the same words, from a closer cut of its picture
+    assert b["made"] != a["made"] and c["made"] == a["made"] and d["made"] not in (a["made"], b["made"])      # it followed worse: the take before went back. The second try stayed:
+    assert "She speaks." in a["words"] and "She speaks." not in d["words"] and st["lipwords"] == {"hello": 2} and st["liptried"] == {"hello": 2}      # another way again, nothing of what happens
+    assert [x["turn"] for x in seen] == [0, 1, 1, 2] and seeds() == [base, base + 1, base + 2] and all(x["zero"] == a["zero"] for x in seen)      # every try a new seed, and nobody else's shot filmed
+    assert any("hello: filmed again another way (1 of 3)" in l for l in st["log"]) and any("the take before followed the voice better in hello: it is put back" in l for l in st["log"]) and not (W / "kept").exists()
+    n = films(); script += [(["zero"], {"zero": 2.0, "hello": 5.0})]
+    st = run(mv, name); assert films() == n and st["lipdead"] == ["zero"] and mv.jobs.view(name)["relip"] == ["zero"]      # a later make: 'zero' was not filmed in it, so it is offered on the page, not tried
+    was = seen[-1]["zero"]; script += [(["zero"], {"zero": 1.0})] + [(["zero"], {"zero": 2.0}), (["zero"], {"zero": 0.0})] * 3 + [(["zero"], {"zero": 2.0})]
+    st = run(mv, name, shots_again=["zero"], lips=True); assert films() == n + 4 and not script         # the page's button: four tries, each worse than the take there
+    assert seen[-1]["zero"] == was and st["lipdead"] == ["zero"] and st["lipsync"]["zero"] == 2.0 and "zero" not in st["lipwords"] and st["liptried"]["zero"] == 4      # so that take is still the one in the video
+    script += [([], {"zero": 0.5})]; st = run(mv, name, shots_again=["zero"]); assert films() == n + 5 and seen[-1]["zero"] != was and st["lipwords"]["zero"] == 5      # Film again on the shot's own card: the person's will, the new take stays
+    mv.jobs.put(name, cuts="near", lipwords={}, liptried={}); sp = mv.jobs._split(name, spec.load(name))      # an older episode: its dead shot goes into the lean words first, then the same round
+    assert mv.jobs._relip(name, sp, {"hello", "speaker"}) == ["hello"] and mv.jobs.state(name)["lipwords"] == {"hello": 1}      # (never a shot with nobody in it)
+    assert mv.jobs._relip(name, sp, {"hello"}) == ["hello"] and mv.jobs._relip(name, sp, {"hello"}, {"hello": 1}) == ["hello"] and mv.jobs.state(name)["lipwords"] == {"hello": 1}      # a better take put back
+    assert mv.jobs._relip(name, sp, {"hello"}) == ["hello"] and mv.jobs.state(name)["lipwords"] == {"hello": 3}      # goes on to a way it has not had
+    mv.jobs.unlip(name, "hello"); assert mv.jobs.state(name)["lipwords"] == {"hello": 1}                # a person's "back to the whole picture": it keeps the lean words, which are why it speaks
+    mv.jobs.put(name, cuts="lean"); mv.jobs.unlip(name, "hello"); assert mv.jobs.state(name)["lipwords"] == {}
+
+
+def test_a_closer_cut_of_a_still_is_made_once_and_is_the_whole_still_when_no_face_is_found(mv, monkeypatch, tmp_path):
+    import os, types
+    from PIL import Image
+    from plugins.videomaker.engine import stills
+    pic = tmp_path / "stills" / "hello-1.png"; pic.parent.mkdir(); im = Image.new("RGB", (1344, 736), (10, 10, 10)); im.paste((200, 150, 120), (560, 150, 780, 420)); im.save(pic)
+    assert stills.closer(pic) == pic                                                                  # the fixture has no env to find a face in: the whole picture
+    calls = []; face = ["[0.5, 0.39, 0.37]"]
+    def worker(cmd, **k): calls.append(cmd); assert cmd[1].endswith("faces.py") and cmd[2].endswith("-1.png"); return types.SimpleNamespace(stdout=face[0], stderr="", returncode=0)
+    monkeypatch.setattr(mv.lib, "env_python", lambda: tmp_path / "python"); monkeypatch.setattr(subprocess, "run", worker)
+    out = stills.closer(pic); assert out == pic.parent / "close" / "hello-1.png" and Image.open(out).size == (1344, 736) and stills.drafts(pic.parent, "hello") == [pic]      # never taken for a draft
+    assert Image.open(out).getpixel((672, 300)) == (200, 150, 120) and Image.open(out).getpixel((540, 300)) == (200, 150, 120) and im.getpixel((540, 300)) == (10, 10, 10)      # the face, larger
+    assert stills.closer(pic) == out and len(calls) == 1                                               # made once for a picture as it is
+    os.utime(pic, (out.stat().st_mtime + 5,) * 2); stills.closer(pic); assert len(calls) == 2           # the picture drawn anew: its closer cut too
+    other = pic.with_name("zero-1.png"); im.save(other); face[0] = "null"; assert stills.closer(other) == other      # no face found in it: the whole picture
+
+
+def test_the_lip_sync_check_is_optional_and_its_files_are_brought_by_the_person(mv, monkeypatch, tmp_path):
+    import io, types, zipfile
+    from plugins.videomaker.engine import check
+    from plugins.videomaker import setup
+    monkeypatch.setattr(mv.lib, "MODELS", tmp_path / "m"); d = tmp_path / "m" / "lipsync"; lip, aud = check.LIPS
+    assert check.lips_have() == [] and check.measures({"kind": "episode"}) is False                    # not installed: nothing is measured, and nothing else minds
+    for bad in (("notes.txt", b"hello"), ("model.onnx", b"x" * 99)):
+        with pytest.raises(mv.lib.Wrong, match="not the lip-sync check's file"): check.lips_put(*bad)
+    with pytest.raises(mv.lib.Wrong, match="could not be opened"): check.lips_put("a.zip", b"PK\x03\x04 not a zip")
+    assert check.lips_put("C:\\Downloads\\" + lip, b"L" * 10) == {"have": [lip]} and (d / lip).read_bytes() == b"L" * 10      # one of the two, by its own name (no env here: tried at first use)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z: z.writestr("videomaker-lipsync/" + lip, b"l" * 20); z.writestr("videomaker-lipsync/" + aud, b"a" * 20); z.writestr("videomaker-lipsync/LICENSE.txt", "words"); z.writestr("../evil.onnx", b"e")
+    assert check.lips_put("videomaker-lipsync.zip", buf.getvalue()) == {"have": [lip, aud]} and sorted(p.name for p in d.iterdir()) == sorted([lip, aud])      # a zip of both: only those two are taken out of it
+    assert (d / lip).read_bytes() == b"l" * 20 and not (tmp_path / "m" / "evil.onnx").exists() and not (tmp_path / "evil.onnx").exists()
+    calls = []; answer = ['{"ok": true}']
+    def worker(cmd, **k): calls.append(cmd); return types.SimpleNamespace(stdout=answer[0], stderr="", returncode=0)
+    monkeypatch.setattr(mv.lib, "env_python", lambda: tmp_path / "python"); monkeypatch.setattr(subprocess, "run", worker)
+    assert check.lips_put(aud, b"A" * 30) == {"have": [lip, aud]} and calls[-1][1].endswith("lips.py") and calls[-1][2] == "--check" and check.measures({"kind": "episode"}) is True      # both here and an env: tried once
+    answer[0] = "Traceback: not a model"
+    with pytest.raises(mv.lib.Wrong, match="could not be read as the lip-sync model"): check.lips_put(aud, b"junk")
+    assert check.lips_have() == [lip, aud] and (d / aud).read_bytes() == b"A" * 30 and sorted(p.name for p in d.iterdir()) == sorted([lip, aud])      # what was just brought is not kept, and what was installed stays
+    assert check.lips_drop() == {"have": []} and check.lips_have() == [] and check.lips_drop() == {"have": []}
+
+
+def test_the_judge_leaves_the_mouth_to_the_lip_check_where_lip_sync_is_measured(mv, monkeypatch, tmp_path):
+    from plugins.videomaker.engine import check, spec
+    d, J = mv.director, mv.jobs.JUDGE
+    assert "mouth closed in every frame" in d.look("normal", True) and "mouth closed" not in d.look("normal", True, True) and "(3) a picture that is broken or melted. Small" in d.look("normal", True, True)
+    asked = J(8, "f", "a", True, "", talk=True, lips=True)
+    assert "measured apart from you: never flag the mouth" in asked and "so their lips move" not in asked and "mouth closed in every frame" not in asked
+    assert "every mouth stays closed" in J(8, "f", "a", False, "", talk=True, lips=True)             # a take nobody speaks in is not measured: a mouth that moves there is still the judge's
+    assert "so their lips move" in J(8, "f", "a", True, "", talk=True) and "mouth closed in every frame" in J(8, "f", "a", True, "")      # not measured (no files, or a song): as before
+    M = mv.jobs.MOUTH
+    assert all(M.search(x) for x in ("Her lips part and move as she speaks softly.", "He keeps a stern face, mouth moving slightly.", "She reads it aloud facing the camera.", "He whispers it."))
+    assert not any(M.search(x) for x in ("She keeps her brows drawn together, eyes locked on the camera.", "The square stays the same size, centered and still."))
+    assert check.measures({"kind": "song"}) is False and check.measures({"kind": "episode"}) is False       # the fixture has no env
+    monkeypatch.setattr(mv.lib, "env_python", lambda: tmp_path / "python"); monkeypatch.setattr(mv.lib, "MODELS", tmp_path / "m"); (tmp_path / "m" / "lipsync").mkdir(parents=True)
+    assert check.measures({"kind": "episode"}) is False
+    for x in check.LIPS: (tmp_path / "m" / "lipsync" / x).write_bytes(b"x")
+    assert check.measures({"kind": "episode"}) is True and check.measures({"kind": "song"}) is False
+    name = mv.jobs.create("Empty Universe", EPISODE); mv.jobs.put(name, cuts="near", fixes={"hello": ["Her lips move as she speaks.", "She looks at the camera."], "zero": ["His mouth opens."]})
+    sp = mv.jobs._split(name, spec.load(name)); act = lambda n: next(x["action"] for x in sp["shots"] if x["name"] == n)
+    assert act("hello").endswith("Her lips move as she speaks. She looks at the camera.")
+    assert mv.jobs._relip(name, sp, {"hello"}) == ["hello"]                                             # its words are moved on for its lips: what the judge wrote about the mouth comes off, here and for good
+    assert "lips move" not in act("hello") and act("hello").endswith("She looks at the camera.") and act("zero").endswith("His mouth opens.")
+    assert mv.jobs.state(name)["fixes"] == {"hello": ["She looks at the camera."], "zero": ["His mouth opens."]}
+
+
+def test_a_quick_answer_is_cut_to_with_no_hidden_lead_and_somebody_who_goes_on_speaking_keeps_theirs(mv, monkeypatch):
     from plugins.videomaker.engine import spec, plan, voice
     text = ("title: T\nscript:\n  - a: Did you take the last one?\n  - b: No. Absolutely not. I would never do that.\n  - a: You did. I can see it on your face right now.\n  - a: And another thing. You never ask first.\n"
             "cast:\n  a: {voice: x, who: a woman}\n  b: {voice: y, who: a man}\nshots:\n  - {name: asks, at: Did you, frame: 'A close-up of {a}.', action: She speaks.}\n"
             "  - {name: denies, at: No Absolutely, frame: 'A close-up of {b}.', action: He speaks.}\n  - {name: sure, at: You did, frame: 'A close-up of {a}.', action: She speaks.}\n"
             "  - {name: more, at: And another, frame: 'A wider shot of {a}.', action: She speaks.}\n")
     sp = spec.parse(text, "t"); t, words, at = 0.6, [], []
-    for r in sp["script"]:                                              # laid as the voice stage lays a quick talk: a quarter of a second between any two lines
-        d = 0.3 * len(r["say"].split()); words += voice._spread(r["say"], t, t + d); at.append(t); t += d + 0.25
+    for r, gap in zip(sp["script"], (0.25, 0.25, 0.0, 0.0)):            # laid as the voice stage lays a quick talk: a quarter of a second between two people; her last two lines run on
+        d = 0.3 * len(r["say"].split()); words += voice._spread(r["say"], t, t + d); at.append(t); t += d + gap
     p = plan.build(sp, words, t + 3); by = {x["shot"]: x for x in p["takes"]}
     assert by["denies"]["lead"] == 0 and by["sure"]["lead"] == 0 and not p["moved"]                # somebody else's last word is no reason to begin out of sight:
-    assert all(0.1 <= at[i] - by[n]["start"] <= 0.5 for i, n in ((1, "denies"), (2, "sure")))     # the cut falls just before the answer, on the grid
+    assert all(0.1 <= at[i] - by[n]["start"] <= 0.5 for i, n in ((1, "denies"), (2, "sure")))     # the cut falls before the answer, on the grid (the rule a video planned before 0.13 keeps)
     assert by["more"]["lead"] == 2.0                                                              # she is still talking when her own next shot begins: as in a song, she is filmed from 2 s before
+    sp["cuts"] = "near"; p = plan.build(sp, words, t + 3); by = {x["shot"]: x for x in p["takes"]}      # a new episode: the cut is moved up to the words
+    assert all(-0.07 <= at[i] - by[n]["start"] <= 0.27 for i, n in ((1, "denies"), (2, "sure"))) and by["denies"]["lead"] == 0 == by["sure"]["lead"] and by["more"]["lead"] == 2.0 and not p["moved"]
+    talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE); st = run(mv, name, "song"); assert st["status"] == "done", st.get("error")
+    assert mv.jobs.state(name)["cuts"] == "lean" and mv.jobs._split(name, spec.load(name))["cuts"] == "lean"      # kept with the video from its first plan on
+    st = mv.jobs.state(name); st.pop("cuts"); mv.lib.write_json(mv.lib.video_dir(name) / "state.json", st)        # an episode planned before there was a choice: it has a plan and no mark
+    assert mv.jobs._split(name, spec.load(name))["cuts"] == "early"; run(mv, name, "song"); assert mv.jobs.state(name)["cuts"] == "early"      # the old rule, for all its life
 
 
 def test_the_form_keeps_an_episode_an_episode_and_a_pause_of_one_second(mv):
@@ -1925,6 +2125,8 @@ def test_one_line_is_played_from_the_take_the_video_uses_and_a_new_take_replaces
     with pytest.raises(mv.lib.Wrong, match="not in the saved script"): mv.jobs.line(name, "sapph", "Words nobody wrote.")
     view = mv.jobs.view(name)
     assert view["talk"]["acts"] and [x["voice_id"] for x in view["talk"]["voices"]] == ["sapphire", "him"] and "Hello" in view["anchors"]["sections"]
+    track = view["talk"]["url"].split("/talk/")[1].split("?")[0]                                  # the voices alone as they were laid: the page plays it (Hear the talk)
+    assert track.startswith("talk_") and mv.jobs.file(name, "talk", track).parent.name == "voice" and mv.jobs.file(name, "talk", "stem_sapph.wav") is None
 
 
 def test_a_direction_the_voice_does_not_know_is_left_out_not_read_aloud(mv, monkeypatch):
@@ -2018,12 +2220,12 @@ def test_a_take_ends_on_the_picture_the_next_one_starts_from_when_it_is_the_same
     from plugins.videomaker.engine import plan
     v = talk(mv, monkeypatch)
     text = EPISODE.replace("  - name: screen\n", "  - name: back\n    at: Good\n    still: controls\n    action: She sits back.\n  - name: screen\n")
-    text = text.replace("  - sapph: Zero. Okay. The tow cable.\n", "  - sapph: Zero. Okay. The tow cable.\n  - sapph: Good. That will do for now, I think.\n")
+    text = text.replace("  - sapph: Zero. Okay. The tow cable.\n", "  - sapph: Zero. Okay. The tow cable.\n  - sapph: Good. That will do for now, I think.\n")      # she goes on speaking into the next picture, a third of a second between her lines: the cut falls in it
     name = mv.jobs.create("Empty Universe", text); st = run(mv, name); assert st["status"] == "done", st.get("error")
     p = json.loads((mv.lib.work_dir(name) / "plan.json").read_text()); by = {t["shot"]: t for t in p["takes"]}
     assert by["hello"]["into"] is None and by["listens"]["into"] is None                          # another picture: a cut
     assert by["controls"]["into"] == "zero" and "by the last frame it shows: The screen now shows the words SHUTTLES 0. Audio:" in by["controls"]["stretches"][-1]["prompt"].replace("the screen", "The screen")
-    assert by["zero"]["into"] == "controls" and "by the last frame it shows: A medium shot:" in by["zero"]["stretches"][-1]["prompt"]      # back to the picture it was drawn from
+    assert by["zero"]["into"] == "controls" and "the picture changes into the last frame it is given" in by["zero"]["stretches"][-1]["prompt"] and "A medium shot" not in by["zero"]["stretches"][-1]["prompt"]      # back to the picture it was drawn from: given as its last frame, and (a new episode) not told again in words
     assert "ends on the still zero" in plan.table(p)
     two = [g for g in mv.c.runs if any(n["class_type"] == "SaveVideo" for n in g.values()) and sum(n["class_type"] == "LoadImage" for n in g.values()) == 2]
     assert len(two) == 2                                                                          # each of the two is held at both ends: its own still, and the next one's
@@ -2052,7 +2254,8 @@ def test_the_judge_writes_words_for_the_next_try_and_a_person_may_take_them_off(
 def test_the_camera_moving_in_is_the_picky_judges_alone_and_no_shot_is_cut_for_it_otherwise(mv, monkeypatch):
     from core import image_describe
     from plugins.videomaker import director
-    talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE); mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen, asked = [], []
+    talk(mv, monkeypatch); name = mv.jobs.create("Empty Universe", EPISODE.replace("    how: determined\n", "    how: determined\n    pause: 3\n"))      # long enough that the credits (the last 8 s) begin after she has listened
+    mv.conf["judge"] = "eyes"; mv.conf["judge_redo"] = 1; seen, asked = [], []
 
     def ask(key, image, prompt, private, max_tokens):
         if "drafts, numbered" in prompt: return '{"best": 1, "ok": true, "why": ""}', "Eyes", ""
@@ -2355,18 +2558,30 @@ def test_a_first_voice_clip_is_made_by_sapphires_own_voice(mv, monkeypatch):
     assert len(long) <= 40 and long in cv.clips()                                                             # a name as long as the list shows: saved and then never listed, before
 
 
-def test_the_test_episode_is_made_in_two_of_the_voices_the_engine_has(mv, monkeypatch):
+def test_the_test_episode_is_made_in_two_of_the_voices_the_engine_has(mv, monkeypatch, tmp_path):
     from plugins.videomaker.engine import spec, voice
     said = {"voices": [{"voice_id": "af_heart", "name": "Heart"}, {"voice_id": "af_bella", "name": "Bella"}, {"voice_id": "bm_george", "name": "George"}], "why": ""}
     monkeypatch.setattr(voice, "status", lambda: said); monkeypatch.setattr(voice, "engine", lambda: "")
     asked = []; monkeypatch.setattr(mv.setup, "missing_words", lambda upto="video", name=None, talk=False: asked.append(talk) or "")
     name = mv.jobs.test_episode(); sp = spec.load(name); assert asked == [True]                # asked as an episode: the song model is not among what it needs
     assert name == "test_episode" and sp["kind"] == "episode" and [j["video"] for j in mv.jobs._queue()] == [name]
-    assert (sp["cast"]["mara"]["voice"], sp["cast"]["tom"]["voice"]) == ("af_heart", "bm_george") and sp["cast"]["tom"]["seen"] is False      # a man's voice for him where the names tell one
-    assert [s["name"] for s in sp["shots"]] == ["point", "keeper", "radio", "answer", "lamp", "steady", "home"]
+    assert (sp["cast"]["mara"]["voice"], sp["cast"]["tom"]["voice"]) == ("af_heart", "bm_george") and sp["cast"]["tom"]["seen"]      # a man's voice for him where the names tell one
+    assert len(sp["shots"]) == 13 and {s["still"] or s["name"] for s in sp["shots"]} == {"point", "mara", "tom", "boat", "shout", "lit", "lamp", "beam"}      # eight pictures, thirteen shots:
+    assert {s["name"]: s["edit"] for s in sp["shots"] if s["edit"]} == {"shout": "mara", "lit": "tom"}      # the quick scene has faces of its own, each the calm one changed (a shot that starts calm and then shouts reads as a reset)
+    assert [r.get("tempo") for r in sp["script"] if "scene" in r] == ["slow", "quick", None, None] and not [r for r in sp["script"] if "say" in r and r["pause"] is not None]      # slow, quick, then the episode's own: the tempo times it, no line has a pause
     assert mv.setup._talks(name) and not mv.setup._talks(new(mv))                              # an episode asks for no song model: its music is extra
     piper = [{"voice_id": f"en_US-{n}-medium", "name": n} for n in ("hfc_female", "kristin", "hfc_male")]
     assert mv.jobs._two(piper) == ("en_US-hfc_female-medium", "en_US-hfc_male-medium") and mv.jobs._two(piper[:2]) == ("en_US-hfc_female-medium", "en_US-kristin-medium")
+    clips = [{"voice_id": n, "name": n} for n in ("him", "leader", "sapph")]                    # voices that are clips carry no word of whose they are, and the first in the list is a man's:
+    assert mv.jobs._two(clips) == ("him", "leader") and mv.jobs._two(clips, {"him": 102.0, "leader": 93.0, "sapph": 195.0}) == ("sapph", "leader")      # by how high each is, she gets the woman's and he the lowest
+    assert mv.jobs._two(clips, {"him": 102.0, "leader": 0.0, "sapph": 0.0}) == ("him", "leader") and mv.jobs._two(piper, {"en_US-kristin-medium": 210.0}) == ("en_US-kristin-medium", "en_US-hfc_male-medium")
+    import numpy as np, soundfile as sf
+    from plugins.videomaker.engine import comfyvoice
+    for f0 in (105, 198):                                                                       # a voice-like tone: a fundamental and its overtones, in bursts as words are
+        t = np.arange(48000 * 4) / 48000; y = sum(np.sin(2 * np.pi * f0 * k * t) / k for k in range(1, 9)) * (np.sin(2 * np.pi * 2.5 * t) > -0.3) * 0.1
+        sf.write(tmp_path / f"tone{f0}.wav", y.astype("float32"), 48000); assert abs(comfyvoice.pitch(tmp_path / f"tone{f0}.wav") - f0) < f0 * 0.04
+    sf.write(tmp_path / "hiss.wav", (np.random.default_rng(1).standard_normal(48000 * 2) * 0.05).astype("float32"), 48000)
+    assert comfyvoice.pitch(tmp_path / "hiss.wav") == 0.0 and comfyvoice.pitch(tmp_path / "none.wav") == 0.0      # no voice in it, or no file: not told, and such a clip is not chosen by ear
     said["voices"] = []; other = mv.jobs.test_episode()                                        # an engine that lists no voices: both speak in the one it has
     assert other == "test_episode_2" and spec.load(other)["cast"]["mara"]["voice"] is None
     said["why"] = "Sapphire has no voice turned on."
