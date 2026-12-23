@@ -73,11 +73,11 @@ class Comfy:
     url, shown = "http://127.0.0.1:8188", "http://127.0.0.1:8188"
 
     def __init__(self, tmp):
-        self.tmp, self.runs, self.uploads, self.files, self.gate, self.models, self.paths = tmp, [], [], {}, None, {}, {}
+        self.tmp, self.runs, self.uploads, self.files, self.gate, self.models, self.paths, self.sent = tmp, [], [], {}, None, {}, {}, {}
         self.cancelled = []
 
     def put(self, data, name, mime=""):
-        self.uploads.append(name); return name
+        self.uploads.append(name); self.sent[name] = data; return name
 
     def has(self, folder): return list(self.models.get(folder, []))
     def folders(self): return dict(self.paths)
@@ -95,6 +95,13 @@ class Comfy:
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20", str(f)], check=True)
             self.files[name] = f.read_bytes()
             return {"1": {"audio": [{"filename": name, "subfolder": "videomaker", "type": "output"}]}}, []
+        if "RelayVSRConditioning" in kinds:                              # the sharpener: every frame of the piece it was sent, at the size asked for
+            src = self.tmp / "piece.mp4"; src.write_bytes(self.sent[graph["v"]["inputs"]["file"]]); name = f"sharp{n}.mp4"; f = self.tmp / name
+            got = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(src)], capture_output=True, text=True)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size={graph['fit']['inputs']['width']}x{graph['fit']['inputs']['height']}:rate=24", "-frames:v", got.stdout.strip().split(",")[0],
+                            "-pix_fmt", "yuv420p", str(f)], check=True)
+            self.files[name] = f.read_bytes()
+            return {"1": {"images": [{"filename": name, "subfolder": "video", "type": "output"}], "animated": [True]}}, []
         if "SaveVideo" in kinds:
             frames = graph["empty"]["inputs"]["length"]; name = f"clip{n}.mp4"; f = self.tmp / name
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=64x36:rate=24:duration={frames / 24:.4f}", "-pix_fmt", "yuv420p", str(f)], check=True)
@@ -127,7 +134,7 @@ def mv(monkeypatch, tmp_path):
     c.models = {"diffusion_models": ["qwen_image_2.1_int8_convrot.safetensors", shoot.ROLES["unet"][1][0]], "text_encoders": ["qwen3vl_8b_int8_convrot.safetensors", shoot.ROLES["clip"][1][0]],
                 "vae": ["qwen_image_2.1_vae_bf16.safetensors", shoot.ROLES["vvae"][1][0], shoot.ROLES["avae"][1][0]], "latent_upscale_models": [shoot.ROLES["up"][1][0]]}
     monkeypatch.setattr(comfy, "client", lambda: (c, {}))
-    monkeypatch.setattr(shoot, "W", 64); monkeypatch.setattr(shoot, "H", 36)
+    monkeypatch.setattr(shoot, "W", 64); monkeypatch.setattr(shoot, "H", 36); monkeypatch.setattr(shoot, "SMALL", (32, 18))
 
     def hear(files, langs=("en",)):
         for f in files: f.with_suffix(".words.json").write_text(json.dumps(WORDS))
@@ -447,11 +454,24 @@ def test_a_dark_line_the_drawer_leaves_along_an_edge_never_reaches_the_still(mv,
     assert out.size == (1344, 736) and abs(a[0].mean() - a[40].mean()) < 3
 
 
+def _live(g):
+    """What a graph's save node needs, as the ComfyUI plugin's live() says it."""
+    need, todo = set(), [k for k, n in g.items() if n["class_type"].startswith("Save")]
+    while todo:
+        k = todo.pop()
+        if k not in need: need.add(k); todo += [v[0] for v in g[k]["inputs"].values() if isinstance(v, list) and len(v) == 2 and v[0] in g]
+    return need or set(g)                                             # no save node it knows: the whole graph, as live() answers then
+
+
+READS = {"live": staticmethod(_live), "title": staticmethod(lambda g, n: g.get(n, {}).get("class_type", n)), "seed_inputs": staticmethod(lambda g: []),
+         "prompt_plan": staticmethod(lambda g, m=None: ([], []))}      # what maker() asks of the ComfyUI plugin to say what it found in a workflow
+
+
 def test_a_video_workflow_must_start_from_a_picture(mv, monkeypatch):
     from plugins.videomaker.engine import shoot
     flow = mv.tmp / "p.json"; flow.write_text("{}")
     cfm = type("cf", (), {"pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: ({}, {})), "kind": staticmethod(lambda g: "video"),
-                          "image_slots": staticmethod(lambda g, m: []), "controls": staticmethod(lambda g, m: [])})
+                          "image_slots": staticmethod(lambda g, m: []), "controls": staticmethod(lambda g, m: []), **READS})
     monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["video_workflow"] = "t2v"
     with pytest.raises(mv.lib.Wrong, match="takes no picture"): shoot.maker()
     cfm.image_slots = staticmethod(lambda g, m: ["3"]); cfm.controls = staticmethod(lambda g, m: [{"name": "Duration", "value": 6, "min": 1.5, "max": 24, "whole": False}])
@@ -468,7 +488,7 @@ def test_a_video_workflow_that_loads_a_sound_is_given_the_song_where_the_take_is
              "10": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["9", 0], "start_index": 12.5, "duration": 5}}}
     cfm = type("cf", (), {"pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: (graph, {})), "kind": staticmethod(lambda g: "video"),
                           "image_slots": staticmethod(lambda g, m: ["3"]), "controls": staticmethod(lambda g, m: [{"name": "Duration", "value": 5}]),
-                          "plan": staticmethod(lambda c, g, meta, *a: (json.loads(json.dumps(g)), [], None))})
+                          "plan": staticmethod(lambda c, g, meta, *a: (json.loads(json.dumps(g)), [], None)), **READS})
     monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["video_workflow"] = "s2v"
     m = shoot.maker()
     assert m["lips"] is True and m["lead"] is False and m["sound"] == ["9"] and "given the song" in m["note"]
@@ -484,6 +504,114 @@ def test_a_video_workflow_that_loads_a_sound_is_given_the_song_where_the_take_is
     assert not (mv.tmp / "verse.raw.wav").exists()
     monkeypatch.setattr(shoot, "sound", lambda g: [])
     assert shoot.maker()["lips"] is False
+
+
+MODES = {   # a workflow with two modes behind switches, as ComfyUI's own LTX-2.5 template has nine: a choice, a math node that reads it, either/or switches
+    "1": {"class_type": "LoadImage", "inputs": {"image": "saved.png"}}, "2": {"class_type": "LoadVideo", "inputs": {"file": "saved.mp4"}},
+    "5": {"class_type": "CustomCombo", "inputs": {"choice": "T2V", "index": 0, "option1": "T2V", "option2": "I2V"}},
+    "6": {"class_type": "ComfyMathExpression", "inputs": {"expression": "a == 1", "values.a": ["5", 1]}},
+    "7": {"class_type": "PrimitiveInt", "_meta": {"title": "Length (s)"}, "inputs": {"value": 13}}, "8": {"class_type": "PrimitiveInt", "inputs": {"value": 45}},
+    "10": {"class_type": "UNETLoader", "inputs": {"unet_name": "the_model.safetensors"}}, "11": {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": "not_on_this_disk.safetensors", "model": ["10", 0]}},
+    "20": {"class_type": "T2VBranch", "inputs": {"model": ["11", 0], "seconds": ["7", 0]}}, "21": {"class_type": "I2VBranch", "inputs": {"model": ["10", 0], "image": ["1", 0], "seconds": ["7", 0], "noise_seed": ["8", 0], "audio": None}},
+    "22": {"class_type": "GetVideoComponents", "inputs": {"video": ["2", 0]}},
+    "30": {"class_type": "ComfySwitchNode", "inputs": {"switch": ["6", 2], "on_false": ["20", 0], "on_true": ["21", 0]}},
+    "31": {"class_type": "ComfySwitchNode", "inputs": {"switch": ["99", 0], "on_false": ["30", 0], "on_true": ["30", 0]}},      # set by something nobody can read: it stays
+    "40": {"class_type": "SaveVideo", "inputs": {"video": ["31", 0]}}, "99": {"class_type": "SomebodysNode", "inputs": {}}}
+
+
+def test_a_persons_lines_are_written_into_their_workflow_and_the_branches_not_taken_are_left_out(mv):
+    from plugins.videomaker.engine import tweak
+    rows = tweak.lines("# her mode\n5.choice = I2V\n5.index = 1\n\n21.audio = [\"22\", 1]\n2.file = {songvideo}\n8.value = 7")
+    assert [r[1:] for r in rows] == [("5", "choice", None, "I2V"), ("5", "index", None, 1), ("21", "audio", None, ["22", 1]), ("2", "file", "songvideo", None), ("8", "value", None, 7)]
+    with pytest.raises(mv.lib.Wrong, match="line 2: write it as node.input = value"): tweak.lines("5.index = 1\nsteps 8")
+    with pytest.raises(mv.lib.Wrong, match=r"line 1: \{mood\} is not one of ours"): tweak.lines("5.index = {mood}")
+    g = json.loads(json.dumps(MODES)); assert set(tweak.fold(g, _live)) == set(MODES) - {"1", "2", "21", "22", "8", "30", "5", "6"} and g == MODES      # as saved it is text-to-video: the picture's branch is left out, and the file's graph is not touched
+    with pytest.raises(mv.lib.Wrong, match="line 1: this workflow has no node 77"): tweak.put(g, tweak.lines("77.steps = 8"))
+    with pytest.raises(mv.lib.Wrong, match=r"line 1: node 5 \(CustomCombo\) has no input 'mode'. It has: choice, index, option1, option2"): tweak.put(g, tweak.lines("5.mode = 1"))
+    tweak.put(g, rows); assert g["5"]["inputs"]["index"] == 1 and g["21"]["inputs"]["audio"] == ["22", 1] and g["2"]["inputs"]["file"] == "saved.mp4"      # one of ours waits for the take
+    f = tweak.fold(g, _live)
+    assert set(f) == {"1", "2", "7", "8", "10", "21", "22", "31", "40", "99"}                          # the other branch is gone, with the model only it loads and the nodes that chose; the switch nobody can read stays
+    assert f["31"]["inputs"]["on_true"] == ["21", 0] and "11" not in f and g["30"]["inputs"]["on_true"] == ["21", 0]
+    tweak.put(f, rows, {"songvideo": "take.mp4"}, late=True); assert f["2"]["inputs"]["file"] == "take.mp4"
+    tweak.put(f, tweak.lines("20.seconds = 3"), {}, late=True)                                           # a line for a node that was folded away is no fault the second time
+
+
+def test_a_workflow_fitted_by_lines_is_given_the_song_as_a_video_and_their_seed_has_the_last_word(mv, monkeypatch):
+    from plugins.videomaker.engine import shoot
+    flow = mv.tmp / "modes.json"; flow.write_text(json.dumps(MODES))
+    def plan(c, g, meta, name, prompt, seed, shape, extras, pics):
+        g = json.loads(json.dumps(g)); g["8"]["inputs"]["value"] = seed; g["7"]["inputs"]["value"] = (extras or {}).get("Length (s)", g["7"]["inputs"]["value"]); return g, [], None
+    cfm = type("cf", (), {**READS, "pick": staticmethod(lambda n: (n, str(flow))), "read": staticmethod(lambda p: (json.loads(Path(p).read_text()), {})), "kind": staticmethod(lambda g: "video"),
+                          "image_slots": staticmethod(lambda g, m: [k for k in g if g[k]["class_type"] == "LoadImage"]), "seed_inputs": staticmethod(lambda g: [("8", "value")] if "8" in g else []),
+                          "controls": staticmethod(lambda g, m: [{"name": "Length (s)", "value": 13, "min": 3, "max": 52, "whole": True}]), "plan": staticmethod(plan)})
+    monkeypatch.setattr(mv.comfy, "cf", lambda: cfm); mv.conf["video_workflow"] = "modes"
+    with pytest.raises(mv.lib.Wrong, match="takes no picture"): shoot.maker()                            # as saved: text-to-video
+    mv.conf["video_extra"] = "5.choice = I2V\n5.index = 1\n21.audio = [\"22\", 1]\n2.file = {songvideo}"
+    m = shoot.maker()
+    assert m["lips"] is True and m["fed"] == ["songvideo"] and m["sound"] == [] and "given the song" in m["note"] and m["length"] == {"name": "Length (s)", "frames": False, "min": 3, "max": 52, "whole": True}
+    assert m["reads"] == "As it is set, 10 of its 15 nodes run. Found in it: the picture (node 1, 'LoadImage'), the seed, the length ('Length (s)'), the song (your line). Not found: the prompt."
+    key = m["key"]; mv.conf["video_extra"] += "\n8.value = 7"; m = shoot.maker(); assert m["key"] != key      # their lines are part of what a take is made by
+    ran = []
+    monkeypatch.setattr(mv.comfy, "run", lambda g, video=False: ran.append(g) or [{"kind": "video", "filename": "v.mp4"}])
+    monkeypatch.setattr(mv.comfy, "fetch", lambda item, dest: Path(dest).write_bytes(b"mp4"))
+    song = mv.tmp / "song.flac"; subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20", str(song)], check=True)
+    still = mv.tmp / "still.png"; still.write_bytes(png())
+    shoot.own(m, "verse", 4.4, "She sings.", still, 123, mv.tmp / "verse.raw.mp4", song, 7.0)
+    g = ran[-1]
+    assert "11" not in g and "20" not in g and g["2"]["inputs"]["file"] == mv.c.uploads[-1] and mv.c.uploads[-1].endswith(".mp4") and g["21"]["inputs"]["audio"] == ["22", 1]
+    assert g["8"]["inputs"]["value"] == 7 and g["7"]["inputs"]["value"] == 5                           # their seed, not the take's; the length in whole seconds, never shorter than the take
+    assert not list(mv.tmp.glob("verse.raw.*wav")) and not list(mv.tmp.glob("verse.raw.song*"))
+    shoot.own(m, "quiet", 4.0, "She waits.", still, 1, mv.tmp / "quiet.raw.mp4", None, 0.0, True)       # a take with no sound of its own: silence goes where their line asks for the song
+    assert ran[-1]["2"]["inputs"]["file"].endswith(".mp4") and ran[-1]["2"]["inputs"]["file"] != g["2"]["inputs"]["file"]
+    mv.conf["video_extra"] = "5.index = 1\n77.steps = 8"
+    with pytest.raises(mv.lib.Wrong, match="Extra settings, line 2: this workflow has no node 77"): shoot.maker()
+
+
+def test_a_shot_filmed_again_keeps_the_take_before_and_one_button_goes_back_and_forth(mv):
+    name = new(mv); run(mv, name); d = mv.lib.work_dir(name) / "shots"; p = mv.lib.read_json(mv.lib.work_dir(name) / "plan.json")
+    pieces = [n for n, _ in mv.jobs._pieces(p, "chorus")]; film = lambda: [(d / f"{n}.tail0.png").read_bytes() for n in pieces]; note = lambda: mv.lib.read_json(d / f"{pieces[0]}.json")
+    assert pieces and mv.jobs.view(name)["shots"]["chorus"]["before"] is False
+    with pytest.raises(mv.lib.Wrong, match="no take of 'chorus' from before"): mv.jobs.queue(name, back=["chorus"])
+    first = film(); run(mv, name, shots_again=["chorus"]); second = film()
+    assert second != first and note()["turn"] == 1 and mv.jobs.view(name)["shots"]["chorus"]["before"] is True and mv.jobs.view(name)["shots"]["verse"]["before"] is False
+    made = len(mv.c.runs); st = run(mv, name, back=["chorus"])
+    assert len(mv.c.runs) == made and film() == first and note()["turn"] == 1 and "adopt" not in note() and st["status"] == "done"      # nothing is filmed: the take before is in the video again
+    assert any("back to the take before: chorus" in x for x in st["log"]) and mv.jobs.view(name)["shots"]["chorus"]["before"] is True
+    run(mv, name); assert len(mv.c.runs) == made and film() == first                                     # and it stays, make after make
+    run(mv, name, back=["chorus"]); assert len(mv.c.runs) == made and film() == second                   # the same button: the other take again
+    run(mv, name, shots_again=["chorus"]); third = film()
+    assert len(mv.c.runs) == made + len(pieces) and note()["turn"] == 2 and third not in (first, second)  # filmed once more: a seed neither had, and the take before is now the second
+    run(mv, name, back=["chorus"]); assert film() == second
+    job = {"video": name, "upto": "video", "stills": [], "shots": [], "chat": "", "id": "sameagain", "back": ["chorus"]}
+    mv.jobs._run(dict(job)); assert film() == third
+    mv.jobs._run(dict(job)); assert film() == third                                                      # the same job taken up again after a restart does not go back twice
+
+
+def test_close_and_medium_shots_filmed_small_are_sharpened_in_pieces_and_the_video_is_the_full_picture(mv, monkeypatch):
+    """RelayVSR x2, optional. Tried 2026-12-21: a medium shot filmed at 1280x704 comes out as sharp as one filmed at
+    1920x1088; a full-body face stays soft. A whole take at twice its size is more frames than a 32 GB computer holds."""
+    from plugins.videomaker.engine import shoot
+    monkeypatch.setattr(mv.c, "stats", lambda: {"system": {"ram_total": 32 * 2 ** 30}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": 15 * 2 ** 30}]})
+    monkeypatch.setattr(shoot, "PIECE", 48)
+    name = new(mv); mv.conf["sharpen"] = True; d = mv.lib.work_dir(name) / "shots"
+    size = lambda: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(mv.lib.final(name))], capture_output=True, text=True).stdout.strip()
+    ups = lambda: [g for g in mv.c.runs if any(n["class_type"] == "RelayVSRConditioning" for n in g.values())]
+    m = shoot.maker(); c = mv.setup.check()
+    assert m["sharp"] is None and m["out"] == (32, 18) and "its two files are not in ComfyUI yet" in m["note"]      # switched on, not fetched: videos are made without it
+    assert c["sharp"]["on"] and c["sharp"]["applies"] and not c["sharp"]["ok"] and c["sharp"]["gb"] == 5.3 and [f["folder"] for f in c["sharp"]["files"]] == ["diffusion_models", "vae"] and "Apache-2.0" in c["licence"]["sharp"]
+    run(mv, name); assert size() == "32,18" and not ups()
+    mv.c.models["diffusion_models"].append(shoot.VSR["unet"][1][0]); mv.c.models["vae"].append(shoot.VSR["vae"][1][0])
+    m = shoot.maker(); assert m["sharp"] == {"unet": shoot.VSR["unet"][1][0], "vae": shoot.VSR["vae"][1][0]} and m["out"] == (64, 36) and m["size"] == (32, 18) and m["key"] == ":small" and mv.setup.check()["sharp"]["ok"]
+    made = len(mv.c.runs); st = run(mv, name); p = mv.lib.read_json(mv.lib.work_dir(name) / "plan.json")
+    sharp = sorted(f.name[:-len(".sharp.mp4")] for f in d.glob("*.sharp.mp4")); want = sorted(s["name"] for t in p["takes"] if t["shot"] in ("verse", "chorus") for s in t["stretches"])
+    assert st["status"] == "done" and size() == "64,36" and sharp == want and len(mv.c.runs) - made == len(ups())    # no take is filmed again for it: only the close and the medium shot go through, the room and the clock do not
+    assert len(ups()) > len(want) and all(g["fit"]["inputs"]["width"] == 64 and g["m"]["inputs"]["unet_name"] == shoot.VSR["unet"][1][0] for g in ups())      # in pieces, each a job of its own
+    assert any("sharpened" in x for x in st["log"]) and not list(d.glob("_sharp_*"))
+    made = len(mv.c.runs); run(mv, name); assert len(mv.c.runs) == made and size() == "64,36"                       # made once for each film
+    run(mv, name, shots_again=["chorus"]); assert len(ups()) > 0 and len(mv.c.runs) > made + 1                    # a take filmed again is sharpened again
+    made = len(mv.c.runs); mv.conf["sharpen"] = False; run(mv, name); assert len(mv.c.runs) == made and size() == "32,18"      # switched off: the films as they were shot, nothing made
+    monkeypatch.setattr(mv.c, "stats", lambda: {"system": {"ram_total": 123 * 2 ** 30}, "devices": [{"vram_total": 32 * 2 ** 30}]}); mv.conf["sharpen"] = True
+    m = shoot.maker(); assert m["sharp"] is None and m["out"] == (64, 36) and m["key"] == "" and mv.setup.check()["sharp"]["applies"] is False      # the full picture needs none
 
 
 def test_ltx_2_3_is_the_same_film_loaded_from_its_own_files_and_asks_for_no_account(mv):
@@ -540,6 +668,11 @@ def test_she_writes_makes_looks_and_is_told_when_it_ends(mv, tool):
     assert ok and "test_song" in text
     text, ok = tool("video_redo", name=name, shots=["verse"])
     assert ok and mv.jobs._queue()[0]["shots"] == ["verse"] and mv.jobs._queue()[0]["upto"] == "video"
+    job = mv.jobs._queue().pop(0); mv.jobs._save_queue([]); mv.jobs._run(job)
+    text, ok = tool("video_redo", name=name, shots=["chorus"], what="before")              # only a shot that was filmed again has a take before
+    assert not ok and "no take of 'chorus' from before" in text
+    text, ok = tool("video_redo", name=name, shots=["verse"], what="before")
+    assert ok and "Nothing is filmed" in text and mv.jobs._queue()[0]["back"] == ["verse"] and mv.jobs._queue()[0]["shots"] == []
     assert tool("video_look", name=name, what="nope")[1] is False and tool("video_read", name="nope")[1] is False
 
 
@@ -1430,8 +1563,36 @@ def test_a_smaller_card_or_computer_films_shorter_stretches_and_the_plan_splits_
     L = shoot.span
     assert L(32, 123) == 12 and L(24, 32) == 12 and L(16, 64) == 12 and L(16, 32) == 5 and L(12, 64) == 8 and L(12, 32) == 5 and L(0, 0) == 12
     assert plan.stretches(60, 0.0) == [30, 30] and max(plan.stretches(60, 0.0, 15)) <= 15 and sum(plan.stretches(60, 0.0, 15)) == 60
-    words = mv.setup.card(16, "Card", 32)["words"]
-    assert "5 seconds at a time" in words
+    assert "5 seconds at a time" in mv.setup.card(16, "Card", 24)["words"]      # a 16 GB card with less memory than its preset asks: as it always filmed
+    assert "the film is 32x18, and a take is filmed up to 24 seconds in one go" in mv.setup.card(16, "Card", 32)["words"]
+
+
+def test_the_card_and_the_memory_pick_how_large_the_film_is_and_how_much_is_filmed_in_one_go(mv, monkeypatch):
+    """A join is where a long take wears. Teri's 16 GB card in a 32 GB computer filmed 5 s at a time: a 24 s take was
+    five pieces. Measured 2026-12-22: it films 24 s of the small picture in one go."""
+    from plugins.videomaker.engine import plan, shoot
+    F = shoot.fit
+    assert F(32, 123) == ("large", "full", 24.0) and F(24, 64) == ("medium", "full", 20.0) and F(16, 32) == ("small", "small", 24.0) and F(16, 64) == ("small", "small", 24.0)
+    assert F(32, 32) == ("", "full", 12.0) and F(16, 24) == ("", "full", 5.0) and F(12, 64) == ("", "full", 8.0) and F(32, 0) == ("", "full", 12.0) and F(0, 0) == ("", "full", 12.0)      # no preset met, or memory not told: as it always filmed
+    assert F(32, 123, "small") == ("small", "small", 24.0) and F(16, 32, "large") == ("large", "full", 24.0) and F(16, 32, "nonsense") == ("small", "small", 24.0)
+    assert F(32, 123, "", "ltx-2.3") == ("", "full", 12.0) and F(16, 32, "before") == ("", "full", 5.0) and F(32, 123, "before") == ("", "full", 12.0)      # a person's way back to how it filmed
+    assert plan.stretches(72, 0.0, 72) == [72] and plan.stretches(66, 2.0, 72) == [66] and plan.stretches(72, 2.0, 72) == [36, 36] and plan.stretches(60, 0.0, 60) == [60]      # 24 s in one go; a hidden lead counts
+    assert plan.stretches(60, 0.0) == [30, 30] and plan.stretches(32, 2.0) == [32] and plan.stretches(36, 2.0) == [18, 18]                                              # and 12 s at a time is cut as it always was
+    name = new(mv, FILE.replace("    at: Chorus", "    at: Chorus\n    take: one"), secs=32)
+    monkeypatch.setattr(mv.c, "stats", lambda: {"system": {"ram_total": 32 * 2 ** 30}, "devices": [{"vram_total": 16 * 2 ** 30, "vram_free": 15 * 2 ** 30}]})
+    m = shoot.maker()
+    assert m["clip"] == 24.0 and m["size"] == (32, 18) and m["key"] == ":small" and m["preset"] == "small" and "the film is 32x18 and a take is filmed up to 24 seconds in one go" in m["note"]
+    st = run(mv, name); films = [g for g in mv.c.runs if "SaveVideo" in {n["class_type"] for n in g.values()}]
+    assert st["status"] == "done" and films and all(g["empty"]["inputs"]["width"] == 16 and g["empty"]["inputs"]["height"] == 9 for g in films)
+    size = lambda: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(mv.lib.final(name))], capture_output=True, text=True).stdout.strip()
+    assert size() == "32,18"
+    p = mv.lib.read_json(mv.lib.work_dir(name) / "plan.json"); long = max(p["takes"], key=lambda t: sum(x["secs"] for x in t["stretches"]))
+    assert sum(x["secs"] for x in long["stretches"]) > 12 and len(long["stretches"]) == 1                    # longer than the model ever filmed at once here, and still one piece: no join
+    made = len(mv.c.runs); run(mv, name); assert len(mv.c.runs) == made
+    mv.conf["film_preset"] = "large"; m = shoot.maker()                                                         # picked by hand: the full picture
+    assert m["size"] == (64, 36) and m["key"] == "" and m["preset"] == "large" and m["note"] == ""
+    run(mv, name); assert len(mv.c.runs) > made and size() == "64,36"                                        # another size is another film: every take is made again
+    c = mv.setup.check(); assert c["film"]["picked"] == "large" and c["film"]["now"] == "small" and [x["name"] for x in c["film"]["presets"]] == ["large", "medium", "small"]
 
 
 def test_takes_and_drafts_not_written_are_fewer_on_a_small_slow_card(mv, monkeypatch):
