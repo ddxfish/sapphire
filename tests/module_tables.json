@@ -526,6 +526,7 @@
   "main.py::_runner_stopping": "HOUSE runner stop flag (scout-read 2026-12-05)",
   "sapphire.py::VoiceChatSystem._missing_essential_plugins": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "sapphire.py::VoiceChatSystem._processing_locks": "PERSON person -> the lock of their one blocking turn (the REST and wake-word doors)",
+  "sapphire.py::VoiceChatSystem._voices_held": "HOUSE voice engine keys kept running beside the one in use (hold_voice: the video maker speaks a film); the install's engines, forgotten at restart",
   "sapphire.py::_restart_requested": "HOUSE app restart flag (scout-read 2026-12-05)",
   "sapphire.py::_shutdown_requested": "HOUSE app shutdown flag (scout-read 2026-12-05)"
  }

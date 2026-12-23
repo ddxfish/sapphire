@@ -1433,7 +1433,7 @@
     "tests/js/settings-commit.test.mjs": "17545460559d85797ec3c96a32d3b0b5de3c9aa1df22ba96f3eb3602df2b0379",
     "tests/js/settings-renderer-devices.test.mjs": "0459e0f8e0622ce05ccb434a869bbea4932ad957a6056aff26500a0230275af0",
     "tests/js/usage.test.mjs": "bbe674ac21753a9db3922e7483f8d866d22ddb10d47c691a39a5f0a288c449d4",
-    "tests/module_tables.json": "0fb293ec74d6b1b8abca2ceba83051a4e631b47c07d077e83f8ea79f508424bd",
+    "tests/module_tables.json": "73aee2f21b908eaeda93ec25b60ee70a15d7f189e62b6fdb3ed2137e33a5083b",
     "tests/palace_golden.json": "55526ef0da55ec3f13d9076ce4b1da6524480b2cb12d850a2a08e1a3f83db94e",
     "tests/test_220_regression.py": "0029b5ada4b13fa883446b7a5aecf5e4abe0ef8ad7eab467817a0bb365a0c409",
     "tests/test_a4_private_at_rest.py": "82d80160a31eb9b0b55d978c3c18bc2fa28116a3e9facd90c9d2192569fea6f6",
