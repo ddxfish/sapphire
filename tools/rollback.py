@@ -276,6 +276,17 @@ def code_only(commit=None) -> int:
                               f"{rollback.TOOL} --code-only --commit <sha>")
             commit, expect = back_to['commit'], back_to.get('version')
         switch_code(commit, expect)
+        # As after a whole go-back: without a hold, the version just left was offered again at the next
+        # start (and installed again, where updates are automatic). A version older than 2.18 does not
+        # read it, and nothing is lost by its being there.
+        try:
+            rollback.hold_updates(USER, f"The code of this install was put back to Sapphire {expect or commit[:12]} on "
+                                        f"{time.strftime('%Y-%m-%d')} ({rollback.TOOL} --code-only). Updates stay off "
+                                        "until you lift this.")
+            print("Updates are held until you lift the hold (the Updates card on the dashboard).")
+        except OSError as e:
+            print(f"The code is switched, but the hold on updates could not be written ({e}): the newer version "
+                  "will be offered again.")
         return 0
     finally:
         lock.release()

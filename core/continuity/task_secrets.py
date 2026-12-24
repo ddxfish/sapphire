@@ -44,6 +44,7 @@ MARK = 'kept:'
 _MARK_RE = re.compile(r'kept:[A-Za-z0-9_-]{32}')     # exactly what _mark() makes: a typed secret is not taken for one
 LOCKED = 'locked-set-a-new-one-'                     # how a stand-in begins: what the task's page shows says what to do
 WAITING = 'waiting-for-the-key-store-'               # ... and one whose store could not be asked yet: nothing to do
+_STAND_IN_RE = re.compile(r'(?:locked-set-a-new-one-|waiting-for-the-key-store-)[A-Za-z0-9_-]{43}')    # as fill() makes one
 RETRY = 60.0                                         # seconds before a store that refused is asked again
 
 
@@ -52,6 +53,16 @@ def is_mark(value) -> bool:
     and in every backup, in plain text: it must never BECOME a secret (a
     task copied out of the file and pasted into the import box carries one)."""
     return isinstance(value, str) and bool(_MARK_RE.fullmatch(value))
+
+
+def is_stand_in(value) -> bool:
+    """Is this what a task wears in memory for a secret that could not be
+    read (LOCKED) or could not be asked for yet (WAITING)? The task's page is
+    shown it, so the page can send it back: an editor left open while the
+    store answered saved the stand-in OVER the real secret, and every real
+    caller got 403 with nothing said (hunt 7). Sent back, it means "as it
+    is": never a new secret (scheduler.update_task, and for_file below)."""
+    return isinstance(value, str) and bool(_STAND_IN_RE.fullmatch(value))
 
 
 def _filled(value) -> bool:
@@ -110,7 +121,7 @@ class Keeper:
         next save moves them), which the store does not hold, and
         'waiting': the same rows for those it could not be asked for."""
         self.kept, self.marks, self.locked, self.retry_at, self.waiting = {}, {}, {}, 0.0, set()
-        report = {'plain': 0, 'locked': [], 'waiting': []}
+        report = {'plain': 0, 'plain_keys': [], 'locked': [], 'waiting': []}
         for task_id, task in tasks.items():
             tc = task.get('trigger_config') if isinstance(task, dict) else None
             if not isinstance(tc, dict):
@@ -121,6 +132,7 @@ class Keeper:
                     continue
                 if not is_mark(value):
                     report['plain'] += 1
+                    report['plain_keys'].append((task_id, field))
                     continue
                 key = (task_id, field)
                 self.marks[key] = value
@@ -206,6 +218,17 @@ class Keeper:
                 continue
             for field in FIELDS:
                 key, value = (task_id, field), tc.get(field)
+                if is_stand_in(value) and value != self.locked.get(key):
+                    # The floor under update_task: a stand-in from an earlier
+                    # look is nobody's secret. What the store holds stays
+                    # held, and the file keeps saying so.
+                    if key in self.locked:
+                        live.add(key)
+                        plan[key] = self.marks.get(key, self.locked[key])
+                    elif key in self.kept:
+                        live.add(key)
+                        plan[key] = self._mark(key)
+                    continue
                 if key in self.locked:
                     if value == self.locked[key]:
                         live.add(key)
@@ -242,6 +265,11 @@ class Keeper:
             mine = {f: plan[(task_id, f)] for f in FIELDS if (task_id, f) in plan}
             out.append({**task, 'trigger_config': {**tc, **mine}} if mine else task)
         return out
+
+    def moved(self, keys) -> int:
+        """How many of these secrets (fill's 'plain_keys') the store holds now:
+        what a save really moved out of the file, not what it meant to."""
+        return sum(1 for key in keys if key in self.kept)
 
     def written(self):
         """The file for_file() made is on the disk: what it no longer names

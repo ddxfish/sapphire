@@ -7,6 +7,8 @@ import importlib
 import json
 import sys
 import types
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -84,11 +86,17 @@ class FakeHA:
 
     def __init__(self):
         self.calls, self.fail, self.changed = [], None, []
+        # order_fail: raised for an order only (a question still answers). date: the Date header of
+        # /api/states, its own clock. scene: what scene.dark's state is. waits: each call's timeout.
+        self.order_fail, self.date, self.scene, self.waits = None, None, None, []
 
     def __call__(self, method, url, json=None, timeout=None, headers=None, **kw):
         assert url.startswith(CONFIG['url']) and headers['Authorization'] == 'Bearer tok-secret-long'
         path = url[len(CONFIG['url']):]
         self.calls.append((method, path, json))
+        self.waits.append(timeout)
+        if self.order_fail and method == 'POST' and path.startswith('/api/services/'):
+            raise self.order_fail
         if self.fail:
             if isinstance(self.fail, Exception):
                 raise self.fail
@@ -96,7 +104,8 @@ class FakeHA:
         if path == '/api/config':
             return Answer({'version': '2025.10.3', 'unit_system': {'temperature': '°F'}})
         if path == '/api/states':
-            return Answer(STATES)
+            return Answer([dict(s, state=self.scene) if self.scene and s['entity_id'] == 'scene.dark' else s
+                           for s in STATES], headers={'Date': self.date} if self.date else None)
         if path.startswith('/api/states/'):
             return Answer(next(s for s in STATES if s['entity_id'] == path.split('/')[-1]))
         if path == '/api/template':
@@ -304,11 +313,98 @@ def test_an_order_to_a_thing_that_is_not_answering_is_a_failure(ha):
                                      'Not answering, so left as they were: ghost-light.')
 
 
-def test_no_answer_in_time_is_never_called_done(ha):
-    """1.x answered OK when Home Assistant timed out."""
-    ha.fail = requests.exceptions.Timeout()
+def _asks_for_a_second_call(text):
+    return any(w in text.lower() for w in (' may ', 'look', 'again', 'did not answer', 'check'))
+
+
+def test_an_order_it_took_and_is_still_running_is_told_as_done(ha):
+    """Home Assistant answers a service call when the service has FINISHED and
+    keeps running it when the caller hangs up. 2.0.0 waited 20 s and told her
+    "did not answer ... look at the thing before sending it again": she looked,
+    saw lights mid-change, and set them one by one."""
+    ha.order_fail = requests.exceptions.ReadTimeout()
     result, ok = _run('light', 'on')
-    assert ok is False and 'did not answer in 20 s' in result and 'before sending it again' in result
+    assert ok is True and result == 'Pole Lamp: on done. Home Assistant took it and finishes it by itself.'
+    assert not _asks_for_a_second_call(result)
+    assert ha.waits[0] == (drv.QUICK, drv.TAKEN) and drv.TAKEN == 5         # reach it in 10 s, wait 5 s for the answer
+    things = [_thing('light.pole', 'Pole Lamp', room='Living Room'), _thing('light.arm', 'Arm Lamp', room='Living Room')]
+    result, ok = _run('light', 'set', '40', things, room='Living Room')
+    assert ok is True and result == ('Living Room: set 40 done for 2 lights (pole-lamp, arm-lamp). Home Assistant '
+                                     'took it and finishes it by itself: many lights take about half a minute.')
+    assert not _asks_for_a_second_call(result)
+    result, ok = _run('notify', 'ping', 'Dinner is ready', [_thing('notify.mobile_app_pixel_7', 'Pixel 7', 'notify')])
+    assert ok is True and result == 'Sent to Pixel 7: Dinner is ready'
+
+
+def test_an_answer_inside_the_wait_keeps_its_words(ha):
+    ha.changed = [_state('light.pole', 'on', friendly_name='Pole Lamp', brightness=102)]
+    assert _run('light', 'set', '40') == ('Pole Lamp: on 40%.', True)
+
+
+@pytest.mark.parametrize('error', [requests.exceptions.ConnectTimeout(), requests.exceptions.ConnectionError()])
+def test_a_house_that_was_not_reached_is_a_failure(ha, error):
+    """A ConnectTimeout is a Timeout too: 2.0.0 told her an unreachable house "took the order"."""
+    ha.fail = error
+    result, ok = _run('light', 'on')
+    assert ok is False and result == 'Could not reach Home Assistant at http://ha.local:8123.'
+
+
+def test_a_question_still_waits_for_its_answer(ha):
+    ha.fail = requests.exceptions.ReadTimeout()
+    result, ok = _run('sensor', 'read', '', [_thing('sensor.bed_temp', 'Bedroom Temperature', 'sensor')])
+    assert ok is False and result == 'Home Assistant did not answer in time.'
+    assert ha.waits == [drv.QUICK]
+
+
+def test_a_slow_order_to_a_thing_that_is_not_answering_is_still_a_failure(ha):
+    ha.order_fail = requests.exceptions.ReadTimeout()
+    result, ok = _run('light', 'on', '', [_thing('light.ghost', 'Ghost Light')])
+    assert ok is False and result.startswith('Ghost Light is not answering Home Assistant right now (unavailable)')
+
+
+def _its_clock(ago=0):
+    return datetime.now(timezone.utc) - timedelta(seconds=ago)
+
+
+def test_a_slow_scene_is_proved_by_the_time_it_was_last_switched_to(ha):
+    """A scene's state is the time it was last switched to, written before its
+    lights are told. Read by Home Assistant's own clock (the Date header)."""
+    dark = [_thing('scene.dark', 'Dark', 'scene')]
+    ha.order_fail = requests.exceptions.ReadTimeout()
+    ha.date = format_datetime(_its_clock(), usegmt=True)
+    ha.scene = _its_clock().isoformat()                         # switched to just now
+    result, ok = _run('scene', 'run', '', dark)
+    assert ok is True and result == ('Dark: done. Home Assistant took it and finishes it by itself: '
+                                     'many lights take about half a minute.')
+    assert not _asks_for_a_second_call(result)
+    for stale in (_its_clock(3600).isoformat(), 'unknown'):     # an hour ago; never switched to at all
+        ha.scene = stale
+        result, ok = _run('scene', 'run', '', dark)
+        assert ok is False and result == ('Home Assistant did not switch to Dark: the time it was last switched '
+                                          'to has not moved, so nothing happened.')
+
+
+def test_a_slow_scene_that_cannot_be_proved_is_told_as_done(ha):
+    """No clock of its own to read, or a state that is not a time: nothing is proved, and an order that
+    was not refused is done."""
+    dark = [_thing('scene.dark', 'Dark', 'scene')]
+    ha.order_fail = requests.exceptions.ReadTimeout()
+    ha.scene = _its_clock(3600).isoformat()
+    assert _run('scene', 'run', '', dark)[1] is True            # no Date header
+    ha.date, ha.scene = 'not a date', _its_clock(3600).isoformat()
+    assert _run('scene', 'run', '', dark)[1] is True
+    ha.date, ha.scene = format_datetime(_its_clock(), usegmt=True), '2026-11-01T00:00:00'   # a time with no zone
+    assert _run('scene', 'run', '', dark)[1] is True
+    ha.scene = 'scening'
+    assert _run('scene', 'run', '', dark)[1] is True
+
+
+def test_its_clock_is_the_judge_not_ours(ha):
+    """A house whose clock is an hour behind ours: the scene's time is an hour "old" by our clock and new by its."""
+    dark = [_thing('scene.dark', 'Dark', 'scene')]
+    ha.order_fail = requests.exceptions.ReadTimeout()
+    ha.date, ha.scene = format_datetime(_its_clock(3600), usegmt=True), _its_clock(3600).isoformat()
+    assert _run('scene', 'run', '', dark)[1] is True
 
 
 def test_home_assistants_own_refusal_is_passed_on(ha):

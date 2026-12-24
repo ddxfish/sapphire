@@ -3,9 +3,10 @@
 import json
 import logging
 import re
+import time
 import urllib.parse
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, UnicodeDammit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from core.socks_proxy import get_session, clear_session_cache, SocksAuthError
 import config
@@ -20,6 +21,8 @@ TOOL_EXPIRES = 3          # user turns: an old page or search leaves her view (c
 WORK_SEARCH_MAX_RESULTS = 8
 WORK_WEBSITE_MAX_CONTENT = 12000
 WORK_WEBSITE_STRIP_ELEMENTS = ["script", "style", "nav", "footer", "header", "aside", "iframe"]
+PAGE_MAX_BYTES = 5 * 1024 * 1024    # of one page's body that are read: the rest is left at the server
+PAGE_SECONDS = 25                   # for the whole of one page, however slowly it arrives
 
 AVAILABLE_FUNCTIONS = [
     'web_search',
@@ -483,15 +486,68 @@ def extract_site_links(html: str, base_url: str, strip_nav: bool = True) -> list
     return links[:50]
 
 
-def fetch_single_site(url: str, max_chars: int = 10000) -> dict:
+class NotAPage(Exception):
+    """An address that answered with something that is not a page. The words are fit to show as they are."""
+
+
+def fetch_page(url: str, seconds: float = PAGE_SECONDS):
+    """(status, text, is_html) for one address. text is '' unless status is 200.
+
+    The one way a page she names is read. requests' own `timeout` is per
+    read, so a server that sends a byte every ten seconds held a turn for as
+    long as it liked, and `resp.text` took a body of any size whole. Here the
+    body is streamed: PAGE_MAX_BYTES of it at most, `seconds` for all of it.
+    The text is decoded by what the page SAYS it is (the header's charset,
+    then its own <meta>, then a guess): requests reads a text/* answer with
+    no charset in its header as Latin-1, which is how a UTF-8 page came out
+    as "Ã©". A PDF is read as a PDF (core/text_extract.py), and anything else
+    that is not text is refused in words: NotAPage."""
+    started = time.monotonic()
+    resp = get_session().get(url, timeout=12, stream=True)
+    try:
+        if resp.status_code != 200:
+            return resp.status_code, '', False
+        label = str(resp.headers.get('Content-Type') or '')
+        raw, cut = bytearray(), False
+        for chunk in resp.iter_content(65536):
+            raw += chunk
+            if len(raw) >= PAGE_MAX_BYTES:
+                cut = True
+                break
+            if time.monotonic() - started > seconds:
+                raise requests.exceptions.Timeout(f"the page was still arriving after {seconds:g} s")
+    finally:
+        resp.close()
+    raw = bytes(raw[:PAGE_MAX_BYTES])
+    kind = label.split(';')[0].strip().lower()
+    from core import text_extract
+    if kind == 'application/pdf' or raw[:5] == b'%PDF-':
+        if cut:
+            raise NotAPage(f"That address is a PDF larger than {PAGE_MAX_BYTES // (1024 * 1024)} MB, too large to read here.")
+        text, _meta, error = text_extract.extract_pdf(raw)
+        if error or not (text or '').strip():
+            raise NotAPage("That address is a PDF and its text could not be read"
+                           + (f": {str(error)[:200]}" if error else " (a scan, or empty)."))
+        return 200, text, False
+    if text_extract.is_binary(raw):
+        raise NotAPage(f"That address is a file ({kind or 'no type given'}), not a page."
+                       + (" web_view_images(url=...) shows a picture." if kind.startswith('image/') else ''))
+    said = re.search(r'charset=["\']?([\w.:-]+)', label, re.I)
+    text = UnicodeDammit(raw, [said.group(1)] if said else [], is_html=True).unicode_markup
+    if text is None:
+        text = text_extract.decode_bytes(raw)
+    return 200, text, 'html' in kind or 'xml' in kind or not kind or '<html' in text[:2000].lower()
+
+
+def fetch_single_site(url: str, max_chars: int = 10000, seconds: float = PAGE_SECONDS) -> dict:
     logger.info(f"[WEB] Fetching site: {url}")
     try:
-        resp = get_session().get(url, timeout=12)
-        logger.info(f"[WEB] Site response {url}: {resp.status_code}")
-        if resp.status_code != 200:
-            return {'url': url, 'content': None, 'error': f'HTTP {resp.status_code}'}
+        status, text, is_html = fetch_page(url, seconds)
+        logger.info(f"[WEB] Site response {url}: {status}")
+        if status != 200:
+            return {'url': url, 'content': None, 'error': f'HTTP {status}'}
         
-        content = extract_content(resp.text)
+        content = extract_content(text) if is_html else text.strip()
         if not content:
             logger.warning(f"[WEB] No content extracted from {url}")
             return {'url': url, 'content': None, 'error': 'No content extracted'}
@@ -564,19 +620,19 @@ def execute(function_name, arguments, config):
             
             logger.info(f"[WEB] get_website: Fetching {url}")
             try:
-                resp = get_session().get(url, timeout=12)
-                logger.info(f"[WEB] get_website: Response {resp.status_code}")
-                if resp.status_code != 200:
-                    logger.warning(f"[WEB] get_website: Non-200 status {resp.status_code}")
-                    return f"Couldn't access website. HTTP {resp.status_code}", False
+                status, text, is_html = fetch_page(url)
+                logger.info(f"[WEB] get_website: Response {status}")
+                if status != 200:
+                    logger.warning(f"[WEB] get_website: Non-200 status {status}")
+                    return f"Couldn't access website. HTTP {status}", False
                 
                 mode = str(arguments.get('show_image_urls') or 'false').lower()
-                imgs = extract_image_urls(resp.text, url) if mode in ('true', 'only') else []
+                imgs = extract_image_urls(text, url) if is_html and mode in ('true', 'only') else []
                 if mode == 'only':
                     return (f"Images on {url} ({len(imgs)}) — web_view_images(url=...) shows one:\n"
                             f"{image_urls_text(imgs)}"), True
 
-                content = extract_content(resp.text)
+                content = extract_content(text) if is_html else text.strip()
                 if not content:
                     logger.warning(f"[WEB] get_website: No content extracted from {url}")
                     return "Could not extract content from that website.", False
@@ -594,6 +650,10 @@ def execute(function_name, arguments, config):
                     logger.error(f"[WEB] get_website: SOCKS misconfiguration")
                     return "Web access failed: SOCKS5 credentials not configured.", False
                 raise
+            except NotAPage as e:
+                return str(e), False
+            except requests.exceptions.Timeout:
+                return "That website did not finish answering in time.", False
             except requests.exceptions.ProxyError as e:
                 logger.error(f"[WEB] get_website: SOCKS proxy error: {e}")
                 return "Web access failed: SOCKS proxy error.", False
@@ -731,27 +791,31 @@ def execute(function_name, arguments, config):
             fetched = []
             errors = []
             
-            with ThreadPoolExecutor(max_workers=3) as executor:
-                futures = {executor.submit(fetch_single_site, r['href'], 10000): r for r in safe_urls}
+            # Not `with`: leaving a with-block waits for every fetch still running, so one slow site
+            # held the answer long past the 15 s this loop allows. Each fetch ends by itself (fetch_page).
+            executor = ThreadPoolExecutor(max_workers=3)
+            futures = {executor.submit(fetch_single_site, r['href'], 10000, 14): r for r in safe_urls}
                 
-                try:
-                    for future in as_completed(futures, timeout=15):
-                        try:
-                            result = future.result(timeout=0.5)
-                            if result['content']:
-                                title = futures[future]['title']
-                                fetched.append(f"=== SOURCE: {title} ===\nURL: {result['url']}\n\n{result['content']}")
-                                logger.info(f"[WEB] research_topic: Successfully fetched {result['url']}")
-                            else:
-                                error_msg = f"{result['url']}: {result['error']}"
-                                errors.append(error_msg)
-                                logger.warning(f"[WEB] research_topic: {error_msg}")
-                        except Exception as e:
-                            errors.append(f"Fetch error: {str(e)}")
-                            logger.warning(f"[WEB] research_topic: Future failed: {type(e).__name__}: {e}")
-                except Exception as e:
-                    logger.error(f"[WEB] research_topic: Batch error: {type(e).__name__}: {e}")
-                    errors.append(f"Batch timeout: {str(e)}")
+            try:
+                for future in as_completed(futures, timeout=15):
+                    try:
+                        result = future.result(timeout=0.5)
+                        if result['content']:
+                            title = futures[future]['title']
+                            fetched.append(f"=== SOURCE: {title} ===\nURL: {result['url']}\n\n{result['content']}")
+                            logger.info(f"[WEB] research_topic: Successfully fetched {result['url']}")
+                        else:
+                            error_msg = f"{result['url']}: {result['error']}"
+                            errors.append(error_msg)
+                            logger.warning(f"[WEB] research_topic: {error_msg}")
+                    except Exception as e:
+                        errors.append(f"Fetch error: {str(e)}")
+                        logger.warning(f"[WEB] research_topic: Future failed: {type(e).__name__}: {e}")
+            except Exception as e:
+                logger.error(f"[WEB] research_topic: Batch error: {type(e).__name__}: {e}")
+                errors.append(f"Batch timeout: {str(e)}")
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
             
             if not fetched:
                 error_summary = "; ".join(errors[:3]) if errors else "Unknown error"
@@ -770,11 +834,11 @@ def execute(function_name, arguments, config):
             strip_nav = arguments.get('strip_nav', True)
             logger.info(f"[WEB] get_site_links: Fetching {url} (strip_nav={strip_nav})")
             try:
-                resp = get_session().get(url, timeout=12)
-                if resp.status_code != 200:
-                    return f"Couldn't access website. HTTP {resp.status_code}", False
+                status, text, is_html = fetch_page(url)
+                if status != 200:
+                    return f"Couldn't access website. HTTP {status}", False
 
-                links = extract_site_links(resp.text, url, strip_nav)
+                links = extract_site_links(text, url, strip_nav) if is_html else []
                 if not links:
                     return "No internal text links found on that page.", True
 
@@ -784,6 +848,10 @@ def execute(function_name, arguments, config):
                 if "SOCKS5 is enabled" in str(e):
                     return "Web access failed: SOCKS5 credentials not configured.", False
                 raise
+            except NotAPage as e:
+                return str(e), False
+            except requests.exceptions.Timeout:
+                return "That website did not finish answering in time.", False
             except requests.exceptions.ProxyError as e:
                 logger.error(f"[WEB] get_site_links: SOCKS proxy error: {e}")
                 return "Web access failed: SOCKS proxy error.", False

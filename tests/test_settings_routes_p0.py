@@ -157,17 +157,20 @@ def test_batch_service_api_keys_route_to_credentials_not_settings(settings_clien
             'STT_FIREWORKS_API_KEY': 'fw-secret',
             'TTS_ELEVENLABS_API_KEY': 'eleven-secret',
             'EMBEDDING_API_KEY': 'embed-secret',
+            'DECISION_API_KEY': 'decide-secret',
         }},
     )
     assert r.status_code == 200, r.text
 
-    # All three routed to credentials, NOT settings
+    # All four routed to credentials, NOT settings
     calls = {call.args[0]: call.args[1] for call in cred.set_service_api_key.call_args_list}
     assert calls == {
         'stt_fireworks': 'fw-secret',
         'tts_elevenlabs': 'eleven-secret',
         'embedding': 'embed-secret',
+        'decision': 'decide-secret',
     }
+    assert settings.get('DECISION_API_KEY', None) in (None, '')
     # Settings.json was NOT populated with the raw keys
     assert settings.get('STT_FIREWORKS_API_KEY', None) in (None, '')
     assert settings.get('TTS_ELEVENLABS_API_KEY', None) in (None, '')

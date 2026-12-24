@@ -10,7 +10,7 @@
 // explicit) and exposes Mind scopes so a caller with tools reaches an ISOLATED
 // scope, never the owner's default.
 import { fetchAIConfigData } from './trigger-editor/ai-config.js';
-import { buildFilterRows, readFilterRows, wireFilterRows } from './trigger-editor/trigger-event.js';
+import { buildFilterRows, readFilterRows, wireFilterRows, secretState, SECRET_HINT } from './trigger-editor/trigger-event.js';
 import { fetchEventSources, createTask, updateTask, deleteTask } from './continuity-api.js';
 import { fetchChatList, createChat } from '../api.js';
 import { getInitData } from './init-data.js';
@@ -238,7 +238,7 @@ export async function openRealtimeEditor(task, refresh) {
                 <div id="rt-elev-fields" class="rt-phone-only" style="display:${elevKinds0.length ? 'block' : 'none'};margin:2px 0 8px 22px">
                     <div class="sched-field" data-elev="password">
                         <label>Passphrase <span class="help-tip" data-tip="Use a word + a number (e.g. alligator3) — the number must be heard exactly, which is what makes it hard to guess.">?</span></label>
-                        <input type="password" id="rt-elev-key" value="${_esc(tc.elevate_key || '')}" placeholder="e.g. alligator3" autocomplete="new-password">
+                        <input type="password" id="rt-elev-key" value="${_esc(secretState(tc.elevate_key) ? '' : (tc.elevate_key || ''))}" placeholder="${SECRET_HINT[secretState(tc.elevate_key)] || 'e.g. alligator3'}" autocomplete="new-password">
                     </div>
                     <div class="sched-field" data-elev="authenticator">
                         <label>Authenticator <span class="help-tip" data-tip="Scan the QR code once with an authenticator app (Aegis, Google Authenticator, 1Password...). On a call, read her the 6 digits it shows: &quot;the key is four eight one nine zero three&quot;.">?</span></label>
@@ -251,9 +251,9 @@ export async function openRealtimeEditor(task, refresh) {
                     </div>
                     <div class="sched-field" data-elev="mental">
                         <label>Mental key <span class="help-tip" data-tip="On a call you say three things: the word of the day (on the 16th, word 16), the word of the hour (1 pm = word 13, midnight = word 24) and the count (1 the first time in that hour). A second key in the same hour uses the word AFTER the hour's word, and the count 2. Every word counts, the small ones too. Pick a line nobody would look for: two words of a famous one are enough to find the rest.">?</span></label>
-                        <details id="rt-phrase-wrap" ${tc.elevate_phrase ? '' : 'open'}>
-                            <summary class="text-muted" style="cursor:pointer;font-size:var(--font-sm)" id="rt-phrase-sum">${tc.elevate_phrase ? 'Your phrase (saved, click to show)' : 'Your phrase'}</summary>
-                            <textarea id="rt-elev-phrase" rows="3" placeholder="31 or more words you know by heart" autocomplete="off" spellcheck="false" style="margin-top:6px">${_esc(tc.elevate_phrase || '')}</textarea>
+                        <details id="rt-phrase-wrap" ${tc.elevate_phrase && secretState(tc.elevate_phrase) !== 'locked' ? '' : 'open'}>
+                            <summary class="text-muted" style="cursor:pointer;font-size:var(--font-sm)" id="rt-phrase-sum">${secretState(tc.elevate_phrase) ? 'Your phrase' : (tc.elevate_phrase ? 'Your phrase (saved, click to show)' : 'Your phrase')}</summary>
+                            <textarea id="rt-elev-phrase" rows="3" placeholder="${SECRET_HINT[secretState(tc.elevate_phrase)] || '31 or more words you know by heart'}" autocomplete="off" spellcheck="false" style="margin-top:6px">${_esc(secretState(tc.elevate_phrase) ? '' : (tc.elevate_phrase || ''))}</textarea>
                             <div id="rt-phrase-report" style="font-size:var(--font-sm);margin-top:6px"></div>
                         </details>
                     </div>
@@ -323,6 +323,9 @@ export async function openRealtimeEditor(task, refresh) {
     // elevate/phrase and elevate/authenticator); what is set here is saved
     // with the rule.
     let totpSeed = tc.elevate_totp || '';
+    // What the rule held when this editor opened. A key that could not be read then is a stand-in here
+    // (secretState): its field is shown empty, and left alone it goes back as it came.
+    const held = { key: tc.elevate_key || '', totp: tc.elevate_totp || '', phrase: tc.elevate_phrase || '' };
     const elevKinds = () => [...modal.querySelectorAll('.rt-elev-kind:checked')].map(b => b.value);
     async function elevAsk(path, body) {
         const res = await fetch(`/api/plugin/${currentSource()?.plugin || 'twilio-voice'}/elevate/${path}`, {
@@ -334,8 +337,12 @@ export async function openRealtimeEditor(task, refresh) {
         const kinds = elevKinds();
         modal.querySelector('#rt-elev-fields').style.display = (_phoneStyle(currentSource()) && kinds.length) ? 'block' : 'none';
         modal.querySelectorAll('[data-elev]').forEach(el => { el.style.display = kinds.includes(el.dataset.elev) ? '' : 'none'; });
-        modal.querySelector('#rt-totp-state').textContent = totpSeed ? '✓ set up' : 'not set up yet';
+        const unread = secretState(totpSeed);       // set up, and not readable now: no QR code can be made from a stand-in
+        modal.querySelector('#rt-totp-state').textContent = unread === 'waiting' ? 'set up (being read from the key store)'
+            : unread === 'locked' ? 'set up, but it could not be read: make a new setup'
+            : totpSeed ? '✓ set up' : 'not set up yet';
         modal.querySelector('#rt-totp-show').textContent = totpSeed ? 'Show QR code' : 'Set up';
+        modal.querySelector('#rt-totp-show').style.display = unread ? 'none' : '';
         modal.querySelector('#rt-totp-new').style.display = totpSeed ? '' : 'none';
     }
     async function showTotp(fresh) {
@@ -670,11 +677,17 @@ export async function openRealtimeEditor(task, refresh) {
 
         const kinds = elevKinds();
         const allowElev = kinds.length > 0;
-        const elevKey = modal.querySelector('#rt-elev-key').value.trim();
-        const elevPhrase = modal.querySelector('#rt-elev-phrase').value.trim();
+        // a field left empty over a saved key that could not be shown: the stand-in goes back as it came
+        const elevKey = modal.querySelector('#rt-elev-key').value.trim() || (secretState(held.key) ? held.key : '');
+        const elevPhrase = modal.querySelector('#rt-elev-phrase').value.trim() || (secretState(held.phrase) ? held.phrase : '');
         if (kinds.includes('password') && !elevKey) { alert('Password is ticked but no passphrase is set.'); return; }
         if (kinds.includes('authenticator') && !totpSeed) { alert('Authenticator is ticked but not set up yet: click Set up and scan the code.'); return; }
-        if (kinds.includes('mental')) {
+        // Unticking a kind takes its saved key off the rule. A waiting mental key could not pass the word
+        // count, and unticking it to get past that erased the real phrase without a word.
+        const dropped = [['password', held.key, 'Password'], ['authenticator', held.totp, 'Authenticator'], ['mental', held.phrase, 'Mental key']]
+            .filter(([kind, saved]) => saved && !kinds.includes(kind)).map(row => row[2]);
+        if (dropped.length && !confirm(`${dropped.join(' and ')} ${dropped.length > 1 ? 'are' : 'is'} unticked. Saving removes ${dropped.length > 1 ? 'their saved keys' : 'its saved key'} from this rule.\n\nRemove?`)) return;
+        if (kinds.includes('mental') && elevPhrase !== held.phrase) {      // unchanged: it was counted when it was saved
             try {
                 const counted = await elevAsk('phrase', { phrase: elevPhrase });
                 if (!counted.ok) { alert(counted.error || 'The mental key needs a longer phrase.'); return; }

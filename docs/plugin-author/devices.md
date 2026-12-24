@@ -698,8 +698,17 @@ word for a thing the hub cannot reach: core lists those once, at the end.
 
 - **Say when nothing happened.** A hub often accepts an order for a thing it
   cannot reach. Look, and answer with a failure, never "sent".
-- **A timeout is not a success.** Say that it may still have happened, and
-  that she should look before sending it again.
+- **Not reached is a failure.** A hub that could not be connected to did
+  nothing: say so.
+- **Taken and still working is done.** A hub that took the order and has not
+  answered yet is usually still carrying it out (Home Assistant answers a
+  service call only when the service has finished, and a scene of many lights
+  takes half a minute). Every refusal it has comes back at once, so wait a few
+  seconds for one, then answer `ok` in words that do not ask for a second
+  call. "It may have happened, look before sending it again" makes her look,
+  see lights mid-change, and set them one by one. If the hub can prove the
+  order did nothing (a scene whose last-switched time did not move), that is
+  the failure to tell.
 
 ## Drivers that ship inside core
 

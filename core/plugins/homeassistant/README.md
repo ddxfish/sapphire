@@ -67,5 +67,5 @@ Home Assistant is a device (a hub), default name `homeassistant`. No ha_* tools.
 - camera: look. sensor: read. notify: ping <words>
 - device_action(homeassistant, <thing>) alone = its state and actions. device_action(homeassistant, <room>) = that room.
 - "Locked" = the user has not ticked it (System > Devices > home > Things). Locks, covers, alarms, cameras and phones start locked.
-- "not answering" = unreachable by Home Assistant itself; retrying does nothing. A timeout may still have happened: look before sending again.
+- "not answering" = unreachable by Home Assistant itself; retrying does nothing. "done. Home Assistant took it and finishes it by itself" = it is running (a big scene takes half a minute): nothing more to send.
 - A wrong name answers with close names. capability is the thing's own name (pole-lamp), never its kind (light) and never "room thing".

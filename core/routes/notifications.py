@@ -14,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from core import notify
-from core.auth import require_login, token_caller
+from core.auth import require_browser, require_login, token_caller
 from core.request_context import session_origin
 
 logger = logging.getLogger(__name__)
@@ -65,7 +65,10 @@ async def read_one(rid: str, request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/notifications/{rid}/repair")
-async def repair_one(rid: str, request: Request, _=Depends(require_login)):
+async def repair_one(rid: str, request: Request, _=Depends(require_browser)):
+    # A row's fix is whatever was registered for it: installing a plugin's packages and switching
+    # it on, turning Mind Palace on and starting an import. Each of those is browser-only at its own
+    # route, and through this button a key of class `shape` did them, on a private row too.
     origin = session_origin.get()
     try:
         ok, words = await asyncio.to_thread(notify.repair, rid, origin)

@@ -1,6 +1,6 @@
 {
   "plugin": "calendar",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "files": {
     "README.md": "sha256:06393c3bf70bcd8117b14f1449e4750881ce4ca244829bb90304aaa88600192d",
     "__init__.py": "sha256:88b42ebf74d8c1dc266ac38f91fc1b2bc3affe97ce2842b80f0176de9a883da2",
@@ -17,7 +17,7 @@
     "google.py": "sha256:26b4ea598086f4cfa67a0dc8dde9f8966044f158912f8f5e992e8a2f8c6821f9",
     "ics.py": "sha256:71debc232e991443b4ab923de588a942bd95a5dfdff13a60f1abed49e3e806ea",
     "icsw.py": "sha256:c6fc63960eb206f95b431e58b683947c992f0116eb2913406612162d53701117",
-    "plugin.json": "sha256:2095773ec9cca5b3944c5ce848f747f9f7e73e35f19d23282df37a8953d78178",
+    "plugin.json": "sha256:688f58cfc1fc46333da55fd2d6576fff5e2efa1e49cd2778cadda29d49f2f3b4",
     "remind.py": "sha256:a58283829a6a471e3548d5b0f56a722439d6d65a24ab3bfe90c54864a7ffd0e6",
     "repeat.py": "sha256:7ba665000338b3176714de4d896c7c8e7aad49ec6ccf91dbb1747c0460dbbd5f",
     "routes/accounts.py": "sha256:01ced3652a7fef290178a3bf29548fec64eba81423f5e365e723f119af9adf45",
@@ -33,7 +33,7 @@
     "tests/test_calendar_plugin.py": "sha256:18366e66ad2a55a878f60a8d63bf14be9af7901e22776984d40f75d791437f75",
     "tests/test_calendar_reminders.py": "sha256:c2b7eb179ab40f1fc571b2e79879df382f5e715d2cdd386ae66680b3e83c39ee",
     "tools/calendar_tools.py": "sha256:3fab94c73436e6c3403a0429a956cac734701f6e6e5a6aa6e34355c7da6f779c",
-    "web/index.js": "sha256:3751cde0d18c1e1fc882e8fab0b7d59a12f3d594892d94fef78911a0a12ef999"
+    "web/index.js": "sha256:c1fdd49627282da0a611c9748e1d97e8c5183e1cb61f8141a339f7672ebfba30"
   },
-  "signature": "c+pblK7aYpE/nKOyogTqCO7+RW7kgyYlxc9Q5CQAHZ283qMLpMeqHkwB4TGWUbHgOE8FYt6g7LwSihrMoO13Cw=="
+  "signature": "onf+5ABB0PjkPT9UBUta0fbf1S9N48NguQpgOY0rPBjOO4v1faTm5UdsTBJtIjVFx0a857Nj3OmIYNGQzhB9Bg=="
 }

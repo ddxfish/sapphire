@@ -234,3 +234,46 @@ class TestEventBusThreadSafety:
         assert len(errors) == 0
         # Should have 100 events (5 threads * 20 each)
         assert len(heard) == 100
+
+
+# --- the hello: which Sapphire is running (old browser tabs, 2026-12-24) -----------------------------
+
+class TestTheHello:
+    """A tab left open across an update kept the old page: nothing told it the version had changed."""
+
+    def test_both_doors_say_the_boot_and_the_version(self):
+        import asyncio
+        import core.api_fastapi as api
+        from core.event_bus import EventBus
+        bus = EventBus()
+        first = next(bus.subscribe())
+        assert first['type'] == 'connected'
+        assert first['data']['boot_version'] == api.BOOT_VERSION and first['data']['app_version'] == api.APP_VERSION
+
+        async def one():
+            gen = bus.async_subscribe()
+            try:
+                return await gen.__anext__()
+            finally:
+                await gen.aclose()
+        second = asyncio.run(one())
+        assert second['type'] == 'connected' and second['data']['app_version'] == api.APP_VERSION
+        assert second['data']['sub_id'] != first['data']['sub_id']
+
+    def test_the_page_loads_itself_again_once_and_only_when_it_takes_nothing(self):
+        from pathlib import Path
+        static = Path(__file__).resolve().parent.parent / 'interfaces' / 'web' / 'static'
+        bus_js = (static / 'core' / 'event-bus.js').read_text(encoding='utf-8')
+        main_js = (static / 'main.js').read_text(encoding='utf-8')
+        page = (static.parent / 'templates' / 'index.html').read_text(encoding='utf-8')
+        assert "window.__appVersion = '{{ app_version }}'" in page                  # what the tab was served
+        assert "theirs !== window.__appVersion && theirs !== toldAppVersion" in bus_js   # said once per version
+        assert "dispatch('app_version_changed'" in bus_js and "APP_VERSION_CHANGED: 'app_version_changed'" in bus_js
+        handler = main_js[main_js.index('eventBus.Events.APP_VERSION_CHANGED'):][:1600]
+        assert "sessionStorage.getItem(KEY)" in handler and "if (tried === now)" in handler   # never a reload loop
+        assert "!getIsProc()" in handler and "editableFocused()" in handler and "input?.value" in handler
+        # the note with the button is notify's, not ui's: `ui.showActionToast` does not exist, and the first
+        # build threw there with a draft in the composer (found by the live click test, not by this file)
+        notify_js = (static / 'shared' / 'notify.js').read_text(encoding='utf-8')
+        assert "notify.showActionToast(" in handler and "ui.showActionToast" not in main_js
+        assert "export function showActionToast(" in notify_js and "import * as notify from './shared/notify.js'" in main_js

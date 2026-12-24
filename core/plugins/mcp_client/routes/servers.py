@@ -65,13 +65,15 @@ async def list_servers(**kwargs):
     servers = []
     for name, config in configured.items():
         live_info = live.get(name, {})
+        skipped = live_info.get("skipped") or []        # tools no provider would take (daemon._register_tools)
         servers.append({
             "name": name,
             "type": config.get("type", "stdio"),
             "command": config.get("command", ""),
             "url": config.get("url", ""),
             "status": live_info.get("status", "disconnected"),
-            "tool_count": len(live_info.get("tools", [])),
+            "tool_count": len(live_info.get("tools", [])) - len(skipped),
+            "skipped": skipped,
             "enabled": config.get("enabled", True),
         })
 

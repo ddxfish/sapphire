@@ -1,7 +1,7 @@
 {
   "name": "mcp_client",
   "short_display_name": "MCP Client",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP Client \u2014 connect to Model Context Protocol servers",
   "author": "sapphire",
   "icon": "\ud83d\udd0c",

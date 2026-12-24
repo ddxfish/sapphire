@@ -5,6 +5,22 @@ import { escapeHtml } from '../modal.js';
 
 import { renderActiveHours, wireActiveHours, readActiveHours } from './trigger-cron.js';
 
+// A secret that could not be read when the page was served arrives as a
+// stand-in (core/continuity/task_secrets.py): 'waiting' = the key store did not
+// answer yet and she keeps asking, 'locked' = it does not hold the secret.
+// Never shown in a field as if it were the secret, and sent back unchanged
+// when the field is left alone: the server reads that as "as it is now". An
+// editor that sent it back as a typed value wrote it over the real secret.
+const _STAND_IN = /^(locked-set-a-new-one-|waiting-for-the-key-store-)[A-Za-z0-9_-]{43}$/;
+export function secretState(value) {
+    const m = typeof value === 'string' && value.match(_STAND_IN);
+    return !m ? '' : (m[1].startsWith('waiting') ? 'waiting' : 'locked');
+}
+export const SECRET_HINT = {
+    waiting: 'Saved. Being read from the key store: leave empty to keep it',
+    locked: 'Saved, but it could not be read: type a new one',
+};
+
 const DAEMON_HOURS_TIP = 'Only answer between these hours. Outside them, incoming events are skipped (a Discord bot shows away). Supports overnight (e.g. 8PM-4AM).';
 
 import { editableFocused } from '../dom-guard.js';
@@ -29,6 +45,7 @@ export function renderEventTrigger(t, opts = {}) {
         const path = triggerConfig.path || '';
         const method = triggerConfig.method || 'POST';
         const secret = triggerConfig.secret || '';
+        const held = secretState(secret);
         return `
             <div class="sched-section-title" style="margin-top:16px">\uD83D\uDD17 Webhook</div>
             <div class="sched-field">
@@ -47,9 +64,9 @@ export function renderEventTrigger(t, opts = {}) {
                 </select>
             </div>
             <div class="sched-field">
-                <label>Secret <span class="help-tip" data-tip="Optional. If set, incoming requests must include X-Webhook-Secret header or X-Hub-Signature-256 (GitHub-style HMAC). Leave empty for no auth, unless the caller picks the chat (below): that needs a secret.">?</span></label>
+                <label>Secret <span class="help-tip" data-tip="Incoming requests must carry it in the X-Webhook-Secret header, or be signed with it (X-Hub-Signature-256, GitHub-style HMAC). A new webhook is given one. Without a secret, anyone who can reach this address can run the task.">?</span></label>
                 <div style="display:flex;align-items:center;gap:4px">
-                    <input type="password" id="ed-webhook-secret" value="${_esc(secret)}" placeholder="Optional secret" style="flex:1">
+                    <input type="password" id="ed-webhook-secret" value="${_esc(held ? '' : secret)}" data-held="${_esc(held ? secret : '')}" placeholder="${held ? SECRET_HINT[held] : 'Secret'}" style="flex:1">
                     <button type="button" id="ed-wh-gen-secret" title="Generate a random 32-char key" style="padding:2px 8px;cursor:pointer">🔑</button>
                 </div>
             </div>
@@ -166,7 +183,8 @@ export function readEventTrigger(modal) {
 
     if (webhookPath) {
         const whFilter = _readFilterRows(modal, '#ed-wh-filter-rows');
-        const secret = modal.querySelector('#ed-webhook-secret')?.value?.trim() || undefined;
+        const box = modal.querySelector('#ed-webhook-secret');
+        const secret = box?.value?.trim() || box?.dataset.held || undefined;   // left alone over a stand-in: sent back as it came
         return {
             trigger_config: {
                 path: webhookPath.value.trim(),

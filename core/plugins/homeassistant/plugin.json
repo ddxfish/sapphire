@@ -1,7 +1,7 @@
 {
   "name": "homeassistant",
   "short_display_name": "Home Assistant",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A Home Assistant as a device: its lights, switches, scenes, thermostat, covers, locks, cameras, sensors and phones, each by name or by room. Adds the device type for Settings > Devices.",
   "author": "sapphire",
   "icon": "🏠",

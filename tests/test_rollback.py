@@ -1214,3 +1214,29 @@ def test_code_alone_is_not_switched_under_a_folder_that_is_moved(tmp_path):
     _moved(app, go=False)
     r = _tool(app, env, '--code-only')
     assert r.returncode == 1 and 'Go back whole' in r.stdout
+
+
+def test_a_code_only_go_back_holds_updates_too(tmp_path, monkeypatch):
+    """`--code-only` switched the code and set no hold: the version just left was offered again at the next
+    start (checklist U12). A whole go-back has always set one."""
+    tool = _load_tool()
+    user = tmp_path / 'user'
+    user.mkdir()
+    monkeypatch.setattr(tool, 'USER', user)
+    import types
+    monkeypatch.setattr(tool, '_lock', lambda: types.SimpleNamespace(release=lambda: None))
+    switched = []
+    monkeypatch.setattr(tool, 'switch_code', lambda commit, expect=None: switched.append((commit, expect)))
+    assert tool.code_only('b' * 40) == 0 and switched == [('b' * 40, None)]
+    held = json.loads((user / R.DIR / R.HOLD).read_text(encoding='utf-8'))
+    assert held['by'] == 'rollback' and 'bbbbbbbbbbbb' in held['reason'] and '--code-only' in held['reason']
+    # one already there (a whole go-back's, or the person's own) is left as it is
+    (user / R.DIR / R.HOLD).write_text(json.dumps({'reason': 'mine', 'by': 'user', 'at': 1}), encoding='utf-8')
+    assert tool.code_only('b' * 40) == 0
+    assert json.loads((user / R.DIR / R.HOLD).read_text(encoding='utf-8'))['reason'] == 'mine'
+    # a refused switch holds nothing
+    (user / R.DIR / R.HOLD).unlink()
+    monkeypatch.setattr(tool, 'switch_code', lambda commit, expect=None: (_ for _ in ()).throw(R.Refused('no')))
+    with pytest.raises(R.Refused):
+        tool.code_only('b' * 40)
+    assert not (user / R.DIR / R.HOLD).exists()

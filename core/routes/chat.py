@@ -2349,7 +2349,7 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
     """Update settings for active chat."""
     try:
         data = await request.json()
-        if not data or "settings" not in data:
+        if not isinstance(data, dict) or not isinstance(data.get("settings"), dict):
             raise HTTPException(status_code=400, detail="Settings object required")
 
         session_manager = system.llm_chat.session_manager

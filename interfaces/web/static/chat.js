@@ -279,10 +279,8 @@ async function picturesToResend(images = []) {
 }
 
 export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortController = null, isCancellingGetter = null, expectChat = null) => {
-    console.log(`[REGEN DEBUG] Starting regen at index ${idx}`);
     let viewer = false;
     try {
-        console.log('[REGEN DEBUG] Fetching history...');
         // the history must be the chat the click was made in: the name rides
         // the same response as the rows, so a pointer that moved is caught here
         const full = await api.fetchHistoryFull();
@@ -291,15 +289,12 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
             return null;
         }
         const hist = full.messages;
-        console.log(`[REGEN DEBUG] Got history, length: ${hist.length}`);
         
         if (idx >= hist.length) {
-            console.log('[REGEN DEBUG] Index out of bounds');
             return null;
         }
         
         const clicked = hist[idx];
-        console.log(`[REGEN DEBUG] Clicked message role: ${clicked.role}`);
         
         let userMessage, userStamp, userRow;
         
@@ -307,9 +302,7 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
             userMessage = clicked.content;
             userStamp = clicked.timestamp;
             userRow = clicked;
-            console.log(`[REGEN DEBUG] User message selected`);
         } else {
-            console.log('[REGEN DEBUG] Assistant message, finding previous user message...');
             let userIdx = -1;
             for (let i = idx - 1; i >= 0; i--) {
                 if (hist[i].role === 'user') {
@@ -320,42 +313,33 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
                     break;
                 }
             }
-            console.log(`[REGEN DEBUG] Found user message at index: ${userIdx}`);
             
             if (!userMessage) {
-                console.log('[REGEN DEBUG] No user text found!');
                 ui.showToast('No user message found to regenerate from', 'error');
                 return null;
             }
         }
         
-        console.log(`[REGEN DEBUG] Will regenerate from: well, no logging..."`);
         
         // (confirm happens in message-handlers.handleRegen, BEFORE the
         // abort controller is registered -- S1 #3)
         const images = await picturesToResend(userRow?.images);
         const files = userRow?.files || [];
 
-        console.log('[REGEN DEBUG] Setting proc...');
         setProc(true);
         
-        console.log('[REGEN DEBUG] Removing from user message...');
         await api.removeFromUserMessage(userMessage, userStamp);
-        console.log('[REGEN DEBUG] Messages removed, refreshing...');
         await refreshFn(false);
         
-        console.log('[REGEN DEBUG] Adding user message...');
         ui.addUserMessage(userMessage, images.length ? images : null, files.length ? files : null);
         ui.showStatus();
         ui.updateStatus('Regenerating...');
         
-        console.log('[REGEN DEBUG] Starting stream...');
         let streamOk = false;
         await api.streamChat(
             userMessage,
             chunk => {
                 if (!streamOk) {
-                    console.log('[REGEN DEBUG] First chunk, starting stream');
                     ui.updateStatus('Generating...');
                     ui.startStreaming();
                     streamOk = true;
@@ -383,7 +367,6 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
                     return;
                 }
                 
-                console.log('[REGEN DEBUG] Stream complete');
                 if (streamOk && refused) {
                     await ui.finishStreaming(false, true);    // nothing ran: keep its words, say nothing more
                 } else if (streamOk) {
@@ -396,7 +379,7 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
                 }
             },
             async (e, statusCode) => {
-                if (e.message === 'Cancelled') return (console.log('[REGEN DEBUG] Stream cancelled by user'), streamOk && ui.cancelStreaming());
+                if (e.message === 'Cancelled') return streamOk && ui.cancelStreaming();
                 if (statusCode === 409) {
                     // One-turn gate refused AFTER the old turn was deleted --
                     // don't lose the words: optimistic bubble off, text back
@@ -424,7 +407,7 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
                     ui.showToast("Connection dropped — she's still working; the reply lands when she finishes", 'warning');
                     return;
                 }
-                console.error('[REGEN DEBUG] Stream failed:', e.message);
+                console.error('[Regen] Stream failed:', e.message);
                 streamOk && ui.detachStreaming();      // a failure, not a Stop (see handleSend)
                 handleError(e, 'regenerate');
                 if (refreshFn) await refreshFn(false);
@@ -458,24 +441,20 @@ export const handleRegen = async (idx, setProc, audioFn, refreshFn, abortControl
             files
         );
         
-        console.log('[REGEN DEBUG] Counting messages...');
         if (streamOk) {
             const messageCount = document.querySelectorAll('#chat-container .message:not(.status):not(.error)').length;
-            console.log(`[REGEN DEBUG] Done! Message count: ${messageCount}`);
             return messageCount;
         }
         
         const len = await refreshFn(false);
-        console.log(`[REGEN DEBUG] Fallback done, length: ${len}`);
         return len;
     } catch (e) {
         if (e.message !== 'Cancelled') {
-            console.error('[REGEN DEBUG] Error caught:', e);
+            console.error('[Regen] Error caught:', e);
             handleError(e, 'regenerate');
         }
         return null;
     } finally {
-        console.log('[REGEN DEBUG] Finally block - hiding status and unsetting proc');
         if (!viewer) { ui.hideStatus(); setProc(false); }
     }
 };

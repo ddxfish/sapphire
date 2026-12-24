@@ -15,7 +15,7 @@ AVAILABLE_FUNCTIONS = []  # Dynamic
 
 def execute(function_name, arguments, config):
     """Proxy a tool call to the MCP server that owns it."""
-    from plugins.mcp_client.daemon import get_tool_server, get_server
+    from plugins.mcp_client.daemon import get_tool_server, get_server, get_raw_name
 
     server_name = get_tool_server(function_name)
     if not server_name:
@@ -30,7 +30,7 @@ def execute(function_name, arguments, config):
         return f"MCP server '{server_name}' is disconnected", False
 
     try:
-        result = bridge.call_tool_sync(function_name, arguments or {})
+        result = bridge.call_tool_sync(get_raw_name(function_name), arguments or {})
         return result, True
     except TimeoutError:
         return f"MCP tool '{function_name}' timed out after 30s", False

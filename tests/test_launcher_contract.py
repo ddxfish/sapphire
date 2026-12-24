@@ -81,7 +81,7 @@ def test_plugin_manifests_keep_the_fields_the_launcher_reads():
 def test_the_torch_rule_the_launcher_copied_has_not_moved():
     """Copied, not read: the launcher installs torch at deps time by this rule."""
     from core import gpu_install
-    assert gpu_install.MIN_COMPUTE_CAP == 5.0 and gpu_install.TORCH_SPEC == 'torch>=2.7.0', TELL
+    assert gpu_install.MIN_COMPUTE_CAP == 5.0 and gpu_install.TORCH_SPEC == 'torch>=2.7.0,<2.16', TELL
     assert gpu_install.INDEXES == ('cu126', 'cu128'), TELL
     assert gpu_install.INDEX_URL == 'https://download.pytorch.org/whl/{index}', TELL
     assert [gpu_install.index_for(c) for c in (5.0, 7.4, 7.5, 12.0, None)] == ['cu126', 'cu126', 'cu128', 'cu128', 'cu128'], TELL

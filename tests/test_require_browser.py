@@ -59,6 +59,12 @@ BROWSER_ONLY = {
     ('POST', '/api/system/integrity/repair'),
     # lifting a hold lets updates through again: the person's own act (2.18)
     ('DELETE', '/api/system/update-hold'),
+    # ... and so is hiding a release, or showing it again: a key with the machine tick could skip one (U12)
+    ('POST', '/api/system/update-skip'),
+    ('DELETE', '/api/system/update-skip'),
+    # a row's fix is whatever was registered for it (install packages and switch a plugin on, turn Mind
+    # Palace on and start an import): each browser-only at its own route, and open here to class `shape` (H6-3)
+    ('POST', '/api/notifications/{rid}/repair'),
     # the folder it serves from is a plugin setting a token can change, so a
     # token could point it anywhere and read any file (hunt, 2026-12-01)
     ('GET', '/workspace/{project}/{path:path}'),
@@ -639,3 +645,36 @@ def test_a_token_reads_a_mask_where_a_setting_can_hold_a_secret(monkeypatch):
         assert asyncio.run(sr.get_setting(key, as_token, True))['value'] == '••••••••'
         assert asyncio.run(sr.get_setting(key, as_browser, True))['value'] == held[key]
     assert sr._TOKEN_NEVER_READS <= CORE_SETTINGS_BROWSER_ONLY, "a mask a token could write back would become the value"
+
+
+# ── a plugin's slash command is for the person only (H6-3, 2026-12-24) ──
+
+def test_a_key_may_run_cores_commands_and_never_a_plugins(monkeypatch):
+    """POST /api/commands/run is class `chats`: it ran a store plugin's commands for any key with that tick,
+    whatever that plugin's own routes would ask of a caller."""
+    from core import commands
+    from core.routes import commands as routes
+    ran = []
+    monkeypatch.setattr(commands, '_commands', {})
+    commands.register('tidy', lambda chat, args, by: ran.append(('tidy', chat)) or {'say': 'tidied'})
+    commands.register('shop', lambda chat, args, by: ran.append(('shop', chat)) or {'say': 'bought'}, plugin='a-store-plugin')
+    assert commands.plugin_of('/shop now') == 'a-store-plugin' and commands.plugin_of('/SHOP') == 'a-store-plugin'
+    assert commands.plugin_of('/tidy') is None and commands.plugin_of('/nope') is None
+    assert commands.plugin_of('hello') is None and commands.plugin_of(None) is None and commands.plugin_of(['/shop']) is None
+    monkeypatch.setattr(routes, '_edit_target', lambda request, system: 'desk')
+
+    def ask(line, **kw):
+        req = _request(**kw)
+
+        async def body():
+            return {'line': line}
+        req.json = body
+        return asyncio.run(routes.run_command(req, system=None))
+
+    with pytest.raises(HTTPException) as e:
+        ask('/shop', headers=BEARER)
+    assert e.value.status_code == 403 and "plugin's" in e.value.detail and ran == []
+    assert ask('/tidy', headers=BEARER) == {'ok': True, 'say': 'tidied'}        # a chat edit: the key's `chats` tick decides
+    assert ask('/shop', logged_in=True) == {'ok': True, 'say': 'bought'}         # the person at their screen
+    assert ask('/shop', headers=BEARER, logged_in=True)['ok'] is True            # a browser, whatever headers it sends
+    assert ran == [('tidy', 'desk'), ('shop', 'desk'), ('shop', 'desk')]

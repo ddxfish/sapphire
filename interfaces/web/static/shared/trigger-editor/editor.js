@@ -197,6 +197,10 @@ export async function openTriggerEditor(task, type, callbacks = {}) {
             if (!triggerConfig.schedule) { alert('Schedule is required'); return; }
         } else {
             triggerConfig = readEventTrigger(modal);
+            // A webhook with no secret answers anyone who finds its address. Taking a saved one off is
+            // asked about; an empty field used to do it without a word.
+            if (type === 'webhook' && isEdit && (t.trigger_config || {}).secret && !triggerConfig.trigger_config?.secret
+                && !confirm('This webhook has a secret. Without one, anyone who can reach its address can run this task.\n\nRemove the secret?')) return;
         }
 
         const selectedEmoji = modal.querySelector('#sched-hb-emoji-btn')?.textContent?.trim();

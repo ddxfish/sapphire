@@ -762,14 +762,64 @@ def test_a_driver_runs_only_its_own_plugins_tools(host):
 
 # --- the three tools ---------------------------------------------------------
 
+def test_every_answer_of_a_device_tool_starts_with_the_time_of_day(host):
+    """Krem 2026-12-16: "time of day awareness built into the devices". The person's clock, 12-hour, no
+    date and no zone, on a success, a failure, a list, a refusal and an answer with pictures."""
+    from datetime import datetime, timezone
+    from core import clock
+    tools = _tools()
+    _add()
+    asks = [('device_list', {}), ('device_status', {'device': 'desktop'}), ('device_status', {'device': 'nope'}),
+            ('device_action', {'device': 'desktop'}), ('device_nope', {}),
+            ('device_action', {'device': 'desktop', 'capability': 'lamp', 'action': 'set', 'value': 'blue'})]
+    with patch.object(clock, 'now', lambda: datetime(2026, 12, 16, 21, 41, tzinfo=timezone.utc)):
+        for name, args in asks:
+            assert tools.execute(name, args, None)[0].startswith('[9:41 PM] '), name
+        with patch.object(core, 'run', lambda *a: ({'text': 'A picture.', 'images': [{'data': 'x'}]}, True)):
+            seen, ok = tools.execute('device_action', {'device': 'desktop', 'capability': 'cam', 'action': 'look'}, None)
+        assert ok is True and seen == {'text': '[9:41 PM] A picture.', 'images': [{'data': 'x'}]}
+        with patch.object(core, 'run', lambda *a: 1 / 0):
+            assert tools.execute('device_action', {'device': 'desktop'}, None) \
+                == ('[9:41 PM] device_action failed: ZeroDivisionError', False)
+    with patch.object(clock, 'now', lambda: datetime(2026, 12, 16, 0, 5, tzinfo=timezone.utc)):
+        assert tools.execute('device_list', {}, None)[0].startswith('[12:05 AM] ')
+    with patch.object(clock, 'now', lambda: 1 / 0):                 # no clock: the answer still goes out
+        assert tools.execute('device_list', {}, None) == core.list_text()
+
+
+def test_the_time_of_day_is_never_in_a_tools_description(host):
+    """The schema is the front of the prompt cache: a minute passing must not change one character of it."""
+    from datetime import datetime, timezone
+    from core import clock
+    tools = _tools()
+    _add()
+    with patch.object(clock, 'now', lambda: datetime(2026, 12, 16, 21, 41, tzinfo=timezone.utc)):
+        before = json.dumps(tools.get_tools(), sort_keys=True)
+    with patch.object(clock, 'now', lambda: datetime(2026, 12, 16, 21, 42, tzinfo=timezone.utc)):
+        after = json.dumps(tools.get_tools(), sort_keys=True)
+    assert before == after and 'PM]' not in before and 'AM]' not in before
+
+
+_TIME = re.compile(r'\[(1[0-2]|[1-9]):[0-5]\d [AP]M\] ')
+
+
+def _bare(res):
+    """A tool's answer without the time of day in front of it, which must be there."""
+    said = res[0]['text'] if isinstance(res[0], dict) else res[0]
+    hit = _TIME.match(said)
+    assert hit, f"no time of day in front of: {said[:60]!r}"
+    rest = said[hit.end():]
+    return (dict(res[0], text=rest) if isinstance(res[0], dict) else rest,) + tuple(res[1:])
+
+
 def test_tools_are_thin_doors(host):
     tools = _tools()
     _add()
-    assert tools.execute('device_list', {}, None) == core.list_text()
+    assert _bare(tools.execute('device_list', {}, None)) == core.list_text()
     assert tools.execute('device_status', {'device': 'desktop'}, None)[1] is True
-    assert tools.execute('device_status', {}, None)[0].startswith('Devices (1):')
-    assert tools.execute('device_action', {'device': 'desktop', 'capability': 'lamp',
-                                           'action': 'set', 'value': 'blue'}, None) == ('lamp.set(blue)', True)
+    assert _bare(tools.execute('device_status', {}, None))[0].startswith('Devices (1):')
+    assert _bare(tools.execute('device_action', {'device': 'desktop', 'capability': 'lamp',
+                                                 'action': 'set', 'value': 'blue'}, None)) == ('lamp.set(blue)', True)
     assert tools.execute('device_nope', {}, None)[1] is False
     names = [t['function']['name'] for t in tools.TOOLS]
     assert names == tools.AVAILABLE_FUNCTIONS == ['device_list', 'device_status', 'device_action']
@@ -940,7 +990,7 @@ def test_hosted_sapphire_has_no_devices(host):
         for name, args in (('device_list', {}), ('device_status', {'device': 'desktop'}),
                            ('device_action', {'device': 'desktop', 'capability': 'lamp',
                                               'action': 'set', 'value': 'red'})):
-            assert tools.execute(name, args, None) == ('Devices are not available on hosted Sapphire.', False)
+            assert _bare(tools.execute(name, args, None)) == ('Devices are not available on hosted Sapphire.', False)
         for write in (False, True):
             with pytest.raises(HTTPException) as err:
                 routes._open(_Req(), write=write)

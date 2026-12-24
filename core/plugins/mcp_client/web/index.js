@@ -50,7 +50,8 @@ async function _loadServers(container) {
         list.innerHTML = servers.map(s => {
             const icon = s.status === 'connected' ? '\uD83D\uDFE2' : '\uD83D\uDD34';
             const statusText = s.status === 'connected'
-                ? `<span style="color:var(--success)">${s.tool_count} tools</span>`
+                ? `<span style="color:var(--success)">${s.tool_count} tools</span>` + ((s.skipped || []).length
+                    ? ` <span class="text-muted" title="${_esc('Left out, a model provider would refuse them: ' + s.skipped.join(', '))}">\u00B7 ${s.skipped.length} left out</span>` : '')
                 : `<span class="text-muted">${_esc(s.status)}</span>`;
             const detail = s.type === 'stdio' ? (s.command || '') : (s.url || '');
             return `

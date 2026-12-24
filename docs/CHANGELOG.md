@@ -1,4 +1,9 @@
+# 2.18.1 - Bug fixes
+- HA slow orders just say done now (scenes can take ~30 sec)
+- Torch cap for GPUs in requirements
+- Placeholder keys wont save as real ones
 # 2.18.0 - v3 Bridge
+## Dec 23, 2026
 - Includes all prepwork needed to go to and back from v3
 - Added decision engine to core
 - Twilio pass can be TOTP (authenticator)

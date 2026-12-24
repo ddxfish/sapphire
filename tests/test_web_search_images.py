@@ -251,8 +251,9 @@ def test_extract_image_urls():
 
 
 def test_get_website_show_image_urls(monkeypatch):
-    resp = types.SimpleNamespace(status_code=200, text=PAGE)
-    monkeypatch.setattr(web, 'get_session', lambda: types.SimpleNamespace(get=lambda url, timeout=None: resp))
+    resp = types.SimpleNamespace(status_code=200, headers={'Content-Type': 'text/html; charset=utf-8'},
+                                 iter_content=lambda n: [PAGE.encode('utf-8')], close=lambda: None)
+    monkeypatch.setattr(web, 'get_session', lambda: types.SimpleNamespace(get=lambda url, **kw: resp))
     only, ok = web.execute('get_website', {'url': 'https://site.example/post', 'show_image_urls': 'only'}, {})
     assert ok and only.startswith('Images on https://site.example/post (3)') and 'hello world' not in only
     both, ok = web.execute('get_website', {'url': 'https://site.example/post', 'show_image_urls': 'true'}, {})

@@ -21,6 +21,7 @@ import { handleAutoRefresh } from './handlers/message-handlers.js';
 import { setupImageHandlers, dropSealedDraft } from './handlers/send-handlers.js';
 import { setupImageModal } from './ui-images.js';
 import * as eventBus from './core/event-bus.js';
+import { editableFocused } from './shared/dom-guard.js';
 import { getInitData } from './shared/init-data.js';
 
 // New architecture
@@ -898,6 +899,28 @@ function initEventBus() {
         if (document.getElementById('streaming-message')) ui.detachStreaming();
         if (_mirrored()) { ui.hideStatus(); setProc(false); }
         await fullResync();
+    });
+
+    // A tab left open across an update is still the OLD page: its scripts ask
+    // for routes by the names they had (People and Knowledge failed to load
+    // until a hard refresh). The page loads itself again, once per version,
+    // when that takes nothing from the person: no turn under way, no words in
+    // the composer, no field in use. Until then a note with a button stays.
+    eventBus.on(eventBus.Events.APP_VERSION_CHANGED, (data) => {
+        const now = String(data?.new || '');
+        const KEY = 'sapphire-reloaded-for';
+        let tried = null;
+        try { tried = sessionStorage.getItem(KEY); } catch {}
+        const reload = () => { try { sessionStorage.setItem(KEY, now); } catch {} window.location.reload(); };
+        const say = (words) => notify.showActionToast(words, 'Reload', reload, 'info', 0);
+        if (tried === now) {      // it was loaded again for this version and is still the old page: never a loop
+            say(`Sapphire is now ${now} and this tab still has an older page. Reload it (Ctrl+Shift+R if that changes nothing).`);
+            return;
+        }
+        const idle = () => !getIsProc() && !(getElements().input?.value || '').trim() && !editableFocused();
+        if (idle()) { reload(); return; }
+        say(`Sapphire was updated to ${now}. This tab reloads when you are done here.`);
+        const timer = setInterval(() => { if (idle()) { clearInterval(timer); reload(); } }, 2000);
     });
 
     // SSE reconnect — resync state in case events were missed during disconnect

@@ -5,6 +5,7 @@
 
 import asyncio
 import logging
+import re
 import sys
 import threading
 from core import acting
@@ -16,6 +17,7 @@ _loop: asyncio.AbstractEventLoop = None
 _thread: threading.Thread = None
 _servers: dict = {}       # {name: {config, bridge, tools, status}}
 _tool_map: dict = {}      # {tool_name: server_name} — for routing calls
+_raw_names: dict = {}     # {tool_name: the server's own name for it}, where the two differ
 _plugin_loader = None
 _stop_event = threading.Event()
 
@@ -73,6 +75,10 @@ def get_all_servers():
 def get_tool_server(tool_name):
     return _tool_map.get(tool_name)
 
+def get_raw_name(tool_name):
+    """The name the server knows the tool by (see _safe_name)."""
+    return _raw_names.get(tool_name, tool_name)
+
 def get_loop():
     return _loop
 
@@ -117,7 +123,7 @@ async def _connect_server(name, config):
     from plugins.mcp_client.mcp_bridge import MCPBridge
 
     try:
-        bridge = MCPBridge(config, _loop)
+        bridge = MCPBridge(config, _loop, name=name)
         await bridge.connect()
         tools = await bridge.list_tools()
 
@@ -161,6 +167,55 @@ def _far_server(config) -> bool:
         return True
 
 
+# What an MCP server sends is its own business; what goes to a model provider
+# is not. One tool named "fs.read" or one schema with no type at the top and
+# the provider answers 400 to EVERY turn that offers it, in every chat with
+# the toolset. So a tool is made to fit here, or left out and said.
+
+def _safe_name(raw) -> str:
+    """The tool's name as every provider takes one: letters, digits, _ and -,
+    64 at most. '' for a name with nothing usable in it."""
+    safe = re.sub(r'[^A-Za-z0-9_-]', '_', str(raw or ''))[:64]
+    return safe if safe.strip('_-') else ''
+
+
+def _clean_schema(schema) -> dict:
+    """The tool's parameters as every provider takes them: an object at the
+    top, and no $ref (each is replaced by what it points to, so $defs go).
+    Raises ValueError for one that cannot be made to fit."""
+    if not isinstance(schema, dict) or not schema:
+        return {"type": "object", "properties": {}}
+    defs = {}
+    for key in ('definitions', '$defs'):
+        if isinstance(schema.get(key), dict):
+            defs.update(schema[key])
+
+    def inline(node, seen=()):
+        if isinstance(node, list):
+            return [inline(n, seen) for n in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get('$ref')
+        if isinstance(ref, str):
+            key = ref.rsplit('/', 1)[-1]
+            if not ref.startswith(('#/$defs/', '#/definitions/')) or key not in defs:
+                raise ValueError(f"it points to '{ref[:60]}', which is not in it")
+            if key in seen:
+                return {}                       # a schema that holds itself: anything, from here down
+            rest = {k: inline(v, seen) for k, v in node.items() if k != '$ref'}
+            return {**inline(defs[key], seen + (key,)), **rest}
+        return {k: inline(v, seen) for k, v in node.items() if k not in ('$defs', 'definitions', '$schema')}
+
+    out = inline(schema)
+    if any(k in out for k in ('oneOf', 'anyOf', 'allOf')):
+        raise ValueError("its parameters are a choice of shapes at the top, which no provider takes")
+    if out.get('type', 'object') != 'object':
+        raise ValueError(f"its parameters are a {str(out.get('type'))[:20]}, not an object")
+    if not isinstance(out.get('properties', {}), dict):
+        raise ValueError("its properties are not a table")
+    return {**out, 'type': 'object', 'properties': out.get('properties') or {}}
+
+
 def _register_tools(name, mcp_tools):
     """Convert MCP tool defs to Sapphire format, register with FunctionManager."""
     fm = _plugin_loader._function_manager if _plugin_loader else None
@@ -177,25 +232,42 @@ def _register_tools(name, mcp_tools):
     # 2026-11-26). A stdio process or a near address stays unflagged: what it
     # does with the words is not knowable from here, and the opt-in decides.
     far = _far_server((_servers.get(name) or {}).get('config') or {})
+    skipped = []
     for t in mcp_tools:
+        raw = t.get("name")
+        safe = _safe_name(raw)
+        try:
+            if not safe:
+                raise ValueError("its name has no letter or digit")
+            if any(safe == made["function"]["name"] for made in sapphire_tools):
+                raise ValueError(f"its name becomes '{safe}', which this server already has")
+            params = _clean_schema(t.get("inputSchema"))
+        except Exception as e:
+            skipped.append(str(raw)[:64])
+            logger.warning(f"[MCP] '{name}' offers the tool '{str(raw)[:64]}', left out: {e}")
+            continue
         # Two servers with a tool of the same name: the first keeps it. The
         # map used to be overwritten here while FunctionManager kept the first
         # server's schema, so its calls were sent to the second server.
-        owner = _tool_map.get(t["name"])
+        owner = _tool_map.get(safe)
         if owner and owner != name:
-            logger.warning(f"[MCP] '{name}' also offers '{t['name']}', which '{owner}' already "
+            logger.warning(f"[MCP] '{name}' also offers '{safe}', which '{owner}' already "
                            f"provides - skipped (rename it on one server to use both)")
             continue
         sapphire_tools.append({
             "type": "function",
             **({"is_local": False} if far else {}),
             "function": {
-                "name": t["name"],
+                "name": safe,
                 "description": t.get("description", ""),
-                "parameters": t.get("inputSchema", {"type": "object", "properties": {}}),
+                "parameters": params,
             }
         })
-        _tool_map[t["name"]] = name
+        _tool_map[safe] = name
+        if safe != raw:
+            _raw_names[safe] = raw
+    if name in _servers:
+        _servers[name]["skipped"] = skipped
 
     from plugins.mcp_client.tools.mcp_tools import execute
     fm.register_dynamic_tools(module_name, sapphire_tools, execute, plugin_name="mcp_client", emoji="\U0001F50C")
@@ -211,6 +283,7 @@ def _unregister_tools(name):
     to_remove = [t for t, s in _tool_map.items() if s == name]
     for t in to_remove:
         _tool_map.pop(t, None)
+        _raw_names.pop(t, None)
 
 
 async def reconnect_server_async(name):

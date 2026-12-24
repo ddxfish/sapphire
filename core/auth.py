@@ -1,4 +1,5 @@
 # auth.py - Authentication utilities for FastAPI
+import json
 import re
 import time
 import secrets
@@ -202,7 +203,7 @@ def _names_its_chat(method, path, query, body) -> bool:
     return False
 
 
-_GATE_READS = 32 * 1024 * 1024      # a body with no JSON label is read up to this size (uploads are larger)
+_GATE_READS = 32 * 1024 * 1024      # the most of a body the gate holds to look for a chat's name (uploads are larger)
 
 
 def _small_enough(request) -> bool:
@@ -211,6 +212,46 @@ def _small_enough(request) -> bool:
         return int(request.headers.get('content-length') or 0) <= _GATE_READS
     except (TypeError, ValueError):
         return False
+
+
+async def read_body(request, cap=None, too_large=None) -> bytes:
+    """The request's body, read a piece at a time and never past `cap` bytes
+    (413 there), kept on the request for whoever reads it next (Starlette's
+    `_body`, what Request.body() and .json() keep). `request.body()` holds
+    whatever arrives, and a Content-Length is only what the caller SAYS."""
+    held = getattr(request, '_body', None)
+    if held is not None:
+        if cap is not None and len(held) > cap:
+            raise HTTPException(status_code=413, detail=too_large or "Payload too large")
+        return held
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if cap is not None and size > cap:
+            raise HTTPException(status_code=413, detail=too_large or "Payload too large")
+        chunks.append(chunk)
+    request._body = b''.join(chunks)
+    return request._body
+
+
+async def _gate_body(request) -> bytes:
+    """The body, for the gate to look in, kept on the request for the route's
+    own read (Starlette's `_body`, what Request.body() keeps).
+
+    A body that SAYS its length is read whole when it says it is JSON, as
+    before (a chat import is large, and its route holds all of it anyway),
+    and not at all when it is larger than _GATE_READS and anything else (an
+    upload: the caller never gets here). A body with NO length (sent in
+    chunks) was read to its end, whatever its size: a key could make
+    Sapphire hold any amount. It is read up to _GATE_READS and refused past
+    that: it cannot be looked at, so it cannot be let through to a route
+    that may read a chat's name from it."""
+    held = getattr(request, '_body', None)
+    if held is not None:
+        return held
+    cap = None if (request.headers.get('content-length') or '').strip() else _GATE_READS
+    return await read_body(request, cap, f"A body sent with no Content-Length may be {_GATE_READS // (1024 * 1024)} MB "
+                                         "at most. Send its length with it.")
 
 
 # Keys that name a chat, in a query or a JSON body. `session` is the game
@@ -468,6 +509,20 @@ def task_kept(task_id, sm) -> bool:
     return bool(sm.is_chat_hidden(target) or (sm.get_settings_for(target) or {}).get('private_chat'))
 
 
+def _plugins_own_key(request) -> bool:
+    """Is the Bearer header the key a plugin keeps for its own door
+    (user/plugin_state/<plugin>_mcp_key.json), on that plugin's own routes?"""
+    try:
+        path = request.url.path
+        if not path.startswith('/api/plugin/'):
+            return False
+        plugin = path[len('/api/plugin/'):].split('/', 1)[0]
+        from core.routes.plugins import _check_plugin_bearer
+        return bool(plugin) and _check_plugin_bearer(plugin, request)
+    except Exception:
+        return False
+
+
 async def token_gate(request: HTTPConnection):
     """App-wide dependency. For a token caller: a request that names a
     private chat answers 404, the same as a chat that does not exist, and one
@@ -485,8 +540,11 @@ async def token_gate(request: HTTPConnection):
     # name and 403 while a private chat was open, where anyone else gets 401,
     # so a made-up "Bearer x" could ask which private chats exist.
     record = _token_record(request)
-    if record is None:
+    if record is None and not _plugins_own_key(request):
         return
+    # (a plugin's own bearer key has no record: it is the one person's, and it IS a key. It used to
+    # leave here as "not a token", so nothing below ran and every `request.state.api_token` check read
+    # it as the person at their screen: a private chat named to it answered.)
     request.state.api_token = True
     try:
         from core.api_fastapi import get_system
@@ -533,8 +591,9 @@ async def token_gate(request: HTTPConnection):
     # unless it says it is JSON.
     if request.method in ('POST', 'PUT', 'DELETE', 'PATCH') and (
             'json' in request.headers.get('content-type', '') or _small_enough(request)):
+        raw = await _gate_body(request)         # 413 past the cap: never the whole of a body of any size
         try:
-            body = await request.json()
+            body = json.loads(raw) if raw else None
             if isinstance(body, dict):
                 for key in _CHAT_KEYS:          # chat_target: the chat a scheduled task answers in
                     name(body.get(key))

@@ -409,3 +409,32 @@ def test_try_again_is_refused_while_the_failed_job_is_still_letting_go(harness, 
         ps._retry('STT_PROVIDER=faster_whisper')
     assert started == []
     assert ps._retry('TTS_PROVIDER=kokoro') == "Trying again." and started == [[('TTS_PROVIDER', 'kokoro')]]
+
+
+# --- a provider plugin that is on and held back (checklist N4, 2026-12-24) -----------------------------
+
+def test_a_plugin_held_back_for_a_newer_sapphire_says_so_at_once(monkeypatch):
+    """It waited 30 s and said "its provider did not appear"."""
+    import time as _time
+    from types import SimpleNamespace
+    import core.plugin_loader as pl
+    from core import provider_switch as ps
+    errors = []
+    loader = SimpleNamespace(_check_dependencies=lambda m: [], get_load_errors=lambda: errors,
+                             get_plugin_info=lambda name: {'enabled': True, 'needs_core': '9.0.0'})
+    monkeypatch.setattr(pl, 'plugin_loader', loader)
+    monkeypatch.setattr(ps, '_provider_plugin', lambda system, value: ('piper', {}))
+    began = _time.monotonic()
+    ok, why = ps._wake('TTS_PROVIDER', 'piper-not-registered')
+    assert ok is False and _time.monotonic() - began < 5
+    assert why.startswith("'piper' needs Sapphire 9.0.0 or later") and 'did not appear' not in why
+
+    # a load that was refused for another reason: its own words
+    loader.get_plugin_info = lambda name: {'enabled': True}
+    errors.append({'plugin': 'other', 'error': 'not this one'})
+    errors.append({'plugin': 'piper', 'error': 'Signature refused', 'hint': 'Sign it or allow unsigned plugins.'})
+    assert ps._wake('TTS_PROVIDER', 'piper-not-registered') == (False, 'Sign it or allow unsigned plugins.')
+
+    # packages still being installed: the install's own thread loads it again, so this one waits
+    errors[:] = [{'plugin': 'piper', 'error': 'Missing dependencies: piper-tts', 'missing_deps': ['piper-tts']}]
+    assert ps._held_back('piper') == ''

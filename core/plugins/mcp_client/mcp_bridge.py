@@ -7,6 +7,7 @@
 import asyncio
 import inspect
 import logging
+import os
 import re
 import shutil
 import sys
@@ -17,6 +18,8 @@ from core.paths import PROJECT_ROOT
 from core import paths
 
 logger = logging.getLogger(__name__)
+
+ERRLOG_MAX = 1024 * 1024      # bytes a server's stderr log may reach before it is rolled to .1 (at a connect)
 
 try:
     from mcp import ClientSession
@@ -41,10 +44,11 @@ class MCPBridge:
     keeping anyio's cancel scopes properly contained.
     """
 
-    def __init__(self, config: dict, loop: asyncio.AbstractEventLoop):
+    def __init__(self, config: dict, loop: asyncio.AbstractEventLoop, name: str = ''):
         if not MCP_AVAILABLE:
             raise ImportError("mcp SDK not installed. Run: pip install mcp")
         self.config = config
+        self.name = name
         self.transport_type = config.get("type", "stdio")
         self._loop = loop
         self._session: Optional[ClientSession] = None
@@ -103,28 +107,47 @@ class MCPBridge:
 
         params = StdioServerParameters(command=command, args=args, env=env)
 
-        async with stdio_client(params, **self._errlog_kw(command, args)) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                self._session = session
-                self._connected = True
-                logger.info(f"[MCP] stdio connected: {command} {' '.join(args[:3])}")
-                self._ready.set()
-                # Hold open until stop requested
-                await self._stop.wait()
+        kw = self._errlog_kw(self.name, command, args)
+        try:
+            async with stdio_client(params, **kw) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    self._session = session
+                    self._connected = True
+                    logger.info(f"[MCP] stdio connected: {command} {' '.join(args[:3])}")
+                    self._ready.set()
+                    # Hold open until stop requested
+                    await self._stop.wait()
+        finally:
+            # ours to close: the child has its own copy. Left open, every
+            # connect and reconnect kept one more handle for the whole run.
+            if kw.get('errlog') is not None:
+                try:
+                    kw['errlog'].close()
+                except Exception:
+                    pass
 
     @staticmethod
-    def _errlog_kw(command, args):
+    def _errlog_kw(name, command, args):
         """The server's stderr goes to its own file under user/logs, not to
         ours: children holding Sapphire's stderr kept the launcher's pipe open
-        after she was gone, and their noise landed in her console (2026-10-16)."""
+        after she was gone, and their noise landed in her console (2026-10-16).
+        Named for the SERVER: by its command, every `npx -y <package>` server
+        wrote into the one mcp-npx_-y.log. Rolled to .1 past ERRLOG_MAX when a
+        connection opens it: it used to grow for the life of the install."""
         try:
             if 'errlog' not in inspect.signature(stdio_client).parameters:
                 return {}
             logs = paths.user('logs')
             logs.mkdir(parents=True, exist_ok=True)
-            tag = re.sub(r'[^A-Za-z0-9_.-]+', '_', ' '.join([Path(command).name, *args[:1]]))[:40]
-            return {'errlog': open(logs / f"mcp-{tag}.log", 'a', encoding='utf-8', errors='replace')}
+            tag = re.sub(r'[^A-Za-z0-9_.-]+', '_', name or ' '.join([Path(command).name, *args[:1]]))[:40]
+            path = logs / f"mcp-{tag}.log"
+            try:
+                if path.stat().st_size > ERRLOG_MAX:
+                    os.replace(path, path.with_name(path.name + '.1'))
+            except OSError:
+                pass                            # not there yet, or held by a server still running (Windows)
+            return {'errlog': open(path, 'a', encoding='utf-8', errors='replace')}
         except Exception:
             return {}
 

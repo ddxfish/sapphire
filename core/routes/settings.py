@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 import config
 from core.http_words import server_error
 from core.auth import require_login, require_browser, token_caller
-from core.api_fastapi import get_system, _apply_chat_settings
+from core.api_fastapi import get_system, _apply_chat_settings, json_object
 from core.event_bus import publish, Events
 from core import prompts
 
@@ -851,16 +851,52 @@ async def get_llm_providers(request: Request, _=Depends(require_login)):
     return {"providers": providers_list, "metadata": metadata}
 
 
+def _another_llm_server(provider_key, given_url, typed_key=None) -> str:
+    """'' when a saved key may go where this request points. Else the words:
+    the request names another server than the one this provider's key was
+    saved for, and brings no key of its own. A stored key only ever goes to
+    the address it was saved for (as a mail password does, routes/plugins.py
+    `_another_server`): a base URL edited or tested with the key field left
+    alone sent the provider's saved key to the new address."""
+    from urllib.parse import urlsplit
+    from core.credentials_manager import credentials
+
+    def server(url):
+        url = str(url or '').strip()
+        if not url:
+            return None
+        parts = urlsplit(url if '://' in url else '//' + url)
+        try:
+            port = parts.port
+        except ValueError:
+            port = None
+        return ((parts.hostname or '').lower().rstrip('.'), port or (80 if parts.scheme == 'http' else 443))
+    new = server(given_url)
+    if new is None or (isinstance(typed_key, str) and typed_key.strip()):
+        return ''
+    stored = {**dict(getattr(config, 'LLM_PROVIDERS', {}) or {}), **dict(getattr(config, 'LLM_CUSTOM_PROVIDERS', {}) or {})}
+    was = server((stored.get(provider_key) or {}).get('base_url'))
+    if new == was or not credentials.get_llm_api_key(provider_key):
+        return ''
+    return (f"This provider's saved key was saved for {was[0] if was else 'its own address'}, and this is "
+            f"{new[0]}. Enter the key for the new address too: a saved key is only sent where it was saved for.")
+
+
 @router.put("/api/llm/providers/{provider_key}")
 async def update_llm_provider(provider_key: str, request: Request, _=Depends(require_browser)):
     """Update LLM provider settings (core or custom)."""
     _writable()
     from core.settings_manager import settings
     from core.chat.llm_providers import provider_registry
-    data = await request.json()
+    data = await json_object(request)
 
     # Route API keys to credentials manager
     api_key = data.pop('api_key', None)
+    if api_key is not None and not isinstance(api_key, str):
+        raise HTTPException(status_code=400, detail="api_key must be text.")
+    why = _another_llm_server(provider_key, data.get('base_url'), api_key)
+    if why:
+        raise HTTPException(status_code=400, detail=why)
     if api_key is not None and api_key.strip():
         from core.credentials_manager import credentials
         _keys_writable()
@@ -953,6 +989,9 @@ async def test_llm_provider(provider_key: str, request: Request, _=Depends(requi
             body = await request.json()
         except Exception:
             body = {}
+        why = _another_llm_server(provider_key, body.get('base_url'), body.get('api_key'))
+        if why:
+            return {"status": "error", "error": why}
         for field in ('api_key', 'base_url', 'model'):
             if body.get(field):
                 # A typed key must beat the stored one (get_api_key priority) —
@@ -1081,6 +1120,9 @@ async def test_llm_thinking(provider_key: str, request: Request, _=Depends(requi
         except Exception:
             body = {}
 
+        why = _another_llm_server(provider_key, body.get('base_url'), body.get('api_key'))
+        if why:
+            return {"status": "error", "error": why}
         base = dict(providers_config[provider_key])
         base['enabled'] = True
         for field in ('api_key', 'base_url', 'model', 'extra_body'):

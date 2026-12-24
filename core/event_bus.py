@@ -109,6 +109,21 @@ def unowned() -> dict:
     with _unowned_lock:
         return dict(_unowned)
 
+
+def _hello(sub_id) -> dict:
+    """What a tab is told the moment it is listening. boot_version changes at
+    every start: the tab resyncs its state. app_version is the Sapphire that
+    is running: a tab opened under an older one still has the OLD page (its
+    scripts, its routes' names), and loads itself again when it sees this
+    differ from the version it was served (main.js)."""
+    boot = app = None
+    try:
+        from core.api_fastapi import BOOT_VERSION, APP_VERSION
+        boot, app = BOOT_VERSION, APP_VERSION
+    except Exception:
+        pass
+    return {"sub_id": sub_id, "boot_version": boot, "app_version": app}
+
 class EventBus:
     """Thread-safe pub/sub event bus. An event reaches whoever is listening
     when it is published, and nobody after: nothing is kept.
@@ -248,14 +263,7 @@ class EventBus:
         logger.debug(f"New subscriber: {sub_id} — total subscribers: {len(self._subscribers)}")
 
         # Immediate connection event - wakes up client instantly
-        # Include boot_version so frontend can detect server restarts
-        boot_version = None
-        try:
-            from core.api_fastapi import BOOT_VERSION
-            boot_version = BOOT_VERSION
-        except Exception:
-            pass
-        yield {"type": "connected", "data": {"sub_id": sub_id, "boot_version": boot_version}, "timestamp": time.time()}
+        yield {"type": "connected", "data": _hello(sub_id), "timestamp": time.time()}
 
         try:
             keepalive_count = 0
@@ -291,17 +299,11 @@ class EventBus:
 
         logger.debug(f"New async subscriber: {sub_id} — total: {len(self._subscribers) + len(self._async_subscribers)}")
 
-        boot_version = None
-        try:
-            from core.api_fastapi import BOOT_VERSION
-            boot_version = BOOT_VERSION
-        except Exception:
-            pass
         try:
             # (inside the try: a tab that left right after this first event
             # ended the generator before the block below began, and its entry
             # stayed counted as "a browser is listening" until it overflowed)
-            yield {"type": "connected", "data": {"sub_id": sub_id, "boot_version": boot_version}, "timestamp": time.time()}
+            yield {"type": "connected", "data": _hello(sub_id), "timestamp": time.time()}
             keepalive_count = 0
             while True:
                 # Overflowed or reaped: events were already dropped. End the

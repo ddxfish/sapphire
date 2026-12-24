@@ -638,7 +638,7 @@ def _mask_locked_target(system, task: dict) -> dict:
 # task list. A token could also SET them, and the switches beside them: the
 # toolset the passphrase unlocks, and `chat_from_payload`, which lets an outside
 # caller pick the chat that answers (and with it that chat's tools and memory).
-_TASK_SECRETS = ('secret', 'elevate_key', 'elevate_totp', 'elevate_phrase')
+from core.continuity.task_secrets import FIELDS as _TASK_SECRETS      # the one list: a fifth field is kept from a token the day it is added
 _TASK_GRANTS = _TASK_SECRETS + ('allow_elevation', 'elevate_methods', 'elevate_toolset', 'chat_from_payload')
 
 
@@ -1164,9 +1164,10 @@ async def cancel_pending_update(request: Request, _=Depends(require_login)):
 
 
 @router.post("/api/system/update-skip")
-async def skip_update(request: Request, _=Depends(require_login)):
+async def skip_update(request: Request, _=Depends(require_browser)):
     """Skip the release on offer: no bell row and no badge for it; the next
-    release is offered as usual. {"version": "<the one on the card>"}."""
+    release is offered as usual. {"version": "<the one on the card>"}. The
+    person's own act, as lifting a hold is: a key could hide a release."""
     from core.updater import updater
     try:
         body = await request.json()
@@ -1179,7 +1180,7 @@ async def skip_update(request: Request, _=Depends(require_login)):
 
 
 @router.delete("/api/system/update-skip")
-async def unskip_update(request: Request, _=Depends(require_login)):
+async def unskip_update(request: Request, _=Depends(require_browser)):
     """Take a skip back: the release is offered again."""
     from core.updater import updater
     return updater.skip(None)
@@ -1302,13 +1303,19 @@ async def webhook_endpoint(path: str, request: Request, system=Depends(get_syste
         # the path chooses the most powerful chat (2026-12-01).
         raise HTTPException(status_code=403, detail="This webhook lets the caller pick the chat, "
                             "so it needs a secret. Add one to the task.")
+    # Payload size limit (1MB), by what ARRIVES: the limit was asked of the Content-Length header after the
+    # signature check had read the whole body, and a JSON body sent in chunks (no length) was never asked
+    # at all. This door has no login: on a webhook with no secret anyone could send a body of any size.
+    raw_body = b''
+    if method in ("POST", "PUT"):
+        from core.auth import read_body
+        raw_body = await read_body(request, 1_048_576, "Payload too large (max 1MB)")
     if webhook_secret:
         import hashlib, hmac
         auth_header = request.headers.get("x-webhook-secret", "")
         sig_header = request.headers.get("x-hub-signature-256", "")
         if sig_header:
             # GitHub-style HMAC: x-hub-signature-256: sha256=<hex>
-            raw_body = await request.body()
             expected = "sha256=" + hmac.new(webhook_secret.encode(), raw_body, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(sig_header, expected):
                 raise HTTPException(status_code=403, detail="Invalid webhook signature")
@@ -1319,24 +1326,16 @@ async def webhook_endpoint(path: str, request: Request, system=Depends(get_syste
         else:
             raise HTTPException(status_code=403, detail="Webhook secret required but not provided")
 
-    # Payload size limit (1MB)
-    content_length = int(request.headers.get("content-length", 0))
-    if content_length > 1_048_576:
-        raise HTTPException(status_code=413, detail="Payload too large (max 1MB)")
-
     # Build event data from request
     content_type = request.headers.get("content-type", "")
     if "json" in content_type:
         try:
-            body = await request.json()
+            body = json.loads(raw_body)
             event_data = json.dumps(body, indent=2)
         except Exception:
-            event_data = (await request.body()).decode("utf-8", errors="replace")
+            event_data = raw_body.decode("utf-8", errors="replace")
     elif method in ("POST", "PUT"):
-        raw = await request.body()
-        if len(raw) > 1_048_576:
-            raise HTTPException(status_code=413, detail="Payload too large (max 1MB)")
-        event_data = raw.decode("utf-8", errors="replace")
+        event_data = raw_body.decode("utf-8", errors="replace")
     else:
         # GET — use query params
         event_data = json.dumps(dict(request.query_params))

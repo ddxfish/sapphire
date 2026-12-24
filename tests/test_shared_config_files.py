@@ -394,3 +394,39 @@ def test_a_save_s_temp_file_is_private_from_its_first_byte_and_old_ones_are_clea
     os.utime(left, (1, 1))
     mod.CredentialsManager()
     assert not left.exists(), "a copy of every key left by a save that died"
+
+
+def test_a_tokens_file_held_open_for_a_moment_is_never_saved_over(token_file, monkeypatch):
+    """Another Sapphire under this OS user made a key and revoked one; this one looked at the file while a
+    scanner held it. That went through the damaged-file arm, and the next key made HERE wrote the old table
+    back: the other side's new key was gone and its revoke was undone (2026-12-24)."""
+    import builtins
+    mod, f = token_file
+    a = mod.ApiTokensManager()
+    old = a.create('revoked-over-there')
+    a.create('keep')
+    b = mod.ApiTokensManager()                              # the other Sapphire
+    theirs = secret_of(b.create('made-over-there'))
+    assert b.revoke(old['id'])
+    after_theirs = f.read_bytes()
+    real_open = builtins.open
+
+    def held(p, *args, **kw):
+        mode = args[0] if args else kw.get('mode', 'r')
+        if str(p) == str(f) and 'r' in mode and '+' not in mode:
+            raise PermissionError(13, 'The process cannot access the file because it is being used by another process')
+        return real_open(p, *args, **kw)
+    monkeypatch.setattr(builtins, 'open', held)
+    assert a.known(secret_of(old)) is not None              # what was loaded still answers while it cannot be read
+    with pytest.raises(RuntimeError):
+        a.create('made-here-meanwhile')
+    with pytest.raises(RuntimeError):
+        a.revoke(next(t['id'] for t in a.list_safe() if t['name'] == 'keep'))
+    assert f.read_bytes() == after_theirs, "the held file was written over"
+    assert not list(f.parent.glob('api_tokens.json.corrupt.*')), "a whole file was taken for a damaged one"
+    monkeypatch.setattr(builtins, 'open', real_open)
+    a._retry_at = 0.0                                       # (it is asked again every 5 s)
+    assert a.known(theirs) is not None, "the other side's new key is not known here"
+    assert a.known(secret_of(old)) is None, "the other side's revoke was undone"
+    a.create('made-here-after')
+    assert _on_disk(f) == {'keep', 'made-over-there', 'made-here-after'}

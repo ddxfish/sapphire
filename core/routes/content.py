@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, Response
 
 import config
 from core.auth import require_login, require_browser, open_chat_kept, token_caller
-from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT, reapply_if_active
+from core.api_fastapi import get_system, _apply_chat_settings, PROJECT_ROOT, reapply_if_active, json_object
 from core.event_bus import publish, Events
 from core import acting, prompts, prompt_vault
 from core import paths
@@ -1033,7 +1033,7 @@ async def update_persona(name: str, request: Request, _=Depends(require_login), 
     from core.personas import persona_manager
     if not persona_manager.exists(name):
         raise HTTPException(status_code=404, detail="Persona not found")
-    data = await request.json()
+    data = await json_object(request)
     if "name" in data:
         problem = persona_manager.rename_problem(name, data["name"])
         if problem:

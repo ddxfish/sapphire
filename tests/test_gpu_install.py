@@ -46,8 +46,8 @@ def test_pip_commands_shape(monkeypatch):
     one, two = gi.pip_commands('cu128', python='py')
     assert one[:4] == ['py', '-m', 'pip', 'install']
     assert one[one.index('--index-url') + 1] == 'https://download.pytorch.org/whl/cu128'
-    assert '--force-reinstall' in one and '--no-deps' in one and one[-1] == 'torch>=2.7.0'
-    assert '--force-reinstall' not in two and '--no-deps' not in two and two[-1] == 'torch>=2.7.0'
+    assert '--force-reinstall' in one and '--no-deps' in one and one[-1] == 'torch>=2.7.0,<2.16'
+    assert '--force-reinstall' not in two and '--no-deps' not in two and two[-1] == 'torch>=2.7.0,<2.16'
     assert '--dry-run' not in one
     monkeypatch.setenv('SAPPHIRE_GPU_INSTALL_DRY_RUN', '1')
     assert all('--dry-run' in c for c in gi.pip_commands('cu126'))
@@ -191,3 +191,17 @@ def test_routes(client, files, monkeypatch):
     monkeypatch.setattr(gpu_status, 'peek', lambda: {'state': 'ok', 'message': ''})
     assert c.post('/api/system/gpu/install', headers={'X-CSRF-Token': csrf}).status_code == 400
     assert gi.pending() is False
+
+
+def test_every_torch_rule_has_the_same_cap():
+    """Three places say which torch is installed: requirements.txt, install/requirements-stt.txt and the
+    GPU button's TORCH_SPEC. A cap in two of them left the third to install the torch the cap is there
+    to keep out (2.16 took Kokoro's voice, 2026-12-23). Lifting it is one change in three places."""
+    import re
+    caps = {'gpu_install.TORCH_SPEC': re.findall(r'<\s*[\d.]+', gi.TORCH_SPEC)}
+    for name in ('requirements.txt', 'install/requirements-stt.txt'):
+        lines = [l.split('#')[0] for l in (gi.ROOT / name).read_text(encoding='utf-8').splitlines()
+                 if re.match(r'\s*torch\s*[<>=!~]', l)]
+        assert len(lines) == 1, f"{name}: one torch line, found {len(lines)}"
+        caps[name] = re.findall(r'<\s*[\d.]+', lines[0])
+    assert len({tuple(c) for c in caps.values()}) == 1, f"the torch caps differ: {caps}"

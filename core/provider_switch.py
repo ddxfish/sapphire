@@ -349,6 +349,24 @@ def _provider_plugin(system_name, value):
     return None, None
 
 
+def _held_back(name) -> str:
+    """Why this plugin is on and not loaded, when waiting changes nothing: it
+    is written for a newer Sapphire, it needs another plugin, or its load was
+    refused. '' while it may still appear (its packages are being installed:
+    the install's own thread loads it again)."""
+    try:
+        from core.plugin_loader import plugin_loader, core_too_old_words
+        info = plugin_loader.get_plugin_info(name) or {}
+        if info.get('needs_core'):
+            return core_too_old_words(name, info['needs_core'])
+        for e in plugin_loader.get_load_errors():
+            if isinstance(e, dict) and e.get('plugin') == name and not e.get('missing_deps'):
+                return str(e.get('hint') or e.get('error') or '')[:300]
+    except Exception as e:
+        logger.debug(f"[provider switch] could not ask why {name} is not loaded: {type(e).__name__}")
+    return ''
+
+
 def _wake(key, value, rid=None):
     """Make the provider possible before the switch (the header): (ok, why)."""
     core_set = _CORE_SETS.get((key, value))
@@ -387,6 +405,9 @@ def _wake(key, value, rid=None):
         from core.stt.providers import stt_registry as reg
     deadline = time.monotonic() + 30
     while not reg.has_key(value):
+        why = _held_back(name)              # said at once, in its own words: it used to wait 30 s for "did not appear"
+        if why:
+            return False, why
         if time.monotonic() >= deadline:
             return False, f"the {name} plugin is on, but its provider did not appear"
         time.sleep(0.25)

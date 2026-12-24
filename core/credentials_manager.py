@@ -182,7 +182,8 @@ DEFAULT_CREDENTIALS = {
     "services": {
         "stt_fireworks": {"api_key": ""},
         "tts_elevenlabs": {"api_key": ""},
-        "embedding": {"api_key": ""}
+        "embedding": {"api_key": ""},
+        "decision": {"api_key": ""}
     }
 }
 

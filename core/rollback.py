@@ -571,15 +571,26 @@ def _carry(user, j, log) -> None:
     sync_dir(user)
 
 
+def hold_updates(user, reason) -> bool:
+    """Updates stay off for this data folder until the person lifts it
+    (core/updater.py reads the file: nothing is offered or installed while it
+    is there). A hold already there is left as it is. True when one is there
+    when this returns."""
+    roll = _roll(user)
+    if _there(roll / HOLD):
+        return True
+    roll.mkdir(parents=True, exist_ok=True)
+    _put(roll / HOLD, {'reason': reason, 'by': 'rollback', 'at': time.time()})
+    return True
+
+
 def _seal(user, j, version, log) -> None:
     roll = _roll(user)
     newer = j.get('moved_by') or 'a newer version'
-    if not _there(roll / HOLD):             # core/updater.py reads it: nothing is offered or installed while it is there
-        _put(roll / HOLD, {'reason': (f"This install was taken back from Sapphire {newer} to {version} on "
-                                      f"{time.strftime('%Y-%m-%d')}. What the newer version made since then is kept in "
-                                      f"the data folder under {DIR}/after-{j['stamp']}/ until you delete it. Updates "
-                                      f"stay off until you lift this."),
-                           'by': 'rollback', 'at': time.time()})
+    hold_updates(user, f"This install was taken back from Sapphire {newer} to {version} on "
+                       f"{time.strftime('%Y-%m-%d')}. What the newer version made since then is kept in "
+                       f"the data folder under {DIR}/after-{j['stamp']}/ until you delete it. Updates "
+                       f"stay off until you lift this.")
     try:
         mark = _json(user / layout.MARKER) or {}
     except ValueError:                      # (a marker that cannot be READ stops the start: it is tried again,

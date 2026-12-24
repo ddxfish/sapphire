@@ -1168,15 +1168,20 @@ async function checkForUpdate(el, retry = 0) {
 }
 
 function pollForRestart() {
+    // An update's restart can hold a package install: up to 30 minutes
+    // (core/updater.py PIP_TIMEOUT). This gave up after 5, without a word,
+    // and the tab that pressed Update sat on a dead page. Every second for
+    // 5 minutes, then every 5 seconds to 35 minutes, and the end is said.
     let attempts = 0;
-    const maxAttempts = 300;
+    const maxAttempts = 660;
     const poll = async () => {
         attempts++;
         try {
             const res = await fetch('/api/health');
             if (res.ok) { window.location.reload(); return; }
         } catch {}
-        if (attempts < maxAttempts) setTimeout(poll, 1000);
+        if (attempts < maxAttempts) setTimeout(poll, attempts < 300 ? 1000 : 5000);
+        else ui.showToast('Sapphire has not come back after 35 minutes. Look at its console or log, then reload this page.', 'error', 0);
     };
     poll();
 }

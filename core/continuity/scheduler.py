@@ -289,10 +289,11 @@ class ContinuityScheduler:
                                f"store did not answer. Those tasks stay closed and are asked for again")
             if plugin_count or migrated or kept['plain']:
                 self._save_tasks()
-                if kept['plain']:
+                moved = self._keeper().moved(kept['plain_keys'])     # what the store took, not what was meant
+                if moved:
                     try:
                         from core import plugin_settings
-                        plugin_settings.say_moved(kept['plain'], 'task')     # once per install, the same row
+                        plugin_settings.say_moved(moved, 'task')     # once per install, the same row
                     except Exception:
                         pass
                 if plugin_count:
@@ -386,6 +387,15 @@ class ContinuityScheduler:
         once, in words that do not tell anyone to set a new secret."""
         keeper = self._keeper()
         if not keeper.waiting:
+            if getattr(self, '_secrets_waiting_said', False):
+                # the person set or removed what was waited for (for_file empties the list): the row said
+                # "closed for now" until the next restart
+                self._secrets_waiting_said = False
+                try:
+                    from core import notify
+                    notify.forget('task-secrets-waiting')
+                except Exception as e:
+                    logger.debug(f"[Continuity] the waiting row was not withdrawn: {e}")
             return
         with self._lock:
             got = keeper.refill(self._tasks)
@@ -893,7 +903,8 @@ class ContinuityScheduler:
         from core.continuity import task_secrets
         if isinstance(task.get("trigger_config"), dict):
             task["trigger_config"] = {k: v for k, v in task["trigger_config"].items()
-                                      if not (k in task_secrets.FIELDS and task_secrets.is_mark(v))}
+                                      if not (k in task_secrets.FIELDS
+                                              and (task_secrets.is_mark(v) or task_secrets.is_stand_in(v)))}
 
         # Auto-generate webhook secret if not provided
         if ttype == "webhook":
@@ -1010,6 +1021,23 @@ class ContinuityScheduler:
                     task_secrets.is_mark(data["trigger_config"].get(f)) for f in task_secrets.FIELDS):
                 raise ValueError("That secret is a placeholder from a tasks file, not a secret. Type the secret itself, "
                                  "or leave the field as the page shows it.")
+            # A stand-in is what the page was shown for a secret that could
+            # not be read when the page loaded (task_secrets.fill). Sent back,
+            # it means "as it is now", whatever it is now: the real secret the
+            # store gave back since, today's stand-in, or nothing. It replaced
+            # the real secret here (trigger_config is taken whole) and every
+            # real caller of the webhook or the phone rule was refused.
+            sent = data.get("trigger_config")
+            if isinstance(sent, dict) and any(task_secrets.is_stand_in(sent.get(f)) for f in task_secrets.FIELDS):
+                held = task.get("trigger_config") if isinstance(task.get("trigger_config"), dict) else {}
+                sent = dict(sent)
+                for f in task_secrets.FIELDS:
+                    if task_secrets.is_stand_in(sent.get(f)):
+                        if held.get(f):
+                            sent[f] = held[f]
+                        else:
+                            sent.pop(f)
+                data = {**data, "trigger_config": sent}
 
             # A webhook's address is its own. Asked only when this edit is
             # what would make two answer one address (its type, its switch,

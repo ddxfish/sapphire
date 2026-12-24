@@ -31,7 +31,11 @@ RESULT = paths.user('last_gpu_install.json')
 LOG = paths.user('logs', 'gpu-install.log')
 INDEX_URL = 'https://download.pytorch.org/whl/{index}'
 INDEXES = ('cu126', 'cu128')
-TORCH_SPEC = 'torch>=2.7.0'
+# The cap is the one in requirements.txt and install/requirements-stt.txt (torch 2.16 removed
+# torch.jit.script, which Kokoro's spaCy plugin needs at import): without it here the GPU button would
+# install a torch that takes her voice the day this index carries 2.16. tests/test_gpu_install.py holds
+# the three together; lift them together.
+TORCH_SPEC = 'torch>=2.7.0,<2.16'
 STEP_TIMEOUT = 2700        # seconds per pip step: a 2.5 GB wheel on a slow line
 HEARTBEAT = 60             # seconds between "still working" lines: pip is silent while it downloads
 MIN_COMPUTE_CAP = 5.0      # Maxwell: the oldest card any wheel here carries

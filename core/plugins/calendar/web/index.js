@@ -217,7 +217,7 @@ export function mountAccounts(el, opts = {}) {
     function ownClient(connected) {
         const cid = state.google_client?.client_id || '';
         return `<details class="ca-adv"><summary>Use your own Google client (advanced)</summary>
-            <div class="ca-muted">Leave this alone for Easy Connect. With your own OAuth client, add this redirect URI to it: <code>${esc(location.origin)}/api/plugin/calendar/callback</code>${connected ? ' After saving, press Reconnect: the connection made before belongs to the other client.' : ''}</div>
+            <div class="ca-muted">Leave this alone for Easy Connect. Easy Connect signs you in through a small relay server run by the Sapphire project (oauth.sapphireblue.dev): your Google sign-in tokens pass through it for as long as you use it, so whoever runs it could read and change the calendars you approved. With your own Google client only this machine and Google ever hold them. With your own OAuth client, add this redirect URI to it: <code>${esc(location.origin)}/api/plugin/calendar/callback</code>${connected ? ' After saving, press Reconnect: the connection made before belongs to the other client.' : ''}</div>
             <label class="ca-field"><span>Client ID</span><input type="text" class="ca-g-cid" autocomplete="off" value="${esc(cid)}"></label>
             <label class="ca-field"><span>Client secret</span><input type="password" class="ca-g-secret" autocomplete="new-password" placeholder="Leave blank to keep the saved one"></label>
             <div class="ca-foot" style="margin-top:8px"><button class="btn ca-gsave">Save client</button></div>

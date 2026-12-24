@@ -49,6 +49,15 @@ def unregister_plugin(plugin):
         del _commands[name]
 
 
+def plugin_of(line):
+    """The plugin whose command this line names, or None (a core command, no
+    command, not a command at all). A plugin's commands are for the person
+    only: the route refuses a key there, whatever its ticks."""
+    m = _LINE_RE.match((line or '').strip()) if isinstance(line, str) else None
+    cmd = _commands.get(m.group(1).lower()) if m else None
+    return cmd['plugin'] if cmd else None
+
+
 def all_commands():
     return [{'name': n, 'args': c['args'], 'description': c['description']} for n, c in sorted(_commands.items())]
 

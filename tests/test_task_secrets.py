@@ -612,3 +612,158 @@ def test_a_phone_rules_authenticator_secret_and_mental_key_never_sit_in_the_file
     assert store.get_kept(_at('phone-1', 'elevate_phrase')) == 'amber brook cedar not-real'
     again = _boot(path)
     assert _secret(again, 'phone-1', 'elevate_totp') == 'GEZDGNBVGY3TQOJQ-not-real'
+
+
+# ── a stand-in that comes back from the page (hunt 7 H7-1, hunt 8 H8-1; built 2026-12-24) ──
+
+def _editable(s):
+    """What update_task and create_task reach for on a scheduler made without its thread (as the pasted-mark test does)."""
+    s._task_pending, s._task_last_matched, s._task_running, s._cancel_events = {}, {}, {}, {}
+    return s
+
+
+def _waiting_then_back(store, path):
+    """A scheduler whose store could not be asked at the load and answered since: the stand-ins a page
+    opened in between was shown, and the scheduler with the real secrets back."""
+    _moved(store, path)
+    with patch.object(ps, 'home', lambda: None):
+        s = _boot(path)
+        shown = {'secret': _secret(s), 'elevate_key': _secret(s, 'phone-1', 'elevate_key')}
+    assert all(v.startswith(ts.WAITING) and ts.is_stand_in(v) for v in shown.values())
+    with patch('core.notify.notify'), patch('core.notify.forget'):
+        s._look_again_for_secrets()
+    assert _secret(s) == 'hook-secret-not-real' and _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real'
+    return _editable(s), shown
+
+
+def test_a_stand_in_is_exactly_what_a_load_makes_and_nothing_a_person_types(store, path):
+    assert ts.is_stand_in(ts.WAITING + 'a' * 43) and ts.is_stand_in(ts.LOCKED + 'B-_9' + 'a' * 39)
+    for typed in (ts.WAITING, ts.WAITING + 'short', ts.LOCKED + 'a' * 44, 'x' + ts.LOCKED + 'a' * 43,
+                  'waiting for the key store', '', None, 5, 'kept:' + 'a' * 32):
+        assert not ts.is_stand_in(typed), typed
+
+
+def test_a_stand_in_sent_back_by_an_open_editor_is_never_the_secret(store, path):
+    """The editor pre-fills the stand-in; the store answers; the person saves the editor. The stand-in was
+    written over the real secret and every real caller got 403, with nothing said."""
+    s, shown = _waiting_then_back(store, path)
+    kept_bytes, file_bytes = store._kept.path.read_bytes(), path.read_bytes()
+    s.update_task('hook-1', {'name': 'Orders, renamed',
+                             'trigger_config': {'path': 'orders', 'method': 'POST', 'secret': shown['secret']}})
+    assert _secret(s) == 'hook-secret-not-real', "the stand-in became the webhook's secret"
+    assert s.find_webhook_task('orders', 'POST')['trigger_config']['secret'] == 'hook-secret-not-real'
+    s.update_task('phone-1', {'trigger_config': {'source': 'twilio_call', 'allow_elevation': True,
+                                                 'elevate_key': shown['elevate_key'], 'elevate_toolset': 'home'}})
+    assert _secret(s, 'phone-1', 'elevate_key') == 'alligator3-not-real'
+    assert s._tasks['phone-1']['trigger_config']['elevate_toolset'] == 'home', "the rest of the edit was dropped"
+    assert store.get_kept(_at('hook-1', 'secret')) == 'hook-secret-not-real'
+    assert store.get_kept(_at('phone-1', 'elevate_key')) == 'alligator3-not-real'
+    assert store._kept.path.read_bytes() == kept_bytes, "the store was rewritten for an edit that changed no secret"
+    assert shown['secret'] not in path.read_text(encoding='utf-8') and 'not-real' not in path.read_text(encoding='utf-8')
+    assert _file(path)['hook-1']['trigger_config']['secret'] == json.loads(file_bytes)['tasks'][0]['trigger_config']['secret']
+
+
+def test_a_stand_in_from_before_the_store_said_it_holds_nothing_does_not_open_or_replace_anything(store, path):
+    mark, phone_mark = _moved(store, path)
+    with patch.object(ps, 'home', lambda: None):
+        s = _editable(_boot(path))
+        stale = _secret(s)
+    store._kept.path.write_text('{}', encoding='utf-8')                # it answers now: the secrets are not in it
+    with patch('core.notify.notify'), patch('core.notify.forget'):
+        s._look_again_for_secrets()
+    locked = _secret(s)
+    assert locked.startswith(ts.LOCKED) and locked != stale
+    s.update_task('hook-1', {'trigger_config': {'path': 'orders', 'method': 'POST', 'secret': stale}})
+    assert _secret(s) == locked and _closed(s, mark), "an old stand-in was taken for a new secret"
+    assert store.get_kept(_at('hook-1', 'secret')) is None
+    assert _file(path)['hook-1']['trigger_config']['secret'] == mark
+
+
+def test_a_stand_in_sent_back_while_the_store_still_waits_changes_nothing(store, path):
+    mark, phone_mark = _moved(store, path)
+    kept_bytes = store._kept.path.read_bytes()
+    with patch.object(ps, 'home', lambda: None):
+        s = _editable(_boot(path))
+        shown = _secret(s)
+        s.update_task('hook-1', {'trigger_config': {'path': 'orders', 'method': 'POST', 'secret': shown}})
+        assert _secret(s) == shown and ('hook-1', 'secret') in s._keeper().waiting
+    with patch('core.notify.notify'), patch('core.notify.forget'):
+        s._look_again_for_secrets()
+    assert _secret(s) == 'hook-secret-not-real' and store._kept.path.read_bytes() == kept_bytes
+
+
+def test_a_new_secret_typed_over_a_stand_in_is_still_a_new_secret(store, path):
+    s, shown = _waiting_then_back(store, path)
+    s.update_task('hook-1', {'trigger_config': {'path': 'orders', 'method': 'POST', 'secret': 'typed-new-not-real'}})
+    assert _secret(s) == 'typed-new-not-real' and store.get_kept(_at('hook-1', 'secret')) == 'typed-new-not-real'
+
+
+def test_the_floor_a_stand_in_left_in_memory_is_never_kept_and_takes_nothing_out_of_the_store(store, path):
+    """Under update_task: whatever puts an old stand-in into a task, the save does not make it the secret
+    and does not forget the real one."""
+    s, shown = _waiting_then_back(store, path)
+    file_bytes = path.read_bytes()
+    s._tasks['hook-1']['trigger_config']['secret'] = shown['secret']
+    s._save_tasks()
+    assert store.get_kept(_at('hook-1', 'secret')) == 'hook-secret-not-real'
+    assert path.read_bytes() == file_bytes and shown['secret'] not in path.read_text(encoding='utf-8')
+
+
+def test_a_new_task_made_from_a_copy_does_not_start_with_a_stand_in(store, path):
+    s, shown = _waiting_then_back(store, path)
+    made = s.create_task({'name': 'Copy', 'type': 'webhook', 'schedule': '0 0 31 2 *',
+                          'trigger_config': {'path': 'copy', 'method': 'POST', 'secret': shown['secret']}})
+    secret = made['trigger_config']['secret']
+    assert secret and not ts.is_stand_in(secret) and secret != shown['secret'], "a webhook nobody can call"
+
+
+def test_keys_moved_is_said_for_what_the_store_took_not_for_what_was_meant(store, path):
+    with patch.object(store, 'keep', return_value=False):
+        s = _boot(path)
+    s.moved.assert_not_called()
+    assert 'hook-secret-not-real' in path.read_text(encoding='utf-8'), "refused by the store: it stays in the file"
+    s = _boot(path)
+    s.moved.assert_called_once()
+    assert s.moved.call_args.args[0] == 2
+
+
+def test_the_closed_for_now_row_goes_when_the_person_sets_what_was_waited_for(store, path):
+    _moved(store, path)
+    with patch.object(ps, 'home', lambda: None), patch('core.notify.notify') as said, patch('core.notify.forget') as forgot:
+        s = _boot(path)
+        s._look_again_for_secrets()
+        assert [c.kwargs.get('key') for c in said.call_args_list] == ['task-secrets-waiting']
+        s._tasks['hook-1']['trigger_config']['secret'] = 'typed-one-not-real'
+        s._tasks['phone-1']['trigger_config']['elevate_key'] = 'typed-two-not-real'
+        s._save_tasks()
+        assert not s._keeper().waiting
+        forgot.reset_mock()
+        s._look_again_for_secrets()
+        forgot.assert_called_once_with('task-secrets-waiting')
+        forgot.reset_mock()
+        s._look_again_for_secrets()
+        forgot.assert_not_called()                                      # once
+
+
+def test_the_pages_know_a_stand_in_by_the_same_rule_and_send_it_back_as_it_came():
+    """The two editors (a webhook's, a phone rule's) never show a stand-in as the secret, send it back
+    unchanged when the field is left alone, and ask before a saved key is taken off."""
+    from pathlib import Path
+    static = Path(__file__).resolve().parent.parent / 'interfaces' / 'web' / 'static' / 'shared'
+    event = (static / 'trigger-editor' / 'trigger-event.js').read_text(encoding='utf-8')
+    editor = (static / 'trigger-editor' / 'editor.js').read_text(encoding='utf-8')
+    phone = (static / 'trigger-realtime.js').read_text(encoding='utf-8')
+    twin = re.search(r"const _STAND_IN = /\^\((.+?)\)\[A-Za-z0-9_-\]\{43\}\$/;", event)
+    assert twin and twin.group(1).split('|') == [ts.LOCKED, ts.WAITING]
+    assert ts._STAND_IN_RE.pattern == f"(?:{ts.LOCKED}|{ts.WAITING})[A-Za-z0-9_-]{{43}}"
+    # the webhook's field: empty over a stand-in, which rides on the field and goes back when nothing is typed
+    assert 'value="${_esc(held ? \'\' : secret)}" data-held="${_esc(held ? secret : \'\')}"' in event
+    assert "box?.value?.trim() || box?.dataset.held || undefined" in event
+    assert 'Leave empty for no auth' not in event, "the help text offered an open webhook"
+    assert "(t.trigger_config || {}).secret && !triggerConfig.trigger_config?.secret" in editor and "Remove the secret?" in editor
+    # the phone rule's three keys
+    assert "value.trim() || (secretState(held.key) ? held.key : '')" in phone
+    assert "value.trim() || (secretState(held.phrase) ? held.phrase : '')" in phone
+    assert "if (kinds.includes('mental') && elevPhrase !== held.phrase)" in phone, "a waiting phrase must not meet the word count"
+    assert ".filter(([kind, saved]) => saved && !kinds.includes(kind))" in phone and "Remove?" in phone
+    assert "modal.querySelector('#rt-totp-show').style.display = unread ? 'none' : ''" in phone

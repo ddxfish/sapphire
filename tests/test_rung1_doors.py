@@ -20,7 +20,10 @@ def _webhook(task, headers=None, body=b'{}'):
 
     async def _json():
         return {}
-    request = types.SimpleNamespace(method='POST', headers=headers or {}, body=_body, json=_json,
+
+    async def _stream():                # the door reads the body through stream(), capped (core.auth.read_body)
+        yield body
+    request = types.SimpleNamespace(method='POST', headers=headers or {}, body=_body, json=_json, stream=_stream,
                                     query_params={}, client=types.SimpleNamespace(host='10.0.0.9'))
     sched = types.SimpleNamespace(find_webhook_task=lambda path, method: task)
     system = types.SimpleNamespace(continuity_scheduler=sched)

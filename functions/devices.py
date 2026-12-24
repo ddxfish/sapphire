@@ -129,7 +129,32 @@ def get_tools():
     return tools
 
 
+def _stamp(res):
+    """The time of day in front of an answer: "[9:41 PM] pole-lamp: on 40%."
+    The person's clock, as the turn's own time line says it. A few tokens,
+    and they are in the tool RESULT: never in a description (see the top)."""
+    try:
+        from core import clock
+        at = f"[{clock.now().strftime('%I:%M %p').lstrip('0')}] "       # no %-I: Windows has none
+    except Exception as e:
+        logger.warning(f"[DEVICES] an answer goes out without the time: {type(e).__name__}")
+        return res
+    said, rest = (res[0], res[1:]) if isinstance(res, tuple) and res else (res, ())
+    if isinstance(said, dict) and isinstance(said.get('text'), str):    # an answer with pictures
+        said = dict(said, text=at + said['text'])
+    elif isinstance(said, str):
+        said = at + said
+    return (said, *rest) if isinstance(res, tuple) and res else said
+
+
 def execute(function_name, arguments, config):
+    """Every answer she gets from a device tool starts with the time of day:
+    a success, a failure, a list, a refusal. The Devices page and a scheduled
+    Device task go to the engine themselves and have their own clocks."""
+    return _stamp(_answer(function_name, arguments))
+
+
+def _answer(function_name, arguments):
     a = arguments or {}
     try:
         from core.devices import engine          # on first use, never at boot

@@ -101,11 +101,25 @@ class ApiTokensManager:
             tokens = (data.get('tokens') or []) if isinstance(data, dict) else data
             if not isinstance(tokens, list):
                 raise ValueError("unexpected shape")
+        except OSError as e:
+            # Could not be READ (held open for a moment by another program, a
+            # mount that is away): the file is whole, and it CHANGED. Nothing
+            # is saved over it, as at a boot (_load): this went through the
+            # damaged-file arm below, and the next token made or revoked here
+            # wrote the old table over what the other Sapphire had just done
+            # (its new key gone, or its revoke undone). Asked again in 5 s.
+            if not self._unread:
+                logger.error(f"api_tokens.json changed on disk and cannot be read right now ({e}); keeping the tokens "
+                             f"already loaded, and nothing is saved over it until it reads")
+            self._unread = f"{type(e).__name__}: {e}"
+            self._seen, self._retry_at = sig, time.monotonic() + 5
+            return
         except Exception as e:
             # Said once per broken file, and copied aside as a boot does: the
             # next use of a token saves what is loaded over it.
             logger.error(f"api_tokens.json changed on disk and cannot be read ({e}); keeping the tokens already loaded")
-            self._copy_aside()
+            if not self._copy_aside():
+                self._unread = f"damaged, and no copy of it could be kept ({e})"
             self._seen = sig
             return
         was, self._unread = self._unread, ''
@@ -161,7 +175,7 @@ class ApiTokensManager:
         with self._lock:
             if self._unread:
                 logger.error(f"api_tokens.json could not be read ({self._unread}), so nothing is saved over it. "
-                             f"Restart Sapphire once the file can be read.")
+                             f"It is looked at again every few seconds, by itself.")
                 return False
             try:
                 # The file's OWN parent, not the import-time CONFIG_DIR: a

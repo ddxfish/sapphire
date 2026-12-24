@@ -468,6 +468,20 @@ def get_system():
     return _system
 
 
+async def json_object(request: Request) -> dict:
+    """The request's body as a JSON object, or 400. A route that goes on to
+    `data.get(...)` or `data.pop(...)` answered a body that is a list, a string
+    or not JSON at all with a 500 and a traceback in the log: the caller's
+    mistake, told as ours."""
+    try:
+        data = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="The body must be JSON.")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="The body must be a JSON object.")
+    return data
+
+
 def get_restart_callback():
     """Get restart callback (for route modules that need it)."""
     return _restart_callback

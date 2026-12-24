@@ -54,6 +54,11 @@ def _request(path, method='GET', headers=None, logged_in=False, query=None, para
     from starlette.datastructures import QueryParams
     async def json():
         return body
+
+    async def stream():                 # the gate reads the body as bytes, a capped piece at a time (auth._gate_body)
+        raw = b'' if body is None else (body if isinstance(body, bytes) else __import__('json').dumps(body).encode())
+        for i in range(0, len(raw), 1024):
+            yield raw[i:i + 1024]
     said = {'content-type': label} if body is not None and label else {}
     if length is not None:
         said['content-length'] = str(length)
@@ -61,7 +66,7 @@ def _request(path, method='GET', headers=None, logged_in=False, query=None, para
         session={'logged_in': True, 'pw': pw or HASH[:29]} if logged_in else {},
         headers={**(headers or {}), **said},
         url=types.SimpleNamespace(path=path), method=method, state=types.SimpleNamespace(), scope={'type': 'http'},
-        query_params=QueryParams(query or {}), path_params=params or {}, json=json)     # the real class: the gate reads every value sent
+        query_params=QueryParams(query or {}), path_params=params or {}, json=json, stream=stream)     # the real class: the gate reads every value sent
 
 
 @pytest.fixture
@@ -434,11 +439,61 @@ def test_an_upload_too_big_to_hold_is_not_read_unless_it_says_it_is_json(sm):
     read = []
     req = _request('/api/backup/upload', 'POST', BEARER, body={'chat': 'bedroom'}, label='multipart/form-data; boundary=x',
                    length=auth._GATE_READS + 1)
-    inner = req.json
-    async def json():
-        read.append(1)
-        return await inner()
-    req.json = json
+    inner = req.stream                      # (the gate reads the body through stream(), not json(): count that)
+    async def stream():
+        async for piece in inner():
+            read.append(1)
+            yield piece
+    req.stream = stream
     assert _gate(req) is None and read == [], "left for the route: a 2 GB backup is not held in memory to look for a name"
     req = _request('/api/history/import', 'POST', BEARER, body={'chat': 'bedroom'}, length=auth._GATE_READS + 1)
     assert _refused(req) == 404, "a body that says it is JSON is read at any size, as before"
+
+
+# ── the gate holds a capped piece of the body, never all of it (hunt 6; built 2026-12-24) ──
+
+def test_a_body_larger_than_the_gate_holds_is_refused_not_read_whole(sm, monkeypatch):
+    """A body sent in chunks, with no length, was read to its end whatever its size: a key could make
+    Sapphire hold any amount. (One that says its length is read whole when it is JSON, as before, and is
+    left for its route when it is a large upload.)"""
+    monkeypatch.setattr(auth, '_GATE_READS', 4096)
+    big = b'{"chat": "desk", "pad": "' + b'x' * 10000 + b'"}'
+    assert _refused(_request('/api/chat', 'POST', headers=BEARER, body=big)) == 413                     # chunked, labelled JSON
+    assert _refused(_request('/api/chat', 'POST', headers=BEARER, body=big, label='text/plain')) == 413  # chunked, any label
+    said = _request('/api/chat', 'POST', headers=BEARER, body=big, length=len(big))                      # JSON that says its size:
+    assert _gate(said) is None and len(said._body) == len(big)                                           # read whole, as before
+    read = []
+    req = _request('/api/upload', 'POST', headers=BEARER, body=big, label='multipart/form-data', length=len(big))
+    real = req.stream
+
+    async def counting():
+        async for c in real():
+            read.append(len(c))
+            yield c
+    req.stream = counting
+    assert _gate(req) is None and read == [], "an upload that says its size is left for its route to read"
+    small = _request('/api/chat', 'POST', headers=BEARER, body={'chat': 'bedroom'})
+    assert _refused(small) == 404 and small._body == b'{"chat": "bedroom"}', "what was read is kept for the route"
+    again = _request('/api/chat', 'POST', headers=BEARER, body={'chat': 'desk'})
+    again._body = b'{"chat": "bedroom"}'                    # already read by someone: that is the body
+    assert _refused(again) == 404
+
+
+def test_a_plugins_own_key_is_a_key(sm, monkeypatch):
+    """A plugin may keep a bearer key of its own for its routes (user/plugin_state/<plugin>_mcp_key.json). It
+    has no token record, so the gate let it through as "not a token" and every check that asks
+    `request.state.api_token` read it as the person at their screen (hunt 5 H5-2)."""
+    from core.routes import plugins as plugin_routes
+    monkeypatch.setattr(plugin_routes, '_check_plugin_bearer',
+                        lambda plugin, request: plugin == 'diary' and request.headers.get('Authorization') == 'Bearer plugin-own-key')
+    own = {'Authorization': 'Bearer plugin-own-key'}
+    assert _refused(_request('/api/plugin/diary/notes', 'POST', headers=own, body={'chat': 'bedroom'})) == 404
+    assert _refused(_request('/api/plugin/diary/notes', headers=own, query={'chat': ' bedroom'})) == 404
+    ok = _request('/api/plugin/diary/notes', 'POST', headers=own, body={'chat': 'desk'})
+    assert _gate(ok) is None and ok.state.api_token is True
+    assert auth.kept_from_token(ok, 'bedroom') is True
+    # the key is that plugin's, on that plugin's routes: anywhere else it is a made-up header, told nothing here
+    other = _request('/api/plugin/other/notes', 'POST', headers=own, body={'chat': 'bedroom'})
+    assert _gate(other) is None and not getattr(other.state, 'api_token', False)
+    core = _request('/api/chat', 'POST', headers=own, body={'chat': 'bedroom'})
+    assert _gate(core) is None and not getattr(core.state, 'api_token', False)

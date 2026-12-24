@@ -1,12 +1,12 @@
 {
   "plugin": "homeassistant",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "files": {
-    "README.md": "sha256:fe0e4700bc67df1a333c25d9da9ac612402b2674fe2f57160dc743575012c69b",
-    "device_driver.py": "sha256:09d2b7fa3ba0492697d9e8fb26033a6862397cfc63565a2d88586c4d8dbbe65d",
+    "README.md": "sha256:7dc92505bc1f96cba8f87f26e2475c148e215efee9b4ff742077ba96080ba65d",
+    "device_driver.py": "sha256:ada108e93428c1b41124c02870d40c4032edfe79dbdb9b66cfdce437dcbdc075",
     "hooks/ready.py": "sha256:bca3a8b16feac057cd8f2c84d7f88bc26f1a8bc3dc419bb11ced52516b760b65",
-    "plugin.json": "sha256:610e7ecb2bf89c5d3498641389dcd798554462f37a199a5a2b839ded165d29ff",
-    "tests/test_ha_driver.py": "sha256:58f5ff53587c0882af8f8f7b235607209f6b27940133426f6f6eebee866b7f6d"
+    "plugin.json": "sha256:6826b449293bf1724b774f3371742db4415cc8661ed667ffb325815b0333ddde",
+    "tests/test_ha_driver.py": "sha256:ab038531d364b5b910a73d43e36b5896aa1cbdf8c5d8b8197ef0b056817978f5"
   },
-  "signature": "s+rnkW+6CArgM4ZKvO0E2Pt3i6lcBvLgKbqYxrzpoctTShl62GWFWgMBpl/cOEr1U7cICzSmDSTWXAsQA993AQ=="
+  "signature": "LR/OL6piHpDf0mj4LTasp67MfFOuFKFkIZHUPIgS3Fhs/PZpUO+C2eYr8SPjyK1VDb8BBSlsDkhKot8KQuMvDg=="
 }

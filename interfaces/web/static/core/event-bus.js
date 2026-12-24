@@ -5,6 +5,7 @@ let eventSource = null;
 let reconnectAttempts = 0;
 let reconnectTimeout = null;
 let knownBootVersion = null;
+let toldAppVersion = null;
 const MAX_RECONNECT_DELAY = 30000;
 const BASE_RECONNECT_DELAY = 1000;
 
@@ -50,6 +51,17 @@ export function connect() {
                     dispatch('server_restarted', { old: knownBootVersion, new: v });
                 }
                 knownBootVersion = v;
+            }
+
+            // The Sapphire now running is another version than the one this
+            // page was served by: the tab was left open across an update and
+            // still runs the old scripts against the new routes. Said once per
+            // version; main.js loads the page again when nothing is under way.
+            const theirs = event.type === 'connected' ? event.data?.app_version : null;
+            if (theirs && window.__appVersion && theirs !== window.__appVersion && theirs !== toldAppVersion) {
+                toldAppVersion = theirs;
+                console.log(`[EventBus] Sapphire is now ${theirs}, this page is ${window.__appVersion}`);
+                dispatch('app_version_changed', { old: window.__appVersion, new: theirs });
             }
 
             // Skip events we originated (we already handled them locally)
@@ -298,5 +310,6 @@ export const Events = {
     CONNECTED: 'connected',           // Server confirms SSE subscription
     BUS_CONNECTED: 'bus_connected',   // Client-side: EventSource opened
     BUS_DISCONNECTED: 'bus_disconnected',
-    SERVER_RESTARTED: 'server_restarted'  // Boot version changed — caches stale
+    SERVER_RESTARTED: 'server_restarted',  // Boot version changed — caches stale
+    APP_VERSION_CHANGED: 'app_version_changed'  // the server is another version than this page: {old, new}
 };

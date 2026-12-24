@@ -18,6 +18,8 @@ import json
 import logging
 import re
 import time
+from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -25,8 +27,9 @@ from core import net
 
 logger = logging.getLogger(__name__)
 
-QUICK = 10            # seconds for a question
-SLOW = 20             # seconds for an order, or a camera picture
+QUICK = 10            # seconds for a question, and to reach it at all
+SLOW = 20             # seconds for a camera picture
+TAKEN = 5             # seconds an order waits for its answer. Past that it is taken and still running (see _ask)
 FRESH = 120           # seconds the list of things is kept before it is asked for again
 TEMPS = {'warm': 2700, 'neutral': 4000, 'cool': 5500, 'daylight': 6500}
 
@@ -107,19 +110,28 @@ class Problem(Exception):
 
 def _ask(config, secrets, method, path, body=None, timeout=QUICK, order=False):
     """One request to Home Assistant. order=True is a thing being told to do
-    something: no answer in time does not mean it did not happen, and says so."""
+    something, and answers None when Home Assistant took it and is still at
+    it: its door answers a service call only when the service has FINISHED (a
+    scene of many lights: half a minute) and keeps running it when the caller
+    hangs up. Every refusal it has (a bad token, no such service, a value it
+    does not take) comes back at once, so reached and silent means working.
+    Not reached is a failure, as for a question."""
     token = secrets.get('token')
     if not token:
         raise Problem("No access token is stored for this Home Assistant. Enter one in Settings > Devices.")
+    unreached = Problem(f"Could not reach Home Assistant at {config.get('url')}.")
     try:
-        r = net.request(method, config.get('url', '') + path, json=body, timeout=timeout,
+        r = net.request(method, config.get('url', '') + path, json=body,
+                        timeout=(QUICK, TAKEN) if order else timeout,
                         headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+    except requests.exceptions.ConnectTimeout:      # a Timeout too, and it never got there
+        raise unreached
     except requests.exceptions.Timeout:
-        raise Problem(f"Home Assistant took the order and did not answer in {timeout} s. It may still have "
-                      "happened: look at the thing before sending it again." if order
-                      else "Home Assistant did not answer in time.")
+        if order:
+            return None
+        raise Problem("Home Assistant did not answer in time.")
     except requests.exceptions.RequestException:
-        raise Problem(f"Could not reach Home Assistant at {config.get('url')}.")
+        raise unreached
     if r.status_code == 401:
         raise Problem("Home Assistant refused the access token. Make a new one in its profile page and "
                       "enter it in Settings > Devices.")
@@ -326,24 +338,52 @@ def _plan(kind, action, value):
     raise Problem(f"A {kind} has no {action}.")
 
 
-def _told(config, secrets, who, things, action, value, answer, unit):
+def _unstarted(things, now, look, sent):
+    """The scenes a taken order did not start. A scene's state is the time it
+    was last switched to, written BEFORE its lights are told: newer than the
+    send means it started. By Home Assistant's own clock (the look's Date
+    header), never ours. [] when that clock cannot be read: nothing is proved,
+    and an order that was not refused is told as done."""
+    try:
+        since = parsedate_to_datetime(look.headers['Date']) - timedelta(seconds=time.monotonic() - sent + 2)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return []
+    out = []
+    for t in things:
+        state = str(now.get(t['id']) or '')
+        if t.get('kind') != 'scene' or state == 'unavailable':
+            continue
+        try:
+            if state == 'unknown' or datetime.fromisoformat(state) < since:     # unknown: never switched to
+                out.append(t)
+        except (ValueError, TypeError):         # not a time, or one with no zone: nothing is proved
+            pass
+    return out
+
+
+def _told(config, secrets, who, things, action, value, answer, unit, sent):
     """(text, ok): what an order came to. Home Assistant answers with the
     states that changed while it waited; a thing that answers later is only
     said as sent. It also takes an order for a thing it cannot reach and does
     nothing, so a thing that did not change is looked at: unreachable is a
-    failure, never "sent"."""
+    failure, never "sent". answer None is an order it took and is still
+    running (see _ask): told as done, with no word that asks for a second
+    call, unless that same look shows it did nothing."""
     try:
         changed = {s['entity_id']: s for s in answer.json() if isinstance(s, dict) and s.get('entity_id')}
     except (ValueError, TypeError, AttributeError):
         changed = {}
-    gone, lost = [], []
+    gone, lost, idle = [], [], []
     if any(t['id'] not in changed for t in things):
         try:
-            now = {s.get('entity_id'): s.get('state') for s in _ask(config, secrets, 'GET', '/api/states').json()}
+            look = _ask(config, secrets, 'GET', '/api/states')
+            now = {s.get('entity_id'): s.get('state') for s in look.json()}
             # not there at all: renamed or removed in Home Assistant since the list was read. It takes
             # an order for a name it does not have and answers 200.
             lost = [t for t in things if t['id'] not in changed and t['id'] not in now]
             gone = lost + [t for t in things if t['id'] not in changed and now.get(t['id']) == 'unavailable']
+            if answer is None:
+                idle = [t for t in _unstarted(things, now, look, sent) if t not in gone]
         except (Problem, ValueError, TypeError, AttributeError):
             pass                                # it cannot be looked at: what was sent is still what is said
     order = f"{action} {value}".strip()
@@ -353,13 +393,22 @@ def _told(config, secrets, who, things, action, value, answer, unit):
     if len(gone) == len(things):
         return (f"{who} is not answering Home Assistant right now (unavailable), so nothing happened. "
                 "It may be unplugged or out of reach."), False
+    if idle and len(idle) + len(gone) == len(things):
+        return (f"Home Assistant did not switch to {who}: the time it was last switched to has not moved, "
+                "so nothing happened."), False
+    many = len(things) > 1 or things[0].get('kind') in ('scene', 'script')
+    still = (" Home Assistant took it and finishes it by itself"
+             + (": many lights take about half a minute." if many else ".")) if answer is None else ''
     if len(things) == 1:
         words = _words(changed[things[0]['id']], unit) if things[0]['id'] in changed else ''
+        if still:
+            return f"{who}: {'done' if action == 'run' else order + ' done'}.{still}", True
         return (f"{who}: {words}." if words else f"{who}: {order} sent."), True
     names = ', '.join(t['call'] for t in things[:8] if t not in gone) + (' ...' if len(things) > 8 else '')
     away = f" Not answering, so left as they were: {', '.join(t['call'] for t in gone)}." if gone else ''
     n = len(things) - len(gone)
-    return f"{who}: {order} sent to {n} {things[0]['kind']}{'s' if n != 1 else ''} ({names}).{away}", True
+    how = 'done for' if still else 'sent to'
+    return f"{who}: {order} {how} {n} {things[0]['kind']}{'s' if n != 1 else ''} ({names}).{still}{away}", True
 
 
 def run(device, capability, action, value, config, secrets, call_tool):
@@ -382,12 +431,13 @@ def run(device, capability, action, value, config, secrets, call_tool):
         if capability == 'notify':
             if not value:
                 raise Problem("ping: the value is the words to show. Example: Dinner is ready")
-            _ask(config, secrets, 'POST', f"/api/services/notify/{ids[0].split('.', 1)[-1]}",
-                 {'message': value[:1000]}, timeout=SLOW, order=True)
-            return f"Shown on {who}: {value[:120]}", True
+            shown = _ask(config, secrets, 'POST', f"/api/services/notify/{ids[0].split('.', 1)[-1]}",
+                         {'message': value[:1000]}, order=True)
+            return f"{'Shown on' if shown is not None else 'Sent to'} {who}: {value[:120]}", True
         service, data = _plan(capability, action, value)
+        sent = time.monotonic()
         answer = _ask(config, secrets, 'POST', '/api/services/' + service.replace('.', '/'),
-                      dict(data, entity_id=ids), timeout=SLOW, order=True)
-        return _told(config, secrets, who, things, action, value, answer, unit)
+                      dict(data, entity_id=ids), order=True)
+        return _told(config, secrets, who, things, action, value, answer, unit, sent)
     except Problem as e:
         return str(e), False
