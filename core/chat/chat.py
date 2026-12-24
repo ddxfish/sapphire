@@ -289,6 +289,10 @@ class LLMChat:
         chat — the phone-call lane, browser as the phone. Driver lanes
         (operator=False) keep the unconditional override they rely on.
 
+        PIN IT (2026-12-24): a turn into a PRIVATE chat is pinned to it even
+        when that chat is the open one (_pins). `stream.pinned_open` marks
+        such a turn: pinned, and the open chat's own.
+
         exclusive=True: one operator turn per chat at a time. Refuses
         (raises ChatBusy) while the chat has a live stream that has NOT been
         cancelled — a second turn on a busy chat interleaves its rows into
@@ -314,7 +318,9 @@ class LLMChat:
         _requested = chat_name
         if chat_name is None:
             chat_name = _active
-        if _requested is None or (operator and chat_name == _active):
+        _open_one = _requested is None or (operator and chat_name == _active)
+        stream.pinned_open = bool(_open_one and self._pins(chat_name) is True)
+        if _open_one and not stream.pinned_open:
             stream.target_chat = None        # bound to the active pointer
         else:
             stream.target_chat = chat_name   # A1: explicit target (pinned)
@@ -340,6 +346,34 @@ class LLMChat:
         if tails:
             logger.info(f"begin_stream: muted {len(tails)} audio tail(s) on '{chat_name}'")
         return stream, sid, chat_name
+
+    def _pins(self, chat_name) -> bool:
+        """Is a turn on the OPEN chat run pinned to it? When that chat is
+        private (PIN IT). A pointer-bound turn reads and writes "whichever
+        chat is open", and holds the pointer still for as long as it runs:
+        the vault's lock had to wait on a private turn before the pointer
+        could leave (LOCKRACE), and "a private turn only ever writes to its
+        own chat" held only while nothing moved the pointer under it. Pinned,
+        the turn writes by NAME through a list of its own: the lock moves the
+        pointer at once, and whatever the turn still writes lands in its own
+        sealed chat or is refused. Tasks, her own turns, phone calls and
+        rooms ran this way already.
+
+        Not while the vault is locked: a private chat left open then cannot
+        take a turn at all, and the pointer-bound lane says so in the vault's
+        own words. Cannot tell = not pinned (today's path, which refuses a
+        chat it cannot read)."""
+        if not chat_name:
+            return False
+        try:
+            from core import prompt_vault
+            sm = self.session_manager
+            if chat_name != (sm.get_active_chat_name() or '') or not prompt_vault.vault_unlocked():
+                return False
+            return (sm.current_settings or {}).get('private_chat') is True
+        except Exception as e:
+            logger.debug(f"begin_stream: could not tell whether the open chat is private, not pinned: {e}")
+            return False
 
     def _vault_lease(self, chat_name, stream):
         """The vault lease for a turn on `chat_name`, or None when the chat is
@@ -400,7 +434,8 @@ class LLMChat:
                 # typed turn's own tail (operator_lane, pinned once the view
                 # moved) is the operator's voice: the next turn cuts it.
                 tails.extend(s for s in mine if s.llm_done and not s.cancel_flag
-                             and (not s.target_chat or getattr(s, 'operator_lane', False)))
+                             and (not s.target_chat or getattr(s, 'operator_lane', False)
+                                  or getattr(s, 'pinned_open', False) is True))
                 # A STOPPED stream that outlived its grace is still running
                 # somewhere: a tool that will not return (a video, twenty
                 # minutes), a provider gone silent. From here the chat is the

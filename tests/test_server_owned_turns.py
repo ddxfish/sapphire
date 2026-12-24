@@ -124,21 +124,35 @@ def test_provider_raise_gives_terminal_error_in_finally():
     assert log == ['closed']
 
 
-def test_cancel_before_llm_done_ends_the_turn_and_closes_the_engine():
+def test_cancel_before_llm_done_shows_nothing_more_and_lets_the_engine_end_itself():
+    """After a Stop nothing more reaches a viewer. The engine is NOT closed by the turn: it ends itself, and
+    on its way out it saves what she had (chat_stream's cancel path). Closing it at the first event after
+    the Stop threw the stopped reply away when the Stop had landed between two of its events (2026-12-24)."""
     import queue as _q
     log, q = [], _q.Queue()
     s = FakeStream()
-    t = Turn(s, fed_gen(q, log=log))
+    after = []
+
+    def engine():
+        try:
+            for ev in fed_gen(q):
+                yield ev
+            after.append('its own way out ran')     # the save lives here, in the real engine
+        finally:
+            log.append('closed')
+    t = Turn(s, engine())
     v = t.attach(audio=True)
     t.start()
     it = iter(v)
     q.put({'type': 'content', 'text': 'a'})
     assert next(it)['text'] == 'a'
     s.cancel_flag = True              # /api/cancel
-    q.put({'type': 'content', 'text': 'b'})
+    q.put({'type': 'content', 'text': 'b'})         # an event the engine was already on its way to give
+    q.put({'type': 'final', 'text': 'a', 'cancelled': True})
+    q.put(None)                                     # ... and then it ends, as the real one does at a Stop
     rest = list(it)
-    assert rest == [{'type': 'turn_end', 'cancelled': True, 'seq': 2}]
-    assert log == ['closed']          # the engine was closed by the TURN, after the cancel
+    assert rest == [{'type': 'turn_end', 'cancelled': True, 'seq': 2}], "something after the Stop was shown"
+    assert after == ['its own way out ran'] and log == ['closed']
 
 
 def test_the_lane_frees_at_llm_done_while_the_audio_tail_still_runs():

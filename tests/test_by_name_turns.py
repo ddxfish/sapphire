@@ -122,6 +122,32 @@ def test_operator_on_active_chat_stays_pointer_bound(llm):
     assert sid in llm._streams_by_chat[llm._stream_key('trinity')]
 
 
+def test_the_open_chat_is_pinned_only_when_it_is_private_and_the_vault_is_open(llm, monkeypatch):
+    """PIN IT (2026-12-24). Everything else stays on today's path."""
+    from core import prompt_vault
+    sm = llm.session_manager
+    monkeypatch.setattr(prompt_vault, 'vault_unlocked', lambda: True)
+    sm.current_settings = {'private_chat': True}
+    for kw in ({}, {'chat_name': 'trinity', 'operator': True}):
+        stream, sid, chat = llm.begin_stream(exclusive=True, **kw)
+        assert chat == 'trinity' and stream.target_chat == 'trinity' and stream.pinned_open is True
+        llm.end_stream(sid, chat)
+    sm.current_settings = {'private_chat': False}
+    stream, sid, chat = llm.begin_stream(exclusive=True)
+    assert stream.target_chat is None and stream.pinned_open is False
+    llm.end_stream(sid, chat)
+    for odd in ({}, None, {'private_chat': 1}, {'private_chat': 'true'}, MagicMock()):      # true or false, nothing else
+        sm.current_settings = odd
+        stream, sid, chat = llm.begin_stream(exclusive=True)
+        assert stream.target_chat is None and stream.pinned_open is False, odd
+        llm.end_stream(sid, chat)
+    sm.current_settings = {'private_chat': True}
+    monkeypatch.setattr(prompt_vault, 'vault_unlocked', lambda: False)   # locked: the old lane, which refuses in the vault's words
+    stream, sid, chat = llm.begin_stream(exclusive=True)
+    assert stream.target_chat is None and stream.pinned_open is False
+    llm.end_stream(sid, chat)
+
+
 def test_operator_on_other_chat_is_pinned(llm):
     stream, _, chat = llm.begin_stream(chat_name='story_x', exclusive=True, operator=True)
     assert chat == 'story_x'

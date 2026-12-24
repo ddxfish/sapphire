@@ -141,10 +141,9 @@ def test_the_probe_asks_once_per_server_and_model():
     assert other.continues_reply() is False
 
 
-def test_a_probe_that_errors_is_no_evidence_and_is_asked_again(monkeypatch):
-    monkeypatch.setattr('core.chat.llm_providers.base.time.sleep', lambda s: None)
+def test_a_probe_that_errors_is_no_evidence_and_is_asked_again():
     p = _prov()
-    create = _wired(p, ConnectionError('down'), ConnectionError('down'), _reply('five'))   # a failed connection is tried once more
+    create = _wired(p, ConnectionError('down'), _reply('five'))
     assert p.continues_reply() is None
     assert p.continues_reply() is True
-    assert create.call_count == 3
+    assert create.call_count == 2

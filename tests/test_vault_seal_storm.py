@@ -90,7 +90,7 @@ def _rig(sm):
     llm.closing = False
     llm._streams_lock = threading.Lock()
     llm._streams_by_id, llm._streams_by_chat = {}, {}
-    for name in ('begin_stream', 'end_stream', '_vault_lease', '_register_stream'):
+    for name in ('begin_stream', 'end_stream', '_vault_lease', '_register_stream', '_pins'):
         setattr(llm, name, types.MethodType(getattr(LLMChat, name), llm))
     llm._vault_release = LLMChat._vault_release
     llm._live = LLMChat._live
@@ -325,8 +325,8 @@ def test_lock_mid_reply_in_a_private_chat_running_by_name(rig):
 def test_lock_mid_reply_in_the_open_private_chat(rig):
     sm = rig.session_manager
     assert sm.set_active_chat("secret")
-    t = Turn(rig).start()                            # typed: bound to the pointer
-    assert t.stream.target_chat is None
+    t = Turn(rig).start()                            # typed, in the open chat: PINNED to it, because it is private (PIN IT)
+    assert t.stream.target_chat == "secret" and t.stream.pinned_open is True
     assert pv.lock("user") is True
     assert t.done.wait(2) and t.error is None
     assert sm.get_active_chat_name() in ("desk", "default"), "moved out to a public chat"
@@ -374,18 +374,73 @@ def test_a_by_name_turn_that_ignores_the_stop(rig):
 
 
 def test_an_open_chat_turn_that_ignores_the_stop(rig):
-    """The pointer cannot leave a chat with a live turn, so the private chat
-    stays put until the turn ends. Its late writes are refused, and the
-    pointer leaves the moment it does."""
+    """A typed turn in the open private chat that will not stop. It is pinned
+    to its chat (PIN IT), so it does not hold the pointer: the lock moves the
+    person out to a public chat AT ONCE, with the turn still alive. Before,
+    the private chat stayed on screen until the turn ended (LOCKRACE). Its
+    late writes are refused."""
     sm = rig.session_manager
     assert sm.set_active_chat("secret")
     t = Turn(rig, obey=False).start()
     assert pv.lock("user") is True
     assert not pv.vault_unlocked()
+    assert not t.done.is_set() and sm.get_active_chat_name() in ("desk", "default"), \
+        "the lock waited on a private turn's pointer"
     assert CANARY.encode() not in _at_rest(sm), "sealed means sealed at rest, even with the turn alive"
     t.finish()
     assert sm.get_active_chat_name() in ("desk", "default")
     assert_sealed_and_clean(sm)
+
+
+def test_the_person_can_leave_a_private_chat_while_its_reply_is_being_written(rig):
+    """PIN IT: a typed private turn no longer blocks a chat switch (Krem's vote, 2026-12-24). The reply goes
+    on, and lands in ITS chat: nothing of it reaches the chat the person went to."""
+    sm = rig.session_manager
+    assert sm.set_active_chat("secret")
+    t = Turn(rig).start()
+    assert sm._is_streaming is False, "a pinned turn must not hold the pointer"
+    assert sm.set_active_chat("desk"), "the switch was refused while a private reply was being written"
+    t.finish()
+    assert t.error is None and t.words().strip() == ''.join(SAID).strip()
+    assert CANARY not in json.dumps(_rows(sm, "desk")), "her private reply was written into the chat the person went to"
+    kept = _unlocked_rows(sm, "secret")
+    assert TYPED in kept and "with me." in kept
+
+
+def test_the_open_private_chats_turn_still_wears_the_persons_timed_mood(rig, monkeypatch):
+    """The open chat's own turn wears the timed pieces (a mood tried on for some minutes); a turn pinned by
+    name never did. PIN IT moved a private chat's typed turns to the pinned lane: they keep the mood, and a
+    turn that is merely pinned to the same chat (her own, a call) still does not."""
+    import core.brain as brain
+    seen, real = [], brain.build_brain
+
+    def build(fm, settings, **kw):
+        seen.append(bool(kw.get('timed')))
+        return real(fm, settings, **kw)
+    monkeypatch.setattr(brain, 'build_brain', build)
+    sm = rig.session_manager
+    assert sm.set_active_chat("secret")
+    Turn(rig).start().finish()                          # typed in the open private chat
+    assert seen == [True], seen
+    seen.clear()
+    Turn(rig, "secret").start().finish()                # pinned by name, by a lane that is not the person's
+    assert seen == [False], seen
+
+
+def test_only_the_open_private_chat_is_pinned_this_way(rig):
+    sm = rig.session_manager
+    typed, sid, chat = rig.begin_stream(exclusive=True)                  # the open chat is `desk`, an ordinary one
+    assert typed.target_chat is None and typed.pinned_open is False
+    rig.end_stream(sid, chat)
+    assert sm.set_active_chat("secret")
+    hers, sid, chat = rig.begin_stream("secret")                         # a driver lane (her own turn, a call): pinned
+    assert hers.target_chat == "secret" and hers.pinned_open is False    # as ever, and not the open chat's own turn
+    rig.end_stream(sid, chat)
+    by_name, sid, chat = rig.begin_stream("secret", exclusive=True, operator=True)   # the web door, by name
+    assert by_name.target_chat == "secret" and by_name.pinned_open is True
+    rig.end_stream(sid, chat)
+    assert pv.lock("user") is True
+    assert sm.get_active_chat_name() != "secret"
 
 
 def test_a_stuck_turns_tool_cannot_write_private_words_into_the_prompt_store(rig):

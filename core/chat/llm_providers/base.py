@@ -77,8 +77,8 @@ def retry_on_rate_limit(func: Callable[..., T], *args, **kwargs) -> T:
 
     - HTTP 429 and 529 (rate limit, overloaded): up to RETRY_MAX_ATTEMPTS,
       with a growing wait.
-    - A call the server never took: the connection failed, or it answered
-      5xx. ONCE more, after a second.
+    - A call the server never took: no connection could be made, or it
+      answered 500, 502 or 503. ONCE more, after a second.
     - Never a timeout. The SDK's own retries (two by default) are off for
       this reason (max_retries=0 where each client is built): a model that
       was silent was asked three times, LLM_REQUEST_TIMEOUT apart: 12 minutes
@@ -118,15 +118,28 @@ def retry_on_rate_limit(func: Callable[..., T], *args, **kwargs) -> T:
 
 
 def _never_taken(exception: Exception, status_code) -> bool:
-    """Did this call fail before the server took it: no connection, or a 5xx
-    answer? A timeout is not that: the server may be at work on it, and
-    asking again starts the wait over."""
+    """Did this call fail before the server took it? No connection could be
+    MADE (refused, unreachable, no such host), or it answered 500, 502 or 503.
+
+    Not a timeout, under any name: the server may be at work on it, and asking
+    again starts the wait over. That is 504 and 408 too (a gateway that gave
+    up waiting on a server that had the call). And not a connection that was
+    made and then broke ("server disconnected without sending a response", a
+    read error): the server TOOK that call. A local server that fell over
+    reading a long prompt would be sent the same prompt again."""
     name = type(exception).__name__.lower()
     if 'timeout' in name or 'timed out' in str(exception).lower():
         return False
     if isinstance(status_code, int):
-        return status_code >= 500
-    return 'connect' in name
+        return status_code in (500, 502, 503)
+    seen = exception
+    for _ in range(8):                      # the SDK's APIConnectionError wraps the transport's own error
+        if seen is None:
+            break
+        if type(seen).__name__ == 'ConnectError':
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
 
 
 def _extract_status_code(exception: Exception) -> Optional[int]:

@@ -446,6 +446,12 @@ class ConversationDriver:
                     from core.tts.tts_client import local_playback_on
                     muted_here = not self._chat_name and not local_playback_on()
                     for event in stream.chat_stream(text):
+                        if getattr(stream, "cancel_flag", False):
+                            # A barge-in, or Stop. Nothing more of this turn is played or shown, and the
+                            # engine is left to end ITSELF: on its way out it saves what she had said.
+                            # Leaving this loop closed it wherever it stood, before that save, and a
+                            # reply she was cut off in could be gone from the chat (core/chat/turn.py).
+                            continue
                         et = event.get("type") if isinstance(event, dict) else None
                         # D1: arm only on tts_chunk (real audio), NOT "content". Thinking
                         # is streamed as <think>-wrapped content events with no audio, so
@@ -468,8 +474,6 @@ class ConversationDriver:
                             # raises (e.g. private-prompt block). Surface them like
                             # any other turn failure instead of ending in silence.
                             raise RuntimeError(event.get("text") or "stream error event")
-                        if getattr(stream, "cancel_flag", False):
-                            break
                 finally:
                     self.system.llm_chat.end_stream(sid, chat)
                     # _turn_chat is kept until her audio has finished (the

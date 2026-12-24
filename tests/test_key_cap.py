@@ -422,7 +422,7 @@ def test_a_keys_turn_never_feeds_the_vaults_idle_clock():
     from core.paths import PROJECT_ROOT
     src = (PROJECT_ROOT / 'core' / 'chat' / 'chat_streaming.py').read_text(encoding='utf-8')
     assert src.count('_pv_touch.touch()') == 2
-    assert '_tp.caller_id() is None and (_typed or is_person(' in src
+    assert '_tp.caller_id() is None and (_typed or _hers_open or is_person(' in src
     assert 'if _tp.caller_id() is None:          # the person\'s activity, not a key\'s' in src
 
 

@@ -153,6 +153,17 @@ def test_a_reply_the_safety_check_stopped_is_a_row_that_says_so(rig, monkeypatch
 
 # ── Stop keeps what she had ──────────────────────────────────────────────────
 
+def _from_the_web_door(rig, monkeypatch):
+    """The rig's turns are marked as the web door marks one a person typed (routes/chat.py: operator_lane)."""
+    real = rig.chat.begin_stream
+
+    def begin(*a, **kw):
+        out = real(*a, **kw)
+        out[0].operator_lane = True
+        return out
+    monkeypatch.setattr(rig.chat, 'begin_stream', begin)
+
+
 def _stopped_mid(rig, monkeypatch, events):
     """A typed turn whose provider stream gives `events`, then is stopped
     (the Stop button: cancel_streams) before the stream ends."""
@@ -213,9 +224,68 @@ def test_a_stop_mid_reply_still_keeps_the_words_as_a_reply(rig, monkeypatch):
     assert not is_error_row(row)                                   # a real reply: she reads it next turn
 
 
-def test_a_stop_before_anything_at_all_leaves_no_row(rig, monkeypatch):
+def test_a_stop_before_anything_at_all_leaves_the_reason(rig, monkeypatch):
+    """There is no reply to keep, so the reason is kept: the person's message used to sit alone, as if
+    nothing had been asked (Krem, 2026-12-24: "a stop reason of course"). For the person, never the model."""
+    from core.chat.llm_errors import is_error_row
+    _from_the_web_door(rig, monkeypatch)
+    out, rows = _stopped_mid(rig, monkeypatch, [])
+    assert out['final']['cancelled'] is True
+    assert rows[-2]['role'] == 'user' and rows[-1]['role'] == 'assistant'
+    assert rows[-1]['content'] == chat_streaming.STOPPED_EARLY and rows[-1]['metadata'] == {'error': {'stopped': True}}
+    assert is_error_row(rows[-1])
+    with rig._acting():
+        sent = rig.sm.get_messages_for_llm()
+    assert [m['role'] for m in sent][-1] == 'user' and chat_streaming.STOPPED_EARLY not in str(sent)
+
+
+def test_a_stop_before_anything_on_a_turn_nobody_typed_leaves_no_row(rig, monkeypatch):
+    """A call that was hung up, a barge-in, the house stopping a turn of hers: nobody's Stop button."""
     out, rows = _stopped_mid(rig, monkeypatch, [])
     assert rows[-1]['role'] == 'user' and out['final']['cancelled'] is True
+
+
+def test_a_stop_that_lands_between_two_of_the_engines_events_still_keeps_what_she_had(rig, monkeypatch):
+    """The turn runner used to close the engine at the first event it got after a Stop. When the Stop had
+    landed between two events the engine gives back to back (the opening of her thinking, then its first
+    words), the engine never reached its own save: the stopped reply was gone at the next reload."""
+    import turn_rig
+    from core.chat import turn as turn_mod
+    from core.chat.llm_errors import is_error_row
+    pressed = []
+    real = turn_mod.Turn._fanout
+
+    def fanout(self, ev):
+        real(self, ev)
+        # Stop, the moment the opening of her thinking has been shown: the engine's very next step is to
+        # give the thinking's first words, with no look at the flag in between
+        if not pressed and ev.get('type') == 'content' and '<think' in str(ev.get('text')):
+            pressed.append(1)
+            with rig._acting():
+                assert rig.chat.cancel_streams() == 1
+    monkeypatch.setattr(turn_mod.Turn, '_fanout', fanout)
+
+    def stream(self, messages, tools=None, generation_params=None):
+        self._record('stream', messages, tools, generation_params)
+        yield {'type': 'thinking', 'text': 'A lighthouse is a tower.'}
+        import time
+        time.sleep(5)                                    # she is silent from here: Stop ends the wait
+        yield {'type': 'content', 'text': 'never seen'}
+    monkeypatch.setattr(turn_rig.Recorder, 'chat_completion_stream', stream)
+    rig.open('open')
+    with rig._acting():                                  # under the real turn runner, as the web door runs one
+        live, sid, chat = rig.chat.begin_stream(exclusive=True)
+        try:
+            t = turn_mod.Turn(live, live.chat_stream('think hard about lighthouses'), label='race').start()
+            assert t.done.wait(10), "the turn never ended"
+        finally:
+            rig.chat.end_stream(sid, chat)
+    assert pressed == [1] and t.terminal == {'type': 'turn_end', 'cancelled': True, 'seq': t.terminal.get('seq')}
+    with rig._acting():
+        rows = rig.sm.get_messages()
+    row = rows[-1]
+    assert row['role'] == 'assistant' and row['content'] == chat_streaming.STOPPED_THINKING, "the stopped reply is gone"
+    assert row['thinking'] == 'A lighthouse is a tower.' and is_error_row(row)
 
 
 def test_the_page_paints_a_stop_as_a_stop_not_a_failure():

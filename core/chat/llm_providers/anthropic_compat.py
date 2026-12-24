@@ -22,7 +22,7 @@ import uuid
 from typing import Dict, Any, List, Optional, Generator
 
 from .base import BaseProvider, LLMResponse, ToolCall, retry_on_rate_limit, probe_failed
-from .call import sdk, answered
+from .call import sdk, answered, opened
 
 logger = logging.getLogger(__name__)
 
@@ -394,13 +394,8 @@ class AnthropicCompatProvider(BaseProvider):
 
         client = sdk(self)       # (call.py: a pumped call can be hung up)
 
-        def _create_stream():
-            return client.messages.stream(**request_kwargs)
-
-        stream_ctx = retry_on_rate_limit(_create_stream)
-
-        with stream_ctx as stream:
-            answered(stream)
+        # opened INSIDE the retry: the request is sent when the stream is entered (call.opened)
+        with opened(lambda: client.messages.stream(**request_kwargs)) as stream:
             for event in stream:
                 if first_chunk_time is None:
                     first_chunk_time = time.time()

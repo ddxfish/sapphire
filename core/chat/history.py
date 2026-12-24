@@ -2216,6 +2216,25 @@ class ChatSessionManager:
                 if is_override and self.current_chat is not None \
                         and eff_name == self.active_chat_name:
                     self.current_chat.messages = [dict(m) for m in eff_chat.messages]
+                    # ... and its PLACE in the store with it. The list alone was
+                    # taken, and the open copy kept the watermark of its own
+                    # older load: the assignment above flags a full resync, so
+                    # its next save deleted the store from ITS offset and wrote
+                    # this list there. On a chat longer than the load window
+                    # the two offsets differ (the override loaded the newest
+                    # window later, further on): the rows between them were
+                    # deleted, a window's length back in the chat, with no
+                    # word. Her unprompted turns are pinned to the open chat,
+                    # so a long chat lost old rows whenever the person typed
+                    # after one (found 2026-12-24, on the way to PIN IT). On a
+                    # chat of any length every such save rewrote the whole
+                    # window. The store holds exactly this list from the
+                    # override's offset (its save just landed), so the open
+                    # copy is in step: nothing to resync, the next save appends.
+                    _theirs = getattr(eff_chat, '_rows_state', None)
+                    if fmt_row["storage_format"] == "rows" and isinstance(_theirs, dict):
+                        self._rows_state[eff_name] = dict(_theirs)
+                        self.current_chat._needs_full_resync = False
                 logger.debug(f"Saved chat '{eff_name}' ({len(eff_chat.messages)} messages)")
                 return True
             except Exception as e:

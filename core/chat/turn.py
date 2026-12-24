@@ -159,10 +159,22 @@ class Turn:
                 # A cancel in the gap before llm_done ends the turn here — the
                 # rule the web route always applied (E1#7). Past llm_done the row
                 # is written; what follows is the audio tail, forwarded as-is.
+                #
+                # Ends it for whoever is WATCHING: nothing more is shown. The
+                # engine is not closed here. It ends itself, and on its way out
+                # it saves what she had said or thought (the cancel path in
+                # chat_stream). This used to `break`, which closed the engine
+                # at whatever yield it stood on: a Stop that landed between
+                # two of its events (the opening of her thinking and its first
+                # words, a piece of prose and the audio made from it) threw the
+                # stopped reply away, and the bubble was gone at the next
+                # reload. Every wait of the engine's ends at Stop (the model's
+                # by the pump; a tool's own run is the one thing waited for).
                 if getattr(stream, 'cancel_flag', False) and not getattr(stream, 'llm_done', False):
-                    terminal = {'type': 'turn_end', 'cancelled': True}
-                    logger.info(f"[TURN] {self.label}: cancelled at event {n}")
-                    break
+                    if terminal is None:
+                        terminal = {'type': 'turn_end', 'cancelled': True}
+                        logger.info(f"[TURN] {self.label}: cancelled at event {n}")
+                    continue
                 n += 1
                 self._fanout(ev)
                 if ev.get('type') == 'llm_done':

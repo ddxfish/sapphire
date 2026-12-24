@@ -2118,7 +2118,8 @@ async def activate_chat(chat_name: str, request: Request, _=Depends(require_logi
             active = sm.get_active_chat_name()
             if chat_name != active:
                 tails = [s for s in system.llm_chat.streams_for_chat(active)
-                         if s.llm_done and not s.cancel_flag and not s.target_chat]
+                         if s.llm_done and not s.cancel_flag
+                         and (not s.target_chat or getattr(s, 'pinned_open', False) is True)]   # the open chat's own, pinned or not
                 for t in tails:
                     t.stop_tts()
                 if tails:

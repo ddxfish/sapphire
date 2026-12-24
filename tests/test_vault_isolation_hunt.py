@@ -664,8 +664,8 @@ def test_d1_the_open_private_chat_holds_one_too(store):
     sm = store
     assert sm.set_active_chat("secret")
     llm = _llm(sm)
-    stream, sid, _ = llm.begin_stream(exclusive=True)        # typed, pointer-bound
-    assert stream.target_chat is None and pv.leases_held() == 1
+    stream, sid, _ = llm.begin_stream(exclusive=True)        # typed, in the open chat: pinned to it, it is private (PIN IT)
+    assert stream.target_chat == "secret" and stream.pinned_open is True and pv.leases_held() == 1
     llm.end_stream(sid, "secret")
     assert pv.leases_held() == 0
 

@@ -10,18 +10,7 @@ from core.ui_markers import stage_cards, for_browser
 from core import think as _think
 from .llm_providers import LLMResponse, get_generation_params
 from .llm_providers.base import LENGTH_FINISH
-from .llm_providers.call import Pump
-from .llm_providers.openai_compat import near_host as _near
-
-
-def _between(provider):
-    """Seconds a model may go silent once it has begun, where the pump holds
-    that limit: a call to a near server, which has no HTTP wait limit of its
-    own (call.client_for). None for any other: its client's timeout rules."""
-    url, limit = getattr(provider, 'base_url', None), getattr(provider, 'request_timeout', None)
-    if isinstance(url, str) and isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0 and _near(url):
-        return float(limit)
-    return None
+from .llm_providers.call import Pump, near_limit
 from .llm_errors import explain_block, explain_finish, is_context_error
 from . import budget
 from core import documents
@@ -136,6 +125,9 @@ def usage_metadata(provider_key, model, response, content, thinking, start, end)
 # The words of the row a Stop leaves when it came before any reply (the
 # thinking so far is kept beside them; see the cancel path).
 STOPPED_THINKING = "Stopped while thinking, before any reply."
+# ... and of the row a Stop leaves when a TYPED turn had nothing at all yet: the
+# reason, where there is no reply to keep. For the person, never for the model.
+STOPPED_EARLY = "Stopped before any reply."
 
 
 def _stamp_finish(metadata, finish, content, provider_key, note=True, response=None):
@@ -198,6 +190,10 @@ class StreamingChat:
         # set to a non-active chat (a phone call), the turn runs a per-stream brain
         # override so it reads/writes ITS chat, not the UI's active one.
         self.target_chat = None
+        # PIN IT: this turn is pinned (target_chat set) AND it is the open
+        # chat's own: a turn that would have been pointer-bound, in a private
+        # chat (LLMChat._pins). It wears what the open chat's turn wears.
+        self.pinned_open = False
         # A caller-built brain (core/rooms.py, 2026-10-11): a complete stream-brain
         # carrier the A1 block installs INSTEAD of the target chat's stored
         # settings. Set alongside target_chat; the engine runs it and, on an
@@ -268,7 +264,7 @@ class StreamingChat:
                                            single_tools=True, timed=True):
                     return
             elif not carrier.get("follows") or not rebuild(self.main_chat.function_manager, carrier,
-                                                           single_tools=True):
+                                                           single_tools=True, timed=bool(carrier.get("timed"))):
                 return
             row = messages[0] if messages else None
             if isinstance(row, dict) and row.get("role") == "system" and not row.get("_dynamic"):
@@ -578,6 +574,11 @@ class StreamingChat:
             try:
                 _sm0 = self.main_chat.session_manager
                 _named0 = getattr(self, "target_chat", None)
+                if getattr(self, "pinned_open", False) is True:
+                    # Pinned to the open chat by the house (PIN IT), not NAMED by the caller: asked
+                    # and answered as the open chat always was. Said as a named chat, the refusal
+                    # handed a key the name of the private chat on the person's screen.
+                    _named0 = None
                 _asked0 = getattr(_sm0, 'kept_from_key' if _named0 else 'open_kept_from_key', None)
                 _kept0 = callable(_asked0) and (_asked0(_named0) if _named0 else _asked0()) is True
             except Exception as _ke:
@@ -671,12 +672,16 @@ class StreamingChat:
                     if sess and not _given:
                         # this chat's own prompt and tools, built for this turn (core/brain.py)
                         from core.brain import build_brain
-                        _b = build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True)
+                        # the open chat's own turn wears the person's timed mood, pinned or not
+                        # (core/brain.py `timed`): a private chat lost it the day its turns were pinned
+                        _mood = getattr(self, "pinned_open", False) is True
+                        _b = build_brain(self.main_chat.function_manager, sess["settings"], single_tools=True,
+                                         timed=_mood)
                         sess["system_prompt"], sess["tools"] = _b.system_prompt, _b.tools
                         sess["dangling"], sess["missing_prompt"] = _b.dangling, _b.missing_prompt
                         # built here from the chat's stored settings, so it FOLLOWS them:
                         # built again after every tool call (_follow_her_edits)
-                        sess["follows"] = True
+                        sess["follows"], sess["timed"] = True, _mood
                     if sess:
                         _brain_token = stream_brain.set_override(sess)
                         _installed = True
@@ -696,12 +701,19 @@ class StreamingChat:
                     logger.warning(f"[A1] turn refused — no brain for '{_tgt}'")
                     _refusal = (f"🔒 Chat '{_tgt}' isn't reachable right now "
                                 f"(missing or sealed) — the turn was not run.")
+                    if getattr(self, "pinned_open", False) is True:
+                        # the open private chat's own turn, and the vault locked between its accept
+                        # and here: said as that lane always said it
+                        _refusal = ("🔒 The vault locked while this message was "
+                                    "in flight and the active chat changed. "
+                                    "Please resend.")
                     yield {"type": "content", "text": _refusal}
                     yield self._emit_llm_done(tts_pump, refused=True)
                     yield {"type": "final", "text": _refusal,
                            "cancelled": False, "error": True}
                     return
                 _typed = getattr(self, "operator_lane", False)
+                _hers_open = getattr(self, "pinned_open", False) is True     # the open chat's own turn, pinned (PIN IT)
                 try:
                     # The PERSON is here, so the vault's idle clock restarts:
                     # typed by name, a satellite, a phone call. Her own lanes
@@ -716,12 +728,12 @@ class StreamingChat:
                     # to a named chat every few minutes held the vault open
                     # for good (hunt, v3 rung 4). /api/vault/touch refuses a
                     # token for the same reason.
-                    if _tp.caller_id() is None and (_typed or is_person(getattr(self, "turn_source", None))):
+                    if _tp.caller_id() is None and (_typed or _hers_open or is_person(getattr(self, "turn_source", None))):
                         from core import prompt_vault as _pv_touch
                         _pv_touch.touch()
                 except Exception:
                     pass
-                if _typed:
+                if _typed or _hers_open:
                     # A human typed this by name (a room's bound rail while
                     # the pointer is elsewhere): the private gate rides on
                     # THIS chat (mode-tagged sessions pass the gate). Phone
@@ -1201,9 +1213,13 @@ class StreamingChat:
                             tools=enabled_tools if enabled_tools else None,
                             generation_params=_gp),
                         stopped=lambda: self.cancel_flag,
-                        # a near call has no HTTP wait limit (a slow machine reads a long prompt as long
-                        # as it takes): once she has begun, the pump holds the limit between pieces
-                        between=_between(provider),
+                        # A near call has no HTTP wait limit of its own, so the pump holds it. Before her
+                        # first word there is none for a turn a person TYPED (a slow machine reads a long
+                        # prompt as long as it takes, the page counts the wait, Stop works). Every other
+                        # lane keeps its limit: a task, a call or a turn of her own has nobody at a Stop
+                        # button, and the phone's silent second try starts from that timeout.
+                        first=None if getattr(self, "operator_lane", False) else near_limit(provider),
+                        between=near_limit(provider),
                         label=f"{provider_key}")
                     for event in self.current_stream:
                         if event.get("type") == "waiting":
@@ -1866,6 +1882,17 @@ class StreamingChat:
                             metadata={'error': {'stopped': True}})
                     except Exception as e:
                         logger.warning(f"[STREAMING] thinking not kept on cancel: {e}")
+                elif not in_place and getattr(self, "operator_lane", False):
+                    # Stopped before she had said or thought anything. There is no
+                    # reply to keep, so what is kept is the REASON: without it the
+                    # person's message sat alone, as if nothing had been asked. A
+                    # typed turn only: a call that was hung up, a barge-in or the
+                    # house stopping a turn of hers is nobody's Stop button.
+                    try:
+                        self.main_chat.session_manager.add_assistant_final(
+                            content=STOPPED_EARLY, metadata={'error': {'stopped': True}})
+                    except Exception as e:
+                        logger.warning(f"[STREAMING] the stop was not noted in the chat: {e}")
                 yield {"type": "final", "text": save_content,
                        "cancelled": True, "error": False, "finish": finish}
                 return
@@ -1891,7 +1918,8 @@ class StreamingChat:
                 final_stream = self.current_stream = Pump(       # pumped as every call of the turn is: Stop hangs it up
                     lambda: provider.chat_completion_stream(_fit.messages, tools=None, generation_params=_gp),
                     stopped=lambda: self.cancel_flag,
-                    between=_between(provider),
+                    first=None if getattr(self, "operator_lane", False) else near_limit(provider),
+                    between=near_limit(provider),
                     label=f"{provider_key}")
                 
                 final_content = ""

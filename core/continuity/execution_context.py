@@ -720,7 +720,8 @@ class ExecutionContext:
                 response_msg = _llm_call.run(
                     lambda: self.tool_engine.call_llm_with_metrics(
                         self.provider, fitted.messages, gen_params, tools=self.tools),
-                    stopped=self._is_cancelled, label='task')
+                    stopped=self._is_cancelled, label='task',
+                    limit=_llm_call.near_limit(self.provider))     # a task's own timeout still ends a call nobody answers
             except _llm_call.Stopped:
                 logger.info(f"[ExecCtx] cancelled during round {i+1}'s LLM call: hung up")
                 break

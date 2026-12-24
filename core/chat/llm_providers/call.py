@@ -24,10 +24,12 @@
 # shutdown(), not close(): closing a socket from one thread does not wake
 # another thread blocked reading it (the read goes on until data or a
 # timeout); shutting it down does, on Linux and on Windows.
+import contextlib
 import contextvars
 import logging
 import queue
 import socket
+import sys
 import threading
 import time
 
@@ -59,6 +61,7 @@ class Call:
         self._streams = []              # the network streams this call connected (httpcore's, by its trace)
         self._response = None           # the answer, once its headers are in
         self._owned = []                # what is closed when the call ends (an HTTP client of its own)
+        self._over = False              # the call ended: nothing of it is reached from here on
         self.stopped = threading.Event()
 
     def trace(self, name, info):
@@ -100,6 +103,8 @@ class Call:
 
     def _shut(self):
         with self._lock:
+            if self._over:
+                return                      # the call ended: its connection may be back in the shared pool, in another call's hands
             streams, response = list(self._streams), self._response
         try:
             streams.append(response.extensions.get('network_stream'))
@@ -114,11 +119,16 @@ class Call:
                 pass                        # already closed, or the plain socket a TLS one took over
 
     def end(self):
-        """The call is over, however it ended: what it owned is closed."""
+        """The call is over, however it ended: what it owned is closed, and
+        its sockets are let go of. A pooled connection goes back to the shared
+        pool the moment its answer is read to the end, and the next call to
+        that server (another chat's turn) may be on it already: a Stop that
+        arrived a moment late shut THAT call's socket."""
         with self._lock:
             owned, self._owned = self._owned, []
             if self.stopped.is_set() and self._response is not None:
                 owned.append(self._response)        # hung up mid-answer: its pooled connection is given back as closed
+            self._over, self._streams, self._response = True, [], None
         for thing in owned:
             try:
                 thing.close()
@@ -168,6 +178,30 @@ def sdk(provider):
     return client_for(provider._client, getattr(provider, '_base_url', None) or getattr(provider, 'base_url', None))
 
 
+@contextlib.contextmanager
+def opened(make):
+    """`with opened(lambda: client.messages.stream(...)) as stream:` for an SDK
+    whose stream is a context manager (Anthropic's). The request is sent when
+    the manager is ENTERED, not when it is made: wrapped around the making
+    alone, the retry never saw a 429 or a 529 "overloaded", and with the
+    SDK's own retries off (see base.retry_on_rate_limit) a Claude turn failed
+    at the first one. Entered inside the retry here, and noted as answered."""
+    from .base import retry_on_rate_limit
+    held = {}
+
+    def _open():
+        held['ctx'] = make()
+        return held['ctx'].__enter__()
+    stream = retry_on_rate_limit(_open)
+    try:
+        yield answered(stream)
+    except BaseException:
+        if not held['ctx'].__exit__(*sys.exc_info()):
+            raise
+    else:
+        held['ctx'].__exit__(None, None, None)
+
+
 def answered(stream):
     """Note that the server answered: `stream` is what the SDK gave back (its
     `.response` is the HTTP answer). Returns `stream`."""
@@ -190,13 +224,19 @@ class Pump:
     every WAIT_SAID seconds: "waiting for her first word, 40 s" instead of a
     bare "Processing". The moment `stopped()` is true the call is hung up and
     the iteration ends: nothing more is given, whatever was on its way.
-    `between`: seconds the model may go silent AFTER it began, for a call
-    that has no HTTP limit of its own (client_for's near call); past it the
-    call is hung up and TimeoutError is raised. close() hangs up a call that
+    `first` and `between`: seconds the model may take to its first event,
+    and may go silent after it began, for a call that has no HTTP limit of
+    its own (client_for's near call; near_limit below). Past either the call
+    is hung up and TimeoutError is raised. `first` is None only for a turn a
+    person typed: they are there, the wait is counted on their page, and
+    Stop is the limit. A task, a phone call and her own turns keep the
+    limit they always had: nobody is there to press Stop, and a model that
+    never answers would hold the chat for good. close() hangs up a call that
     is still running: no stream is ever left open behind a turn."""
 
-    def __init__(self, make, stopped=lambda: False, between=None, label='llm'):
+    def __init__(self, make, stopped=lambda: False, first=None, between=None, label='llm'):
         self._make, self._is_stopped, self._between, self._label = make, stopped, between, label
+        self._first = first
         self.call = Call()
         self._q = queue.Queue()
         self._over = False
@@ -231,6 +271,9 @@ class Pump:
             except queue.Empty:
                 now = time.monotonic()
                 if not begun:
+                    if self._first and now - began > self._first:
+                        self.close()
+                        raise TimeoutError(f"The model did not answer in {self._first:g} s.")
                     if now - began - said >= WAIT_SAID:
                         said = now - began
                         yield {'type': 'waiting', 'seconds': int(said)}
@@ -262,16 +305,32 @@ class Pump:
             logger.info(f"[STOP] [{self._label}] the call to the model was hung up")
 
 
-def run(fn, stopped=lambda: False, label='llm'):
+def near_limit(provider):
+    """Seconds a call to this provider may wait, where the PUMP holds that
+    limit: a near server, whose own client has none (client_for). None for
+    any other: its HTTP client's timeout rules, as it always did."""
+    url, limit = getattr(provider, 'base_url', None), getattr(provider, 'request_timeout', None)
+    try:
+        from .openai_compat import near_host
+        if (isinstance(url, str) and isinstance(limit, (int, float)) and not isinstance(limit, bool)
+                and limit > 0 and near_host(url)):
+            return float(limit)
+    except Exception:
+        pass
+    return None
+
+
+def run(fn, stopped=lambda: False, label='llm', limit=None):
     """One BLOCKING call to a model (a task's round, an agent's), made so that
     Stop ends it: fn() runs on the pump's thread, and its answer is returned.
     Raises Stopped the moment `stopped()` is true, with the call hung up. The
     task lane looked at Stop only between rounds: a stopped task sat in its
     model call until the model answered, then wrote its rows after whatever
-    turn had come since."""
+    turn had come since. `limit`: seconds for the whole call (near_limit):
+    a task's own timeout still ends a call to a model that never answers."""
     def make():
         yield ('answer', fn())
-    for item in Pump(make, stopped=stopped, label=label):
+    for item in Pump(make, stopped=stopped, first=limit, label=label):
         if isinstance(item, tuple) and item and item[0] == 'answer':
             return item[1]
     raise Stopped()

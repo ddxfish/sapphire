@@ -8,6 +8,7 @@ import select
 import socket
 import threading
 import time
+import types
 
 import pytest
 
@@ -169,8 +170,7 @@ def test_the_anthropic_client_is_hung_up_the_same_way(silent):
 
     def make():
         own = C.client_for(client, f'http://127.0.0.1:{server.port}')
-        with retry_on_rate_limit(lambda: own.messages.stream(model='m', max_tokens=8, messages=[{'role': 'user', 'content': 'hi'}])) as stream:
-            C.answered(stream)
+        with C.opened(lambda: own.messages.stream(model='m', max_tokens=8, messages=[{'role': 'user', 'content': 'hi'}])) as stream:
             for event in stream:
                 yield {'type': 'content', 'text': ''}
     pump = C.Pump(make, stopped=stop.is_set)
@@ -316,28 +316,144 @@ def test_a_timeout_is_never_asked_again(monkeypatch):
         assert len(calls) == 1, name
 
 
+def _caused(outer, inner):
+    """An SDK error (by its class name) raised from a transport error (by its class name)."""
+    Outer, Inner = type(outer, (Exception,), {}), type(inner, (Exception,), {})
+    try:
+        try:
+            raise Inner('transport')
+        except Inner as e:
+            raise Outer('Connection error.') from e
+    except Outer as e:
+        return e
+
+
+def _status(n):
+    return type('APIStatusError', (Exception,), {'status_code': n})(f'HTTP {n}')
+
+
 def test_a_call_the_server_never_took_is_asked_once_more(monkeypatch):
     monkeypatch.setattr('core.chat.llm_providers.base.time.sleep', lambda s: None)
-
-    class APIConnectionError(Exception):
-        pass
-
-    class InternalServerError(Exception):
-        status_code = 503
-    for err in (APIConnectionError('Connection error.'), InternalServerError('upstream')):
+    for err in (_caused('APIConnectionError', 'ConnectError'), _status(500), _status(502), _status(503)):
         fn, calls = _failing(err)
-        assert retry_on_rate_limit(fn) == 'answer' and len(calls) == 2
+        assert retry_on_rate_limit(fn) == 'answer' and len(calls) == 2, repr(err)
         fn, calls = _failing(err, err)
         with pytest.raises(type(err)):
             retry_on_rate_limit(fn)
         assert len(calls) == 2, "once more, not twice"
 
-    class BadRequestError(Exception):
-        status_code = 400
-    fn, calls = _failing(BadRequestError('no such param'))
-    with pytest.raises(BadRequestError):
-        retry_on_rate_limit(fn)
-    assert len(calls) == 1
+
+def test_a_call_the_server_took_is_not_sent_again(monkeypatch):
+    """The re-check of 2026-12-24: "asked once more" was any connection error and any 5xx. A server that took
+    the call and then dropped the connection (a local model that fell over reading the prompt) was sent the
+    same prompt again, and so was a gateway that had only stopped waiting (504)."""
+    monkeypatch.setattr('core.chat.llm_providers.base.time.sleep', lambda s: None)
+    for err in (_caused('APIConnectionError', 'RemoteProtocolError'), _caused('APIConnectionError', 'ReadError'),
+                _caused('APIConnectionError', 'WriteError'), type('APIConnectionError', (Exception,), {})('Connection error.'),
+                ConnectionError('down'), _status(504), _status(408), _status(400), _status(401), _status(404)):
+        fn, calls = _failing(err)
+        with pytest.raises(type(err)):
+            retry_on_rate_limit(fn)
+        assert len(calls) == 1, repr(err)
+
+
+def test_an_overloaded_answer_at_the_opening_of_a_stream_is_tried_again(monkeypatch):
+    """Anthropic's SDK sends the request when its stream manager is ENTERED. The retry stood around the making
+    of the manager, so it never saw a 429 or a 529; the SDK's own retries did that work until they were turned
+    off, and then a Claude turn failed at the first "overloaded" (the re-check of 2026-12-24)."""
+    monkeypatch.setattr('core.chat.llm_providers.base.time.sleep', lambda s: None)
+    log = []
+
+    class Manager:
+        def __init__(self, n):
+            self.n = n
+
+        def __enter__(self):
+            log.append(f'enter {self.n}')
+            if self.n < 3:
+                raise _status(529)
+            return types.SimpleNamespace(response=None, events=['a', 'b'])
+
+        def __exit__(self, *exc):
+            log.append(f'exit {self.n} {exc[0].__name__ if exc[0] else "clean"}')
+            return False
+    made = []
+
+    def make():
+        made.append(1)
+        return Manager(len(made))
+    with C.opened(make) as stream:
+        assert stream.events == ['a', 'b']
+    assert log == ['enter 1', 'enter 2', 'enter 3', 'exit 3 clean']
+    made.clear()
+    log.clear()
+    with pytest.raises(ValueError):
+        with C.opened(lambda: Manager(3)) as stream:
+            raise ValueError('the turn failed while reading it')
+    assert log == ['enter 3', 'exit 3 ValueError'], "the stream was not closed behind a failed read"
+
+
+# ── a limit where nobody is there to press Stop, and nothing reached after a call ends ──
+
+def test_a_model_that_never_answers_is_given_up_on_unless_a_person_is_waiting(monkeypatch):
+    """A near model has no HTTP wait limit of its own (Stop is the limit for a turn a person typed). A task, a
+    phone call and her own turns have nobody at a Stop button: a wedged local server held the chat for good,
+    and the phone's silent second try never started (the re-check of 2026-12-24)."""
+    monkeypatch.setattr(C, 'POLL', 0.05)
+    forever = threading.Event()
+
+    def silent():
+        forever.wait(10)
+        yield {'type': 'content', 'text': 'never'}
+    pump = C.Pump(silent, first=0.3)
+    began = time.monotonic()
+    with pytest.raises(TimeoutError) as e:
+        list(pump)
+    assert 0.3 <= time.monotonic() - began < 2 and 'did not answer in 0.3 s' in str(e.value)
+    assert pump.call.stopped.is_set() and 'timeout' in type(e.value).__name__.lower()    # what the engine's retry looks for
+    with pytest.raises(TimeoutError):                                                    # a task's blocking call
+        C.run(lambda: forever.wait(10), limit=0.3)
+    stop = threading.Event()
+    waited = []
+    threading.Timer(0.8, stop.set).start()
+    for event in C.Pump(silent, stopped=stop.is_set):       # typed: no limit, and Stop ends it
+        waited.append(event)
+    assert time.monotonic() - began > 0.8
+    forever.set()
+
+
+def test_which_calls_the_pump_holds_the_limit_for():
+    near = types.SimpleNamespace(base_url='http://192.168.1.20:1234/v1', request_timeout=240)
+    assert C.near_limit(near) == 240.0
+    assert C.near_limit(types.SimpleNamespace(base_url='http://127.0.0.1:8080/v1', request_timeout=30.5)) == 30.5
+    for other in (types.SimpleNamespace(base_url='https://api.example-cloud.test/v1', request_timeout=240),
+                  types.SimpleNamespace(base_url='http://192.168.1.20:1234/v1', request_timeout=None),
+                  types.SimpleNamespace(base_url='http://192.168.1.20:1234/v1', request_timeout=0),
+                  types.SimpleNamespace(base_url=None, request_timeout=240), object()):
+        assert C.near_limit(other) is None
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / 'core' / 'chat' / 'chat_streaming.py').read_text(encoding='utf-8')
+    assert src.count('first=None if getattr(self, "operator_lane", False) else near_limit(provider),') == 2
+    task = (Path(__file__).resolve().parent.parent / 'core' / 'continuity' / 'execution_context.py').read_text(encoding='utf-8')
+    assert 'limit=_llm_call.near_limit(self.provider)' in task
+
+
+def test_a_stop_that_comes_after_the_call_ended_reaches_no_socket():
+    """A pooled connection is back in the shared pool the moment its answer is read to the end, and another
+    chat's turn may be on it. A Stop a moment late shut that turn's socket."""
+    shut = []
+    sock = types.SimpleNamespace(shutdown=lambda how: shut.append(how))
+    stream = types.SimpleNamespace(get_extra_info=lambda what: sock)
+    call = C.Call()
+    call.trace('connection.connect_tcp.complete', {'return_value': stream})
+    call.got(types.SimpleNamespace(extensions={'network_stream': stream}, close=lambda: None))
+    call.end()                                               # the answer was read to its end
+    call.hang_up()                                           # ... and then Stop
+    assert shut == [], "a socket that is no longer this call's was shut down"
+    live = C.Call()
+    live.trace('connection.connect_tcp.complete', {'return_value': stream})
+    live.hang_up()
+    assert len(shut) == 1                                    # a live call is still hung up
 
 
 def test_a_rate_limit_still_backs_off_and_a_stop_ends_the_wait():
