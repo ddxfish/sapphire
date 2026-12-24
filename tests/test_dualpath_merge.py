@@ -391,7 +391,13 @@ class TestEngineFinalEvent:
             # happens inside chat_stream — after cancel_via stashed the sc.
             def __iter__(self):
                 def gen():
+                    import time
                     yield {"type": "content", "text": "partial"}
+                    # the model's stream is read on a thread of its own (llm_providers/call.py): the
+                    # barge-in comes once the turn HAS the piece, as it does at a real one
+                    end = time.monotonic() + 5
+                    while getattr(holder["sc"].current_stream, "handled", 0) < 1 and time.monotonic() < end:
+                        time.sleep(0.005)
                     holder["sc"].cancel_flag = True
                     yield {"type": "content", "text": " never seen"}
                 return gen()

@@ -21,6 +21,7 @@ from typing import Dict, Any, List, Optional, Generator
 from openai import OpenAI
 
 from .base import BaseProvider, LLMResponse, ToolCall, retry_on_rate_limit, server_answered, http_status, AUTH_DEAD_STATUSES
+from .call import sdk, answered
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +67,10 @@ class OpenAIResponsesProvider(BaseProvider):
         self._client = OpenAI(
             base_url=base_url,
             api_key=self.api_key,
-            timeout=self.request_timeout
+            timeout=self.request_timeout,
+            max_retries=0,          # base.retry_on_rate_limit decides what is asked again: never a timeout
         )
+        self._base_url = base_url
         
         # Reasoning config
         self.reasoning_effort = llm_config.get('reasoning_effort', 'medium')
@@ -275,7 +278,7 @@ class OpenAIResponsesProvider(BaseProvider):
         # Use responses.create
         request_kwargs.update(self._hdr_kwargs())   # extra_headers ({session}/{version}), if configured
         response = retry_on_rate_limit(
-            self._client.responses.create,
+            sdk(self).responses.create,
             **request_kwargs
         )
         
@@ -324,10 +327,10 @@ class OpenAIResponsesProvider(BaseProvider):
         
         request_kwargs.update(self._hdr_kwargs())   # extra_headers ({session}/{version}), if configured
         try:
-            stream = retry_on_rate_limit(
-                self._client.responses.create,
+            stream = answered(retry_on_rate_limit(
+                sdk(self).responses.create,      # (call.py: a pumped call can be hung up)
                 **request_kwargs
-            )
+            ))
         except AttributeError as e:
             # SDK doesn't have responses.create - need newer version
             logger.error(f"[RESPONSES] SDK missing responses.create - update openai package: pip install -U openai")

@@ -156,12 +156,26 @@ def test_a_reply_the_safety_check_stopped_is_a_row_that_says_so(rig, monkeypatch
 def _stopped_mid(rig, monkeypatch, events):
     """A typed turn whose provider stream gives `events`, then is stopped
     (the Stop button: cancel_streams) before the stream ends."""
+    import time
     import turn_rig
+    from core.chat.llm_providers import call as llm_call
+    pumps, real_init = [], llm_call.Pump.__init__
+
+    def remembered(self, *a, **kw):
+        pumps.append(self)
+        real_init(self, *a, **kw)
+    monkeypatch.setattr(llm_call.Pump, '__init__', remembered)
 
     def stream(self, messages, tools=None, generation_params=None):
         self._record('stream', messages, tools, generation_params)
         for ev in events:
             yield ev
+        # The model's stream is read on a thread of its own now (llm_providers/call.py), so "then Stop"
+        # means: once the turn HAS these pieces. (Pressed earlier, Stop drops what is still on its way.)
+        end = time.monotonic() + 5
+        while pumps[-1].handled < len(events) and time.monotonic() < end:
+            time.sleep(0.005)
+        assert pumps[-1].handled == len(events)
         with rig._acting():
             assert rig.chat.cancel_streams() == 1
         yield {'type': 'content', 'text': ' (never seen: the flag is read first)'}

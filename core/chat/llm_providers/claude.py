@@ -20,6 +20,7 @@ from typing import Dict, Any, List, Optional, Generator
 
 import config
 from .base import BaseProvider, LLMResponse, ToolCall, block_details, retry_on_rate_limit, probe_failed
+from .call import sdk, answered
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +97,10 @@ class ClaudeProvider(BaseProvider):
         self._client = anthropic.Anthropic(
             api_key=self.api_key,
             base_url=base_url,
-            timeout=self.request_timeout
+            timeout=self.request_timeout,
+            max_retries=0,          # base.retry_on_rate_limit decides what is asked again: never a timeout
         )
+        self._base_url = base_url
         logger.info(f"Claude provider initialized: {base_url}")
     
     @property
@@ -364,7 +367,7 @@ class ClaudeProvider(BaseProvider):
         # Wrap in retry for rate limiting
         try:
             response = retry_on_rate_limit(
-                self._client.messages.create,
+                sdk(self).messages.create,
                 **request_kwargs
             )
         except Exception as e:
@@ -471,12 +474,15 @@ class ClaudeProvider(BaseProvider):
         
         # Create stream with retry logic for rate limiting
         # Rate limit errors occur at stream creation, not during iteration
+        client = sdk(self)      # (call.py: a pumped call can be hung up)
+
         def _create_stream():
-            return self._client.messages.stream(**request_kwargs)
+            return client.messages.stream(**request_kwargs)
         
         stream_ctx = retry_on_rate_limit(_create_stream)
         
         with stream_ctx as stream:
+            answered(stream)
             logger.debug(f"[STREAM] Context entered, waiting for events...")
             for event in stream:
                 if first_chunk_time is None:

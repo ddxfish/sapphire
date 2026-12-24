@@ -698,6 +698,7 @@ def test_unless_someone_leaves_a_proven_person_alone():
 BARE_FOR_GOOD = {
     'core/agents/base.py': 1,          # copies the WHOLE context on purpose: an agent keeps its turn's reply routing
     'core/chat/turn.py': 1,            # the same: one Context for the whole turn
+    'core/chat/llm_providers/call.py': 1,   # the same: the pump reads the model's stream with the turn's whole Context
     'core/tts/tts_server.py': 4,       # a child process: nobody is ever acting in it
     'core/hf_fetch_worker.py': 1,      # a child process
     'core/stt/whisper_worker.py': 1,   # a child process

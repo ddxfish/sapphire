@@ -73,56 +73,60 @@ def probe_failed(provider, exc: Exception) -> bool:
 
 
 def retry_on_rate_limit(func: Callable[..., T], *args, **kwargs) -> T:
-    """
-    Execute a function with exponential backoff retry on rate limit errors.
-    
-    Handles:
-    - HTTP 429 Too Many Requests
-    - HTTP 529 Overloaded (Anthropic-specific)
-    
-    Args:
-        func: The function to execute
-        *args, **kwargs: Arguments to pass to the function
-    
-    Returns:
-        The function's return value
-    
-    Raises:
-        The original exception after max retries exhausted
-    """
-    last_exception = None
-    
-    for attempt in range(RETRY_MAX_ATTEMPTS):
+    """Make one call to a model, and make it again only where that is right.
+
+    - HTTP 429 and 529 (rate limit, overloaded): up to RETRY_MAX_ATTEMPTS,
+      with a growing wait.
+    - A call the server never took: the connection failed, or it answered
+      5xx. ONCE more, after a second.
+    - Never a timeout. The SDK's own retries (two by default) are off for
+      this reason (max_retries=0 where each client is built): a model that
+      was silent was asked three times, LLM_REQUEST_TIMEOUT apart: 12 minutes
+      of "Processing" for one turn, and the same 429 retried by both layers.
+
+    Inside a pump (call.py) the waits end when Stop is pressed, and a call
+    that was hung up is never made again."""
+    from .call import current
+    limited, again = 0, False
+    while True:
         try:
             return func(*args, **kwargs)
         except Exception as e:
-            # Check if this is a rate limit error
+            call = current()
+            if call is not None and call.stopped.is_set():
+                raise                                   # hung up on purpose: whatever it raised, it is not retried
             status_code = _extract_status_code(e)
-            
-            if status_code not in RETRY_STATUS_CODES:
-                # Not a rate limit error, re-raise immediately
+            if status_code in RETRY_STATUS_CODES:
+                limited += 1
+                if limited >= RETRY_MAX_ATTEMPTS:
+                    logger.warning(f"[RETRY] Rate limit: max retries ({RETRY_MAX_ATTEMPTS}) exhausted")
+                    raise
+                delay = min(RETRY_BASE_DELAY * (2 ** (limited - 1)) + random.uniform(0, 1), RETRY_MAX_DELAY)
+                logger.info(f"[RETRY] Rate limited (HTTP {status_code}), attempt {limited}/{RETRY_MAX_ATTEMPTS}, "
+                            f"waiting {delay:.1f}s before retry")
+            elif not again and _never_taken(e, status_code):
+                again, delay = True, RETRY_BASE_DELAY
+                logger.info(f"[RETRY] The server did not take the call ({type(e).__name__}"
+                            f"{f' HTTP {status_code}' if status_code else ''}): asked once more")
+            else:
                 raise
-            
-            last_exception = e
-            
-            if attempt == RETRY_MAX_ATTEMPTS - 1:
-                # Last attempt, give up
-                logger.warning(f"[RETRY] Rate limit: max retries ({RETRY_MAX_ATTEMPTS}) exhausted")
-                raise
-            
-            # Calculate delay with exponential backoff + jitter
-            delay = min(
-                RETRY_BASE_DELAY * (2 ** attempt) + random.uniform(0, 1),
-                RETRY_MAX_DELAY
-            )
-            
-            logger.info(f"[RETRY] Rate limited (HTTP {status_code}), attempt {attempt + 1}/{RETRY_MAX_ATTEMPTS}, "
-                       f"waiting {delay:.1f}s before retry")
-            time.sleep(delay)
-    
-    # Should not reach here, but just in case
-    if last_exception:
-        raise last_exception
+            if call is not None:
+                if call.wait(delay):
+                    raise
+            else:
+                time.sleep(delay)
+
+
+def _never_taken(exception: Exception, status_code) -> bool:
+    """Did this call fail before the server took it: no connection, or a 5xx
+    answer? A timeout is not that: the server may be at work on it, and
+    asking again starts the wait over."""
+    name = type(exception).__name__.lower()
+    if 'timeout' in name or 'timed out' in str(exception).lower():
+        return False
+    if isinstance(status_code, int):
+        return status_code >= 500
+    return 'connect' in name
 
 
 def _extract_status_code(exception: Exception) -> Optional[int]:

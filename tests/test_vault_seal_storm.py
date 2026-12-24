@@ -105,10 +105,18 @@ def _rig(sm):
 
 
 class Turn:
-    """One turn on its own thread. The provider yields SAID[0], raises `mid`,
-    then holds until `go` (or, with obey=True, until the engine is told to
-    stop), then yields the rest. `late`: something the turn does after the
-    hold, still inside the turn (a tool's write)."""
+    """One turn on its own thread. The provider yields SAID[0]; once the turn
+    HAS it, `mid` is raised and the turn holds until `go` (or, with obey=True,
+    until the engine is told to stop); then the provider yields the rest.
+    `late`: something the turn does after the hold, still inside the turn (a
+    tool's write).
+
+    Where the hold is (2026-12-24): the model's stream is read on a thread of
+    its own now (core/chat/llm_providers/call.py), and Stop ends the turn
+    whatever the MODEL is doing. A turn that will not stop is one whose own
+    thread is stuck (a tool that never returns), so obey=False holds the
+    turn's thread itself, between two of the engine's events, and `late` runs
+    there. With obey=True the model is what is waited on, and Stop ends it."""
 
     def __init__(self, llm, chat=None, by_name=False, obey=True, late=None, text=TYPED):
         self.llm, self.sm = llm, llm.session_manager
@@ -126,14 +134,13 @@ class Turn:
 
     def _provider(self, *a, **k):
         yield {"type": "content", "text": SAID[0]}
-        self.mid.set()
+        if self.obey:
+            end = time.monotonic() + 5              # until the turn has taken the piece: what Stop keeps is what it had
+            while getattr(self.stream.current_stream, 'handled', 0) < 1 and time.monotonic() < end:
+                time.sleep(0.002)
+            self.mid.set()
         while not self.go.is_set() and not (self.obey and self.stream.cancel_flag):
             time.sleep(0.005)
-        if self.late is not None:
-            try:
-                self.late_result = self.late()
-            except Exception as e:
-                self.late_result = e
         for part in SAID[1:]:
             yield {"type": "content", "text": part}
         yield {"type": "done", "response": None}
@@ -152,6 +159,14 @@ class Turn:
             # was sent no max_tokens. The turn golden failed after this file.
             for ev in self.stream.chat_stream(self.text):
                 self.events.append(ev)
+                if not self.obey and not self.mid.is_set() and isinstance(ev, dict) and ev.get('type') == 'content':
+                    self.mid.set()                  # the turn's own thread is stuck here, and no Stop reaches it
+                    self.go.wait(30)
+                    if self.late is not None:
+                        try:
+                            self.late_result = self.late()
+                        except Exception as e:
+                            self.late_result = e
         except Exception as e:
             self.error = e
         finally:

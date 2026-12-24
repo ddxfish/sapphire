@@ -99,11 +99,13 @@ def test_ollama_does_not_support_thinking_drops_the_thinking_switches_only():
     assert p._refused_switches == set(oc.THINKING_SWITCHES)
 
 
-def test_a_thinking_error_that_is_not_a_400_is_left_to_fail():
+def test_a_thinking_error_that_is_not_a_400_is_left_to_fail(monkeypatch):
+    monkeypatch.setattr('core.chat.llm_providers.base.time.sleep', lambda s: None)
+
     class _Down(Exception):
         status_code = 500
     p = _prov()
-    _wired(p, _Down('reasoning engine crashed'))
+    _wired(p, _Down('reasoning engine crashed'), _Down('reasoning engine crashed'))    # a 5xx is asked once more (base.retry_on_rate_limit)
     kw = {'model': 'm', 'messages': TAIL}
     p._inject_thinking_control(kw, want_disable=True)
     with pytest.raises(_Down):
@@ -139,9 +141,10 @@ def test_the_probe_asks_once_per_server_and_model():
     assert other.continues_reply() is False
 
 
-def test_a_probe_that_errors_is_no_evidence_and_is_asked_again():
+def test_a_probe_that_errors_is_no_evidence_and_is_asked_again(monkeypatch):
+    monkeypatch.setattr('core.chat.llm_providers.base.time.sleep', lambda s: None)
     p = _prov()
-    create = _wired(p, ConnectionError('down'), _reply('five'))
+    create = _wired(p, ConnectionError('down'), ConnectionError('down'), _reply('five'))   # a failed connection is tried once more
     assert p.continues_reply() is None
     assert p.continues_reply() is True
-    assert create.call_count == 2
+    assert create.call_count == 3

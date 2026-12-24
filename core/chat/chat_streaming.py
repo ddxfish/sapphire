@@ -10,6 +10,18 @@ from core.ui_markers import stage_cards, for_browser
 from core import think as _think
 from .llm_providers import LLMResponse, get_generation_params
 from .llm_providers.base import LENGTH_FINISH
+from .llm_providers.call import Pump
+from .llm_providers.openai_compat import near_host as _near
+
+
+def _between(provider):
+    """Seconds a model may go silent once it has begun, where the pump holds
+    that limit: a call to a near server, which has no HTTP wait limit of its
+    own (call.client_for). None for any other: its client's timeout rules."""
+    url, limit = getattr(provider, 'base_url', None), getattr(provider, 'request_timeout', None)
+    if isinstance(url, str) and isinstance(limit, (int, float)) and not isinstance(limit, bool) and limit > 0 and _near(url):
+        return float(limit)
+    return None
 from .llm_errors import explain_block, explain_finish, is_context_error
 from . import budget
 from core import documents
@@ -1180,12 +1192,25 @@ class StreamingChat:
                 try:
                     _fit, _gp = _fitted(enabled_tools)
                     logger.info(f"[STREAM] Creating provider stream [{provider.provider_name}] (effective_model={effective_model})")
-                    self.current_stream = provider.chat_completion_stream(
-                        _fit.messages,
-                        tools=enabled_tools if enabled_tools else None,
-                        generation_params=_gp
-                    )
+                    # The provider's stream is read on a thread of its own (llm_providers/call.py): this
+                    # loop waits on a queue, so Stop ends the turn at once whatever the model is doing, and
+                    # the call is hung up. Reading it here, the flag was only seen when a piece arrived.
+                    self.current_stream = Pump(
+                        lambda: provider.chat_completion_stream(
+                            _fit.messages,
+                            tools=enabled_tools if enabled_tools else None,
+                            generation_params=_gp),
+                        stopped=lambda: self.cancel_flag,
+                        # a near call has no HTTP wait limit (a slow machine reads a long prompt as long
+                        # as it takes): once she has begun, the pump holds the limit between pieces
+                        between=_between(provider),
+                        label=f"{provider_key}")
                     for event in self.current_stream:
+                        if event.get("type") == "waiting":
+                            # she has not said her first word yet: the page counts the wait instead of a
+                            # bare "Processing". Not a piece of the reply: no counter moves.
+                            yield event
+                            continue
                         chunk_count += 1
                         
                         # Start timing from first actual chunk (not stream creation)
@@ -1863,11 +1888,11 @@ class StreamingChat:
                 yield {"type": "content", "text": "\n\n"}
                 
                 _fit, _gp = _fitted(None)
-                final_stream = provider.chat_completion_stream(
-                    _fit.messages,
-                    tools=None,
-                    generation_params=_gp
-                )
+                final_stream = self.current_stream = Pump(       # pumped as every call of the turn is: Stop hangs it up
+                    lambda: provider.chat_completion_stream(_fit.messages, tools=None, generation_params=_gp),
+                    stopped=lambda: self.cancel_flag,
+                    between=_between(provider),
+                    label=f"{provider_key}")
                 
                 final_content = ""
                 final_thinking = ""
@@ -1881,6 +1906,9 @@ class StreamingChat:
                         break
                     
                     event_type = event.get("type")
+                    if event_type == "waiting":
+                        yield event
+                        continue
                     
                     if event_type == "content":
                         chunk = event.get("text", "")

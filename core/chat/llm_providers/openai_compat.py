@@ -23,6 +23,7 @@ from typing import Dict, Any, List, Optional, Generator
 from openai import OpenAI
 
 from .base import BaseProvider, LLMResponse, ToolCall, retry_on_rate_limit, server_answered, http_status, AUTH_DEAD_STATUSES
+from .call import sdk, answered
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,7 @@ class OpenAICompatProvider(BaseProvider):
             base_url=self.base_url,
             api_key=self.api_key,
             timeout=self.request_timeout,
+            max_retries=0,          # base.retry_on_rate_limit decides what is asked again: never a timeout
             http_client=_shared_http_client(self.base_url),
         )
 
@@ -313,6 +315,7 @@ class OpenAICompatProvider(BaseProvider):
                 base_url=corrected,
                 api_key=self.api_key,
                 timeout=self.request_timeout,
+                max_retries=0,
                 http_client=_shared_http_client(corrected),
             )
             test_client.models.list(timeout=self.health_check_timeout, **self._hdr_kwargs())
@@ -605,9 +608,12 @@ class OpenAICompatProvider(BaseProvider):
         request_kwargs.update(self._hdr_kwargs())   # extra_headers ({session}/{version}), if configured
         self._strip_rejected(request_kwargs)
         where = self.config.get('display_name') or self.provider_name
+        # A pumped call to a near server gets a client of its own, so Stop can hang it up before the
+        # model has said anything; any other is the shared one (call.py).
+        client = sdk(self)
         for attempt in range(3):
             try:
-                return retry_on_rate_limit(self._client.chat.completions.create, **request_kwargs)
+                return answered(retry_on_rate_limit(client.chat.completions.create, **request_kwargs))
             except Exception as e:
                 text = f"{e} {getattr(e, 'body', '') or ''}".lower()
                 bad = self._params_named(e, request_kwargs)
@@ -629,7 +635,7 @@ class OpenAICompatProvider(BaseProvider):
                     for n in thinking:
                         self._drop_switch(trial, n)
                     try:
-                        out = retry_on_rate_limit(self._client.chat.completions.create, **trial)
+                        out = answered(retry_on_rate_limit(client.chat.completions.create, **trial))
                     except Exception:
                         out = None
                     if out is not None:

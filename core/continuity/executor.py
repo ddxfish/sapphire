@@ -1194,9 +1194,17 @@ class ContinuityExecutor:
                     canonical_messages = [dict(m, origin=f"task:{task.get('name') or task.get('id')}")
                                           if m.get("role") == "user" and not m.get("origin") else m
                                           for m in canonical_messages]
-                    appended = session_manager.append_messages_to_chat(
-                        target_chat, canonical_messages,
-                        **({"purge_mark": _mark} if _mark is not None else {}))
+                    if getattr(hold_stream, 'outrun', False):
+                        # Stopped, and a newer turn has the chat since (ChatManager marks the hold): these
+                        # rows would land AFTER that turn's, out of order, or wait a minute and be skipped.
+                        # They are not written, and the run says so, as for any transcript it could not keep.
+                        appended = False
+                    else:
+                        appended = session_manager.append_messages_to_chat(
+                            target_chat, canonical_messages,
+                            **({"purge_mark": _mark} if _mark is not None else {}))
+                        if appended is not False and hold_stream is not None:
+                            hold_stream.writes_done = True      # nothing more of this run is on its way to the chat
                     if appended is False:
                         # Deleted chat, sealed vault or stream-wait timeout —
                         # the tool effects already happened; the transcript
@@ -1208,7 +1216,8 @@ class ContinuityExecutor:
                             f"'{target_chat}' FAILED — the chat is missing "
                             f"this exchange (deleted, sealed or stream-busy).")
                         lost = ("The run finished but its messages could not be "
-                                "saved to the chat (deleted, locked in the vault, or busy).")
+                                "saved to the chat (deleted, locked in the vault, busy, or the run was "
+                                "stopped and a newer turn had the chat).")
                         result["errors"].append(lost)
                         publish(Events.CONTINUITY_TASK_ERROR,
                                 {"task": task.get("name", "Unknown"), "task_id": task.get("id"), "error": lost})

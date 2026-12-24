@@ -259,6 +259,7 @@ _HTTPX_ALLOWED = {
     'core/routes/store.py',                      # store CDN (cloud)
     'core/routes/videos.py',                     # video metadata (cloud)
     'core/chat/llm_providers/openai_compat.py',  # LLM SDK lane (own pool + invalidator)
+    'core/chat/llm_providers/call.py',           # one call's own client to a NEAR model, so Stop can hang it up: trust_env=False, never the proxy
     'core/stt/providers/fireworks_whisper.py',   # cloud STT SDK
     'core/plugins/twilio-voice/daemon.py',            # out-of-process daemon
     'core/plugins/elevenlabs/provider.py',            # cloud TTS SDK

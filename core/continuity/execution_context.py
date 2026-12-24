@@ -713,9 +713,17 @@ class ExecutionContext:
             gen_params = (self.gen_params if fitted.max_tokens == self.gen_params.get('max_tokens')
                           else {**self.gen_params, 'max_tokens': fitted.max_tokens})
             _t0 = time.time()
-            response_msg = self.tool_engine.call_llm_with_metrics(
-                self.provider, fitted.messages, gen_params, tools=self.tools
-            )
+            # Through the pump (llm_providers/call.py): Stop ends the wait for the model and hangs the
+            # call up. This lane read Stop before and after the call only.
+            from core.chat.llm_providers import call as _llm_call
+            try:
+                response_msg = _llm_call.run(
+                    lambda: self.tool_engine.call_llm_with_metrics(
+                        self.provider, fitted.messages, gen_params, tools=self.tools),
+                    stopped=self._is_cancelled, label='task')
+            except _llm_call.Stopped:
+                logger.info(f"[ExecCtx] cancelled during round {i+1}'s LLM call: hung up")
+                break
             _t1 = time.time()
             budget.learn_usage(fitted, getattr(response_msg, 'usage', None))
 

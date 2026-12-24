@@ -5,6 +5,9 @@ import { getBoundChat, getViewedChat } from './core/bound-chat.js';
 import { wordsOf } from './shared/fetch.js';
 import { remoteImages } from './shared/inline-md.js';
 
+// 40 s, 2 min 5 s: how long she has been silent (the `waiting` stream event)
+const waited = (s) => { s = Math.max(0, Math.round(Number(s) || 0)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
+
 export { fetchWithTimeout };
 
 // F1 (2026-09-08): when a room has bound the rail to its session, every
@@ -275,6 +278,15 @@ const processSSEData = (data, handlers) => {
     if (data.type === 'iteration_start') {
         if (onIterationStart) onIterationStart(data.iteration);
         return { gotContent: true };
+    }
+
+    if (data.type === 'waiting') {
+        // The model took the request and has not said its first word (a slow machine reading a long
+        // prompt, a model still loading). Said with its count, every few seconds, instead of a bare
+        // "Processing" that looked hung. Stop works throughout. Not content: nothing else moves.
+        const line = document.querySelector('#status-message .status-text');
+        if (line) line.textContent = `Waiting for the first word \u00B7 ${waited(data.seconds)}`;
+        return {};
     }
     
     if (data.type === 'content') {

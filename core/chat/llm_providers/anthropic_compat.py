@@ -22,6 +22,7 @@ import uuid
 from typing import Dict, Any, List, Optional, Generator
 
 from .base import BaseProvider, LLMResponse, ToolCall, retry_on_rate_limit, probe_failed
+from .call import sdk, answered
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,8 @@ class AnthropicCompatProvider(BaseProvider):
         self._client = anthropic.Anthropic(
             api_key=self.api_key,
             base_url=base_url,
-            timeout=self.request_timeout
+            timeout=self.request_timeout,
+            max_retries=0,          # base.retry_on_rate_limit decides what is asked again: never a timeout
         )
 
         self._thinking_enabled = llm_config.get('thinking_enabled', False)
@@ -333,7 +335,7 @@ class AnthropicCompatProvider(BaseProvider):
             request_kwargs["tools"] = self._convert_tools(tools)
 
         request_kwargs.update(self._hdr_kwargs())   # extra_headers ({session}/{version}), if configured
-        response = retry_on_rate_limit(self._client.messages.create, **request_kwargs)
+        response = retry_on_rate_limit(sdk(self).messages.create, **request_kwargs)
         return self._parse_response(response)
 
     def chat_completion_stream(
@@ -390,12 +392,15 @@ class AnthropicCompatProvider(BaseProvider):
 
         request_kwargs.update(self._hdr_kwargs())   # extra_headers ({session}/{version}), if configured
 
+        client = sdk(self)       # (call.py: a pumped call can be hung up)
+
         def _create_stream():
-            return self._client.messages.stream(**request_kwargs)
+            return client.messages.stream(**request_kwargs)
 
         stream_ctx = retry_on_rate_limit(_create_stream)
 
         with stream_ctx as stream:
+            answered(stream)
             for event in stream:
                 if first_chunk_time is None:
                     first_chunk_time = time.time()
