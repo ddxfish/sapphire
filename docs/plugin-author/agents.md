@@ -95,7 +95,18 @@ Override `say(text)` to take a follow-up turn and `stop()` to interrupt whatever
 to whatever lets you continue later: when your `run()` returns with status `resting`, the row
 rests with that token, and the next `say` builds a fresh instance from the row **with the token
 and the text as its mission** — `run()` should then resume rather than start over. See
-`core/plugins/claude-code/agent_kind.py` for the asyncio-on-a-thread shape.
+`core/plugins/claude-code/agent_kind.py` for the asyncio-on-a-thread shape. Call `self.begin_turn()`
+as each turn starts: the engine tells the chat about a failure the kind did not report, and without
+it a report from an earlier turn counts as word about this one.
+
+A kind may also define `note(text, wait=None)`: a message INTO its running turn. With it, `say`
+on a running agent reaches the kind instead of being refused; return `(text, ok)` as `say` does.
+`wait` is how many seconds the caller may be held for a reply (`None` = your own default, `0` =
+send and return at once: the web route passes that, it runs on the server's event loop).
+
+A kind's module may also define `describe()`: one line about what an agent of this kind would run
+on right now (a setting's value). The engine adds it to the kind's screen, to `agent_list` and to
+the spawn reply - tool results, never the tool schema.
 
 ## 3. What the engine does for you
 
@@ -131,7 +142,7 @@ harness: register your kind in the fake registry, give the engine a fake module,
 
 - Manifest: `capabilities.agents` = [{kind ([a-z0-9][a-z0-9_-]{0,32}, unique), label, icon, description, module (plugin-relative .py defining `class Agent(core.agents.base.Agent)`), cloud (DEFAULT true = refused from private chats; false only if every network call honors self.privacy), conversational (bool), spawn_schema (plugin-settings field shape; may not redefine mission/name/model/context), names ([display names])}]. Registered at load, unregistered at unload.
 - Class: `__init__(row, engine)` (self.mission, self.options, self.chat, self.privacy, self.resume_token); `run(mission)` on its own thread under the chat's context. Doors: `self.ask(question, timeout=600)` blocks until answered (str | {question: label(s)} | None on timeout); `self.event(kind, data)` transcript line (text|tool_use|tool_result|note), never the chat; `self.report(text)` result into the chat via the inbox. Also `self.cancelled`, `self.status` (running|waiting|idle|resting), `self.warning`.
-- Conversational: override `say(text)` and `stop()` (call super); keep `self.resume_token`; status `resting` + token = next `say` rebuilds from the row and resumes.
+- Conversational: override `say(text)` and `stop()` (call super); keep `self.resume_token`; status `resting` + token = next `say` rebuilds from the row and resumes. `self.begin_turn()` at each turn's start. Optional `note(text, wait=None)` -> (text, ok): `say` on a RUNNING agent goes there instead of being refused (wait=0 = do not block). Optional module-level `describe()` -> one line of live state for the kind screen, agent_list and the spawn reply.
 - Engine owns: privacy re-checks on spawn/say/answer/wake (private + cloud = refused; unreadable = private), chat-local lookups, rows in `user/plugin_state/core-agents.json` (metadata) + `plugin_chat_data` owner `core-agents` (mission/question/report; vault-encrypted, deleted with the chat), inbox delivery, events (agent_spawned/waiting/event/completed/dismissed — ids only), `max_concurrent` (running only).
 - Her core tools: `agent_spawn`, `agent_action` (answer | say | stop; agent alone = what it takes now), `agent_list`, `agent_peek`. Shipped kinds: `llm` (core/plugins/agents), `claude_code` (core/plugins/claude-code).
 - Don't: write chat/history/event bus from a kind, log mission/report text, import sibling modules by path (use importlib.import_module('plugins.<name>....')), accept free-form resume.

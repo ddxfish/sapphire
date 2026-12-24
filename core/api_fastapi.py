@@ -417,14 +417,16 @@ async def serve_workspace(project: str, path: str, _=Depends(require_browser)):
     try:
         from core.plugin_loader import plugin_loader
         settings = plugin_loader.get_plugin_settings("claude-code") or {}
-        ws_dir = settings.get('workspace_dir', '~/claude-workspaces')
+        ws_dir = settings.get('workspace_dir') or '~/claude-workspaces'    # an emptied box is the default, not the cwd
     except Exception:
         ws_dir = '~/claude-workspaces'
     # Real path containment, not string prefix — the same sibling-prefix bug
     # fixed in /plugin-web lived on here (verified live: %2e%2e reached a
     # sibling of the project dir; post-fix review 2026-08-05).
     try:
-        workspace_base = Path(os.path.expanduser(ws_dir)).resolve()
+        # expandvars too, as the session's own resolver does (a workspace under %USERPROFILE%,
+        # the Windows habit): without it the Open pill 404'd on a workspace that was there
+        workspace_base = Path(os.path.expandvars(os.path.expanduser(str(ws_dir)))).resolve()
         project_dir = (workspace_base / project).resolve()
         if not project_dir.is_relative_to(workspace_base):
             return JSONResponse({"error": "Not found"}, status_code=404)

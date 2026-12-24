@@ -1,8 +1,8 @@
 {
   "name": "claude-code",
   "short_display_name": "Claude Code",
-  "version": "2.0.0",
-  "description": "Claude Code as an agent kind: a coding session Sapphire spawns, talks to, and answers — on the Claude Agent SDK. Replaces the headless workers and the Trinity tmux plugin.",
+  "version": "2.1.0",
+  "description": "Claude Code as an agent kind: a coding session Sapphire spawns, talks to, and answers, on the Claude Agent SDK. Runs on your Claude sign-in, or on your own Claude Code setup (a local model or a gateway).",
   "author": "Sapphire",
   "emoji": "⚡",
   "priority": 50,
@@ -10,10 +10,10 @@
     "label": "Claude Agent SDK",
     "pip": ["claude-agent-sdk>=0.2.163"],
     "modules": ["claude_agent_sdk"],
-    "note": "The Claude Agent SDK, which bundles the Claude Code CLI it drives (about 250 MB). Only claude_code agents need it; the rest of Sapphire runs without it. Sessions run on your Claude Code login (Pro/Max), never an API key."
+    "note": "The Claude Agent SDK, which bundles the Claude Code CLI it drives (about 250 MB). Only claude_code agents need it; the rest of Sapphire runs without it. Sessions run on your Claude Code sign-in (Pro/Max) or, with Connection set to My Claude Code setup, on your own local model or gateway. Never on an API key from Sapphire."
   },
   "capabilities": {
-    "browser_only_settings": ["claude_binary", "permission_mode", "workspace_dir", "coder_instructions", "project_instructions", "plugin_instructions", "core_instructions", "max_budget_usd"],
+    "browser_only_settings": ["claude_binary", "permission_mode", "workspace_dir", "coder_instructions", "project_instructions", "plugin_instructions", "core_instructions", "max_budget_usd", "connection", "endpoint_url"],
     "tools": ["tools/claude_code_tools.py"],
     "agents": [
       {
@@ -42,6 +42,26 @@
     ],
     "settings": [
       {
+        "key": "connection",
+        "type": "string",
+        "label": "Connection",
+        "default": "signin",
+        "widget": "select",
+        "options": [
+          {"label": "Claude sign-in — your Pro or Max subscription", "value": "signin"},
+          {"label": "My Claude Code setup — a local model or a gateway", "value": "own"}
+        ],
+        "help": "Claude sign-in: sessions use Claude Code's own login and nothing else from your Claude Code settings. My Claude Code setup: sessions use Claude Code the way you set it up on this computer, for a local model server (Magnitude, LM Studio, Ollama, llama.cpp) or a gateway. If your model server connected Claude Code for you, picking this is all there is to do."
+      },
+      {
+        "key": "endpoint_url",
+        "type": "string",
+        "label": "Local endpoint",
+        "default": "",
+        "show_if": {"connection": "own"},
+        "help": "Optional. Leave empty when Claude Code is already connected to your model server. Otherwise the server's Anthropic-style address, for example http://127.0.0.1:1234 (LM Studio) or http://127.0.0.1:11434 (Ollama), and name the model in Model below. No /v1 at the end."
+      },
+      {
         "key": "permission_mode",
         "type": "string",
         "label": "Permissions",
@@ -51,7 +71,7 @@
           {"label": "Auto — a classifier approves or denies each tool call", "value": "auto"},
           {"label": "Bypass — every tool call allowed", "value": "bypassPermissions", "confirm": "Bypass lets a session run anything, shell included, without a classifier in the loop. Sapphire is never asked either way. Are you sure?"}
         ],
-        "help": "Sapphire is never asked to approve a command (that would be a question per tool call). Only AskUserQuestion forks reach her."
+        "help": "Sapphire is never asked to approve a command (that would be a question per tool call). Only AskUserQuestion forks reach her. On a local model the classifier of Auto is that same model judging its own commands: if a session keeps reporting calls as not allowed, use Bypass."
       },
       {
         "key": "workspace_dir",
@@ -65,7 +85,7 @@
         "type": "string",
         "label": "Model",
         "default": "",
-        "help": "fable, opus, sonnet, haiku, or a full model id. Empty = the account default. A spawn may override with options.model."
+        "help": "fable, opus, sonnet, haiku, or a full model id. On your own setup: the name your model server gives the model. Empty = the default. A spawn may override with options.model."
       },
       {
         "key": "effort",
@@ -79,7 +99,7 @@
         "type": "number",
         "label": "Budget Cap (USD)",
         "default": 20,
-        "help": "Maximum dollars per session before it ends on its own. Prevents runaway costs."
+        "help": "Maximum dollars per session before it ends on its own. Prevents runaway costs. Not applied on My Claude Code setup: no dollars are spent there."
       },
       {
         "key": "idle_timeout_min",
@@ -93,7 +113,7 @@
         "type": "string",
         "label": "Claude Code binary",
         "default": "",
-        "help": "Empty = the one bundled with the SDK. A path or a command name uses your installed Claude Code instead."
+        "help": "Empty = the one bundled with the SDK. A path or a command name uses your installed Claude Code instead (claude.exe on Windows, not npm's claude.cmd)."
       },
       {
         "key": "coder_instructions",

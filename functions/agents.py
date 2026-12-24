@@ -86,13 +86,16 @@ TOOLS = [
         "function": {
             "name": "agent_action",
             "description": ("Act on one agent: answer resolves its pending question; say sends a follow-up turn to an idle or "
-                            "resting agent; stop ends it. agent_action(agent) alone lists what it takes now."),
+                            "resting agent, or a message into a running claude_code session (a refinement or a question: its "
+                            "reply comes back if it answers within half a minute, else it is queued and lands in its report); "
+                            "stop ends it. agent_action(agent) alone lists what it takes now."),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "agent": {"type": "string", "description": "From agent_list"},
                     "action": {"type": "string", "enum": ["answer", "say", "stop"], "description": "Omit for the list"},
-                    "value": {"type": "string", "description": "The answer (a letter, an option label or your words), or the text to say"}
+                    "value": {"type": "string", "description": "The answer (a letter, an option label or your words), or the text to say"},
+                    "question": {"type": "string", "description": "answer only: the question's id, as its 'Answer with' line gives it"}
                 },
                 "required": ["agent"]
             }
@@ -183,7 +186,9 @@ def execute(function_name, arguments, config):
         if function_name == 'agent_spawn':
             return mgr.spawn_text(chat, a.get('kind'), a.get('mission'), a.get('options'))
         if function_name == 'agent_action':
-            return mgr.action_text(chat, a.get('agent'), a.get('action'), a.get('value'))
+            # the question's id rides along: a late answer must not land on the agent's NEXT question
+            return mgr.action_text(chat, a.get('agent'), a.get('action'), a.get('value'),
+                                   question=(str(a.get('question') or '').strip() or None))
         return f"Unknown agent tool '{function_name}'.", False
     except AgentError as e:
         return str(e), False

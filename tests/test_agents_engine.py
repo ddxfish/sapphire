@@ -407,6 +407,16 @@ def test_a_failure_the_kind_never_reported_still_reaches_the_chat(agent_world):
     a2.finish_with_error(RuntimeError('boom'))
     assert w.wait_for(lambda: r2['id'] not in w.mgr._agents)
     assert sum(1 for t in w.tells if 'boom' in t['text']) == 0
+    # ...but a report from an EARLIER turn is no word about this one: a conversational
+    # kind marks each turn's start (begin_turn), and a crash on turn two reaches the chat.
+    # It said nothing: the first report had set the flag for good (chaos scout, 2026-12-23).
+    r3 = w.mgr.spawn('probe', 'm3', chat='desk')
+    a3 = w.mgr._agents[r3['id']]
+    a3.report('turn one went fine')
+    a3.begin_turn()
+    a3.finish_with_error(RuntimeError('the stream broke on turn two'))
+    assert w.wait_for(lambda: r3['id'] not in w.mgr._agents)
+    assert sum(1 for t in w.tells if 'turn two' in t['text']) == 1
 
 
 def test_an_answered_question_withdraws_its_queued_turn(agent_world, monkeypatch):

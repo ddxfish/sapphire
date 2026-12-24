@@ -84,8 +84,19 @@ def _validate_plugin(workspace):
     results['name_matches_folder'] = name == os.path.basename(os.path.normpath(workspace))
     results['name_not_core'] = core_name_collision(str(name)) is None
 
+    # A manifest whose `capabilities` is a list or a string (a sloppier model
+    # writes one) used to raise here, and the report read "Validation did not
+    # run: 'list' object has no attribute 'get'" - true and useless. It is a
+    # failed check with a name now (chaos scout, 2026-12-23).
+    caps = manifest.get('capabilities')
+    if caps is None:
+        caps = {}
+    results['capabilities_is_object'] = isinstance(caps, dict)
+    if not results['capabilities_is_object']:
+        return results
+
     # Normalize tools — Claude Code sometimes writes a string instead of a list
-    tools = manifest.get('capabilities', {}).get('tools', [])
+    tools = caps.get('tools', [])
     if isinstance(tools, str):
         tools = [tools]
         manifest['capabilities']['tools'] = tools
@@ -113,18 +124,38 @@ def _validate_plugin(workspace):
             results['manifest_tools_list'] = False
             logger.warning(f"[claude-code] manifest auto-fix failed: {e}")
 
-    # 2. Declared files exist
+    if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
+        results['manifest_tools_list'] = False
+        tools = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
+
+    # 2. Declared files exist - INSIDE the plugin. os.path.join with an absolute
+    # path returns that path, so `/abs/x.py` and `../x.py` passed this check, the
+    # loader then refused them, and activate_plugin said "loaded and enabled"
+    # for a plugin with no tools.
+    root = Path(workspace).resolve()
+
+    def _has(rel):
+        try:
+            p = (root / rel).resolve()
+            return p.is_file() and p.is_relative_to(root)
+        except (OSError, ValueError):
+            return False
+
     all_files_ok = True
     missing_files = []
     for tool_rel in tools:
-        if not os.path.isfile(os.path.join(workspace, tool_rel)):
+        if not _has(tool_rel):
             all_files_ok = False
             missing_files.append(tool_rel)
     # Check provider entry if declared
-    providers = manifest.get('capabilities', {}).get('providers', {})
+    providers = caps.get('providers') or {}
+    if not isinstance(providers, dict):
+        all_files_ok = False
+        missing_files.append('providers (must be an object: {system: {entry: file}})')
+        providers = {}
     for sys_name, prov in providers.items():
-        entry = prov.get('entry', 'provider.py')
-        if not os.path.isfile(os.path.join(workspace, entry)):
+        entry = prov.get('entry', 'provider.py') if isinstance(prov, dict) else 'provider.py'
+        if not isinstance(entry, str) or not _has(entry):
             all_files_ok = False
             missing_files.append(f"{entry} (provider:{sys_name})")
     results['files_exist'] = all_files_ok
@@ -137,7 +168,6 @@ def _validate_plugin(workspace):
     # meaningful capabilities). The per-capability loops above vacuously pass
     # when their lists are empty, so an empty plugin.json was landing with
     # all-True validation.
-    caps = manifest.get('capabilities', {}) or {}
     has_capability = (
         bool(caps.get('tools'))
         or bool(caps.get('hooks'))
@@ -160,14 +190,24 @@ def _validate_plugin(workspace):
 
     # 3. Syntax check on all .py files (compile only — no import restrictions)
     syntax_ok = True
+    not_utf8 = []
     for py_file in Path(workspace).rglob('*.py'):
         try:
-            source = py_file.read_text(encoding='utf-8')
+            # utf-8-sig: Python itself imports a file with a BOM, so that is no failure
+            source = py_file.read_text(encoding='utf-8-sig')
             compile(source, str(py_file), 'exec')
         except SyntaxError as e:
             syntax_ok = False
             logger.warning(f"[claude-code] Syntax error in {py_file.name}: {e}")
+        except (UnicodeDecodeError, ValueError, OSError) as e:
+            # a file written by a Windows PowerShell 5.1 `>` redirect is UTF-16:
+            # this raised out of the whole validation (windows scout, 2026-12-23)
+            syntax_ok = False
+            not_utf8.append(py_file.name)
+            logger.warning(f"[claude-code] {py_file.name} could not be read as UTF-8 Python: {type(e).__name__}")
     results['syntax_check'] = syntax_ok
+    if not_utf8:
+        results['_not_utf8'] = not_utf8
 
     return results
 
@@ -234,8 +274,9 @@ def _build_plugin_addendum(plugin_name, description, capabilities=None, context=
     # Handoff checklist
     parts.append("## Handoff Checklist")
     parts.append("Before declaring done, you MUST:")
-    parts.append(f'1. Validate manifest: python -c "import json; json.load(open(\'plugin.json\'))"')
-    parts.append(f'2. Test tool imports (if tools): python -c "exec(open(\'tools/{plugin_name}_tools.py\').read())"')
+    # encoding named: on Windows a bare open() reads cp1252, not the UTF-8 these files are
+    parts.append(f'1. Validate manifest: python -c "import json; json.load(open(\'plugin.json\', encoding=\'utf-8\'))"')
+    parts.append(f'2. Test tool imports (if tools): python -c "exec(open(\'tools/{plugin_name}_tools.py\', encoding=\'utf-8\').read())"')
     parts.append("3. Run any tests you wrote")
     parts.append("4. Report ALL results in your final message\n")
 
@@ -301,21 +342,75 @@ CLI_ENV_KEEP = frozenset({
     # Windows
     'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
     'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'COMPUTERNAME',
+    # Windows, what describes the machine. A blanked one is PRESENT AND EMPTY to
+    # the programs the session runs, which is worse than absent: PowerShell with
+    # an empty PSModulePath finds no modules, Python 3.11's platform.machine()
+    # reads an empty PROCESSOR_ARCHITECTURE, a Makefile's `ifeq ($(OS),Windows_NT)`
+    # takes the wrong branch (windows scout, 2026-12-23). None carries a secret.
+    'PSMODULEPATH', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432', 'PROCESSOR_IDENTIFIER', 'PROCESSOR_LEVEL',
+    'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS', 'OS', 'PUBLIC', 'ALLUSERSPROFILE', 'COMMONPROGRAMFILES',
+    'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'PROGRAMW6432', 'DRIVERDATA', 'USERDOMAIN',
 })
 CLI_ENV_KEEP_PREFIXES = ('LC_', 'CLAUDE_')
 
+# The `own` connection (the user's own Claude Code setup: a local model server or
+# a gateway) also lets through the variables Claude Code itself reads to find
+# that endpoint and its model. ANTHROPIC_API_KEY is on neither list: a key in
+# Sapphire's process environment never reaches the CLI on any connection.
+CLI_ENV_OWN = frozenset({
+    'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_CUSTOM_HEADERS', 'API_TIMEOUT_MS', 'MAX_THINKING_TOKENS',
+    'DISABLE_PROMPT_CACHING', 'DISABLE_TELEMETRY',
+})
 
-def _cli_env():
+
+def _cli_env(own=False):
     """The environment the CLI subprocess gets - the SDK lays it OVER
     os.environ (verified in 0.2.163), so every variable NOT on the allowlist
-    is blanked by name and the allowlisted ones come from the cleaned copy."""
+    is blanked by name and the allowlisted ones come from the cleaned copy.
+    `own`: the user's own Claude Code setup, so its endpoint variables pass."""
     clean = _clean_env()
-    env = {k: '' for k in os.environ if k not in CLI_ENV_KEEP and not k.startswith(CLI_ENV_KEEP_PREFIXES)}
-    for k in CLI_ENV_KEEP:
+    keep = CLI_ENV_KEEP | CLI_ENV_OWN if own else CLI_ENV_KEEP
+    env = {k: '' for k in os.environ if k not in keep and not k.startswith(CLI_ENV_KEEP_PREFIXES)}
+    for k in keep:
         if k in clean:
             env[k] = clean[k]
     env['PATH'] = clean.get('PATH', '')
-    env['ANTHROPIC_API_KEY'] = ''              # the login, never an inherited key
+    env['ANTHROPIC_API_KEY'] = ''              # the login or the user's own setup, never an inherited key
+    return env
+
+
+def _endpoint(url):
+    """The Endpoint setting as Claude Code wants it: the server ROOT, which it
+    adds /v1/messages to. Returns (url, note): the note says what was trimmed
+    ('' = nothing), and a value that is not an http(s) address is ('', why).
+    The habit this catches is an OpenAI-style base pasted from another app
+    (`http://localhost:1234/v1`), which would post to /v1/v1/messages."""
+    raw = str(url or '').strip().strip('"').strip("'")
+    if not raw:
+        return '', ''
+    if not re.match(r'https?://[^\s/]+', raw, re.I):
+        return '', f"the Local endpoint setting ({raw[:60]!r}) is not an http:// or https:// address, so it was not used"
+    clean = raw.rstrip('/')
+    for tail in ('/v1/messages', '/v1'):
+        if clean.lower().endswith(tail):
+            clean = clean[:-len(tail)].rstrip('/')
+            return clean, f"Local endpoint: Claude Code adds {tail} itself, so {clean} is used"
+    return clean, ''
+
+
+def _endpoint_env(url, model='', token=''):
+    """What points the CLI at the Local endpoint setting: the address, a bearer
+    token (a local server wants none, and the CLI needs one to skip its own
+    sign-in), and - with a model named - every tier Claude Code calls in the
+    background (titles, summaries, subagents) aimed at that same model, since a
+    local server serves no other."""
+    env = {'ANTHROPIC_BASE_URL': url, 'ANTHROPIC_AUTH_TOKEN': token or 'local'}
+    if model:
+        for k in ('ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+                  'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'):
+            env[k] = model
     return env
 
 
@@ -397,7 +492,7 @@ def _resolve_claude_executable(env, name='claude'):
             "to compare."
         )
     diag = (
-        f"Claude Code command 'claude' not found on PATH.\n"
+        f"Claude Code command '{name}' not found on PATH.\n"
         f"  Platform: {platform}\n"
         f"  Searched PATH: {path_preview}\n"
     )
@@ -548,7 +643,13 @@ def _activate_plugin(arguments):
     if not name:
         return "Plugin name is required.", False
 
-    workspace = str(paths.user('plugins', name, base=_SAPPHIRE_ROOT))
+    # a NAME, one folder directly under user/plugins: `../..` walked out of it,
+    # and validation then compiled every .py it found there
+    base = paths.user('plugins', base=_SAPPHIRE_ROOT).resolve()
+    ws_path = (base / name).resolve()
+    if ws_path.parent != base:
+        return f"'{name}' is not a plugin name: give its directory name in user/plugins/.", False
+    workspace = str(ws_path)
     if not os.path.isdir(workspace):
         return f"Plugin directory not found: user/plugins/{name}/", False
 
@@ -569,6 +670,8 @@ def _activate_plugin(arguments):
         missing = validation.get('_missing_files') or []
         if missing:
             lines.append(f"**Missing files:** {', '.join(missing)}")
+        if validation.get('_not_utf8'):
+            lines.append(f"**Not UTF-8:** {', '.join(validation['_not_utf8'])} (rewrite as UTF-8)")
         lines.append(f"**To fix:** agent_action('<the agent>', 'say', '<these errors>') on the agent that "
                      f"built it, or agent_spawn('claude_code', '<fix these errors>', {{'mode': 'plugin', 'name': '{name}'}}). "
                      f"Do NOT troubleshoot with run_command.")

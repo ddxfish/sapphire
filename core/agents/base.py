@@ -312,6 +312,14 @@ class Agent:
         except Exception as e:
             logger.debug(f"Agent {self.name}: remember({list(fields)}) failed: {e}")
 
+    def begin_turn(self):
+        """A conversational kind calls this as each turn starts: the chat has
+        not heard about THIS turn yet. `_reported` was set by the first report
+        and never cleared, so a session that died on its second turn or later
+        told the chat nothing - the engine's "it failed and never reported"
+        notice looked at a report from a turn before (chaos scout, 2026-12-23)."""
+        self._reported = False
+
     def report(self, text):
         """The turn's result. Delivered into the chat by the engine."""
         self.result = text if text is None else str(text)

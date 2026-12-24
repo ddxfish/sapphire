@@ -1,11 +1,11 @@
 {
   "plugin": "claude-code",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "files": {
-    "README.md": "sha256:fa1aa02a098c0ce3f95f3c4dddf9cd11a08c1aa151928eab406f6b5325c6be2a",
-    "agent_kind.py": "sha256:ae70b223b11bf401d42e50fa23c9bb1533b221ef7870d696f4e904a46aadc5a6",
-    "plugin.json": "sha256:dfc550c6d2fb6255321778ab8dc034e03ff237fda888d6458f1839d602e4ed75",
-    "tools/claude_code_tools.py": "sha256:567574ef523b15ed77e1d890d80d1859ed824164406ef4a7d92e904dee017c3a"
+    "README.md": "sha256:befaec1939ef7919c80cdd6c0a2afea043d3e590a0753672cfd9b68a46ded021",
+    "agent_kind.py": "sha256:a2e01ad6de0e244903d3edb91566d69f3dc61c16a07c84051818fae04d44d827",
+    "plugin.json": "sha256:4cda245a5f1ea38a265198cf7d24c99318eb6fcfff5b53e33a4ce263a623bf88",
+    "tools/claude_code_tools.py": "sha256:1fbe7ec09d2801ae024b0590e8be1e895f761670603d1c23214ae40bb94ba795"
   },
-  "signature": "FSuDByuJAZ04arGFZCIj5xntXA/cenHedSmkMQ035uiPqRIzggfcVxtJaQC8lqyERTdlynUL3HoNf5e29ggFAA=="
+  "signature": "zfAwUoKt7CJz70wAhOD7hNmD+buVXoA41CDWmWV7IFs8Vww0RF/bx0qIrtnKa5f3YDyK/+yqvclAvvechCN5AQ=="
 }

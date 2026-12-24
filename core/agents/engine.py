@@ -179,6 +179,19 @@ class AgentManager:
                 self._modules[spec['kind']] = mod
         return mod
 
+    def _kind_says(self, spec):
+        """What a kind adds about itself RIGHT NOW: its module's optional
+        `describe()` (claude_code: which connection a session would run on -
+        Claude itself, or the user's local model). It rides tool RESULTS (the
+        kind screen, agent_list, the spawn reply) and never the tool schema:
+        a setting's value in get_tools text would move the front of every
+        chat's prompt cache. '' when the kind says nothing or cannot be asked."""
+        try:
+            fn = getattr(self._module(spec), 'describe', None)
+            return ' '.join(str(fn() or '').split())[:240] if callable(fn) else ''
+        except Exception:
+            return ''
+
     # --- rows -----------------------------------------------------------------------
 
     def _load_rows(self):
@@ -763,7 +776,9 @@ class AgentManager:
             for k in kinds:
                 cloud = ' (cloud - not from a private chat)' if k.get('cloud') else ''
                 if k['available']:
-                    lines.append(f"  - {k['kind']}: {k.get('description') or k['label']}{cloud}")
+                    says = self._kind_says(k)
+                    lines.append(f"  - {k['kind']}: {k.get('description') or k['label']}{cloud}"
+                                 + (f" · {says}" if says else ''))
                 else:
                     lines.append(f"  - {k['kind']}: {k['note']}")
         else:
@@ -837,7 +852,7 @@ class AgentManager:
         q = agent.pending_question
         if q:
             lines.append('Asks:\n' + _question_text(agent, q, indent='  '))
-            lines.append(f"Answer with agent_action({agent.name!r}, 'answer', '<a letter, a label, or text>').")
+            lines.append(f"Answer with agent_action({agent.name!r}, 'answer', '<a letter, a label, or text>'{_q_arg(q)}).")
         n = 60 if what == 'transcript' else 12
         tr = agent.transcript(n)
         if tr:
@@ -871,13 +886,18 @@ class AgentManager:
         r = self.spawn(kind, mission, chat=chat, options=opts)
         if 'error' in r:
             return r['error'], False
-        return (f"{r['name']} dispatched ({spec['label']}). It reports into this chat when it is done, "
+        says = self._kind_says(spec)
+        return (f"{r['name']} dispatched ({spec['label']}{': ' + says if says else ''}). "
+                f"It reports into this chat when it is done, "
                 f"and asks here if it needs you. agent_peek({r['name']!r}) looks in on it."), True
 
     def _kind_screen(self, spec):
         lines = [f"{spec['kind']} — {spec.get('description') or spec['label']}"
                  + (' · cloud (not from a private chat)' if spec.get('cloud') else '')
                  + (' · conversational: agent_action(name, \'say\', ...) continues it' if spec.get('conversational') else '')]
+        says = self._kind_says(spec)
+        if says:
+            lines.append(f"Right now it {says}.")
         lines.append("agent_spawn(kind, mission, options). Common options: name (a workspace or session DIRECTORY name - "
                      "not what the agent is called; the engine names agents), model, context (extra material appended to the mission).")
         if spec.get('spawn_schema'):
@@ -917,13 +937,16 @@ class AgentManager:
             logger.debug(f"[AGENTS] toolset words unavailable: {e}")
         return out
 
-    def action_text(self, chat, name, action, value, question=None):
+    def action_text(self, chat, name, action, value, question=None, wait=None):
+        """`wait`: seconds a say into a RUNNING agent may wait for its reply
+        (None = the kind's own; 0 = send and return, for a caller that must
+        not block, like a route on the server's event loop)."""
         try:
-            return self._action_text(chat, name, action, value, question)
+            return self._action_text(chat, name, action, value, question, wait)
         except AgentError as e:
             return str(e), False
 
-    def _action_text(self, chat, name, action, value, question=None):
+    def _action_text(self, chat, name, action, value, question=None, wait=None):
         agent, row = self._resolve(chat, name)
         action = str(action or '').strip().lower()
         who = agent.name if agent else row['name']
@@ -955,6 +978,10 @@ class AgentManager:
                 return f"{a.name} woke and took your message.", True
             spec = _registry().get_kind(agent.kind) or {'kind': agent.kind, 'cloud': True}
             self._gate(spec, chat, row, what='spoken to')
+            if agent.status == 'running' and callable(getattr(agent, 'note', None)):
+                # a kind that takes a message INTO its running turn (claude_code):
+                # a refinement, a question - with the reply when it comes in time
+                return agent.note(text, wait=wait)
             if agent.status in ('running', 'waiting'):
                 return (f"{who} is still working ({agent.progress()}) — wait, answer its question, or stop it.", False)
             if agent.status in TERMINAL:
@@ -978,6 +1005,8 @@ class AgentManager:
                 acts.append(('answer <value>', 'resolve its pending question'))
             if agent.status in ('idle',):
                 acts.append(('say <text>', 'a follow-up turn'))
+            elif agent.status == 'running' and callable(getattr(agent, 'note', None)):
+                acts.append(('say <text>', 'a message into its running turn; its reply comes back if it answers in time'))
             acts.append(('stop', 'interrupt and end it'))
         elif row.get('status') == 'resting':
             acts.append(('say <text>', 'wake it with a follow-up turn'))
@@ -1024,9 +1053,18 @@ def _question_text(agent, q, indent=''):
                 lines.append(f"{indent}  (several may be chosen)")
     else:
         lines.append(f"{indent}{q.get('text', '')}")
-    lines.append(f"{indent}Answer with agent_action({agent.name!r}, 'answer', '<a letter, a label, or your words>')"
+    lines.append(f"{indent}Answer with agent_action({agent.name!r}, 'answer', '<a letter, a label, or your words>'{_q_arg(q)})"
                  f" — or leave it while you ask the user; it waits.")
     return '\n'.join(lines)
+
+
+def _q_arg(q):
+    """The question's id, as the argument she copies into her answer. The
+    card always sent it; the tool had no place for it, so an answer that came
+    after a fork had timed out landed on whatever the agent asked NEXT
+    (chaos scout, 2026-12-23). With it, a late answer is refused as expired."""
+    qid = str((q or {}).get('id') or '')
+    return f", question={qid!r}" if qid else ''
 
 
 def _event_line(e):

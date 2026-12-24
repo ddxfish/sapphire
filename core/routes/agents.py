@@ -24,7 +24,9 @@ def _get_workspace_base():
     try:
         from core.plugin_loader import plugin_loader
         settings = plugin_loader.get_plugin_settings("claude-code") or {}
-        return os.path.expanduser(settings.get('workspace_dir', '~/claude-workspaces'))
+        # the same expansion as the session's own resolver (%USERPROFILE% as well as ~), and
+        # an emptied setting is the default: Run said "Workspace not found" on Windows otherwise
+        return os.path.expandvars(os.path.expanduser(str(settings.get('workspace_dir') or '~/claude-workspaces')))
     except Exception:
         return os.path.expanduser('~/claude-workspaces')
 
@@ -254,7 +256,9 @@ async def agent_say(agent_id: str, req: AgentBody, _=Depends(require_browser)):
     system = get_system()
     mgr = _mgr()
     chat = _chat_or_404(system, req.chat)
-    text, ok = mgr.action_text(chat, agent_id, 'say', req.value)
+    # wait=0: a say that lands on a RUNNING agent is sent, not waited on - the
+    # tool waits for the reply, this handler runs on the server's event loop
+    text, ok = mgr.action_text(chat, agent_id, 'say', req.value, wait=0)
     if not ok:
         raise HTTPException(400, text)
     return {"message": text}
