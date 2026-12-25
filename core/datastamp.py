@@ -86,6 +86,15 @@ def write(user_dir, version: str) -> bool:
     stops nothing."""
     try:
         folder = Path(user_dir)
+        try:
+            (folder / FILE).read_bytes()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            # There, and not readable this moment: read() says None for that too, and a
+            # stamp written from None starts the folder's history over (`first`, `highest`,
+            # the generation an older Sapphire is turned away by). Not written this time.
+            return False
         was = read(folder) or {}
         highest = was.get('highest') if isinstance(was.get('highest'), str) else was.get('version')
         if not isinstance(highest, str) or not is_newer(highest, version):
@@ -102,7 +111,8 @@ def write(user_dir, version: str) -> bool:
                 os.fsync(f.fileno())
             except OSError:
                 pass
-        os.replace(tmp, path)
+        from core.fs_utils import replace_with_retry
+        replace_with_retry(tmp, path)       # Windows: a scanner holding the old stamp for a moment
         return True
     except Exception:
         try:

@@ -93,7 +93,9 @@ def write_whole(path, text, encoding='utf-8', mode=None):
     data = text.encode(encoding) if isinstance(text, str) else bytes(text)
     if mode is None:
         try:
-            mode = stat.S_IMODE(os.stat(path).st_mode)
+            # ...made writable for its owner: a file someone marked read-only gave a temp
+            # this process could not write to (Windows: nor replace), and the save failed.
+            mode = stat.S_IMODE(os.stat(path).st_mode) | stat.S_IWUSR | stat.S_IRUSR
         except OSError:
             mode = None
     try:
@@ -244,8 +246,10 @@ def private_temp(path):
     at the umask and tightened after every key was already in it."""
     path = Path(path)
     tmp = path.with_name(f'{path.stem}.{os.getpid()}.{secrets.token_hex(3)}.tmp')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    return tmp, os.fdopen(fd, 'w', encoding='utf-8')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600)
+    # newline='': what json.dump writes is what lands (Windows turned each \n into two bytes, and without
+    # O_BINARY the descriptor did it once more)
+    return tmp, os.fdopen(fd, 'w', encoding='utf-8', newline='')
 
 
 def sweep_temps(path, older=60.0):
@@ -367,3 +371,115 @@ class FreshLock:
             except Exception:
                 pass
             return None
+
+
+def aside_name(path) -> Path:
+    """<name>.bad-<stamp> for a damaged store set aside: a name nothing has
+    yet (a second one in the same second is -2, a third -3), in digits only,
+    the shape the backup knows a set-aside copy by (core/backup.py)."""
+    path = Path(path)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    aside, n = path.with_name(f"{path.name}.bad-{stamp}"), 1
+    while aside.exists():
+        n += 1
+        aside = path.with_name(f"{path.name}.bad-{stamp}-{n}")
+    return aside
+
+
+class Held(OSError):
+    """A store's file is THERE and could not be read: held open by another
+    program, a mount that dropped, a disk error. It is not damaged. It is
+    left as it is, and nothing is saved over it."""
+
+
+class JsonFile:
+    """One small JSON file this process reads whole and writes whole: a list
+    of rows, a table of names, a layout. The rule each of them needs, and each
+    had written its own half of (every one started empty on ANY failed read
+    and then saved that over the person's file):
+
+      not there        read() gives fresh(): a store that has nothing yet.
+      could not be     read() raises Held, after asking again for half a
+      READ             second. The file is not touched, and write() is refused
+                       until a read of it has worked: what is in memory then
+                       is not what the file holds.
+      read, and        the file is moved aside as <name>.bad-<stamp> (aside_name:
+      DAMAGED          a name of its own each time, the next one does not write
+                       over this one), `damaged` is told, and read() gives fresh().
+                       A file that can be neither moved nor copied aside is
+                       Held: it is still the only copy.
+
+    write() is whole-or-nothing and on the disk before the rename (write_whole).
+    Not a lock: a store that several threads change keeps its own.
+    `path` may be a callable (a module constant a test moves).
+    `ok(value)`: is this parsed JSON the shape the store keeps? Not given: the
+    same type as fresh()."""
+
+    def __init__(self, path, fresh, ok=None, what='', mode=None, damaged=None, indent=2):
+        self._path, self._fresh, self._ok = path, fresh, ok
+        self.what = what or 'a store'
+        self._mode, self._damaged, self._indent = mode, damaged, indent
+        self.held = None            # why the last read failed, while nothing has been read since
+        self.found = False          # the last read found a file and took its value
+        self._absent = False        # the last look found NO file, and this object has not written one since
+
+    @property
+    def path(self) -> Path:
+        return Path(self._path() if callable(self._path) else self._path)
+
+    def read(self):
+        path = self.path
+        try:
+            value = read_json_waiting(path)
+        except FileNotFoundError:
+            self.held, self.found, self._absent = None, False, True
+            return self._fresh()
+        except OSError as e:
+            self.held, self.found = f"{type(e).__name__}: {e}", False
+            raise Held(f"{self.what} ({path.name}) could not be read ({type(e).__name__}). It is left as it is, "
+                       f"and nothing is saved over it.") from e
+        except ValueError as e:
+            return self._set_aside(path, f"it does not parse ({e})")
+        fits = self._ok(value) if self._ok is not None else isinstance(value, type(self._fresh()))
+        if not fits:
+            return self._set_aside(path, "it is not in the shape this store keeps")
+        self.held, self.found, self._absent = None, True, False
+        return value
+
+    def _set_aside(self, path, why):
+        aside, moved = aside_name(path), True
+        try:
+            try:
+                replace_with_retry(path, aside)
+            except OSError:
+                shutil.copy2(path, aside)       # held for a rename: a copy keeps it, and the next save replaces the original
+                moved = False
+        except OSError as e:
+            self.held, self.found = f"damaged, and it could not be set aside ({type(e).__name__})", False
+            raise Held(f"{self.what} ({path.name}) is damaged ({why}) and could not be set aside "
+                       f"({type(e).__name__}), so nothing is saved over it.") from e
+        self.held, self.found, self._absent = None, False, moved
+        logger.error(f"{self.what} ({path.name}) is damaged: {why}. It was set aside as {aside.name} and starts empty.")
+        if self._damaged is not None:
+            try:
+                self._damaged(aside.name, why)
+            except Exception as e:
+                logger.debug(f"the notice for a damaged {path.name} was not sent: {e}")
+        return self._fresh()
+
+    def write(self, value):
+        if self.held:
+            raise Held(f"{self.what} ({self.path.name}) is not saved: the file could not be read ({self.held}), "
+                       f"and what is in memory is not what it holds.")
+        import json
+        path = self.path
+        if self._absent and path.exists():
+            # Not there when this store looked, and there now: a folder that was
+            # away for a moment (a mount that dropped and came back), or another
+            # program's file. Its content was never taken, so it is "not read".
+            self.held = "it was not there when it was last looked at, and is there now"
+            raise Held(f"{self.what} ({path.name}) is not saved: the file appeared since it was last looked at, "
+                       f"and what it holds has not been read.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_whole(path, json.dumps(value, indent=self._indent, ensure_ascii=False), mode=self._mode)
+        self._absent = False

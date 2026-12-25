@@ -64,6 +64,24 @@ def _read_json(path):
         return {}
 
 
+def _side_for_change(path):
+    """A model's sidecar for a read-change-write. {} when there is none (or it
+    does not parse: it is rewritten whole). One that is THERE and cannot be
+    read raises: read as empty, the other family's numbers in it were written
+    back as that family's defaults."""
+    from core.fs_utils import read_json_waiting
+    try:
+        data = read_json_waiting(path)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        return {}
+    except OSError as e:
+        raise LibraryError(f"{Path(path).name} could not be read just now ({type(e).__name__}), so nothing was "
+                           f"changed. Try again in a moment.")
+
+
 def _write(path, data):
     """Whole file or nothing: a temp file beside the target, then one rename."""
     path = Path(path)
@@ -248,7 +266,7 @@ def _add(name, data, family, meta, overwrite, made_by, phrase):
         where = {'core': ' (it ships with Sapphire; yours would come first)', 'builtin': " (openWakeWord's own; yours would come first)"}.get(taken['source'], '')
         raise Exists(f"The library already has a {FAMILIES[family]} model named {name}{where}.")
     side = USER_DIR / f'{name}.json'
-    kept = _read_json(side)
+    kept = _side_for_change(side)
     norm = normalize(meta, family)
     norm.update(made_by=made_by, added=time.time())
     new = {'name': name,
@@ -278,10 +296,10 @@ def _remove(name, family):
     if e['source'] != 'user':
         raise LibraryError(f"{name} comes with Sapphire and stays.")
     users = [l['id'] for l in listeners() if l.get('family') == family and l.get('model') == name]
-    Path(e['path']).unlink(missing_ok=True)
     side = USER_DIR / f'{name}.json'
     others = [f for f in FAMILIES if f != family and (USER_DIR / f'{name}.{f}').exists()]
-    kept = _read_json(side)
+    kept = _side_for_change(side) if others else {}       # asked BEFORE the model goes: a refusal changes nothing
+    Path(e['path']).unlink(missing_ok=True)
     if not others:
         side.unlink(missing_ok=True)
     elif family in kept:

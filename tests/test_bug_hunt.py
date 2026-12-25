@@ -988,7 +988,10 @@ class TestPluginSettingsEncoding:
         import core.api_fastapi  # noqa: F401 — bootstrap route modules
         from core.routes.plugins import patch_plugin_settings, update_plugin_settings
         assert 'patch_plugin_settings(' in inspect.getsource(update_plugin_settings)
-        source = inspect.getsource(patch_plugin_settings)
+        # ...through the ONE writer of a plugin's settings file (core/plugin_settings.py)
+        from core import plugin_settings
+        assert 'plugin_settings.write(' in inspect.getsource(patch_plugin_settings)
+        source = inspect.getsource(plugin_settings._write)
         assert "encoding='utf-8'" in source or 'encoding="utf-8"' in source
 
 

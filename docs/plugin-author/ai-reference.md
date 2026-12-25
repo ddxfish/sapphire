@@ -42,7 +42,7 @@ When creating or modifying plugins:
 - Private chats: hooks are withheld from any plugin that lacks top-level `"privacy_aware": true` in `plugin.json` (fail-closed if privacy can't be resolved). Runner stamps `event.chat_name` / `event.chat_private`. Always delivered regardless: `chat_renamed`, `chat_deleted`, `chat_cleared`, `plugins_ready`, `provider_switched`, `on_wake`
 - `chat_vaulted` fires post-seal to privacy_aware plugins only — `metadata["name"]` is the chat that just went private; scrub plaintext deposits keyed by it, don't log the name
 - `prompt_inject` mutates the system prompt (long-lived, breaks Claude cache). `ghost_inject` (since 2.6.4) injects per-turn ephemera as labeled operator metadata that doesn't break cache — prefer it for time-sensitive context, ambient state, weather, calendar, etc.
-- `post_stt` fires only for voice input (after STT transcription, before chat pipeline)
+- `post_stt` fires only for voice input (after STT transcription, before chat pipeline); `metadata['lane']` = wake|browser|conversation|call|device|listen; emptying `input` takes the words (no turn runs here)
 - `post_llm` fires after LLM response, before history save + TTS — mutate `response` to filter/translate/style
 - `post_tts` fires after playback completes or is stopped (daemon thread, observational)
 - `on_wake` fires when wakeword detected, before recording starts (notification only, must return fast)

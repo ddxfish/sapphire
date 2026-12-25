@@ -161,8 +161,8 @@ You'll need to re-run setup and reconfigure settings.
 ## Startup Issues
 
 **"Your settings file (user/settings.json) can't be read"**
-- The file is damaged (a hand edit with a missing comma, a full disk). Sapphire runs on default settings, refuses to save over the file, and holds internet requests until it is fixed, so a proxy setting it could not read is never skipped.
-- Fix the JSON by hand (a copy of the broken file is beside it as `settings.json.corrupt`), or use Settings > System > Danger Zone > Reset All Settings. Then restart.
+- The file is damaged (a hand edit with a missing comma, a full disk), or it could not be read from the disk at all (then the notice says "could not be read from the disk", the file is fine and nothing is copied: restart once the disk is back). Sapphire runs on default settings, refuses to save over the file, and holds internet requests until it is fixed, so a proxy setting it could not read is never skipped.
+- Fix the JSON by hand (a copy of the broken file is beside it, named `settings.json.bad-<date>-<time>`; the notice names it), or use Settings > System > Danger Zone > Reset All Settings. Then restart.
 
 **"This SQLite version can freeze Sapphire" (or: everything stops answering now and then until a restart)**
 - Linux and macOS only. SQLite 3.51.0 and 3.51.1 have a known deadlock that fits how Sapphire uses her databases; 3.51.2 fixed it. A conda environment made between November 2025 and early 2026 can carry one of them. Nothing is lost when it freezes.

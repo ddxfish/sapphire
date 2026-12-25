@@ -49,7 +49,10 @@ async def add_client(door: str, request: Request, _=Depends(require_browser)):
     body = await request.json()
     try:
         name = worker_door.slug(body.get("name"))
-        worker_door.add_client(folder, name)
+        try:
+            worker_door.add_client(folder, name)
+        except worker_door.Held as e:
+            raise HTTPException(status_code=503, detail=f"The list of computers let in could not be read, so no key was made over it: {e}")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     address = str(body.get("address") or "").strip() or _address(door)
@@ -58,5 +61,8 @@ async def add_client(door: str, request: Request, _=Depends(require_browser)):
 
 @router.delete("/api/worker-door/{door}/{name}")
 def remove_client(door: str, name: str, _=Depends(require_login)):
-    worker_door.remove_client(_folder(door), name)
+    try:
+        worker_door.remove_client(_folder(door), name)
+    except worker_door.Held as e:
+        raise HTTPException(status_code=503, detail=f"The list of computers let in could not be read, so nothing was removed from it: {e}")
     return {"ok": True}

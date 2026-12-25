@@ -82,22 +82,82 @@ def _fingerprint(pem):
 
 def _write_private(path, data):
     path = Path(path)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(3)}.tmp")    # this write's own: two at once shared one
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            try:
+                os.fsync(f.fileno())            # on the disk before the rename: a power cut left an EMPTY table, and everyone out
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
-_cache = {}                 # clients.json path -> (mtime, {name: key})
+class Held(OSError):
+    """A table of this door is THERE and could not be read (held open by
+    another program, a disk error), or is damaged and could not be set aside.
+    Nothing is written over it: no key is made or removed until it reads."""
+
+
+def _table(path):
+    """What a JSON table of this door holds, for a read-change-write. No file:
+    {}. A file that cannot be READ raises Held. One that is read and is no
+    table is moved aside as <name>.bad-<stamp> and reads as {}.
+
+    Every read used to give {} on any failure, and the next key made was then
+    saved as the whole table: a scanner holding clients.json for the moment a
+    server started took every other computer's key away."""
+    path = Path(path)
+    for attempt in range(5):                    # held for a moment (a scanner, a backup tool): asked again for half a second
+        try:
+            raw = path.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return {}
+        except OSError as e:
+            if attempt == 4:
+                raise Held(f"{path.name} could not be read ({type(e).__name__}), so nothing was changed. Try again.") from e
+            time.sleep(0.1)
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("not a table")
+        return data
+    except ValueError:
+        stamp, n = time.strftime('%Y%m%d-%H%M%S'), 1
+        aside = path.with_name(f"{path.name}.bad-{stamp}")
+        while aside.exists():                   # a name of its own: never over an earlier set-aside copy
+            n += 1
+            aside = path.with_name(f"{path.name}.bad-{stamp}-{n}")
+        try:
+            os.replace(path, aside)
+        except OSError as e:
+            raise Held(f"{path.name} is damaged and could not be set aside ({type(e).__name__}), "
+                       f"so nothing was changed.") from e
+        logger.error(f"{path.name} was damaged: it was set aside as {aside.name}, and the table starts empty")
+        return {}
+
+
+_cache = {}                 # clients.json path -> ((mtime ns, size, inode), {name: key})
 _lock = threading.Lock()
+_changing = threading.Lock()    # one read-change-write of a table at a time (an add beside a remove put the removed key back)
 
 
 def clients(folder):
-    """{name: key} of every client let in."""
+    """{name: key} of every client let in. While the table cannot be read
+    nobody is let in, and nothing is remembered of that look."""
     path = Path(folder) / "clients.json"
     try:
-        mtime = path.stat().st_mtime
+        st = path.stat()
+        mtime = (st.st_mtime_ns, st.st_size, st.st_ino)     # a table replaced within one clock tick is still another file
     except OSError:
         return {}
     with _lock:
@@ -105,12 +165,16 @@ def clients(folder):
         if hit and hit[0] == mtime:
             return dict(hit[1])
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            data = {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            data = {}
+            data = {str(k): str(v) for k, v in _table(path).items()}
+        except Held as e:
+            logger.warning(str(e))
+            return {}
         _cache[path] = (mtime, data)
         return dict(data)
+
+
+def _clients_for_change(folder):
+    return {str(k): str(v) for k, v in _table(Path(folder) / "clients.json").items()}
 
 
 def slug(name):
@@ -123,20 +187,43 @@ def add_client(folder, name):
     name = slug(name)
     if not name:
         raise ValueError("a client needs a name (letters, numbers, - or _)")
-    data = clients(folder)
-    data[name] = secrets.token_urlsafe(24)
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    _write_private(Path(folder) / "clients.json", json.dumps(data, indent=2).encode("utf-8"))
-    return data[name]
+    with _changing:
+        data = _clients_for_change(folder)      # raises Held: never a new table over one that was not read
+        data[name] = secrets.token_urlsafe(24)
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        _write_private(Path(folder) / "clients.json", json.dumps(data, indent=2).encode("utf-8"))
+        return data[name]
+
+
+def ensure_client(folder, name):
+    """The key `name` has, made only when it has none; returns the key. For a
+    server's own start ("sapphire" is let in on the first run): asking
+    clients() and then add_client() gave a NEW key whenever the table could
+    not be read for that one moment, and every paired Sapphire was turned away
+    until the new pairing string was pasted. Raises Held like add_client."""
+    name = slug(name)
+    if not name:
+        raise ValueError("a client needs a name (letters, numbers, - or _)")
+    with _changing:
+        data = _clients_for_change(folder)
+        if not data.get(name):
+            data[name] = secrets.token_urlsafe(24)
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            _write_private(Path(folder) / "clients.json", json.dumps(data, indent=2).encode("utf-8"))
+        return data[name]
 
 
 def remove_client(folder, name):
-    data = clients(folder)
-    if data.pop(slug(name), None) is not None:
-        _write_private(Path(folder) / "clients.json", json.dumps(data, indent=2).encode("utf-8"))
-    gone = seen(folder)
-    if gone.pop(slug(name), None) is not None:
-        _write_private(Path(folder) / "seen.json", json.dumps(gone).encode("utf-8"))
+    with _changing:
+        data = _clients_for_change(folder)
+        if data.pop(slug(name), None) is not None:
+            _write_private(Path(folder) / "clients.json", json.dumps(data, indent=2).encode("utf-8"))
+        try:
+            gone = _table(Path(folder) / "seen.json")
+        except Held:
+            return                              # only "last seen": left as it is
+        if gone.pop(slug(name), None) is not None:
+            _write_private(Path(folder) / "seen.json", json.dumps(gone).encode("utf-8"))
 
 
 def admit(handler):
@@ -166,14 +253,12 @@ _seen = {}                  # (client or None, ip) -> last time
 def _write_seen(folder, name, ip, now):
     path = Path(folder) / "seen.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    data[name] = {"at": int(now), "from": ip}
-    try:
-        _write_private(path, json.dumps(data).encode("utf-8"))
+        with _changing:
+            data = _table(path)
+            data[name] = {"at": int(now), "from": ip}
+            _write_private(path, json.dumps(data).encode("utf-8"))
     except OSError:
-        pass
+        pass                                    # (Held too) not this minute: nothing is written over what could not be read
 
 
 def seen(folder):
@@ -324,6 +409,14 @@ def session(text, timeout=5):
 
 
 def _main(argv):
+    try:
+        return _run(argv)
+    except Held as e:
+        print(f"Nothing was changed: {e}")
+        return 1
+
+
+def _run(argv):
     if len(argv) == 5 and argv[1] == "add":
         folder, name, address = argv[2], argv[3], argv[4]
         address = address if ":" in address else f"{guess_host()}:{address}"

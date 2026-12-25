@@ -18,7 +18,7 @@ import logging
 import re
 import threading
 
-from core.fs_utils import replace_with_retry
+from core.fs_utils import Held, JsonFile
 from core.paths import PROJECT_ROOT
 from core import paths
 
@@ -62,23 +62,40 @@ BRANDS = {
 }
 
 
+# The library file (core/fs_utils.JsonFile). A file that could not be READ gives
+# an empty library to whoever only looks, and refuses every change: a failed
+# read used to be "no appliances yet", and the next remote taught saved that
+# over every code the person had learned.
+_FILE = JsonFile(lambda: LIB, lambda: {'appliances': []}, what='The IR code library',
+                 ok=lambda v: isinstance(v, dict) and isinstance(v.get('appliances'), list))
+
+
 def _read():
     with _lock:
         try:
-            data = json.loads(LIB.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            data = None
-        if not isinstance(data, dict) or not isinstance(data.get('appliances'), list):
-            data = {'appliances': []}
-        return data
+            return _FILE.read()
+        except Held as e:
+            logger.warning(f"[IR] {e}")
+            return {'appliances': []}
 
 
-def _write(data):
+def _edit(change):
+    """One change to the library: read, changed and written under ONE hold of
+    the lock, from what the file holds now. An edit that met a held file used
+    to be handed the empty library a LOOK gets, and a look from another thread
+    in between cleared the "not read" mark: the edit then saved its one new
+    appliance as the whole library. change(data) returns False for "nothing to
+    save"; anything else is given back."""
     with _lock:
-        LIB.parent.mkdir(parents=True, exist_ok=True)
-        tmp = LIB.with_suffix('.json.tmp')
-        tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-        replace_with_retry(tmp, LIB)     # Windows: AV or an editor holding the file
+        try:
+            data = _FILE.read()
+            out = change(data)
+            if out is not False:
+                _FILE.write(data)
+            return out
+        except Held:
+            raise LibraryError("The saved IR codes could not be read from the disk just now, so nothing was "
+                               "saved over them. Try again in a moment.")
 
 
 def _norm(s):
@@ -134,11 +151,11 @@ def add_appliance(name, brand=''):
     name = _norm(name)
     if not NAME_RE.fullmatch(name):
         raise LibraryError("An appliance name is letters, numbers, spaces, 1-32 long.")
-    data = _read()
-    if _find(data, name):
-        raise LibraryError(f"There is already an appliance called '{name}'.")
-    data['appliances'].append({'name': name, 'brand': str(brand or '')[:32], 'commands': []})
-    _write(data)
+    def add(data):
+        if _find(data, name):
+            raise LibraryError(f"There is already an appliance called '{name}'.")
+        data['appliances'].append({'name': name, 'brand': str(brand or '')[:32], 'commands': []})
+    _edit(add)
     return name
 
 
@@ -150,33 +167,33 @@ def set_command(appliance, command, code):
         raise LibraryError("A command name is letters, numbers, spaces, 1-32 long.")
     if not isinstance(code, dict) or not code.get('protocol'):
         raise LibraryError("A command needs a code with a protocol.")
-    data = _read()
-    a = _find(data, appliance)
-    if not a:
-        raise LibraryError(f"No appliance called '{_norm(appliance)}'.")
-    a.setdefault('commands', [])
-    entry = {'name': cmd, **code}
-    for i, c in enumerate(a['commands']):
-        if _norm(c.get('name')) == cmd:
-            a['commands'][i] = entry
-            break
-    else:
-        a['commands'].append(entry)
-    _write(data)
+    def put(data):
+        a = _find(data, appliance)
+        if not a:
+            raise LibraryError(f"No appliance called '{_norm(appliance)}'.")
+        a.setdefault('commands', [])
+        entry = {'name': cmd, **code}
+        for i, c in enumerate(a['commands']):
+            if _norm(c.get('name')) == cmd:
+                a['commands'][i] = entry
+                break
+        else:
+            a['commands'].append(entry)
+    _edit(put)
 
 
 def remove(appliance, command=None):
     """Drop a command, or a whole appliance when command is None."""
-    data = _read()
-    a = _find(data, appliance)
-    if not a:
-        return
-    if command is None:
-        data['appliances'] = [x for x in data['appliances'] if x is not a]
-    else:
-        cmd = _norm(command)
-        a['commands'] = [c for c in a.get('commands', []) if _norm(c.get('name')) != cmd]
-    _write(data)
+    def drop(data):
+        a = _find(data, appliance)
+        if not a:
+            return False
+        if command is None:
+            data['appliances'] = [x for x in data['appliances'] if x is not a]
+        else:
+            cmd = _norm(command)
+            a['commands'] = [c for c in a.get('commands', []) if _norm(c.get('name')) != cmd]
+    _edit(drop)
 
 
 def import_brand(brand, appliance=None):
@@ -185,10 +202,20 @@ def import_brand(brand, appliance=None):
     if not codes:
         raise LibraryError(f"No built-in codes for '{brand}'. Known: {', '.join(BRANDS)}.")
     name = _norm(appliance or brand)
-    data = _read()
-    if not _find(data, name):
-        data['appliances'].append({'name': name, 'brand': brand, 'commands': []})
-    _write(data)
-    for c in codes:
-        set_command(name, c['name'], {k: v for k, v in c.items() if k != 'name'})
+
+    def seed(data):
+        a = _find(data, name)
+        if not a:
+            a = {'name': name, 'brand': brand, 'commands': []}
+            data['appliances'].append(a)
+        a.setdefault('commands', [])
+        for c in codes:                         # every code in the one save: a save per code was a save a reader could cut between
+            entry = dict(c)
+            for i, had in enumerate(a['commands']):
+                if _norm(had.get('name')) == _norm(c['name']):
+                    a['commands'][i] = entry
+                    break
+            else:
+                a['commands'].append(entry)
+    _edit(seed)
     return name

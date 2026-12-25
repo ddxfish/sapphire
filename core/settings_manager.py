@@ -262,8 +262,12 @@ class SettingsManager:
         user_path = paths.user('settings.json', base=self.BASE_DIR)
         if user_path.exists():
             try:
-                with open(user_path, 'r', encoding='utf-8-sig') as f:
-                    nested = json.load(f)
+                from core.fs_utils import read_json_waiting
+                # Asked for again for half a second when it is THERE and cannot be opened (a
+                # scanner, a backup tool): that is not a damaged file.
+                nested = read_json_waiting(user_path)
+                if not isinstance(nested, dict):
+                    raise ValueError("it does not hold a settings object")
                 for fix in (_stt_to_provider, _tts_to_provider):
                     if fix(nested):                     # in memory now; the file when the app says so
                         self._later(lambda on_disk, fix=fix: fix(on_disk) and None)
@@ -272,26 +276,39 @@ class SettingsManager:
                 self.forced_defaults = False
                 logger.info(f"Loaded user settings from {user_path}")
             except Exception as e:
+                # Could not be READ (an OSError: held open, a mount that dropped, a disk
+                # error) is not a damaged file: nothing is wrong IN it, so no copy of it is
+                # made and the words say so. A good file used to be copied to `.corrupt`
+                # and called corrupt for the whole run.
+                held = isinstance(e, OSError)
+                what = (f"could not be read from the disk ({type(e).__name__})" if held else f"can't be read ({e})")
                 if keep and not self.forced_defaults:
-                    logger.error(f"Corrupt settings file at {user_path}: {e} — keeping the settings already loaded")
+                    logger.error(f"Settings file at {user_path} {what} — keeping the settings already loaded")
                     self.corrupt_error = (
-                        f"Your settings file (user/settings.json) can't be read ({e}). Sapphire is keeping the "
-                        f"settings she already had and won't save changes over the file. Fix the file, or reset "
-                        f"settings in Settings › System.")
+                        f"Your settings file (user/settings.json) {what}. Sapphire is keeping the "
+                        f"settings she already had and won't save changes over the file. "
+                        + ("It is left as it is: restart Sapphire once the disk is back." if held else
+                           "Fix the file, or reset settings in Settings › System."))
                     return
-                logger.error(f"Corrupt settings file at {user_path}: {e} — using defaults until fixed")
+                logger.error(f"Settings file at {user_path} {what} — using defaults until fixed")
                 self.forced_defaults = True
+                kept = ''
+                if not held:
+                    try:
+                        # a name of its own each time: the next damaged file does not write over this copy
+                        from core.fs_utils import aside_name
+                        backup = aside_name(user_path)
+                        shutil.copy2(user_path, backup)
+                        kept = f" (a copy is beside it as {backup.name})"
+                        logger.error(f"Backed up corrupt file to {backup}")
+                    except Exception:
+                        pass
                 self.corrupt_error = (
-                    f"Your settings file (user/settings.json) can't be read ({e}), so Sapphire is running on "
+                    f"Your settings file (user/settings.json) {what}, so Sapphire is running on "
                     f"default settings and won't save changes over it. Internet requests are held until then "
-                    f"(your proxy setting is in that file); your local network still works. Fix the file "
-                    f"(a copy is beside it as settings.json.corrupt) or reset settings in Settings › System.")
-                try:
-                    backup = user_path.with_suffix('.json.corrupt')
-                    shutil.copy2(user_path, backup)
-                    logger.error(f"Backed up corrupt file to {backup}")
-                except Exception:
-                    pass
+                    f"(your proxy setting is in that file); your local network still works. "
+                    + ("The file is left as it is: restart Sapphire once the disk is back." if held else
+                       f"Fix the file{kept} or reset settings in Settings › System."))
                 self._user = {}
         else:
             logger.info("No user settings found, using defaults")
@@ -927,6 +944,12 @@ class SettingsManager:
                 # state. Merging re-added deleted sub-keys from the stale disk dict - the
                 # "delete a provider, it resurrects on reload" bug. (Fixed 2026-06-18.)
                 nested[category][key] = value
+                # ...and its one home. A version that does not know this key's section wrote
+                # it at the file's ROOT (the fallback below); read back, the root copy wins,
+                # so every later save of it landed in the section and was undone at the
+                # next start (going back to 2.16.9 and forward again, hunt 8).
+                if key in nested:               # (never a section's own name: refused above)
+                    del nested[key]
             else:
                 # Fallback: put at root level if category unknown
                 nested[key] = value

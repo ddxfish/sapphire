@@ -426,11 +426,17 @@ class WakeWordDetector:
             from core.hooks import hook_runner, HookEvent
             if hook_runner.has_handlers("post_stt"):
                 stt_event = HookEvent(input=text, config=config,
-                                      metadata={"system": self.system, "utterance": utterance})
+                                      metadata={"system": self.system, "utterance": utterance, "lane": "wake"})
                 if _landing:
                     stt_event.chat_name = _landing      # where the words land (a room on the screen), as stt_audio above
                 hook_runner.fire("post_stt", stt_event)
                 text = stt_event.input
+                # A plugin that emptied the words took them (they were for an
+                # avatar of hers somewhere else): no turn here, as on the
+                # conversation lane and the browser's.
+                if not (text and str(text).strip()):
+                    logger.info("[WAKE] a plugin took the utterance: no turn here")
+                    return
 
             logger.info(f"Transcribed: user text hidden")
             try:

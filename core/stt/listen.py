@@ -70,7 +70,7 @@ def _words(system, path):
     try:
         from core.hooks import hook_runner, HookEvent
         if hook_runner.has_handlers("post_stt"):         # every STT lane shows plugins its words
-            event = HookEvent(input=text, config=config, metadata={"system": system})
+            event = HookEvent(input=text, config=config, metadata={"system": system, "lane": "listen"})
             try:
                 from core.routes.tts import _words_private
                 event.chat_private = _words_private(system)     # the chat voice lands in, as the gate before the recording judged

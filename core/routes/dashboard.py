@@ -21,7 +21,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 
 from core.auth import require_login
 from core.dashboard_widgets import list_widgets, get_widget
-from core.fs_utils import replace_with_retry
+from core.fs_utils import Held, JsonFile
 from core import paths
 
 # Serialize PUTs to dashboard.json — without this, two near-simultaneous
@@ -72,46 +72,26 @@ def _seed_defaults() -> dict:
     }
 
 
-def _load() -> dict:
-    """Read the dashboard file. Auto-seeds and writes defaults if missing
-    or malformed (so a fresh install has a working dashboard immediately).
+# The layout file (core/fs_utils.JsonFile). A file that could not be READ
+# raises Held and is never saved over: any failed read on a page load used to
+# write the default layout over the person's own, its one copy (`.bak`, a fixed
+# name) written over by the next. A damaged one is set aside under its own name.
+_STORE = JsonFile(lambda: DASHBOARD_FILE, _seed_defaults, what='The dashboard layout',
+                  ok=lambda v: isinstance(v, dict) and isinstance(v.get("panels"), list))
 
-    On parse failure, the malformed file is preserved as `dashboard.json.bak`
-    before reseeding — so a one-shot corruption doesn't silently destroy
-    the user's customizations forever. 2026-05-07 chaos-scout finding."""
-    if not DASHBOARD_FILE.exists():
-        DASHBOARD_FILE.parent.mkdir(parents=True, exist_ok=True)
-        data = _seed_defaults()
-        DASHBOARD_FILE.write_text(json.dumps(data, indent=2), encoding='utf-8')
-        return data
-    try:
-        # utf-8-sig: locale-decoded reads on Windows + a PowerShell BOM
-        # otherwise fall into the reseed path and reset the user's layout
-        data = json.loads(DASHBOARD_FILE.read_text(encoding='utf-8-sig'))
-        if not isinstance(data, dict) or "panels" not in data:
-            raise ValueError("missing 'panels'")
-        return data
-    except Exception as e:
-        backup = DASHBOARD_FILE.with_suffix(DASHBOARD_FILE.suffix + ".bak")
-        try:
-            backup.write_bytes(DASHBOARD_FILE.read_bytes())
-        except Exception as backup_err:
-            logger.warning(f"dashboard.json backup before reseed failed: {backup_err}")
-        logger.warning(
-            f"dashboard.json malformed ({e}); reseeding defaults — "
-            f"prior contents saved to {backup.name}"
-        )
-        data = _seed_defaults()
-        DASHBOARD_FILE.write_text(json.dumps(data, indent=2), encoding='utf-8')
-        return data
+
+def _load() -> dict:
+    """The layout. A fresh install (or a damaged file, set aside) gets the
+    defaults, written at once so the panels keep their ids. Raises Held."""
+    data = _STORE.read()
+    if not _STORE.found:
+        _STORE.write(data)
+    return data
 
 
 def _save(data: dict) -> None:
-    """Atomic-write the dashboard file."""
-    DASHBOARD_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = DASHBOARD_FILE.with_suffix(DASHBOARD_FILE.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-    replace_with_retry(tmp, DASHBOARD_FILE)
+    """Whole or nothing. Raises Held while the file cannot be read."""
+    _STORE.write(data)
 
 
 def _validate_panel(p: dict) -> tuple[bool, str]:
@@ -146,7 +126,15 @@ async def get_dashboard_widgets(_=Depends(require_login)):
     Each panel is annotated with its current registry status — `available`
     is False if the widget's plugin is no longer loaded (frontend renders
     a placeholder instead of trying to import a missing module)."""
-    data = _load()
+    try:
+        data = _load()
+    except Held as e:
+        # A refusal, never "here are the default panels": every change the page
+        # makes is this list fetched, changed and saved whole, so a stand-in list
+        # shown here was saved as the person's layout by their next click.
+        logger.warning(f"[DASHBOARD] {e}")
+        raise HTTPException(status_code=503, detail="Your dashboard layout could not be read from the disk just now. "
+                            "It is untouched.")
     panels = []
     for p in data.get("panels", []):
         spec = get_widget(p.get("plugin"), p.get("widget_id"))
@@ -201,7 +189,11 @@ async def put_dashboard_widgets(request: Request, _=Depends(require_login)):
     # above is already done by this point (intentionally outside the lock —
     # cheap and parallelizable) so contention only covers the file write.
     async with _DASHBOARD_LOCK:
-        _save({"version": 1, "panels": cleaned})
+        try:
+            _save({"version": 1, "panels": cleaned})
+        except Held:
+            raise HTTPException(status_code=503, detail="Your dashboard layout could not be read from the disk, so this "
+                                "change was not saved over it. Reload the page and try again.")
     return {"status": "ok", "count": len(cleaned)}
 
 

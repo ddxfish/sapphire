@@ -349,7 +349,7 @@ def transcribe(audio, suffix='.wav', chat=None, gate=None):
             if hook_runner.has_handlers("post_stt"):
                 import config
                 event = HookEvent(input=text, config=config,
-                                  metadata={"system": system, "utterance": utterance})
+                                  metadata={"system": system, "utterance": utterance, "lane": "device"})
                 if chat:
                     event.chat_name = chat
                 hook_runner.fire("post_stt", event)

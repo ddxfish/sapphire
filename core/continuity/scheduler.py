@@ -246,9 +246,10 @@ class ContinuityScheduler:
             self._tasks = {}
             return
 
+        all_tasks, was_read = None, False
         try:
-            from core.fs_utils import read_json
-            data = read_json(self._tasks_path)
+            from core.fs_utils import read_json_waiting
+            data = read_json_waiting(self._tasks_path)      # a file held for a moment (a scanner, a backup tool) is asked for again
             # Per-entry tolerance (scout, 2026-07-20): one malformed entry
             # (missing "id") used to KeyError the whole comprehension →
             # _tasks = {} → and the same boot's plugin registration then
@@ -260,6 +261,7 @@ class ContinuityScheduler:
                 else:
                     logger.error(f"[Continuity] Skipping malformed task entry "
                                  f"(no id): {str(t)[:120]}")
+            was_read = True                 # the FILE is good from here on: nothing below makes it "damaged"
 
             # Purge plugin-sourced tasks — plugins re-register theirs via set_scheduler()
             plugin_count = 0
@@ -325,6 +327,27 @@ class ContinuityScheduler:
             except Exception as ne:
                 logger.debug(f"[Continuity] tasks notice skipped: {ne}")
         except Exception as e:
+            if was_read:
+                # The file was read and is whole; what failed came after (its secrets
+                # being fetched from the credential store, the first save). That was
+                # taken for a damaged file: copied aside, memory emptied, and the
+                # plugins' schedules of the same boot saved over the person's tasks.
+                # Their tasks stay loaded and run; nothing is saved until a restart.
+                self._tasks = all_tasks if all_tasks is not None else {}
+                self._tasks_unread = f"read, and not made ready ({type(e).__name__})"
+                logger.error(f"[Continuity] The tasks file was read, and making its tasks ready failed "
+                             f"({type(e).__name__}: {e}). They are loaded as they are; nothing is saved over the "
+                             f"file until Sapphire is restarted", exc_info=True)
+                try:
+                    from core import notify
+                    notify.notify("Scheduled tasks are not being saved", 'error',
+                                  "Your tasks were loaded, but getting them ready failed, so nothing is saved over "
+                                  "your tasks file: a task you make or change now is not kept. A task with a secret "
+                                  "(a webhook, a phone rule) may be closed. Restart Sapphire.",
+                                  source='continuity', key='tasks-corrupt')
+                except Exception as ne:
+                    logger.debug(f"[Continuity] tasks notice skipped: {ne}")
+                return
             logger.error(f"[Continuity] Failed to load tasks: {e}")
             # Preserve the unreadable file before anything can persist over
             # it — a later _save_tasks (plugin registration runs the same
@@ -340,8 +363,12 @@ class ContinuityScheduler:
                 logger.error(f"[Continuity] Unreadable tasks file preserved "
                              f"at {bad.name} — restore by hand after fixing.")
                 kept = f" The unreadable file is kept as user/continuity/{bad.name}."
-            except Exception:
-                kept = ""
+            except Exception as ce:
+                # No copy could be made, so the damaged file is the only one: it
+                # is not saved over either (_save_tasks), as a file that could
+                # not be read is not. A task made now is not kept.
+                self._tasks_unread = f"damaged ({type(e).__name__}), and no copy of it could be made ({type(ce).__name__})"
+                kept = " No copy of it could be made, so it is left as it is and nothing is saved over it: a task you make now is not kept."
             self._tasks = {}
             # The schedule has to keep running (alarms, plugin tasks), so it
             # starts empty - but never silently: every task of theirs is off.
@@ -468,33 +495,38 @@ class ContinuityScheduler:
         except Exception as e:
             logger.error(f"[Continuity] Failed to save tasks: {e}")
     
+    def _activity_file(self):
+        """The activity log's file (core/fs_utils.JsonFile): a file that could
+        not be read is never saved over; a damaged one is set aside."""
+        store = getattr(self, '_activity_store', None)
+        if store is None:
+            from core.fs_utils import JsonFile
+            store = self._activity_store = JsonFile(
+                lambda: self._activity_path, lambda: {"activity": []}, what="The scheduler's activity log",
+                ok=lambda v: isinstance(v, dict) and isinstance(v.get("activity"), list), mode=0o600)
+        return store
+
     def _load_activity(self):
         """Load activity log from JSON file."""
-        if not self._activity_path.exists():
-            self._activity = []
-            return
-        
+        from core.fs_utils import Held
         try:
-            with open(self._activity_path, 'r', encoding='utf-8-sig') as f:
-                data = json.load(f)
-            self._activity = data.get("activity", [])[-50:]  # Keep last 50
-        except Exception as e:
-            logger.error(f"[Continuity] Failed to load activity: {e}")
+            self._activity = self._activity_file().read()["activity"][-50:]  # Keep last 50
+        except Held as e:
+            logger.error(f"[Continuity] {e}")
             self._activity = []
-    
+
     def _save_activity(self):
-        """Save activity log to JSON file (atomic write)."""
+        """Save activity log to JSON file (whole or nothing). While the file
+        could not be read nothing is written; once it can, its rows come back
+        ahead of the ones logged meanwhile."""
+        from core.fs_utils import Held
         try:
-            import tempfile
-            data = {"activity": self._activity[-50:]}  # Keep last 50
-            fd, tmp = tempfile.mkstemp(dir=self._activity_path.parent, suffix='.tmp')
-            try:
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=2)
-                replace_with_retry(Path(tmp), self._activity_path)
-            except Exception:
-                Path(tmp).unlink(missing_ok=True)
-                raise
+            store = self._activity_file()
+            if store.held:
+                self._activity = (store.read()["activity"] + self._activity)[-50:]
+            store.write({"activity": self._activity[-50:]})  # Keep last 50
+        except Held:
+            pass                            # said when it was first met
         except Exception as e:
             logger.error(f"[Continuity] Failed to save activity: {e}")
     

@@ -92,7 +92,7 @@ def test_an_unreadable_file_is_never_written_over_until_a_reset(tmp_path):
     tree(tmp_path, text='{"tts": {"TTS_PROVIDER": "kokoro"')          # torn
     m = boot(tmp_path)
     assert m.corrupt_error and m.forced_defaults
-    assert (tmp_path / 'user' / 'settings.json.corrupt').exists(), "a copy for the person to fix"
+    assert len(list((tmp_path / 'user').glob('settings.json.bad-*'))) == 1, "a copy for the person to fix, under a name of its own"
     assert m.save() is False
     m.set('DEFAULT_USERNAME', 'Ada', persist=True)
     m.remove_user_override('DEFAULT_USERNAME')

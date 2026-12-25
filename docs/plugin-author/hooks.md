@@ -7,7 +7,7 @@ All hooks receive a mutable `HookEvent`. Changes persist across handlers in prio
 | Hook | When | Key Fields | Use |
 |------|------|-----------|-----|
 | `stt_audio` | Utterance audio, BEFORE transcription | `metadata`: `audio` (16 kHz mono float32), `sample_rate`, `utterance`, `lane` | Voice tone, speaker ID. Observational: return fast, analyze on your own thread (runs alongside Whisper). Lanes: `wake`, `browser`, `conversation`, `call` (someone else's voice), `device` |
-| `post_stt` | After voice transcription | `input` (mutable) | Correct STT errors, translate, normalize. `metadata['utterance']` pairs with `stt_audio` |
+| `post_stt` | After voice transcription | `input` (mutable) | Correct STT errors, translate, normalize. `metadata['utterance']` pairs with `stt_audio`; `metadata['lane']` says where the words came from (`wake`, `browser`, `conversation`, `call`, `device`, `listen`). Emptying `input` takes the words: no turn runs here (a plugin that answers them somewhere else) |
 | `pre_chat` | Before LLM | `input`, `skip_llm`, `response` | Filter input, bypass LLM |
 | `prompt_inject` | System prompt build | `context_parts` | Append context strings (system prompt — long-lived, breaks cache) |
 | `ghost_inject` | Per-turn ephemeral context | `ghost_text` | Add operator-metadata visible to assistant only, cache-friendly. **See dedicated section below — this hook has elevated review requirements.** |

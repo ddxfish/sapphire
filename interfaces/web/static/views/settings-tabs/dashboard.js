@@ -370,15 +370,36 @@ function _startNpcStar(el) {
 // dashboard tab leaves or panels remount.
 let _panelRegistry = [];
 
+// The layout, for SHOWING it: [] when it could not be loaded (and _loadFailed says so).
+let _loadFailed = '';
 async function _fetchUserPanels() {
     try {
-        const res = await fetch('/api/dashboard/widgets');
-        if (!res.ok) throw await responseError(res);
-        const data = await res.json();
-        return data.panels || [];
+        return await _panelsOrThrow();
     } catch (e) {
         console.warn('failed to load dashboard panels', e);
+        _loadFailed = e?.message || 'The dashboard could not be loaded.';
         return [];
+    }
+}
+
+async function _panelsOrThrow() {
+    const res = await fetch('/api/dashboard/widgets');
+    if (!res.ok) throw await responseError(res);
+    const data = await res.json();
+    _loadFailed = '';
+    return data.panels || [];
+}
+
+// The layout, for CHANGING it: null when it could not be loaded, with the reason
+// said. Every change here is "fetch the whole list, change it, save the whole
+// list": on a failed fetch the list read as empty, and Add saved its one new
+// widget as the whole dashboard.
+async function _panelsToChange() {
+    try {
+        return await _panelsOrThrow();
+    } catch (e) {
+        ui.showToast(`${e?.message || 'Your dashboard could not be loaded just now.'} Nothing was changed.`, 'error');
+        return null;
     }
 }
 
@@ -542,7 +563,8 @@ function _destroySortable() {
 
 // Read panel order from DOM (Sortable just rearranged it) and save.
 async function _persistOrder(el) {
-    const panels = await _fetchUserPanels();
+    const panels = await _panelsToChange();
+    if (!panels) return;
     const byId = new Map(panels.map(p => [p.instance_id, p]));
     const ordered = [];
     el.querySelectorAll('#dash-panels .dash-action-panel').forEach(node => {
@@ -561,7 +583,8 @@ async function _persistOrder(el) {
 async function _deletePanel(instance_id) {
     // `[data-view="settings"]` matched the NAV RAIL item, never the view (found 2026-10-22)
     const el = _editEl || document.getElementById('view-settings') || document;
-    const panels = await _fetchUserPanels();
+    const panels = await _panelsToChange();
+    if (!panels) return;
     const next = panels.filter(p => p.instance_id !== instance_id);
     if (next.length === panels.length) return;
     try {
@@ -583,7 +606,8 @@ async function _deletePanel(instance_id) {
 // =============================================================================
 
 async function openWidgetSettings(el, instance_id) {
-    const panels = await _fetchUserPanels();
+    const panels = await _panelsToChange();
+    if (!panels) return;
     const panel = panels.find(p => p.instance_id === instance_id);
     if (!panel) {
         ui.showToast('Widget not found', 'error');
@@ -750,7 +774,8 @@ async function openWidgetSettings(el, instance_id) {
 
 async function _resizePanel(instance_id, size) {
     const el = _editEl || document.getElementById('view-settings') || document;
-    const panels = await _fetchUserPanels();
+    const panels = await _panelsToChange();
+    if (!panels) return;
     const target = panels.find(p => p.instance_id === instance_id);
     if (!target || target.size === size) return;
     target.size = size;
@@ -777,7 +802,9 @@ async function mountPanels(el) {
 
     const panels = await _fetchUserPanels();
     if (panels.length === 0) {
-        container.innerHTML = `<span class="dim" style="font-size:0.8125rem;padding:14px">Your command center is empty. Click <strong>+ Add</strong> above to get started.</span>`;
+        container.innerHTML = _loadFailed
+            ? `<span class="dim" style="font-size:0.8125rem;padding:14px">${_esc(_loadFailed)} Reload the page in a moment.</span>`
+            : `<span class="dim" style="font-size:0.8125rem;padding:14px">Your command center is empty. Click <strong>+ Add</strong> above to get started.</span>`;
         return;
     }
 
@@ -983,9 +1010,8 @@ async function openPicker(el) {
                 // Refetch the current panel list rather than using the stale
                 // closure-captured `installed`. Defends against rapid Add
                 // clicks (multi_instance) and multi-tab edits.
-                let current;
-                try { current = await _fetchUserPanels(); }
-                catch { current = installed; }
+                const current = await _panelsToChange();
+                if (!current) return;
                 const updated = current.concat([{
                     instance_id: 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
                     plugin: w.plugin,
@@ -1020,9 +1046,8 @@ async function openPicker(el) {
             { plugin: 'core', widget_id: 'mini-spotlight', size: '1x1' },
         ];
         // Refetch current state — `installed` may be stale.
-        let current;
-        try { current = await _fetchUserPanels(); }
-        catch { current = installed; }
+        const current = await _panelsToChange();
+        if (!current) return;
         const next = current.slice();
         for (const d of defaults) {
             if (!next.some(p => p.plugin === d.plugin && p.widget_id === d.widget_id)) {

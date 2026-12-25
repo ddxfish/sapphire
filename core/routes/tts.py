@@ -666,7 +666,7 @@ async def handle_transcribe(request: Request, audio: UploadFile = File(...), cha
         if hook_runner.has_handlers("post_stt"):
             import config as _cfg
             stt_event = HookEvent(input=transcribed_text, config=_cfg,
-                                  metadata={"system": system, "utterance": utterance},
+                                  metadata={"system": system, "utterance": utterance, "lane": "browser"},
                                   chat_private=_private)        # the chats these words are for, not the open one
             hook_runner.fire("post_stt", stt_event)
             transcribed_text = stt_event.input

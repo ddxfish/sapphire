@@ -1872,6 +1872,18 @@ def run(device_id=None, capability=None, action=None, value=None, owner=False, a
                 return fixed
             if hub:
                 return f"capability is missing: it is the thing's name.\n{_house(row, caps)}", False
+            # A plain device, an action and no capability (she sent go "the living room" to a robot, 2026-12-25, and the
+            # menu came back marked a success: nothing told her that nothing had moved). An action that only one
+            # capability here has is run there; any other is refused in so many words, the menu under it.
+            act = _slug(action)
+            homes = [c['capability'] for c in caps if act and act in c['actions']]
+            if len(homes) == 1 and not again:
+                told, ok = run(device_id, homes[0], action, value, owner=owner, again=True)
+                plain = f"(Said plainly: {_named(row['id'], homes[0], act, str(value or '').strip())})"
+                return (f"{told}\n{plain}" if isinstance(told, str) else told), ok
+            why = (f"'{act}' is an action of {' and of '.join(homes)}: say which" if homes
+                   else f"nothing here has an action '{act}'" if act else "and the action with it")
+            return f"Nothing was done: capability is missing ({why}).\n{_screen(row, caps)}", False
         return (_house(row, caps) if hub else _screen(row, caps)), True
     cap = next((c for c in caps if c['capability'] == cap_name), None)
     target = None

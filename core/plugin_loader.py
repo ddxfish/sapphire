@@ -3704,7 +3704,7 @@ class PluginLoader:
         stored = {}
         if path.exists():
             try:
-                stored = json.loads(path.read_text(encoding="utf-8"))
+                stored = json.loads(path.read_text(encoding="utf-8-sig"))     # (a BOM from Notepad is not damage)
             except Exception as e:
                 # Shout — a corrupt settings file silently reverting EVERY
                 # setting of this plugin to manifest defaults is invisible

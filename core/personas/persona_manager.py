@@ -107,8 +107,8 @@ class PersonaManager:
         if user_path.exists():
             # User file is authoritative — no re-seeding on boot
             try:
-                from core.fs_utils import read_json
-                data = read_json(user_path)
+                from core.fs_utils import read_json_waiting
+                data = read_json_waiting(user_path)     # held for a moment (a scanner, a backup tool): asked for again
                 self._personas = self._beneath.lay({k: v for k, v in data.items() if not k.startswith('_')})
                 self._scopes_stated = bool(data.get(self._STATED))
                 logger.info(f"Loaded {len(self._personas)} personas")
@@ -151,6 +151,14 @@ class PersonaManager:
                     logger.warning(f"[PERSONA] Corrupt personas.json preserved at {preserved}")
                 except Exception as rename_err:
                     logger.error(f"[PERSONA] Could not preserve corrupt file: {rename_err}")
+                    try:
+                        shutil.copy2(user_path, preserved)
+                        logger.warning(f"[PERSONA] Corrupt personas.json copied to {preserved}")
+                    except Exception as copy_err:
+                        # Neither moved nor copied: it is the only copy, and the seed
+                        # below is not saved over it (_save_to_user asks _unread).
+                        self._unread = f"damaged, and no copy of it could be made ({type(copy_err).__name__})"
+                        logger.error(f"[PERSONA] No copy of the corrupt file could be made either: nothing is saved over it")
                 try:
                     from core.event_bus import publish, Events
                     from core import acting
@@ -202,10 +210,38 @@ class PersonaManager:
             except Exception as e:
                 logger.warning(f"Failed to seed avatar {avatar_filename}: {e}")
 
+    not_saved = ''      # why the last change did not reach the disk, in words for the person ('' = it did, or was never tried)
+
+    def _commit(self, change) -> bool:
+        """One change to the personas, kept in memory only when it reached the
+        disk: `change()` makes it on self._personas, it is saved, and after a
+        refused save memory is what it was. A created persona used to stay in
+        the list (gone at the next start), and an update or a rename stayed
+        changed, after "Failed"."""
+        import copy
+        with self._lock:
+            before = copy.deepcopy(self._personas)
+            try:
+                change()
+            except BaseException:               # half made: memory is what it was, and the next save does not keep it
+                self._personas.clear()
+                self._personas.update(before)
+                raise
+            if self._save_to_user():
+                return True
+            # put back IN PLACE: the layer of shipped personas knows this table by
+            # being this very dict (core/layers.py); another dict is "all the person's own"
+            self._personas.clear()
+            self._personas.update(before)
+            return False
+
     def _save_to_user(self) -> bool:
         """Save all personas to user file."""
         user_path = self.USER_DIR / "personas.json"
+        self.not_saved = ''
         if getattr(self, '_unread', None):
+            self.not_saved = ("Your personas file could not be read when Sapphire started, so nothing is saved over "
+                              "it and this change was not kept. Restart Sapphire once the disk is back.")
             # What is in memory is the shipped set, not the person's: writing
             # it would replace their file with it. Memory is NOT loaded again
             # here: every caller undoes its own change after a refused save,
@@ -230,6 +266,8 @@ class PersonaManager:
             return True
         except Exception as e:
             logger.error(f"Failed to save personas: {e}")
+            self.not_saved = (f"Your personas could not be saved to the disk ({type(e).__name__}), so this change "
+                              f"was not kept.")
             return False
 
     # === Getters ===
@@ -299,26 +337,25 @@ class PersonaManager:
 
     def create(self, name: str, data: dict) -> bool:
         """Create a new persona."""
+        self.not_saved = ''
         safe_name = self._sanitize_name(name)
         if not safe_name:
             return False
         if safe_name in self._personas:
             return False
 
-        with self._lock:
-            # avatar is server-owned (set_avatar) — a client-supplied
-            # filename was later joined onto the avatars dir and unlinked.
-            persona = {
-                "name": safe_name,
-                "tagline": data.get("tagline", ""),
-                "avatar": None,
-                "avatar_full": None,
-                # Scopes the caller names win; the rest start off.
-                "settings": self._clean_settings(
-                    {**_scopes_off(), **(data.get("settings") or {})})
-            }
-            self._personas[safe_name] = persona
-            ok = self._save_to_user()
+        # avatar is server-owned (set_avatar) — a client-supplied
+        # filename was later joined onto the avatars dir and unlinked.
+        persona = {
+            "name": safe_name,
+            "tagline": data.get("tagline", ""),
+            "avatar": None,
+            "avatar_full": None,
+            # Scopes the caller names win; the rest start off.
+            "settings": self._clean_settings(
+                {**_scopes_off(), **(data.get("settings") or {})})
+        }
+        ok = self._commit(lambda: self._personas.__setitem__(safe_name, persona))
         if ok:
             self._vault_ref_sync(persona["settings"].get("prompt"), None)
         return ok
@@ -339,15 +376,18 @@ class PersonaManager:
         WHOLE update — it used to save the settings, skip the rename, and
         report success, so the editor chased the other persona's name and
         the next edit overwrote it (playwright hunt 2026-11-08)."""
+        self.not_saved = ''
         if name not in self._personas:
             return False
         if "name" in data and self.rename_problem(name, data["name"]):
             return False
 
-        with self._lock:
-            persona = self._personas[name]
-            old_prompt = (persona.get("settings") or {}).get("prompt") \
-                if "settings" in data else None
+        old_prompt = (self._personas[name].get("settings") or {}).get("prompt") \
+            if "settings" in data else None
+        made = {}
+
+        def change():
+            persona = made['persona'] = self._personas[name]
             if "tagline" in data:
                 persona["tagline"] = data["tagline"]
             if "settings" in data:
@@ -364,7 +404,8 @@ class PersonaManager:
                     persona["name"] = new_name
                     self._personas[new_name] = persona
                     del self._personas[name]
-            ok = self._save_to_user()
+        ok = self._commit(change)
+        persona = made.get('persona') or {}
         if ok and "settings" in data:
             self._vault_ref_sync(persona["settings"].get("prompt"), old_prompt)
         if ok and persona.get("name") != name:
@@ -377,6 +418,7 @@ class PersonaManager:
         core/referrers.persona_deleted (fix D3, 2026-04-22, moved there and
         corrected 2026-11-08: chats reset to '' — 'default' was a dangling
         name the next persona called "default" would have adopted)."""
+        self.not_saved = ''
         if name not in self._personas:
             return False
 
@@ -403,6 +445,7 @@ class PersonaManager:
 
     def duplicate(self, name: str, new_name: str) -> bool:
         """Duplicate a persona with a new name."""
+        self.not_saved = ''
         if name not in self._personas:
             return False
         safe_new = self._sanitize_name(new_name)
@@ -500,24 +543,23 @@ class PersonaManager:
 
     def create_from_settings(self, name: str, chat_settings: dict) -> bool:
         """Create a persona from current chat settings."""
+        self.not_saved = ''
         safe_name = self._sanitize_name(name)
         if not safe_name or safe_name in self._personas:
             return False
 
-        with self._lock:
-            # The chat's prompt/voice/model come along; its scopes don't —
-            # including keys of a plugin that's off right now (goal/knowledge).
-            kept = {k: v for k, v in chat_settings.items() if not k.endswith('_scope')}
-            settings = self._clean_settings({**kept, **_scopes_off()})
-            persona = {
-                "name": safe_name,
-                "tagline": "",
-                "avatar": None,
-                "avatar_full": None,
-                "settings": settings
-            }
-            self._personas[safe_name] = persona
-            ok = self._save_to_user()
+        # The chat's prompt/voice/model come along; its scopes don't —
+        # including keys of a plugin that's off right now (goal/knowledge).
+        kept = {k: v for k, v in chat_settings.items() if not k.endswith('_scope')}
+        settings = self._clean_settings({**kept, **_scopes_off()})
+        persona = {
+            "name": safe_name,
+            "tagline": "",
+            "avatar": None,
+            "avatar_full": None,
+            "settings": settings
+        }
+        ok = self._commit(lambda: self._personas.__setitem__(safe_name, persona))
         if ok:
             self._vault_ref_sync(settings.get("prompt"), None)
         return ok

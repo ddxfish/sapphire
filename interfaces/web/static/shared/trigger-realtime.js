@@ -22,7 +22,8 @@ const RT_EMOJIS = ['📞', '⚡', '📡', '🎙️', '☎️', '🗣️', '🤖'
 const RADROW = 'display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:2px 0 8px';
 const RADLBL = 'display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer';
 
-function _esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
+// Quotes too: these values land inside attribute values, where a bare " ends the attribute.
+function _esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
 // A realtime source's sub-source = its primary dynamic-select task_field
 // (Twilio: 'account' → the number). label + dynamic endpoint come from there.
@@ -699,7 +700,7 @@ export async function openRealtimeEditor(task, refresh) {
                 if (isEdit) await updateTask(t.id, data);
                 else await createTask(data);
                 close(); refresh?.();
-            } catch (e) { showToast('Save failed', 'error'); }
+            } catch (e) { showToast(e?.message ? `Save failed: ${e.message}` : 'Save failed', 'error'); }
             return;
         }
 
@@ -780,6 +781,6 @@ export async function openRealtimeEditor(task, refresh) {
             if (isEdit) await updateTask(t.id, data);
             else await createTask(data);
             close(); refresh?.();
-        } catch (e) { showToast('Save failed', 'error'); }
+        } catch (e) { showToast(e?.message ? `Save failed: ${e.message}` : 'Save failed', 'error'); }
     });
 }

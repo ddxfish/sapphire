@@ -72,7 +72,7 @@ def read_for_write(path, plugin: str = '') -> dict:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(path.read_text(encoding='utf-8-sig'))
         if not isinstance(data, dict):
             raise ValueError("it does not hold a settings object")
         return data
@@ -306,7 +306,7 @@ def move_plaintext(name: str, schema, path) -> dict:
         return report
     with lock(name):
         try:
-            existing = json.loads(path.read_text(encoding='utf-8'))
+            existing = json.loads(path.read_text(encoding='utf-8-sig'))
         except FileNotFoundError:
             existing = {}
         except Exception:
@@ -355,7 +355,7 @@ def drop_from_file(name: str, keys, path=None) -> list:
         path = paths.user("webui", "plugins", f"{name}.json", base=PROJECT_ROOT)
     with lock(name):
         try:
-            existing = json.loads(path.read_text(encoding='utf-8'))
+            existing = json.loads(path.read_text(encoding='utf-8-sig'))
         except Exception:
             return []
         if not isinstance(existing, dict):
@@ -368,8 +368,13 @@ def drop_from_file(name: str, keys, path=None) -> list:
     return gone
 
 
+def write(path, data: dict):
+    """The settings file, whole, through a temp name of this write's own. THE
+    writer: the save route, the move of a secret to the store, a key taken out."""
+    _write(path, data)
+
+
 def _write(path, data: dict):
-    """The settings file, whole, through a temp name of this write's own."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f'.tmp.{os.getpid()}.{_random.token_hex(3)}')
     try:

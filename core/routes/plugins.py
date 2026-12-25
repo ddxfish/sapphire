@@ -18,7 +18,7 @@ from core.http_words import server_error
 from core import acting, plugin_settings
 from core.auth import require_login, require_browser, token_caller, token_may_plugin, check_endpoint_rate, arrived
 from core.api_fastapi import get_system
-from core.fs_utils import replace_with_retry
+from core.fs_utils import replace_with_retry, Held, JsonFile
 from core.settings_manager import _fsync_file, _fsync_dir
 from core import paths
 
@@ -729,21 +729,23 @@ def toggle_plugin(plugin_name: str, request: Request, _=Depends(require_browser)
 APPS_PINS_FILE = USER_WEBUI_DIR / 'apps_pins.json'
 
 
-def _read_pins():
+_PINS = JsonFile(lambda: APPS_PINS_FILE, dict, what='The Apps menu pins')
+
+
+def _read_pins(for_write=False):
+    """{app: pinned}. A file that cannot be read gives no pins for a LOOK (the
+    shipped defaults show) and raises Held for a change: nothing is saved over it."""
     try:
-        with open(APPS_PINS_FILE, encoding='utf-8') as f:
-            raw = json.load(f)
-        return {k: bool(v) for k, v in raw.items() if isinstance(k, str)} if isinstance(raw, dict) else {}
-    except Exception:
+        raw = _PINS.read()
+    except Held:
+        if for_write:
+            raise
         return {}
+    return {k: bool(v) for k, v in raw.items() if isinstance(k, str)}
 
 
 def _write_pins(pins):
-    APPS_PINS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = APPS_PINS_FILE.with_suffix('.tmp')
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(pins, f, indent=2)
-    replace_with_retry(tmp, APPS_PINS_FILE)
+    _PINS.write(pins)
 
 
 def _list_apps():
@@ -798,9 +800,13 @@ async def set_app_pin(request: Request, _=Depends(require_login)):
         raise HTTPException(status_code=404, detail=f"No app named {name!r}")
     if app["nav"]:
         raise HTTPException(status_code=400, detail=f"{app['label']} already has a place in the rail")
-    pins = _read_pins()
-    pins[name] = bool(body.get("pinned"))
-    _write_pins(pins)
+    try:
+        pins = _read_pins(for_write=True)
+        pins[name] = bool(body.get("pinned"))
+        _write_pins(pins)
+    except Held:
+        raise HTTPException(status_code=503, detail="The Apps menu's saved pins could not be read from the disk, so this "
+                            "change was not saved over them. Try again in a moment.")
     return {"apps": _list_apps()}
 
 
@@ -1952,17 +1958,10 @@ def patch_plugin_settings(plugin_name: str, patch: dict) -> dict:
         for key in taken:
             merged.pop(key, None)
 
-        # Unique tmp suffix per call so concurrent writers can't truncate each
-        # other's tmp file before rename.
-        tmp_path = settings_file.with_suffix(f'.tmp.{os.getpid()}.{id(merged):x}')
-        try:
-            with open(tmp_path, 'w', encoding='utf-8') as f:
-                json.dump(merged, f, indent=2)
-            replace_with_retry(tmp_path, settings_file)
-        finally:
-            if tmp_path.exists():
-                try: tmp_path.unlink()
-                except Exception: pass
+        # The one writer of a plugin's settings file (its own temp name, on the
+        # disk before the rename): this save had a copy of it with no flush, so a
+        # power cut could leave the name on an empty file.
+        plugin_settings.write(settings_file, merged)
 
     merged = plugin_settings.with_secrets(plugin_name, schema, dict(merged), merged)
     _propagate_settings_change(plugin_name, merged)

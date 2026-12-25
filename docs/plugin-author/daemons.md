@@ -93,7 +93,7 @@ Task fields are per-task configuration shown in the Triggers UI (Daemons) when c
 
 Every field also takes `key`, `label`, `required` (marks the field required), and `help` (rendered as a tooltip).
 
-The `dynamic` property fetches options from an API endpoint at render time — useful for account lists that change.
+The `dynamic` property fetches options from an API endpoint at render time — useful for account lists that change. The endpoint answers `{"options": [...]}` or `{"accounts": [...]}`: each entry a string, or an object with `value` and `label` (`id` or `name` are read when `value` is missing).
 
 ### Realtime sources (gate-only)
 

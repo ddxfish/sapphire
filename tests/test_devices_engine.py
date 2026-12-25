@@ -407,6 +407,25 @@ def test_wrong_guess_answers_one_level_up(host):
     assert not any(s[0] == 'run' for s in host.seen)
 
 
+def test_an_action_with_no_capability_never_answers_as_done_with_only_the_menu(host):
+    """She sent go "the living room" to a robot with no capability (2026-12-25): the menu came back marked a
+    success and nothing said that nothing had moved. An action only one capability has is run there, and the
+    answer ends with the plain way to say it; any other is refused in words, the menu under it."""
+    _add()
+    text, ok = core.run('desktop', None, 'close_firefox')
+    assert ok and text.startswith('shell.close_firefox()') and 'capability="shell"' in text
+    assert host.seen[-1][2:4] == ('shell', 'close_firefox')
+    done = len(host.seen)
+    text, ok = core.run('desktop', None, 'reboot', 'now')
+    assert not ok and text.startswith("Nothing was done: capability is missing (nothing here has an action 'reboot')")
+    assert 'Run one: device_action("desktop"' in text
+    text, ok = core.run('desktop', None, None, 'the living room')
+    assert not ok and text.startswith('Nothing was done: capability is missing')
+    assert len(host.seen) == done
+    text, ok = core.run('desktop')                # the menu asked for as a menu is still a menu
+    assert ok and text.startswith('desktop - ')
+
+
 def test_run_reaches_the_driver(host):
     _add()
     assert core.run('Desktop', 'SHELL', 'Close_Firefox') == ('shell.close_firefox()', True)

@@ -34,6 +34,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from core import paths
 from core import acting
+from core.fs_utils import Held, JsonFile
 
 logger = logging.getLogger(__name__)
 
@@ -146,57 +147,77 @@ def _load():
             return
         _loaded = True
         _sweep_strays()
-        data = []
         try:
-            if STORE.exists():
-                data = json.loads(STORE.read_text(encoding='utf-8'))
-        except Exception as e:
-            logger.warning(f"[NOTIFY] {STORE.name} unreadable, starting empty: {e}")
-        swept = 0
-        for r in (data if isinstance(data, list) else []):
-            if not isinstance(r, dict) or not r.get('id'):
-                continue
-            if r.get('state') == 'active' and r.get('key') == 'restart':
-                # the restart row (restarting()): this boot IS its ending
-                r.update(state='done', level='success', body=r.get('title') or '', title='Restarted',
-                         updated=time.time(), read=False)
-            elif r.get('state') == 'active':         # work the last process never finished
-                r.update(state='failed', level='warning', body='Interrupted by a restart.',
-                         updated=time.time(), read=False, phase=None)
-                swept += 1
-            _rows[r['id']] = r
+            data = _ROWS.read()
+        except Held as e:
+            # Starts empty for now, and saves nothing over the file until it has been read (_save_locked)
+            logger.warning(f"[NOTIFY] {e}")
+            data = []
+        rows, swept = _from_file(data)
+        _rows.update(rows)
         if swept:
             _save_locked()
             logger.info(f"[NOTIFY] {swept} active row(s) from the last run marked interrupted")
         try:
-            once = json.loads(_once_path().read_text(encoding='utf-8')) if _once_path().exists() else []
-            _once[:] = [k for k in once if isinstance(k, str)] if isinstance(once, list) else []
-        except Exception as e:
-            logger.warning(f"[NOTIFY] {_once_path().name} unreadable, starting empty: {e}")
+            _once[:] = [k for k in _ONCE.read() if isinstance(k, str)]
+        except Held as e:
+            logger.warning(f"[NOTIFY] {e}")
+
+
+def _from_file(data):
+    """({id: row}, how many were swept) of the rows a file holds, as THIS run
+    holds them: work the last process never finished is ended."""
+    rows, swept = {}, 0
+    for r in data:
+        if not isinstance(r, dict) or not r.get('id'):
+            continue
+        if r.get('state') == 'active' and r.get('key') == 'restart':
+            # the restart row (restarting()): this boot IS its ending
+            r.update(state='done', level='success', body=r.get('title') or '', title='Restarted',
+                     updated=time.time(), read=False)
+        elif r.get('state') == 'active':         # work the last process never finished
+            r.update(state='failed', level='warning', body='Interrupted by a restart.',
+                     updated=time.time(), read=False, phase=None)
+            swept += 1
+        rows[r['id']] = r
+    return rows, swept
 
 
 def _once_path():
     return STORE.with_name('notifications-once.json')      # beside the ring, wherever the ring is (tests move it)
 
 
-def _write_locked(path, data):
-    tmp = None
+# The two files (core/fs_utils.JsonFile): the ring of rows, and the ledger of
+# what was said ONCE, ever. A file that could not be READ at start used to be
+# "no rows yet", and the first save put that over it: every notice the person
+# had not read gone, and every said-once notice said again. Now nothing is
+# saved over a file that was not read; once it can be read, what it holds comes
+# back beneath what was added meanwhile.
+_ROWS = JsonFile(lambda: STORE, list, what='The notification list', indent=None, mode=0o600)       # as they always were (mkstemp)
+_ONCE = JsonFile(_once_path, list, what='The list of notices already said once', indent=None, mode=0o600)
+
+
+def _once_back_locked():
+    """The ledger could not be read when it was last asked for: asked again,
+    and what it holds joins what this run added. Before a "was this said
+    already?" is answered, not after it: answered from an empty memory, a
+    notice said in an earlier run was said again."""
+    if not _ONCE.held:
+        return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f'.{path.stem}-', suffix='.json')
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(data, f)
-        from core.fs_utils import replace_with_retry
-        replace_with_retry(Path(tmp), path)
-        tmp = None
+        _once[:0] = [k for k in _ONCE.read() if isinstance(k, str) and k not in _once]
+    except Held:
+        pass
+
+
+def _save_once_locked():
+    try:
+        _once_back_locked()
+        _ONCE.write(list(_once))
+    except Held:
+        pass                                # still not readable: said at the load, nothing is written
     except Exception as e:
-        logger.warning(f"[NOTIFY] could not write {path.name}: {e}")
-    finally:
-        if tmp:                             # the write or the swap gave up: its copy of the rows does not stay
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
+        logger.warning(f"[NOTIFY] could not write {_once_path().name}: {e}")
 
 
 def _sweep_strays():
@@ -216,7 +237,24 @@ def _sweep_strays():
 
 
 def _save_locked():
-    _write_locked(STORE, list(_rows.values()))
+    try:
+        if _ROWS.held:
+            theirs, _swept = _from_file(_ROWS.read())
+            # a keyed row raised again this run IS the file's row of that key: one of them, this run's
+            keyed = {(r.get('key'), r.get(acting.PERSON_KEY)) for r in _rows.values() if r.get('key')}
+            back = {rid: r for rid, r in theirs.items()
+                    if rid not in _rows and not (r.get('key') and (r.get('key'), r.get(acting.PERSON_KEY)) in keyed)}
+            if back:                        # theirs first: they are the older rows
+                mine = dict(_rows)
+                _rows.clear()
+                _rows.update(back)
+                _rows.update(mine)
+                _prune_locked()
+        _ROWS.write(list(_rows.values()))
+    except Held:
+        pass                                # still not readable: said at the load, nothing is written
+    except Exception as e:
+        logger.warning(f"[NOTIFY] could not write {STORE.name}: {e}")
 
 
 def _prune_locked():
@@ -268,11 +306,12 @@ def notify(title, level='info', body='', source='core', go=None, key=None,
             row = next((r for r in _rows.values() if r.get('key') == key and r.get(acting.PERSON_KEY) == pid), None)
             if once:
                 said = key if pid is None else f"{key}|{pid}"     # one time ever, for each owner
+                _once_back_locked()
                 if said in _once:
                     return row['id'] if row else None
                 _once.append(said)
                 del _once[:-RING]
-                _write_locked(_once_path(), list(_once))
+                _save_once_locked()
                 if row is not None:                   # said before the ledger existed: on the ledger now, not said again
                     return row['id']
         if row is not None:

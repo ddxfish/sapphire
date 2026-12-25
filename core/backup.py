@@ -81,7 +81,7 @@ def select_doomed(names, keep):
 #    C5 (2026-04-21) + MCP C1 (2026-05-07).
 _WAY_BACK = ('.rollback', '.restore', '.move-journal.json', '.swap-journal.json', '.status.json', '.move-refused.json')
 _TEMP_NAME = re.compile(r'\.tmp(\.[0-9a-f]+)*$')      # x.tmp, x.json.tmp.<pid>, x.tmp.<pid>.<hex>
-_QUARANTINE_NAME = re.compile(r'\.bad-[0-9T-]+$')      # x.bad-<timestamp>
+_QUARANTINE_NAME = re.compile(r'\.bad-[0-9T-]+$')      # x.bad-<timestamp>, and -2, -3 for more in one second (fs_utils.aside_name)
 
 
 _secrets_left = None
@@ -119,7 +119,7 @@ def _privacy_why(rel: str):
         return 'half-written and set-aside files'
     aside = _QUARANTINE_NAME.search(rel)
     if aside:
-        when, since = re.sub(r'\D', '', aside.group(0)), _since_secrets_left()
+        when, since = re.sub(r'\D', '', aside.group(0))[:14], _since_secrets_left()     # (past 14: a -2 of the same second)
         if not since or len(when) != 14 or when < since:
             return 'stores set aside as damaged before 2.18 (they can hold keys from then)'
         rel = rel[:aside.start()]           # set aside since: it follows the rule of the file it was (a key stays out)

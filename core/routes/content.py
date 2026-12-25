@@ -994,6 +994,17 @@ async def get_persona(name: str, request: Request, _=Depends(require_login)):
     return persona
 
 
+def _persona_refused(status, detail):
+    """Why a persona change was refused. A save that did not reach the disk is
+    said as that (503, its own words): it used to be told as the reason beside
+    it - "already exists", "not found" - which sent the person looking for a
+    persona that was never the problem."""
+    from core.personas import persona_manager
+    why = getattr(persona_manager, 'not_saved', '')
+    return HTTPException(status_code=503, detail=why) if isinstance(why, str) and why else \
+        HTTPException(status_code=status, detail=detail)
+
+
 @router.post("/api/personas")
 async def create_persona(request: Request, _=Depends(require_login)):
     """Create a new persona."""
@@ -1003,7 +1014,7 @@ async def create_persona(request: Request, _=Depends(require_login)):
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     if not persona_manager.create(name, data):
-        raise HTTPException(status_code=409, detail="Persona already exists or invalid name")
+        raise _persona_refused(409, "Persona already exists or invalid name")
     return {"status": "success", "name": persona_manager._sanitize_name(name)}
 
 
@@ -1041,7 +1052,7 @@ async def update_persona(name: str, request: Request, _=Depends(require_login), 
             raise _refuse(problem)
     before = (persona_manager.get(name) or {}).get("settings") or {}
     if not persona_manager.update(name, data):
-        raise HTTPException(status_code=500, detail="Failed to update persona")
+        raise _persona_refused(500, "Failed to update persona")
     # On rename, reapply must target the NEW name -- update() moved the
     # record, so the old name resolves to None and the hot-reload silently
     # no-op'd (S3 #1, hunt 2026-08-30).
@@ -1065,7 +1076,7 @@ async def delete_persona(name: str, request: Request, _=Depends(require_login)):
     """Delete a persona."""
     from core.personas import persona_manager
     if not persona_manager.delete(name):
-        raise HTTPException(status_code=404, detail="Persona not found")
+        raise _persona_refused(404, "Persona not found")
     return {"status": "success"}
 
 
@@ -1079,7 +1090,7 @@ async def duplicate_persona(name: str, request: Request, _=Depends(require_login
         raise HTTPException(status_code=400, detail="New name required")
     src_prompt = ((persona_manager.get(name) or {}).get("settings") or {}).get("prompt")
     if not persona_manager.duplicate(name, new_name):
-        raise HTTPException(status_code=409, detail="Source not found or target name already exists")
+        raise _persona_refused(409, "Source not found or target name already exists")
     safe = persona_manager._sanitize_name(new_name)
     prompt = ((persona_manager.get(safe) or {}).get("settings") or {}).get("prompt")
     forked = bool(prompt) and prompt != src_prompt
@@ -1272,7 +1283,7 @@ async def create_persona_from_chat(request: Request, _=Depends(require_login), s
         chat_settings = {k: v for k, v in chat_settings.items() if k != "custom_context"}
         left_out.append("custom_context")
     if not persona_manager.create_from_settings(name, chat_settings):
-        raise HTTPException(status_code=409, detail="Persona already exists or invalid name")
+        raise _persona_refused(409, "Persona already exists or invalid name")
     return {"status": "success", "name": persona_manager._sanitize_name(name),
             "left_out": left_out}
 
