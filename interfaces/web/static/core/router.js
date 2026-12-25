@@ -8,7 +8,7 @@ let currentView = null;
 const VIEW_GROUPS = {
     chat: ['chat', 'chat-manage'],
     personas: ['personas', 'prompts', 'toolsets', 'spices'],
-    triggers: ['heartbeat', 'scheduled', 'daemons', 'realtime', 'webhooks'],
+    triggers: ['heartbeat', 'scheduled', 'daemons', 'realtime', 'webhooks', 'watchers'],
     mind: ['self', 'memories', 'people', 'knowledge', 'goals'],
     settings: ['settings', 'help', 'video-guide'],
     apps: ['apps']

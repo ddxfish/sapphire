@@ -46,6 +46,7 @@ TOOLS = [
         "type": "function",
         "class": "system",
         "writes": True,
+        "watchable": True,
         "is_local": True,
         "function": {
             "name": "ssh_run_command",

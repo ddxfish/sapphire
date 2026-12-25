@@ -83,7 +83,7 @@ def clock_moved(tasks, now=None) -> list:
     out = []
     for t in tasks:
         try:
-            if not t.get("enabled", True) or task_type(t) in EVENT_TYPES or not t.get("schedule"):
+            if not t.get("enabled", True) or task_type(t) in NO_CLOCK or not t.get("schedule"):
                 continue
             if not str(t.get("created") or "").endswith("+00:00"):
                 continue
@@ -168,6 +168,9 @@ def _value_matches(ev_val, filter_val):
 
 
 EVENT_TYPES = ("daemon", "webhook")      # fired by events, never by the cron loop
+# ...and a watcher (core/continuity/watchers.py) is fired by neither: it has a
+# clock of its own and is never run as a task. No cron fires it, no event does.
+NO_CLOCK = EVENT_TYPES + ("watch",)
 
 
 def task_type(task) -> str:
@@ -219,6 +222,9 @@ class ContinuityScheduler:
         self._task_cancel: Dict[str, threading.Event] = {}
         self._event_threads: list = []  # track spawned event worker threads
         self._concurrency_sem = threading.Semaphore(3)  # max 3 concurrent task threads
+        # The `watch` tasks' own clock and eyes (core/continuity/watchers.py)
+        from core.continuity.watchers import Watchers
+        self.watchers = Watchers(self)
         
         self._ensure_dirs()
         self._load_tasks()
@@ -572,11 +578,38 @@ class ContinuityScheduler:
         if gone:
             self._vault_ref_sync(None, gone)
 
+    def watch_keep(self, task_id: str, ran: bool = False, of=None, **seen) -> bool:
+        """What a watcher has seen so far, kept with its task: a hash of the
+        last answer (`seen`), whether its condition was met (`met`), how many
+        reports went out (`fired`). Never the answer itself. ran=True: a
+        report went out just now (the page's "Last:", and the activity row).
+        `of`: what the look that saw it was looking AT (watchers.watched): a
+        look can outlive an edit, and the old tool's answer is not the new
+        watcher's. False: not kept (the task is gone, or is another now)."""
+        with self._lock:
+            task = self._tasks.get(task_id)
+            if task is None:
+                return False
+            if of is not None:
+                from core.continuity.watchers import watched
+                if watched(task) != of:
+                    return False
+            task["watch_state"] = {**(task.get("watch_state") if isinstance(task.get("watch_state"), dict) else {}), **seen}
+            if ran:
+                task["last_run"] = _user_now().isoformat()
+            self._save_tasks()
+            name = task.get("name", "watcher")
+        if ran:
+            self._log_activity(task_id, name, "complete", {"trigger": "watch"})
+        return True
+
     def _forget_task(self, task_id: str, stop: bool = True):
         """Drop a task and every piece of its runtime state. Call under
         self._lock. stop=True also stops a live run. Returns the prompt name
         it referred to (release it with _vault_ref_sync after the lock)."""
         old_prompt = self._tasks.pop(task_id, {}).get("prompt")
+        if getattr(self, "watchers", None) is not None:
+            self.watchers.forget(task_id)
         self._task_pending.pop(task_id, None)
         self._task_running.pop(task_id, None)
         self._task_last_matched.pop(task_id, None)
@@ -642,6 +675,8 @@ class ContinuityScheduler:
                     # Use live timestamp from progress (known to reach UI)
                     if progress.get("timestamp"):
                         task["last_run"] = progress["timestamp"]
+                if task_type(t) == "watch" and getattr(self, "watchers", None) is not None:
+                    task["watch_live"] = self.watchers.status(t["id"])      # how its looks are going, from memory
                 tasks.append(task)
         # The Idle Heartbeat card's line, outside the lock (the idle clock's
         # first ask after a boot reads the chat database): how long the person
@@ -775,7 +810,8 @@ class ContinuityScheduler:
                        'runtime', 'idle_stretch', 'idle_fires',
                        'person',        # whose task it is: stamped below from whoever creates it, never posted
                        'key',           # the API key that made or last shaped it (below): never posted
-                       'for')           # a plugin's manifest schedule: for each person, or for the house
+                       'for',           # a plugin's manifest schedule: for each person, or for the house
+                       'watch_state')   # what a watcher has seen so far (watch_keep): never posted
 
     def create_task(self, data: Dict, trusted: bool = False) -> Dict:
         """Create new task, returns the created task. trusted=True: an
@@ -786,12 +822,19 @@ class ContinuityScheduler:
             data = {k: v for k, v in data.items() if k not in self.INTERNAL_FIELDS}
             if str(data.get("source") or "").startswith("plugin:"):
                 data.pop("source")
+            from core.continuity.watchers import HERS
+            if data.get("source") == HERS:
+                data.pop("source")      # "she started this one" is said by her tool alone: hers end by themselves, and count against her cap
         # P3-T14: the sealed-vault display mask is never a real target.
         if data.get("chat_target") == "__locked__":
             data = {k: v for k, v in data.items() if k != "chat_target"}
         self._check_llm_provider(data)
         device_action = self._check_device_action(data)
         ttype = task_type(data)
+        if ttype == "watch":
+            from core.continuity import watchers
+            data = {**data, "trigger_config": watchers.check(self.system, data),
+                    "initial_message": str(data.get("initial_message") or "")}
         idle_minutes, idle_backoff = _idle_fields(data, ttype)
         import config
         max_daemons = int(config.MAX_DAEMON_TASKS)
@@ -804,8 +847,9 @@ class ContinuityScheduler:
                 tt = "idle heartbeat" if is_idle(t) else task_type(t)
                 type_counts[tt] = type_counts.get(tt, 0) + 1
 
+            from core.continuity.watchers import MAX_WATCHERS
             limits = {"heartbeat": self.MAX_HEARTBEATS, "idle heartbeat": self.MAX_IDLE_HEARTBEATS,
-                      "daemon": max_daemons, "webhook": self.MAX_WEBHOOKS}
+                      "daemon": max_daemons, "webhook": self.MAX_WEBHOOKS, "watch": MAX_WATCHERS}
             kind = "idle heartbeat" if idle_minutes else ttype
             if kind in limits and type_counts.get(kind, 0) >= limits[kind]:
                 hint = " - raise Max Daemon Tasks in Settings > System > Advanced" if kind == "daemon" else ""
@@ -1053,6 +1097,34 @@ class ContinuityScheduler:
                 clash = self._webhook_clash(data.get("trigger_config", task.get("trigger_config")), but=task_id)
                 if clash:
                     raise ValueError(clash)
+
+            # A watcher's own fields are read again whenever one of them is in
+            # the edit (core/continuity/watchers.py check). What it had seen is
+            # dropped when WHAT it looks at changed: the old answer is another
+            # tool's. Switched on again, its count of reports starts over.
+            becomes = {**task, **{k: data[k] for k in ("type", "chat_target", "trigger_config") if k in data}}
+            if task_type(becomes) == "watch":
+                from core.continuity import watchers as _watchers
+                if any(k in data for k in ("type", "chat_target", "trigger_config")):
+                    clean = _watchers.check(self.system, becomes)
+                    if _watchers.watched({**becomes, "trigger_config": clean}) != _watchers.watched(task):
+                        task.pop("watch_state", None)
+                        if getattr(self, "watchers", None) is not None:
+                            self.watchers.afresh(task_id)
+                    data = {**data, "trigger_config": clean}
+                if data.get("enabled") is True and not task.get("enabled", True):
+                    if isinstance(task.get("watch_state"), dict):
+                        task["watch_state"] = {k: v for k, v in task["watch_state"].items() if k != "fired"}
+                    # Switched on again after its end: the person wants it on, so it
+                    # stands, and it is theirs (left as it was, it would end at its
+                    # first look with a turn saying so, every time).
+                    held = data.get("trigger_config", task.get("trigger_config"))
+                    held = held if isinstance(held, dict) else {}
+                    ends = _watchers.until({"trigger_config": held})
+                    if ends is not None and _watchers._now() >= ends:
+                        data = {**data, "trigger_config": {k: v for k, v in held.items() if k != "until"}}
+                        if task.get("source") == _watchers.HERS:
+                            task["source"] = ""
 
             # WHEN it runs, before the edit: see the reset of the cron match below
             when_before = {k: task.get(k) for k in ('schedule', 'enabled', 'type', 'heartbeat', 'trigger_config')}
@@ -1345,8 +1417,8 @@ class ContinuityScheduler:
             if not task.get("enabled", True):
                 continue
 
-            # Event-triggered tasks don't fire via cron
-            if task_type(task) in EVENT_TYPES:
+            # Event-triggered tasks don't fire via cron (nor does a watcher)
+            if task_type(task) in NO_CLOCK:
                 continue
 
             task_id = task["id"]
@@ -1457,6 +1529,11 @@ class ContinuityScheduler:
             return {"success": False, "error": "Task not found"}
 
         task_name = task.get("name", "Unnamed")
+
+        if task_type(task) == "watch":
+            # A watcher is never run as a task: Run is one look, now. It
+            # reports only what a look at its own pace would have reported.
+            return self.watchers.look_now(task_id)
 
         # Check if already running
         with self._lock:
@@ -1794,11 +1871,14 @@ class ContinuityScheduler:
         self._running = True
         self._thread = acting.house(target=self._run_loop, daemon=True, name="ContinuityScheduler")
         self._thread.start()
+        self.watchers.start()
         logger.info("[Continuity] Scheduler started")
     
     def stop(self):
         """Stop the scheduler and wait for any in-flight event threads."""
         self._running = False
+        if getattr(self, "watchers", None) is not None:
+            self.watchers.stop()
         if self._thread:
             self._thread.join(timeout=5)
             self._thread = None
@@ -1880,7 +1960,7 @@ class ContinuityScheduler:
         for task in tasks:
             if not task.get("enabled"):
                 continue
-            if task_type(task) in EVENT_TYPES or is_idle(task):
+            if task_type(task) in NO_CLOCK or is_idle(task):
                 continue                    # an idle beat has no clock time: it waits for quiet
 
             try:
@@ -1922,7 +2002,7 @@ class ContinuityScheduler:
             for task in self._tasks.values():
                 if not task.get("enabled") or not self.theirs(task):
                     continue
-                if task_type(task) in EVENT_TYPES:
+                if task_type(task) in NO_CLOCK:
                     continue
                 if is_idle(task):
                     # one point, not every cron look: the look that will find it

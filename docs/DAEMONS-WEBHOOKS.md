@@ -4,13 +4,13 @@ Sapphire can react to events from the outside world — Discord messages, incomi
 
 ## Quick Start
 
-1. Open the **Triggers** group in the nav — it has five views: Heartbeat, Scheduled, Daemons, Realtime, Webhooks
+1. Open the **Triggers** group in the nav — it has six views: Heartbeat, Scheduled, Daemons, Realtime, Webhooks, Watchers
 2. Go to **Daemons** (for Discord/Email/Telegram), **Realtime** (for live phone lines), or **Webhooks** (for HTTP)
 3. Click **+ Daemon** / **+ Realtime** / **+ Webhook**
 4. Configure the trigger and AI settings
 5. Save and enable
 
-(The Heartbeat and Scheduled views are time-driven — see [Continuity](CONTINUITY.md).)
+(The Heartbeat and Scheduled views are time-driven — see [Continuity](CONTINUITY.md). Watchers poll a tool until its answer changes — see [Watchers](WATCHERS.md).)
 
 ---
 

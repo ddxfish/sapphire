@@ -95,6 +95,7 @@ Composer /help /status
 slash_command: toolset only
 /prompt /repair
 schedule_task
+watch watchers
 set_scene set_motion
 set_voice
 list_tools
@@ -114,6 +115,7 @@ Cron tasks
 Daemons event listeners
 Webhooks
 Realtime rules
+Watchers tool loops
 Background agents
 ### Devices
 Computer vol/screen/power

@@ -46,6 +46,7 @@ const VIEW_MODULES = {
     daemons:  `./views/daemons.js${_v}`,
     realtime: `./views/realtime.js${_v}`,
     webhooks: `./views/webhooks.js${_v}`,
+    watchers: `./views/watchers.js${_v}`,
     rooms:    `./views/rooms.js${_v}`,
     // Mind views route through a dispatcher: Mind Palace's views while that
     // plugin answers, one placeholder that says why otherwise (probed live on

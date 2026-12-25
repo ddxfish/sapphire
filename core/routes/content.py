@@ -706,6 +706,7 @@ async def list_functions(request: Request, _=Depends(require_login), system=Depe
                 "enabled": func_name in enabled,
                 "is_network": func_name in network,
                 "writes": bool(meta.get('writes')),
+                "watchable": bool(meta.get('watchable')),     # a tool that writes and may still be watched (Triggers > Watchers)
             })
             slot["count"] += 1
             slot["emoji"] = slot["emoji"] or module_info.get('emoji', '')

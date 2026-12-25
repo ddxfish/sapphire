@@ -102,7 +102,7 @@ Use `*` for "any value". Use `*/N` for "every N". Use `1-5` for ranges (1=Monday
 
 ## The UI
 
-**Triggers** on the nav rail is a group of five views:
+**Triggers** on the nav rail is a group of six views:
 
 | View | What lives there |
 |------|------------------|
@@ -111,6 +111,7 @@ Use `*` for "any value". Use `*/N` for "every N". Use `1-5` for ranges (1=Monday
 | 📡 **Daemons** | Event listeners (Discord, email, Telegram) that wake her when something happens. |
 | ⚡ **Realtime** | Live inbound session rules—phone lines she answers and holds open. |
 | 🔗 **Webhooks** | HTTP triggers so outside services can poke her. |
+| 👁 **Watchers** | One tool on a loop, no AI: a chat is told the moment its answer changes. Hers (her `watch` tool) and yours. See [Watchers](WATCHERS.md). |
 
 Heartbeat and Scheduled are the time-driven views this doc covers. Each item can be toggled, edited, exported, run manually (▶), stopped mid-run (⏹ appears on a running card; toggling off stops it too), or deleted, and a timeline strip shows what ran and what's coming up, with chance percentages. Daemons, Realtime, and Webhooks fire on incoming events rather than the clock—see [Daemons & Webhooks](DAEMONS-WEBHOOKS.md).
 
@@ -144,7 +145,7 @@ A task that an API key created or edited (through the API, or because you let a 
 
 ## Reference for AI
 
-Continuity runs scheduled autonomous tasks. UI: **Triggers** nav group with five views — Heartbeat, Scheduled, Daemons, Realtime, Webhooks.
+Continuity runs scheduled autonomous tasks. UI: **Triggers** nav group with six views — Heartbeat, Scheduled, Daemons, Realtime, Webhooks, Watchers (WATCHERS.md).
 
 A TASK AN API KEY MADE OR EDITED (also one YOU scheduled in a turn a key started) keeps that key (`by_key` in the task as served: name, gone, may): every run of it has only the tools the key's permissions cover, and the turn's API-key line says so; a Device task needs the key's "Devices and this machine"; a revoked key's task only reads. The person makes it theirs by saving it from Triggers. If such a task cannot do its job, say which permission the key lacks.
 
@@ -161,7 +162,7 @@ SELF-SCHEDULING (tool):
 - Max 10 of yours ("Maximum AI-scheduled tasks reached (10)"). You have no tool to list, edit or delete them: the user does that in Triggers > Scheduled, "Sapphire scheduled" column.
 
 KEY FIELDS:
-- type: task | heartbeat | daemon | webhook. Realtime rules are daemon tasks whose event source is realtime — they gate live sessions instead of firing; see DAEMONS-WEBHOOKS.md
+- type: task | heartbeat | daemon | webhook | watch (a watcher: never run as a task, see WATCHERS.md). Realtime rules are daemon tasks whose event source is realtime — they gate live sessions instead of firing; see DAEMONS-WEBHOOKS.md
 - schedule: cron (minute hour day month weekday) — time-based types
 - chance: 1-100 probability to actually run
 - active_hours_start/end: hour integers; cron matches outside the window are skipped; overnight wrap supported (e.g. 20→4)

@@ -7,6 +7,7 @@
 // each view; everything reusable lives here.
 import { createTask, updateTask, deleteTask, runTask, cancelTask } from './continuity-api.js';
 import { openTriggerEditor } from './trigger-editor/editor.js';
+import { openWatchEditor } from './trigger-editor/trigger-watch.js';
 import { describeCron } from './trigger-editor/trigger-cron.js';
 import { showExportDialog, showImportDialog } from './import-export.js';
 import { getInitData } from './init-data.js';
@@ -20,6 +21,7 @@ export const TRIGGER_TABS = [
     { id: 'daemons', label: 'Daemons', icon: '📡' },
     { id: 'realtime', label: 'Realtime', icon: '⚡' },
     { id: 'webhooks', label: 'Webhooks', icon: '🔗' },
+    { id: 'watchers', label: 'Watchers', icon: '👁' },
 ];
 
 // ── Formatters ───────────────────────────────────────────────────────
@@ -400,6 +402,57 @@ export function renderWebhookList(webhooks) {
     }).join('');
 }
 
+// A watcher's card: what it runs, what it waits for, how its looks are going.
+// `watch_live` is the server's memory of it (gone after a restart until the
+// first look); one Sapphire started herself says so, and when it ends.
+export function renderWatcherList(watchers) {
+    if (!watchers.length) {
+        return `<div class="text-muted" style="padding:20px;text-align:center;font-size:var(--font-sm)">
+            No watchers yet. Create one, or ask Sapphire to watch something: she has a <code>watch</code> tool.
+        </div>`;
+    }
+    return watchers.map(w => {
+        const tc = w.trigger_config || {};
+        const live = w.watch_live || {};
+        let args = JSON.stringify(tc.params || {});
+        if (args.length > 80) args = args.slice(0, 77) + '...';
+        const waits = tc.when === 'contains' ? `until it contains "${tc.text || ''}"`
+            : tc.when === 'gone' ? `until "${tc.text || ''}" is gone` : 'until it changes';
+        const hers = w.source === 'ai_watch';
+        const ends = tc.until ? formatTime(tc.until) : '';
+        const meta = [
+            `${esc(tc.tool || '???')}(${esc(args)})`,
+            esc(waits),
+            `every ${Number(tc.every) || 30} s`,
+            hers ? `<span title="Sapphire started this one herself. It ends by itself.">hers${ends ? ', ends ' + esc(ends) : ''}</span>` : '',
+            keyChip(w),
+            chatChip(w.chat_target),
+            w.last_run ? `Last report: ${formatTime(w.last_run)}` : '',
+        ].filter(Boolean).join(' · ');
+        const state = !w.enabled ? '' : (live.words || 'waiting for its first look');
+        const bad = /^(failing|paused|its report)/.test(state);
+
+        return `
+            <div class="sched-task-card">
+                <label class="sched-toggle" title="${w.enabled ? 'Disable' : 'Enable'}">
+                    <input type="checkbox" ${w.enabled ? 'checked' : ''} data-action="toggle" data-id="${w.id}">
+                    <span class="toggle-slider"></span>
+                </label>
+                <div class="sched-task-info">
+                    <div class="sched-task-name">${esc(w.emoji || '👁')} ${esc(w.name)}</div>
+                    <div class="sched-task-meta">${meta}</div>
+                    ${state ? `<div class="sched-task-meta"${bad ? ' style="color:var(--warning,#e0a030)"' : ''}>${esc(state)}${live.looks ? ` · ${live.looks} look${live.looks === 1 ? '' : 's'}` : ''}</div>` : ''}
+                </div>
+                <div class="sched-task-actions">
+                    <button class="btn-icon" data-action="run" data-id="${w.id}" title="Look now">▶</button>
+                    <button class="btn-icon" data-action="export" data-id="${w.id}" title="Export">⇩</button>
+                    <button class="btn-icon" data-action="edit" data-id="${w.id}" title="Edit">✏️</button>
+                    <button class="btn-icon danger" data-action="delete" data-id="${w.id}" title="Delete">✕</button>
+                </div>
+            </div>`;
+    }).join('');
+}
+
 // ── Horizontal timeline strip (scoped to the items shown in this view) ─
 
 export function renderTimeline(timeline, liveItems) {
@@ -465,7 +518,9 @@ export function renderTimeline(timeline, liveItems) {
 // ── Editor / actions (refresh = view's reload+rerender callback) ───────
 
 export function openEditor(task, type, refresh, opts = {}) {
-    openTriggerEditor(task, type, {
+    // a watcher has an editor of its own: no prompt, toolset or model to pick
+    const open = type === 'watch' ? openWatchEditor : (t, cb) => openTriggerEditor(t, type, cb);
+    open(task, {
         idle: !!opts.idle,          // a new Idle Heartbeat (an existing one says so itself)
         onSave: async (id, data) => {
             try {
@@ -489,7 +544,7 @@ export function openEditor(task, type, refresh, opts = {}) {
     });
 }
 
-const EXPORT_STRIP_KEYS = ['id', 'last_run', 'last_response', 'created', 'running', 'source', 'handler', 'plugin_dir'];
+const EXPORT_STRIP_KEYS = ['id', 'last_run', 'last_response', 'created', 'running', 'source', 'handler', 'plugin_dir', 'watch_state', 'watch_live'];
 
 function buildTaskExport(task) {
     const clean = { ...task };
@@ -595,7 +650,13 @@ export function bindActions(rootEl, getAll, refresh) {
             if (item) openEditor(item, item.type || (item.heartbeat ? 'heartbeat' : 'task'), refresh);
         } else if (action === 'run') {
             if (!item || !confirm(`Run "${item.name}" now?`)) return;
-            try { await runTask(id); ui.showToast(`Running: ${item.name}`, 'success'); await refresh(); }
+            try {
+                const res = await runTask(id);
+                // a run that was refused answers 200 with why (already running, a watcher switched off)
+                if (res && res.success === false && res.error) ui.showToast(res.error, 'error');
+                else ui.showToast(item.type === 'watch' ? `Looked: ${item.name}` : `Running: ${item.name}`, 'success');
+                await refresh();
+            }
             catch { ui.showToast('Run failed', 'error'); }
         } else if (action === 'cancel') {
             if (!item) return;

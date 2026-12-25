@@ -111,7 +111,7 @@ TOPIC → DOC:
 - Appearance — themes, fonts, scenes, motion: APPEARANCE.md
 - Memory — the Mind Palace (default engine, scopes memory + people, user/memory/mind.db), Self sheet: MEMORY.md
 - Library (knowledge): KNOWLEDGE.md · Goals: GOALS.md · Entities/contacts: PEOPLE.md · Feature list: SELF.md
-- Triggers — heartbeat, scheduled tasks: CONTINUITY.md · daemons, webhooks: DAEMONS-WEBHOOKS.md
+- Triggers — heartbeat, scheduled tasks: CONTINUITY.md · daemons, webhooks: DAEMONS-WEBHOOKS.md · watchers (a tool on a loop until its answer changes): WATCHERS.md
 - Agents (background workers): AGENTS.md
 - Plugins — install, enable, store: PLUGINS.md · authoring: plugin-author/README.md · signing: SIGNING.md
 - Privacy, vault, private chats: PRIVACY.md

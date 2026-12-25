@@ -22,6 +22,7 @@ Settings > Devices page can.
 """
 import json
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,15 @@ def get_tools():
         else:
             device['description'] = 'Device name' + (f", one of: {', '.join(names[:FLEET_MAX])}, ..." if names else '')
     return tools
+
+
+_STAMP = re.compile(r'^\[\d{1,2}:\d{2} [AP]M\] ')
+
+
+def unstamped(text):
+    """An answer without the time of day _stamp put in front of it: for a
+    reader that compares two answers (a watcher: core/continuity/watchers.py)."""
+    return _STAMP.sub('', text, count=1) if isinstance(text, str) else text
 
 
 def _stamp(res):

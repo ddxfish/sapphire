@@ -1142,6 +1142,9 @@ class FunctionManager:
                 continue
             cat = str(tool.get('category') or category or plugin_name or module_name)
             meta[name] = {'category': cat, 'writes': bool(tool.get('writes')),
+                          # a tool that writes and may still be run on a loop by a watcher: what it
+                          # does is its argument (a shell command). core/continuity/watchers.py
+                          'watchable': bool(tool.get('watchable')),
                           'module': module_name, 'plugin': plugin_name or '',
                           'class': tool.get('class') if isinstance(tool.get('class'), str) else None,
                           'dynamic': bool(dynamic),

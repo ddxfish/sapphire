@@ -371,4 +371,4 @@ DAEMONS:
 - Filters: rows, all AND'd; comma = any-of; key suffixes _not and _contains
 - Replies are implicit: daemons always respond back to their source platform
 - Use scopes to isolate daemon memory from personal chats
-- Full trigger surface: Triggers → Heartbeat / Scheduled / Daemons / Realtime / Webhooks (docs/CONTINUITY.md, docs/DAEMONS-WEBHOOKS.md)
+- Full trigger surface: Triggers → Heartbeat / Scheduled / Daemons / Realtime / Webhooks / Watchers (docs/CONTINUITY.md, docs/DAEMONS-WEBHOOKS.md, docs/WATCHERS.md)

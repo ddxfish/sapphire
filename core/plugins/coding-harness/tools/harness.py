@@ -146,6 +146,7 @@ TOOLS = [
         "type": "function",
         "class": "system",
         "writes": True,
+        "watchable": True,
         "category": "system",
         "is_local": True,
         "function": {

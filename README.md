@@ -68,6 +68,7 @@ Hey I'm Chris, a solo dev with a burning passion for this project. Sapphire is a
 
 **Platform**
 - **Daemons & Webhooks** - [DAEMONS-WEBHOOKS.md](docs/DAEMONS-WEBHOOKS.md) Background listeners and HTTP triggers for any external service.
+- **Watchers** - [WATCHERS.md](docs/WATCHERS.md) One of her tools on a loop, no AI: she is told the moment its answer changes.
 - **Heartbeat** - [CONTINUITY.md](docs/CONTINUITY.md) Run in continuous mode with goals. Morning greetings, dream mode, alarms, random check-ins.
 - **Agents** - [AGENTS.md](docs/AGENTS.md) Spawn background AI workers that report back when done.
 - **Chat Room** - [CHAT-ROOM.md](docs/CHAT-ROOM.md) Group chat with several personas, other Sapphires, or an outside AI at the door.

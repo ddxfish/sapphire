@@ -1,0 +1,207 @@
+"""Watch tools - she hands a tool call to a loop and is told when its answer changes.
+
+`watch` starts a watcher on the chat this turn runs in: one of the tools she
+has now, with the arguments she gives, looked at every so many seconds with no
+model in sight. When the answer changes she gets ONE turn in this chat saying
+what changed. `watchers` lists hers and ends one.
+
+The loop, what "changed" means and what is kept are core/continuity/watchers.py.
+This file is the door from a turn: it reads the caller's chat and tools, looks
+ONCE at once (so a wrong argument is an answer now, not a watcher that fails in
+the dark), and makes the task.
+"""
+import logging
+from datetime import timedelta
+
+logger = logging.getLogger(__name__)
+
+ENABLED = True
+EMOJI = "\U0001F441"
+TOOL_CATEGORY = 'agents'
+AVAILABLE_FUNCTIONS = ['watch', 'watchers']
+
+TOOLS = [
+    {
+        "type": "function",
+        "class": "shape",
+        "writes": True,
+        "is_local": True,
+        "function": {
+            "name": "watch",
+            "description": (
+                "Leave one of your tools that READS running on a loop in the background and be told in this chat when "
+                "its answer changes: a command's output, a device's status, a page. Use it instead of calling the tool "
+                "again and again. when='changes' (default) reports any difference, so pick a call whose answer holds "
+                "still until the thing happens; 'contains' / 'gone' report when `text` appears in / leaves the answer. "
+                "It ends after `reports` reports or `minutes`, whichever comes first. The tool runs at every look: a "
+                "shell command must only read."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool": {"type": "string", "description": "A tool you have now"},
+                    "params": {"type": "string", "description": "Its arguments as a JSON object, e.g. {\"command\": \"tail -n 3 build.log\"}"},
+                    "when": {"type": "string", "enum": ["changes", "contains", "gone"]},
+                    "text": {"type": "string", "description": "For contains / gone"},
+                    "every": {"type": "integer", "description": "Seconds between looks, 10 to 3600 (default 30)"},
+                    "minutes": {"type": "integer", "description": "How long to watch, 1 to 60 (default 15)"},
+                    "reports": {"type": "integer", "description": "Changes to report before it ends, 1 to 10 (default 1)"},
+                    "note": {"type": "string", "description": "A line to yourself, given back with each report"},
+                    "aloud": {"type": "boolean", "description": "Say your answer to a report on the speakers"}
+                },
+                "required": ["tool"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "class": "shape",
+        "writes": True,
+        "is_local": True,
+        "function": {
+            "name": "watchers",
+            "description": "Your running watchers. stop='<id>' ends one.",
+            "parameters": {
+                "type": "object",
+                "properties": {"stop": {"type": "string", "description": "A watcher's id"}},
+                "required": []
+            }
+        }
+    },
+]
+
+PRIVATE_CHAT_MSG = ("Nothing is being watched: this chat is private, and what a watcher looks at is kept in the task "
+                    "file, which is not encrypted. Call the tool yourself when you want to know, or ask again from an "
+                    "ordinary chat.")
+
+
+def _chat() -> str:
+    """The chat THIS turn runs in ('' on a turn with no chat)."""
+    try:
+        from core.api_fastapi import get_system
+        return get_system().llm_chat.session_manager._effective_chat_name() or ''
+    except Exception:
+        return ''
+
+
+def _mine(system, watchers, shown=True) -> list:
+    """The acting person's own running watchers that she started. shown=True:
+    only the ones she may be TOLD of from here - not one whose chat is private
+    or sealed now (its name would be said in this chat, to this chat's model),
+    nor one an API key's turn cannot see. The cap counts them all."""
+    from core import acting
+    from core.continuity.scheduler import task_type
+    me = acting.person()
+    return [t for t in system.continuity_scheduler.list_tasks()
+            if task_type(t) == 'watch' and t.get('source') == watchers.HERS and t.get('enabled', True)
+            and (me is None or acting.task_owner(t) == me)
+            and not (shown and watchers.chat_refusal(system, str(t.get('chat_target') or '')))]
+
+
+def _line(task, watchers) -> str:
+    config = task.get('trigger_config') or {}
+    ends = watchers.until(task)
+    live = task.get('watch_live') or {}
+    return (f"{task['id'][:8]}  {watchers._call(config)}  {config.get('when')}"
+            + (f" \"{config.get('text')}\"" if config.get('text') else '')
+            + f", every {config.get('every')} s, in '{task.get('chat_target')}'"
+            + (f", until {watchers._clock(ends)}" if ends else '')
+            + (f"  [{live['words']}]" if live.get('words') else ''))
+
+
+def _start(a, system):
+    from core.chat.function_manager import turn_tools
+    from core.continuity import watchers
+    from functions.schedule_tool import _private_chat
+    if _private_chat():
+        return PRIVATE_CHAT_MSG, False
+    scheduler = system.continuity_scheduler
+    chat = _chat()
+    if not chat:
+        return "This turn has no chat a watcher could report to.", False
+    tool = str(a.get('tool') or '').strip()
+    given = turn_tools.get()
+    if given is None:
+        given = set(system.llm_chat.function_manager.tools_here())
+    if tool not in given:
+        return f"'{tool}' is not one of your tools in this chat, so it cannot be watched here.", False
+    if len(_mine(system, watchers, shown=False)) >= watchers.HERS_MAX:
+        return (f"You have {watchers.HERS_MAX} watchers running, the most at once. "
+                "End one first: watchers() lists them."), False
+
+    least, most, unasked = watchers.HERS_MINUTES
+    ends = watchers._now() + timedelta(minutes=watchers._int(a.get('minutes'), least, most, unasked))
+    least, most, unasked = watchers.HERS_REPORTS
+    task = {
+        "type": "watch", "chat_target": chat, "source": watchers.HERS, "emoji": EMOJI,
+        "initial_message": str(a.get('note') or '').strip()[:500],
+        "trigger_config": {
+            "tool": tool, "params": a.get('params'), "when": a.get('when'), "text": a.get('text'),
+            "every": watchers._int(a.get('every'), watchers.EVERY_MIN, watchers.HERS_EVERY_MAX, watchers.EVERY_DEFAULT),
+            "reports": watchers._int(a.get('reports'), least, most, unasked),
+            "speak": a.get('aloud') is True, "until": ends.isoformat(),
+        },
+    }
+    try:
+        task["trigger_config"] = config = watchers.check(system, task)
+    except ValueError as e:
+        return f"Nothing is being watched: {e}", False
+
+    # One look now, the way every later look will run. A wrong argument or a
+    # tool that fails is told here, and what it answers is where the watch starts.
+    kind, text = watchers.look(system, task)
+    if kind != 'ok':
+        return f"Nothing is being watched: the first look did not work.\n{text}", False
+    state = {'seen': watchers.mark(text)}
+    if config['when'] != 'changes':
+        if watchers._is_met(config, text):
+            is_now = "already contains" if config['when'] == 'contains' else "does not contain"
+            return (f"Nothing is being watched: the answer {is_now} \"{config['text']}\" right now.\n"
+                    f"{watchers._cut(text, watchers.SHOWN_BEFORE)}"), True
+        state['met'] = False
+
+    task["name"] = watchers._call(config)[:60]
+    try:
+        made = scheduler.create_task(task, trusted=True)        # trusted: "she started this one" (its source) is hers to say
+    except ValueError as e:
+        return f"Nothing is being watched: {e}", False
+    scheduler.watchers.adopt(made['id'], text, state, config['every'])
+    waits = {'changes': 'that changes', 'contains': f"it contains \"{config['text']}\"",
+             'gone': f"\"{config['text']}\" is gone from it"}[config['when']]
+    return (f"Watching {watchers._call(config)} every {config['every']} s until {watchers._clock(ends)} "
+            f"(id {made['id'][:8]}). You will be told in this chat when {waits}; nothing more to do until then.\n"
+            f"Right now it answers:\n{watchers._cut(text, watchers.SHOWN_BEFORE)}"), True
+
+
+def _list_or_stop(a, system):
+    from core.continuity import watchers
+    scheduler = system.continuity_scheduler
+    mine = _mine(system, watchers)
+    stop = str(a.get('stop') or '').strip().lower()
+    if stop:
+        hits = [t for t in mine if t['id'].lower().startswith(stop)]
+        if len(hits) != 1:
+            return (f"No watcher of yours has the id '{stop}'." if not hits
+                    else f"'{stop}' fits {len(hits)} watchers: give more of the id."), False
+        scheduler.delete_task(hits[0]['id'])
+        return f"Ended: {_line(hits[0], watchers)}", True
+    if not mine:
+        return "You have no watchers running.", True
+    return "Your watchers:\n" + "\n".join(_line(t, watchers) for t in mine), True
+
+
+def execute(function_name, arguments, config_obj=None):
+    a = arguments if isinstance(arguments, dict) else {}
+    try:
+        from core.api_fastapi import get_system
+        system = get_system()
+        if not system or not getattr(system, 'continuity_scheduler', None):
+            return "Watchers are not up yet. Is Sapphire fully started?", False
+        if function_name == 'watch':
+            return _start(a, system)
+        if function_name == 'watchers':
+            return _list_or_stop(a, system)
+        return f"Unknown function: {function_name}", False
+    except Exception as e:
+        logger.error(f"{function_name} failed: {type(e).__name__}: {e}", exc_info=True)
+        return f"{function_name} failed: {type(e).__name__}", False
