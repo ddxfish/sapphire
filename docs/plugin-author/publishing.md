@@ -59,6 +59,17 @@ Every plugin submitted to the store **must** include a `README.md` at the repo r
 
 A plugin without a README will not be approved for the store.
 
+### Your plugin's own license
+
+Sapphire is under the AGPL-3.0, and a plugin runs inside it and imports its code (`core`, and other plugins as `plugins.<name>`). So publish your plugin under a license that is compatible with the AGPL-3.0. MIT, BSD, Apache 2.0 and the AGPL-3.0 itself are the usual ones.
+
+- Your own files stay under the license you chose, and anyone may take them on those terms.
+- Run inside Sapphire, the whole (Sapphire with your plugin) is under the AGPL-3.0.
+- A license that is not compatible with the AGPL-3.0 (a closed one, a non-commercial one) cannot be used for a plugin that imports Sapphire's code.
+- The same holds for an add-on to a shipped plugin: one that names it in `requires_plugins` and imports from it, as a robot's add-on does with Robotics.
+
+Put a `LICENSE` file in your repo. With none, nobody may use your plugin at all. Plugins that ship in Sapphire's own repository (`core/plugins/`) carry no license file: they are part of Sapphire and under its AGPL-3.0.
+
 ### Third-party code and licensing
 
 If your plugin includes code from other projects (libraries, snippets, modules), you **must** respect the original license. Include the relevant license file or attribution in your repo. Common requirements:
@@ -206,6 +217,7 @@ Before submitting, verify:
 - [ ] Tested locally in `user/plugins/` with sideloading enabled
 - [ ] No secrets, credentials, or API keys committed to the repo
 - [ ] `README.md` included with description, setup instructions, and usage
+- [ ] A `LICENSE` file, under a license compatible with the AGPL-3.0 (MIT, BSD, Apache 2.0, AGPL-3.0)
 - [ ] Third-party code properly licensed and attributed
 
 ---
@@ -333,4 +345,4 @@ Ask Sapphire: "What's the weather in Tokyo?"
 - `plugin.sig` rule: ship one only if it verifies — signed by you with a key on the central authorized list. A sig matching no trusted key, or any file edited after signing, shows as TAMPERED and always blocks (worse than unsigned). Forked a signed plugin: delete its `plugin.sig`.
 - Test path: copy to `user/plugins/{name}/`, Rescan + enable in Settings > Plugins, unsigned plugins allowed (banner switch) unless verified-author signed.
 - Updates: push to GitHub, then edit your existing store listing's version; users reinstall to update.
-- Repos must be public; no secrets committed; third-party code needs license compliance (GPL is copyleft — the whole plugin becomes GPL).
+- Repos must be public; no secrets committed; third-party code needs license compliance (GPL is copyleft — the whole plugin becomes GPL). The plugin's own license: any that is compatible with AGPL-3.0 (MIT, BSD, Apache 2.0, AGPL-3.0), in a `LICENSE` file; it imports Sapphire's code, so run inside Sapphire the whole is AGPL-3.0, and a closed or non-commercial license cannot be used. Plugins in `core/plugins/` carry no license file (they are Sapphire's, AGPL-3.0).

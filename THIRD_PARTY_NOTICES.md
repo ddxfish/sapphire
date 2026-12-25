@@ -9,6 +9,7 @@ Sapphire is under the GNU AGPL v3 ([LICENSE](LICENSE)). It also carries, downloa
 | Highlight.js 11.9.0 + Atom One Dark theme | `interfaces/web/static/vendor/highlight*` | BSD 3-Clause |
 | SortableJS 1.15.2 | `interfaces/web/static/vendor/sortable.min.js` | MIT |
 | esptool-js 0.7.0 (pako 2.1.0 inlined) | `interfaces/web/static/vendor/esptool-js.bundle.js` | Apache 2.0; pako MIT + zlib |
+| Nav2 1.3.14 example settings and one behaviour tree, changed (each file says how) | `core/plugins/robotics/nav/nav2.yaml`, `core/plugins/robotics/nav/go_to.xml` | Apache 2.0 |
 
 Full texts: [`interfaces/web/static/vendor/THIRD-PARTY-LICENSES.txt`](interfaces/web/static/vendor/THIRD-PARTY-LICENSES.txt).
 
@@ -23,6 +24,7 @@ Nothing below is in this repository. Each is fetched on first use into your own 
 | What | Used for | License |
 |---|---|---|
 | Kokoro-82M and its voices | speech | Apache 2.0 |
+| ROS 2 Jazzy and Nav2, as packaged by RoboStack and conda-forge (the Robotics plugin's own environment, built when you ask for it) | a robot's go-to | Apache 2.0, BSD 3-Clause and MIT for what the plugin runs; about 480 packages in all, each under its own, system libraries under the LGPL and the GPL among them |
 | Whisper models (via faster-whisper) | speech to text | MIT |
 | Silero VAD | voice activity | MIT |
 | nomic-embed-text-v1.5, nomic-embed-vision-v1.5 | memory search, Mind Palace | Apache 2.0 |

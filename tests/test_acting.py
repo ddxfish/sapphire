@@ -710,6 +710,7 @@ BARE_FOR_GOOD = {
     # imported by the maker's child process too (its cli.py), which has no
     # `core` on its path; the one thread it starts here only relays progress
     'core/plugins/wakeword-maker/wakeword_maker/jobs.py': 1,
+    'core/plugins/robotics/nav/bridge.py': 1,                          # a child process in the plugin's own environment (ROS): no `core` on its path
 }
 BARE_STILL = {}                        # not converted yet: empty since the shipped plugins were done
 

@@ -530,6 +530,16 @@
   "sapphire.py::VoiceChatSystem._processing_locks": "PERSON person -> the lock of their one blocking turn (the REST and wake-word doors)",
   "sapphire.py::VoiceChatSystem._voices_held": "HOUSE voice engine keys kept running beside the one in use (hold_voice: the video maker speaks a film); the install's engines, forgotten at restart",
   "sapphire.py::_restart_requested": "HOUSE app restart flag (scout-read 2026-12-05)",
-  "sapphire.py::_shutdown_requested": "HOUSE app shutdown flag (scout-read 2026-12-05)"
+  "sapphire.py::_shutdown_requested": "HOUSE app shutdown flag (scout-read 2026-12-05)",
+  "core/plugins/robotics/daemon.py::_fleet": "HOUSE the fleet module this daemon started, kept so that stop() ends that one",
+  "core/plugins/robotics/fleet.py::_alive": "HOUSE whether the fleet's keeper runs",
+  "core/plugins/robotics/fleet.py::_loader": "HOUSE the plugin loader, handed in at start",
+  "core/plugins/robotics/fleet.py::_seen_at": "HOUSE when the device list was last matched to the fleet",
+  "core/plugins/robotics/nav/hub.py::car": "HOUSE a separate process (one per robot): its one link to the body",
+  "core/plugins/robotics/nav/hub.py::driver": "HOUSE a separate process: which program drives the body now",
+  "core/plugins/robotics/nav/hub.py::killed": "HOUSE a separate process: the body is stopped until a person frees it",
+  "core/plugins/robotics/nav/hub.py::told": "HOUSE a separate process: the status line last sent to its clients",
+  "core/plugins/robotics/nav/hub.py::why": "HOUSE a separate process: the reason for the stop",
+  "core/plugins/robotics/nav/run.py::procs": "HOUSE a separate process: the navigator's child programs for one robot"
  }
 }

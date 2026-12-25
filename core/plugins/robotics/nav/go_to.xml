@@ -1,0 +1,59 @@
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Derived from navigation2 1.3.14 (ROS 2 Jazzy), nav2_bt_navigator/behavior_trees/
+  navigate_to_pose_w_replanning_and_recovery.xml, by the Nav2 contributors, under the Apache License 2.0.
+  This file stays under that licence, whatever the rest of this folder is under; its full text is in this
+  repository at interfaces/web/static/vendor/THIRD-PARTY-LICENSES.txt.
+  Changed here: Spin and BackUp are taken out of the recovery, it retries 3 times where Nav2 retries 6,
+  and it waits 2 seconds where Nav2 waits 5. Why:
+
+  A go-to for a body that Sapphire sends: Nav2's own "navigate to pose with replanning and recovery", with
+  two things taken out of what it does when it is stuck.
+    Spin: it always turns a quarter turn LEFT, whichever way out lies: in a small room that was three
+          quarter turns to face right (2026-12-24). The controller turns on the spot by itself where a path asks it.
+    BackUp: a body that is blind behind never backs up, so each try stood for ten seconds and failed.
+  What is left: clear both cost maps, wait two seconds, plan again; three rounds, then the go-to fails and the
+  errand says so (a spot that cannot be reached is said in about ten seconds, not in minutes).
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="3" name="NavigateRecovery">
+      <PipelineSequence name="NavigateWithReplanning">
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            <Sequence>
+              <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </Sequence>
+          </RecoveryNode>
+        </RateController>
+        <RecoveryNode number_of_retries="1" name="FollowPath">
+          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+          <Sequence>
+            <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </Sequence>
+        </RecoveryNode>
+      </PipelineSequence>
+      <Sequence>
+        <Fallback>
+          <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+          <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
+        </Fallback>
+        <ReactiveFallback name="RecoveryFallback">
+          <GoalUpdated/>
+          <RoundRobin name="RecoveryActions">
+            <Sequence name="ClearingActions">
+              <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+              <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </Sequence>
+            <Wait wait_duration="2.0"/>
+          </RoundRobin>
+        </ReactiveFallback>
+      </Sequence>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,49 @@
+{
+    "name": "robotics",
+    "display_name": "Robotics",
+    "short_display_name": "Robotics",
+    "version": "0.2.1",
+    "icon": "🤖",
+    "author": "sapphire",
+    "url": "https://sapphireblue.dev",
+    "priority": 60,
+    "description": "Sapphire's robots: a map of the house, named places, drive by hand from the page, and go-to with ROS 2 and Nav2. Each make of robot is an add-on plugin.",
+    "platforms": ["linux"],
+    "environment": {
+        "python": "3.12",
+        "conda": ["ros-jazzy-ros-base", "ros-jazzy-nav2-map-server", "ros-jazzy-nav2-planner", "ros-jazzy-nav2-navfn-planner",
+                  "ros-jazzy-nav2-controller", "ros-jazzy-nav2-mppi-controller", "ros-jazzy-nav2-smoother", "ros-jazzy-nav2-behaviors",
+                  "ros-jazzy-nav2-bt-navigator", "ros-jazzy-nav2-behavior-tree", "ros-jazzy-nav2-velocity-smoother",
+                  "ros-jazzy-nav2-collision-monitor", "ros-jazzy-nav2-lifecycle-manager", "ros-jazzy-nav2-costmap-2d", "ros-jazzy-nav2-msgs",
+                  "numpy", "scipy"],
+        "channels": ["robostack-jazzy", "conda-forge"]
+    },
+    "capabilities": {
+        "daemon": {"entry": "daemon.py"},
+        "agents": [
+            {
+                "kind": "robot_errand",
+                "label": "Robot errand",
+                "icon": "🤖",
+                "description": "one trip of a robot to a named place; reports when it has arrived or why it could not. Start it with the robot's own device action (drive, go), not by hand",
+                "module": "agent_kind.py",
+                "cloud": false,
+                "conversational": false,
+                "spawn_schema": [
+                    {"key": "robot", "type": "string", "label": "Robot", "help": "the robot's device name"},
+                    {"key": "place", "type": "string", "label": "Place", "help": "a place it knows by name"},
+                    {"key": "face", "type": "string", "label": "Facing", "help": "north, south, east, west; empty = as the place was marked"}
+                ],
+                "names": ["Errand", "Courier", "Runner"]
+            }
+        ],
+        "routes": [
+            {"method": "GET", "path": "robots", "handler": "routes/api.py:robots", "live": true, "class": "devices"},
+            {"method": "GET", "path": "map/{robot}", "handler": "routes/api.py:map_picture", "media": true, "class": "devices"},
+            {"method": "GET", "path": "mapinfo/{robot}", "handler": "routes/api.py:map_info", "live": true, "class": "devices"},
+            {"method": "POST", "path": "power", "handler": "routes/api.py:power", "class": "devices"}
+        ],
+        "sockets": [{"path": "live", "handler": "routes/live.py:live"}],
+        "app": {"label": "Robotics", "icon": "🤖", "description": "Drive, map and send your robots"}
+    }
+}

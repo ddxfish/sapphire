@@ -93,6 +93,8 @@
   "core/continuity/scheduler.py::ContinuityScheduler._log_activity": "continuity_task_starting continuity_task_complete continuity_task_skipped continuity_task_error",
   "sapphire.py::VoiceChatSystem.__init__": "system_warning",
   "core/notify.py::_tell_the_others": "notification_read notification_gone",
-  "core/plugins/social/engine.py::_images_for": "not the bus: drop.publish uploads a picture for a post"
+  "core/plugins/social/engine.py::_images_for": "not the bus: drop.publish uploads a picture for a post",
+  "core/plugins/robotics/nav/bridge.py::Bridge.scan": "not the bus: ROS publishers (the lidar turn and the odometry) in the navigator's own process",
+  "core/plugins/robotics/nav/bridge.py::Bridge.slow": "not the bus: a ROS publisher (Nav2's speed limit) in the navigator's own process"
  }
 }
