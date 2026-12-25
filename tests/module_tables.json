@@ -237,6 +237,7 @@
   "core/notify.py::_repairs": "HOUSE (scout-read 2026-12-04, not re-read by Claude)",
   "core/notify.py::_rows": "PERSON rows by a random id. A row's owner is written on it (`person`; no key = the house's, which everyone sees): a re-fire matches the key AND the owner, each person lists and handles their own and the house's. One SYSTEM file",
   "core/notify.py::_watch": "RANDOM notification row id (uuid) (scout-read 2026-12-04, not re-read by Claude)",
+  "core/oauth_client.py::_pending": "PERSON keyed by acting person, data folder, consumer and account. Browser consent and device codes are bound to the initiating session.",
   "core/perception.py::_inbox": "PERSON keyed (person, chat name) since rung 4-5",
   "core/person.py::_cache": "HOUSE keyed by the FILE it speaks for",
   "core/personas/persona_manager.py::PersonaManager._personas": "PERSON a person's own (layered items, rung 3)",
