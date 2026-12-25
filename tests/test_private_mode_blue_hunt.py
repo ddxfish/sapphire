@@ -737,7 +737,7 @@ def test_a_chat_with_a_live_call_is_not_made_private_and_a_call_is_not_served_in
 
 def test_the_two_gates_that_failed_open_fail_closed():
     wake = (ROOT / 'core/wakeword/wake_detector.py').read_text(encoding='utf-8')
-    block = wake[wake.index("gate = _stt_gate_for(self.system)"):][:700]
+    block = wake[wake.index("gate = _hearing_gate()"):][:700]
     assert "gate = ''" not in block and 'could not be checked' in block
     listen = (ROOT / 'core/stt/listen.py').read_text(encoding='utf-8')
     assert "return ''" not in listen[listen.index("return _stt_gate_for(system)"):][:300]

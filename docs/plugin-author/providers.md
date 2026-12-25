@@ -103,6 +103,17 @@ Each key is a system name (`tts`, `stt`, `embedding`, `llm`):
 
 Extra fields are passed through to the registry as metadata and available via `registry.get_entry(key)`.
 
+**A local provider that sends to a server the person names** (a worker on another computer, a pairing string) also tells the gate where: a `servers()` on its class, a `@staticmethod` returning every address it would send to with the settings as they are. One address off this machine and its network (LAN, Tailscale) and a private chat refuses the provider, as it refuses a cloud one. A provider that runs in this process needs none.
+
+```python
+class MyVoice(BaseTTSProvider):
+    @staticmethod
+    def servers() -> list:
+        return [s for s in (settings().get('server'), settings().get('fallback')) if s]
+```
+
+**Holding a voice engine beside hers** (`system.hold_voice(key, on=True, holder='<your plugin name>')`): give your plugin's name as `holder`. The engine runs while anyone holds it, another holder letting go does not take it from you, and what you held is let go when your plugin is switched off or removed.
+
 > **Privacy gate:** in a private chat (the 🔒 padlock), Sapphire refuses to
 > transcribe through a non-local STT provider or speak through a non-local
 > TTS provider — the user's voice / response text would leave the machine.
@@ -319,7 +330,8 @@ class MyDecider(BaseDecider):
 
 - The class must subclass `BaseDecider` (anything else is refused at registration), and its key must not start with `llm:` (that prefix is the LLM page's ⚖ engines).
 - Build answers with `finish()`: it derives the pick, the expected score and the top probability from YOUR probabilities, so every engine answers in one shape.
-- `url()` decides privacy: a private chat's state never goes to a URL off this machine and its network. In-process (`''`) is always allowed.
+- Privacy: a private chat's state never goes to a far decider. Yours is far when `url()` is off this machine and its network, **and also when your manifest does not say `"is_local": true`**. Declare `is_local` only for a decider that runs here (in this process, or at a `url()` on this machine or its network); one that calls a cloud API from `decide()` leaves it out.
+- Build each answer with `core.decisions.base.finish(q, probs=..., p_true=...)`. It gives None when there is no probability: leave that question out. Anything not in the answer shape is dropped at the door.
 - The registry builds your class with no arguments, and the active one is looked up at every call: a reload of your plugin keeps the user's choice, with no restart.
 
 ## Settings Integration

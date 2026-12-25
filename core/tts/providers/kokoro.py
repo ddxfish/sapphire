@@ -85,6 +85,12 @@ class KokoroTTSProvider(BaseTTSProvider):
     fallback_server = property(lambda self: (config.TTS_FALLBACK_SERVER or '').strip())
     fallback_timeout = property(lambda self: config.TTS_FALLBACK_TIMEOUT)
 
+    @staticmethod
+    def servers() -> list:
+        """Every server her words can be sent to with the settings as they are
+        (the voice privacy gate asks: core/voice_privacy.far_servers)."""
+        return [s for s in (config.TTS_PRIMARY_SERVER, (config.TTS_FALLBACK_SERVER or '').strip()) if s]
+
     def __init__(self):
         self._doors = {}            # pairing string -> (session, base)
         self._ok = {}               # pairing string -> when it last answered: one TLS check per few seconds, not per sentence

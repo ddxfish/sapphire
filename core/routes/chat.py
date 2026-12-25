@@ -2460,6 +2460,19 @@ async def update_chat_settings(chat_name: str, request: Request, _=Depends(requi
                 raise HTTPException(
                     status_code=409,
                     detail="This chat is answering right now. Make it private once it has finished.")
+            # A chat room between two seats' turns is not "answering", and the
+            # rest of its round runs on brains built when the round began: a
+            # cloud seat went on answering in the room made private under it.
+            try:
+                from core import rooms
+                _round = (not _was) and rooms.in_a_round(chat_name)
+            except Exception as e:
+                logger.warning(f"round check before making a room private failed, refusing: {type(e).__name__}")
+                _round = True
+            if _round:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This room is in the middle of a round. Stop it, or let the round end, then make it private.")
 
         # A sealed vault name can't be stamped on ANY chat (store funnels
         # refuse too; this is the honest message). Name kept out of the

@@ -627,11 +627,14 @@ async def handle_transcribe(request: Request, audio: UploadFile = File(...), cha
         from core.stt.utterance import heard
         _private = _words_private(system, chat)
         utterance = await asyncio.to_thread(heard, contents, lane='browser', private=_private)
+        from core.voice_privacy import transcribe_for, HearingRefused
         try:
             transcribed_text = await asyncio.wait_for(
-                asyncio.to_thread(system.whisper_client.transcribe_file, temp_path),
+                asyncio.to_thread(transcribe_for, system, temp_path, lambda: _stt_gate_for(system, chat)),
                 timeout=90.0
             )
+        except HearingRefused as e:
+            raise HTTPException(status_code=403, detail=str(e))
         except asyncio.TimeoutError:
             logger.warning("Transcription timed out (90s) — model may be too slow on CPU")
             raise HTTPException(status_code=504, detail="Turning speech into text took too long. Try a smaller model or a lower beam size in Settings › STT.")

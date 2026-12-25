@@ -6,6 +6,13 @@ either leg, voice leaks where typing wouldn't. These gates consult the
 provider registries' existing `is_local` metadata (declared in code for core
 providers, in the manifest for plugin ones).
 
+`is_local` says what KIND of provider it is, not where it is pointed. A
+provider that sends to a server the person names (Kokoro's primary and
+fallback, a paired worker) also says which: a `servers()` on its class, every
+address it would send to. One of them off this machine and its network refuses
+a private chat like a cloud provider does (far_servers; the same `near_host`
+the LLM and embedder gates ask).
+
 Failure posture, deliberately asymmetric:
 - Chat-settings resolution failing → gate OPEN (a systemic settings error
   would break far more than voice; don't mute the whole app for it).
@@ -22,7 +29,27 @@ from core import acting
 logger = logging.getLogger(__name__)
 
 
-def _gate(chat_settings, get_registry, kind, what_leaks) -> str:
+def _judge(kind, what_leaks, key, entry) -> str:
+    """Why a private chat may not use this provider, or ''."""
+    if entry.get('is_local', False):
+        far = far_servers(entry)
+        if not far:
+            return ''
+        return (f"Private chat — the {kind} provider '{key}' is set to a server that is not on this "
+                f"machine or its network ({', '.join(far)}), so {what_leaks} would leave. Point it at "
+                f"a server here in Settings, or use text.")
+    return (f"Private chat — {kind} provider '{key}' is not local, so "
+            f"{what_leaks} would leave this machine. Switch to a local "
+            f"{kind} provider in Settings, or use text.")
+
+
+def _gate(chat_settings, get_registry, kind, what_leaks, live=None) -> str:
+    """`live`: a callable giving the provider INSTANCE in use right now, or
+    None. The setting names the provider; a switch swaps the instance first
+    and writes the setting once the new one is ready, so for those seconds
+    the setting still said "local" while a cloud provider did the work. Both
+    are judged; an instance the registry does not know (a test double, the
+    null provider) is nobody's."""
     try:
         if not (chat_settings or {}).get('private_chat'):
             return ''
@@ -31,19 +58,60 @@ def _gate(chat_settings, get_registry, kind, what_leaks) -> str:
     try:
         registry = get_registry()
         key = registry.get_active_key()
-        if not key or key == 'none':
-            return ''   # provider disabled — nothing to leak
         registry.get_all()   # triggers lazy core registration
-        entry = registry.get_entry(key) or {}
-        if entry.get('is_local', False):
-            return ''
-        return (f"Private chat — {kind} provider '{key}' is not local, so "
-                f"{what_leaks} would leave this machine. Switch to a local "
-                f"{kind} provider in Settings, or use text.")
+        if key and key != 'none':       # (disabled: nothing of the setting's to leak)
+            why = _judge(kind, what_leaks, key, registry.get_entry(key) or {})
+            if why:
+                return why
+        instance = live() if live is not None else None
+        if instance is not None:
+            for other in registry.get_keys():
+                entry = registry.get_entry(other) or {}
+                if other not in (key, 'none') and entry.get('class') is type(instance):
+                    return _judge(kind, what_leaks, other, entry)
+        return ''
     except Exception as e:
         logger.warning(f"[VOICE-PRIVACY] {kind} gate could not verify provider: {e}")
         return (f"Private chat — could not verify the {kind} provider is "
                 f"local; voice is disabled (fail-closed).")
+
+
+def _in_use(attr):
+    """The live STT client or TTS provider, or None when there is no system
+    to ask (boot, a test): then the setting is all there is to judge."""
+    def read():
+        try:
+            from core.api_fastapi import get_system
+            system = get_system()
+            return system.whisper_client if attr == 'stt' else getattr(system.tts, '_provider', None)
+        except Exception:
+            return None
+    return read
+
+
+def far_servers(entry) -> list:
+    """The hosts this provider would send to that are NOT this machine or its
+    network (LAN, Tailscale). A provider with no `servers()` runs in this
+    process: none. A server setting that cannot be read is named as far: the
+    caller's except turns anything raised here into a refusal too."""
+    where = getattr((entry or {}).get('class'), 'servers', None)
+    if not callable(where):
+        return []
+    from urllib.parse import urlsplit
+    from core import worker_door
+    from core.chat.llm_providers.openai_compat import near_host
+    far = []
+    for server in where() or []:
+        url = str(server or '').strip()
+        if not url:
+            continue
+        if worker_door.is_pairing(url):
+            url = worker_door.parse(url)[0]         # its address: the key and the pin stay out of any words
+        elif '://' not in url:
+            url = 'http://' + url
+        if not near_host(url):
+            far.append(urlsplit(url).hostname or 'an address that could not be read')
+    return far
 
 
 def stt_gate_reason(chat_settings) -> str:
@@ -52,7 +120,35 @@ def stt_gate_reason(chat_settings) -> str:
     def _reg():
         from core.stt.providers import stt_registry
         return stt_registry
-    return _gate(chat_settings, _reg, 'STT', 'your voice audio')
+    return _gate(chat_settings, _reg, 'STT', 'your voice audio', live=_in_use('stt'))
+
+
+class HearingRefused(Exception):
+    """A recording may not be transcribed for the chat its words are for.
+    str() is why, in words for the person."""
+
+
+def transcribe_for(system, path, gate):
+    """THE call to the transcriber for a hearing lane: the wake word, the mic
+    button, a satellite, her listen tools. `gate` is the lane's own privacy
+    ask (which chat are these words for?), a callable giving '' or why not.
+
+    It is asked HERE, the moment before the audio is handed over, whatever the
+    lane asked before it opened the microphone. Seconds to a minute and a half
+    pass between the two: the person finishing a sentence, her own voice
+    ending first. A private chat opened meanwhile, or a cloud transcriber
+    switched to, and the recording went out (the wake lane and the satellite's
+    listen had only the first ask; her own listen tool had both). A check that
+    cannot be made is a refusal. Raises HearingRefused; the transcriber's own
+    errors (STTFailed) pass through."""
+    try:
+        why = gate()
+    except Exception as e:
+        logger.warning(f"[VOICE-PRIVACY] the check before transcribing failed: {type(e).__name__}")
+        why = "the privacy of the chat these words are for could not be checked"
+    if why:
+        raise HearingRefused(why)
+    return system.whisper_client.transcribe_file(path)
 
 
 def tts_gate_reason(chat_settings=None) -> str:
@@ -74,7 +170,7 @@ def tts_gate_reason(chat_settings=None) -> str:
     def _reg():
         from core.tts.providers import tts_registry
         return tts_registry
-    return _gate(chat_settings, _reg, 'TTS', "the response text")
+    return _gate(chat_settings, _reg, 'TTS', "the response text", live=_in_use('tts'))
 
 
 def is_private(chat_settings=None):

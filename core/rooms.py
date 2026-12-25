@@ -1478,6 +1478,13 @@ def _rt(chat):
         return rt
 
 
+def in_a_round(chat) -> bool:
+    """Is a run of rounds going on in this room right now? Its seats' turns
+    were built (their models and tools picked) when their round began."""
+    rt = _rooms.get(_rk(chat))
+    return bool(rt is not None and rt.running)
+
+
 def state(chat):
     rt = _rooms.get(_rk(chat))
     try:
@@ -1599,7 +1606,10 @@ def _reader(rt):
         except queue.Empty:
             return
         try:
-            said, ok = voice.say(dev, text, chat_settings=settings_of(rt.chat), voice=v, speed=sp, pitch=pi)
+            # A room that cannot be read (sealed since the line was queued) is judged as private:
+            # None here meant "the chat on screen" to the speech gate, another chat's privacy.
+            said, ok = voice.say(dev, text, chat_settings=settings_of(rt.chat) or {'private_chat': True},
+                                 voice=v, speed=sp, pitch=pi)
             if not ok:
                 logger.warning(f"[ROOM] '{rt.chat}': a line was not read on {dev}: {said}")
         except Exception as e:

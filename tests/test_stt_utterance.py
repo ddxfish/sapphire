@@ -102,7 +102,7 @@ def test_device_lane_fires_post_stt_with_its_chat():
         data, _ = _wav_bytes(16000, seconds=0.2)
         with patch.object(voice, "_system", return_value=SimpleNamespace(whisper_client=stt)), \
              patch.object(hook_runner, "_privacy_resolver", resolver):
-            text, problem = voice.transcribe(data, chat="porch")
+            text, problem = voice.transcribe(data, chat="porch", gate=lambda: '')    # the lane's own privacy ask: an ordinary chat
     finally:
         hook_runner.unregister_plugin(PLUGIN)
     assert (text, problem) == ("LIGHTS OFF", "")

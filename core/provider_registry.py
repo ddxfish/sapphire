@@ -46,7 +46,7 @@ class BaseProviderRegistry:
             if key in self._core:
                 logger.warning(f"[{self.system_name}] Plugin '{plugin_name}' tried to register "
                               f"key '{key}' which is a core provider — skipping")
-                return
+                return False
             self._plugins[key] = {
                 'class': provider_class,
                 'display_name': display_name,
@@ -55,6 +55,7 @@ class BaseProviderRegistry:
             }
         logger.info(f"[{self.system_name}] Plugin provider registered: {key} ({display_name}) "
                     f"from {plugin_name}")
+        return True
 
     def unregister_plugin(self, plugin_name: str):
         """Remove all providers registered by a plugin."""

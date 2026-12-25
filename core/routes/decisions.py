@@ -62,10 +62,12 @@ async def decision_test(request: Request, _=Depends(require_login)):
         if image:
             a = ask('A picture.', {'q': {'type': 'choice', 'instructions': 'What colour is the image?',
                                          'options': {'red': '', 'green': '', 'blue': ''}}},
-                    images=[_swatch()], timeout=TEST_TIMEOUT, caller='settings-test', provider=provider)
+                    images=[_swatch()], timeout=TEST_TIMEOUT, caller='settings-test', provider=provider,
+                    private=False)                  # canned words, nobody's chat
             want = 'blue'
         else:
-            a = ask(TEST_STATE, {'q': TEST_Q}, timeout=TEST_TIMEOUT, caller='settings-test', provider=provider)
+            a = ask(TEST_STATE, {'q': TEST_Q}, timeout=TEST_TIMEOUT, caller='settings-test', provider=provider,
+                    private=False)
             want = 'eat'
         return a['q'], want, round((time.monotonic() - t0) * 1000)
     try:
@@ -99,7 +101,7 @@ async def decision_detect(request: Request, _=Depends(require_browser)):
         key = provider_registry.get_api_key(pk, conf)
     else:
         import config
+        from core.decisions import wire
         base = getattr(config, 'DECISION_API_URL', '') or ''
-        from core.credentials_manager import credentials
-        key = credentials.get_service_api_key('decision')
+        key = wire.manual_key(base)[0]          # the saved key goes only to the server it was saved for
     return await asyncio.to_thread(detect, base, key)

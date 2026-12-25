@@ -333,6 +333,7 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
     except provider_switch.SwitchInProgress as e:
         raise HTTPException(status_code=409, detail=str(e))
     switch_items, switch_key_of = [], {}
+    service_keys_saved = set()
     plain_wakeword_model = 'WAKE_WORD_ENABLED' in settings_dict and 'WAKEWORD_MODEL' in settings_dict
     for key, value in settings_dict.items():
         try:
@@ -340,6 +341,7 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
             # funnel with the single-key PUT — broadsword H11).
             if _store_service_key(key, value):
                 results.append({"key": key, "status": "success", "tier": "hot"})
+                service_keys_saved.add(key)
                 continue
             tier = settings.validate_tier(key)
             if (key == 'STT_ENABLED' and 'STT_PROVIDER' in settings_dict) or \
@@ -385,6 +387,7 @@ async def update_settings_batch(request: Request, _=Depends(require_login)):
     # the provider's init reads it.
     if persist and persisted_keys:
         settings.persist(persisted_keys)
+    _decision_key_saved(service_keys_saved)
     jobs = {}
     if switch_items:
         try:
@@ -534,6 +537,16 @@ def _store_service_key(key, value) -> bool:
     return False
 
 
+def _decision_key_saved(keys):
+    """The Decisions tab's key was saved (one of `keys`): it is tied to the
+    server the tab points at once the whole save has landed, and is sent there
+    only (core/decisions/wire.py). After the save, not at the key: the address
+    can be in the same save, behind it."""
+    if 'DECISION_API_KEY' in keys:
+        from core.decisions import wire
+        wire.key_saved()
+
+
 async def _guard_embedding_swap(settings, new_provider, confirmed: bool):
     """Server-side gate for an EMBEDDING_PROVIDER swap. The JS shows a
     count-of-affected confirmation dialog, but that gate is client-side only —
@@ -617,6 +630,7 @@ async def update_setting(key: str, request: Request, _=Depends(require_login)):
     # Same two rules the batch route applies (H11 / M-C9): service keys go
     # to credentials, an embedding swap must be confirmed.
     if _store_service_key(key, value):
+        _decision_key_saved({key})
         return {"status": "success", "key": key, "value": '••••••••', "tier": "hot", "persisted": True}
     if key == 'EMBEDDING_PROVIDER':
         await _guard_embedding_swap(settings, value, bool(data.get('confirm_embedding_swap')))

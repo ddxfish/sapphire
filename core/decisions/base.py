@@ -13,6 +13,7 @@
 # dialect. Spike + eval that shaped this: tmp/decisions/PLAN.md.
 import base64
 import json
+import math
 import re
 
 ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
@@ -113,18 +114,29 @@ def data_url(mime, b64) -> str:
 
 # ── answers ─────────────────────────────────────────────────────────────────
 
-def _f(x, default=0.0) -> float:
+def _p(x):
+    """A probability off the wire as a float from 0 to 1, or None when it is
+    not one (absent, text, NaN)."""
     try:
-        return float(x)
+        v = float(x)
     except (TypeError, ValueError):
-        return default
+        return None
+    return min(1.0, max(0.0, v)) if math.isfinite(v) else None
 
 
-def finish(q: dict, probs=None, p_true=None, confidence=None) -> dict:
-    """One Answer from what a dialect read off the wire. Our numbers come from
-    the probabilities, never from the server's own summary: the eval found
-    kev-4b's `score` is an expected value and d1-omni's the top level, and
-    kev's `confidence` is not its top probability.
+def finish(q: dict, probs=None, p_true=None, confidence=None):
+    """One Answer from what a dialect read off the wire, or None when the wire
+    gave no probability for this question. None is "no answer": the question is
+    left out, and a caller with nothing answered gets None from the door and
+    uses its own fallback. It is never a pick: a yes/no with no probability
+    used to be 0.5, which read as "yes", and a choice whose probabilities were
+    missing or keyed by other names took its FIRST option.
+
+    Our numbers come from the probabilities, never from the server's own
+    summary: the eval found kev-4b's `score` is an expected value and d1-omni's
+    the top level, and kev's `confidence` is not its top probability. So
+    `confidence` here IS the top probability (the argument is taken and not
+    used, for a plugin's dialect that still passes it).
 
       noul:   {'type', 'pick': bool, 'p_true', 'top_p', 'confidence'}
       choice: {'type', 'pick': key, 'probs': {key: p}, 'top_p', 'confidence'}
@@ -133,22 +145,39 @@ def finish(q: dict, probs=None, p_true=None, confidence=None) -> dict:
     """
     t = q['type']
     if t == 'noul':
-        p = min(1.0, max(0.0, _f(p_true, 0.5)))
+        p = _p(p_true)
+        if p is None:
+            return None
         top = max(p, 1 - p)
-        return {'type': t, 'pick': p >= 0.5, 'p_true': p, 'top_p': top,
-                'confidence': _f(confidence, top) if confidence is not None else top}
+        return {'type': t, 'pick': p >= 0.5, 'p_true': p, 'top_p': top, 'confidence': top}
+    probs = probs if isinstance(probs, dict) else {}
     if t == 'choice':
-        p = {k: _f((probs or {}).get(k)) for k in q['options']}
-        pick = max(p, key=p.get)
-        return {'type': t, 'pick': pick, 'probs': p, 'top_p': p[pick],
-                'confidence': _f(confidence, p[pick]) if confidence is not None else p[pick]}
-    n = len(q['levels'])
-    p = {i: _f((probs or {}).get(i, (probs or {}).get(str(i)))) for i in range(n)}
+        p = {k: _p(probs.get(k)) for k in q['options']}
+    else:
+        p = {i: _p(probs.get(i, probs.get(str(i)))) for i in range(len(q['levels']))}
+    if not any(v for v in p.values()):          # none of OUR options or levels was given a probability
+        return None
+    p = {k: v or 0.0 for k, v in p.items()}
     pick = max(p, key=p.get)
-    total = sum(p.values()) or 1.0
+    if t == 'choice':
+        return {'type': t, 'pick': pick, 'probs': p, 'top_p': p[pick], 'confidence': p[pick]}
     return {'type': t, 'pick': pick, 'label': q['levels'][pick], 'probs': p, 'top_p': p[pick],
-            'expected': sum(i * v for i, v in p.items()) / total,
-            'confidence': _f(confidence, p[pick]) if confidence is not None else p[pick]}
+            'expected': sum(i * v for i, v in p.items()) / sum(p.values()), 'confidence': p[pick]}
+
+
+def well_formed(q: dict, answer) -> bool:
+    """Is this an Answer to `q` in the shape finish() makes? A plugin's decider
+    hands back whatever it likes; a caller is only ever given these."""
+    if not isinstance(answer, dict) or answer.get('type') != q.get('type'):
+        return False
+    if _p(answer.get('top_p')) is None or _p(answer.get('confidence')) is None:
+        return False
+    if q['type'] == 'noul':
+        return isinstance(answer.get('pick'), bool) and _p(answer.get('p_true')) is not None
+    probs = answer.get('probs')
+    keys = set(q['options']) if q['type'] == 'choice' else set(range(len(q['levels'])))
+    return (isinstance(probs, dict) and bool(probs) and set(probs) <= keys and answer.get('pick') in keys
+            and all(_p(v) is not None for v in probs.values()))
 
 
 # ── the decider ─────────────────────────────────────────────────────────────
@@ -171,8 +200,8 @@ class BaseDecider:
 
     @property
     def is_far(self) -> bool:
-        """Do the state's words leave this machine and its network? A private
-        turn never reaches a far decider. No URL and no word = in-process;
+        """Do the state's words leave this machine and its network? Private
+        words never reach a far decider. No URL and no word = in-process;
         anything that cannot be told counts as far."""
         url = self.url()
         if not url:

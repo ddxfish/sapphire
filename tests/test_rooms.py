@@ -2172,3 +2172,91 @@ def test_a_long_room_sliding_past_the_load_window_is_no_edit(world, monkeypatch)
     assert len(rebuilt) == 1
     assert rooms._moved_on(['k4', 'k5'], ['k1', 'k2', 'k3', 'k4'], slid=True) and not rooms._moved_on(['k9'], ['k1', 'k2'], True)
     assert not rooms._moved_on(['k4', 'k5'], ['k1', 'k2', 'k3', 'k4'])     # below the window: a front line gone is a deletion
+
+
+def _sync_rig(world, monkeypatch, cap):
+    """A room's seat, its _sync, and a count of the rebuilds of her chat. cap: the
+    store's load window (None: a store that has none)."""
+    chat, a, b = _salon()
+    s_room = rooms.settings_of(chat)
+    _, room = rooms._room(chat)
+    seat = next(x for x in room['seats'] if x['id'] == a['id'])
+    sm = world.llm_chat.session_manager
+    rebuilt = []
+    real = sm.replace_messages
+    monkeypatch.setattr(sm, 'replace_messages', lambda c, m, **k: (rebuilt.append(c), real(c, m, **k))[1])
+    monkeypatch.setattr(type(sm), '_ROWS_LOAD_CAP', cap, raising=False)
+    row = lambda i, text='hi': {'role': 'user', 'content': text, 'speaker': 'room', 'name': 'Town', 'k': f'k{i}'}
+    return (lambda rows: rooms._sync(chat, s_room, room, seat, rows)), rebuilt, row
+
+
+def test_a_line_deleted_inside_a_full_window_as_it_slides_is_still_an_edit(world, monkeypatch):
+    """A room one line past the window: its oldest line slid off AND a line in
+    the middle was deleted, in one step. The slide is the room moving on; the
+    deletion is an edit, and her chat must follow it (she would remember a
+    line the person took back)."""
+    sync, rebuilt, row = _sync_rig(world, monkeypatch, cap=59)       # 9 rows (+50 slack) = a full window
+    rows = [row(i) for i in range(10)]
+    sync(rows)
+    rebuilt.clear()
+    slid_and_cut = [r for r in rows[1:] if r['k'] != 'k5'] + [row(10)]      # k0 off the front, k5 taken back
+    sync(slid_and_cut)
+    assert len(rebuilt) == 1
+    rebuilt.clear()
+    sync(slid_and_cut[1:] + [row(11)])                               # and the next plain slide is no edit
+    assert rebuilt == []
+
+
+def test_a_store_with_no_load_window_reads_a_front_line_gone_as_a_deletion(world, monkeypatch):
+    """No cap to be full against: a room cannot have slid, so its first line
+    gone is the person deleting it, whatever the room's length."""
+    sync, rebuilt, row = _sync_rig(world, monkeypatch, cap=None)
+    rows = [row(i) for i in range(10)]
+    sync(rows)
+    rebuilt.clear()
+    sync(rows + [row(10)])                                           # appended: the room moved on
+    assert rebuilt == []
+    sync(rows[1:] + [row(10)])                                       # the first line gone
+    assert len(rebuilt) == 1
+
+
+def test_a_sealed_rooms_line_is_read_aloud_as_a_private_chats(world, monkeypatch):
+    """The reader asks for the room's settings when the line's turn comes. A
+    room sealed since the line was queued answers None, which the speech gate
+    took as "judge the chat on screen": another chat's privacy."""
+    import queue
+    from types import SimpleNamespace
+    from core.devices import voice
+    said = []
+    monkeypatch.setattr(voice, 'say', lambda dev, text, chat_settings=None, **k: (said.append(chat_settings), ('ok', True))[1])
+    monkeypatch.setattr(rooms, 'settings_of', lambda chat: None)
+
+    class Lines(queue.Queue):
+        def get(self, timeout=None):                # the reader waits half a minute for a next line
+            return super().get(timeout=0.01)
+    rt = SimpleNamespace(chat='gone-quiet', voice=Lines())
+    rt.voice.put(('desk-sat', 'a line', None, None, None))
+    rooms._reader(rt)
+    assert said == [{'private_chat': True}]
+
+
+def test_a_room_in_a_round_says_so(world):
+    chat, a, b = _salon()
+    assert rooms.in_a_round(chat) is False and rooms.in_a_round('no-such-room') is False
+    rt = rooms._rt(chat)
+    rt.running = True
+    try:
+        assert rooms.in_a_round(chat) is True
+    finally:
+        rt.running = False
+
+
+def test_a_room_in_a_round_is_not_made_private_under_its_seats():
+    """The route refuses the flip while a round runs: the rest of the round's
+    seats were built (model and tools picked) before it."""
+    from pathlib import Path
+    route = (Path(__file__).parent.parent / 'core/routes/chat.py').read_text(encoding='utf-8')
+    flip = route[route.index("if new_settings.get('private_chat') is True:"):]
+    assert flip.index("rooms.in_a_round(chat_name)") < flip.index("sealed_prompt_name(new_settings.get('prompt'))")
+    block = flip[flip.index("rooms.in_a_round(chat_name)"):][:700]
+    assert '_round = True' in block and 'status_code=409' in block      # a check that cannot be made refuses

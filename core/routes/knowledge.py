@@ -29,7 +29,9 @@ async def test_embedding(request: Request, _=Depends(require_login)):
     from core.embeddings import get_embedder
     embedder = get_embedder()
     provider = type(embedder).__name__
-    if not embedder.available:
+    # `available` LOADS the model the first time it is asked (seconds, on a slow disk more): in a
+    # thread, or every other request waits behind this click.
+    if not await asyncio.to_thread(lambda: embedder.available):
         return {"success": False, "provider": provider, "error": "Embedder not available"}
     t0 = time.time()
     result = await asyncio.to_thread(

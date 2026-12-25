@@ -304,21 +304,34 @@ def stt_refusal(chat_settings=None):
     return stt_gate_reason(chat_settings) or ''
 
 
-def transcribe(audio, suffix='.wav', chat=None):
+def transcribe(audio, suffix='.wav', chat=None, gate=None):
     """(what was said, '') or ('', the problem). Silence is ('', '').
     Shows plugins the voice (stt_audio) and the words (post_stt) like every
-    other STT lane; `chat` is the chat the words are for, when known."""
+    other STT lane; `chat` is the chat the words are for, when known. `gate`:
+    the caller's privacy ask for that chat, asked again here, the moment
+    before the audio is handed over (voice_privacy.transcribe_for); with none
+    given, the chat this runs in is asked (stt_refusal)."""
     system = _system()
     stt = getattr(system, 'whisper_client', None)
     if stt is None:
         return '', "Speech recognition is not available right now."
+    from core.voice_privacy import transcribe_for, HearingRefused
+    gate = gate or stt_refusal
+    try:
+        why = gate()                            # before any plugin is shown the voice, too
+    except Exception:
+        why = "the privacy of the chat these words are for could not be checked"
+    if why:
+        return '', f"Not transcribed: {why}"
     from core.stt.utterance import heard
     utterance = heard(audio, chat=chat, lane='device')
     fd, path = tempfile.mkstemp(suffix=suffix)
     try:
         with os.fdopen(fd, 'wb') as f:
             f.write(audio)
-        text = stt.transcribe_file(path)
+        text = transcribe_for(system, path, gate)
+    except HearingRefused as e:
+        return '', f"Not transcribed: {e}"
     except STTFailed as e:
         return '', f"Speech recognition failed: {e}"
     except Exception as e:
@@ -1658,7 +1671,9 @@ def hear(device_id, audio, suffix='.wav'):
         if mine and not wake.holds(row['id']):      # a device that claimed at its wake holds it already
             wake.claim(row['id'])
         try:
-            heard, problem = transcribe(audio, suffix, chat=chat)
+            # asked again of the chat as it is NOW, not of the settings read above
+            heard, problem = transcribe(audio, suffix, chat=chat, gate=lambda: stt_refusal(
+                _system().llm_chat.session_manager.get_settings_for(chat) or {'private_chat': True}))
             if problem:
                 return {'ok': False, 'error': problem, 'chat': chat}
             if not heard:

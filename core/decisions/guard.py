@@ -7,7 +7,10 @@
 #
 # Log (Krem, 2026-12-19): recorded, OFF by default (DECISION_LOG). One JSON
 # line per decision under user/decisions/YYYY-MM.jsonl, for training a decision
-# model on our own picks later. A private turn is never written.
+# model on our own picks later. A private turn is never written. A month's file
+# stops at LOG_MAX_MB with one notification row: a plugin that loops, or a
+# year of a busy one, must not fill the disk (the files are in every backup
+# too; `decisions` in Settings > Backup's exclusions leaves them out).
 import json
 import logging
 import threading
@@ -21,11 +24,13 @@ logger = logging.getLogger(__name__)
 
 WINDOW_S = 60.0
 SOFT_EVERY_S = 600.0
+LOG_MAX_MB = 100
 
 _lock = threading.Lock()
 _calls = deque()                 # monotonic times of the far calls in the last minute
 _soft_said = 0.0                 # when the soft warning last went out
 _hard_said = 0.0
+_full_said = ''                  # the month file whose "log is full" row went out (once: every later call would raise it again)
 
 
 def _cap(name, default):
@@ -96,14 +101,26 @@ def log(caller, provider, state, questions, answers, images=0):
         d.mkdir(parents=True, exist_ok=True)
         row = {'ts': time.time(), 'caller': caller or '', 'provider': provider, 'state': state,
                'questions': questions, 'answers': answers, 'images': images}
-        with open(d / time.strftime('%Y-%m.jsonl'), 'a', encoding='utf-8') as f:
+        path = d / time.strftime('%Y-%m.jsonl')
+        if path.exists() and path.stat().st_size >= LOG_MAX_MB * 1024 * 1024:
+            global _full_said
+            if _full_said == path.name:
+                return
+            _full_said = path.name
+            _say('Decisions: this month\'s log is full',
+                 f"{path.name} reached {LOG_MAX_MB} MB, so decisions are not being recorded until next month. "
+                 "Move the file away to go on, or turn the log off (Settings > Decisions > Advanced).",
+                 'warning', 'decision-log-full')
+            return
+        with open(path, 'a', encoding='utf-8') as f:
             f.write(json.dumps(row, ensure_ascii=False, default=str) + '\n')
     except Exception as e:
         logger.debug(f"[DECISIONS] log skipped: {e}")
 
 
 def _reset_for_tests():
-    global _soft_said, _hard_said
+    global _soft_said, _hard_said, _full_said
     with _lock:
         _calls.clear()
         _soft_said = _hard_said = 0.0
+        _full_said = ''

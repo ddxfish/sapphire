@@ -398,6 +398,7 @@ CORE_SETTINGS_BROWSER_ONLY = {
     'LOCAL_MIC_PERSON',                                         # R4-8c: whose voice turns this computer's mic's are
     # core decisions: where decision states go, its key, and the log of them on disk
     'DECISION_PROVIDER', 'DECISION_API_URL', 'DECISION_API_KEY', 'DECISION_LOG',
+    'DECISION_SOFT_CAP', 'DECISION_HARD_CAP',      # the cost caps: a key could have lifted them
 }
 
 

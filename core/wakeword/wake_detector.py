@@ -303,9 +303,11 @@ class WakeWordDetector:
         # LAND in, which is not always the open one: a private room on the
         # screen takes the voice while the pointer sits on a public chat
         # (isolation hunt E3, 2026-11-23).
-        try:
+        def _hearing_gate():
             from core.routes.tts import _stt_gate_for
-            gate = _stt_gate_for(self.system)
+            return _stt_gate_for(self.system)
+        try:
+            gate = _hearing_gate()
         except Exception as e:
             # A check that cannot be made is a refusal: read as "go on", the
             # utterance was recorded and sent to the transcriber (a cloud one,
@@ -358,6 +360,22 @@ class WakeWordDetector:
                 self.system.speak_error(reason)
                 return
 
+            # The chat changed while the person was speaking (the vault idle-
+            # locked mid-sentence, a switch): these words were for the chat
+            # that left. Asked here, before any plugin hears the voice and
+            # before the recording goes to a transcriber, and again below
+            # once the words are ready.
+            from core.voice_privacy import voice_moved, VOICE_MOVED_MSG, transcribe_for, HearingRefused
+            if voice_moved(self.system, started_in):
+                logger.warning("[WAKE] the chat changed while the person was speaking — recording dropped unheard")
+                publish(Events.STT_ERROR, {"message": VOICE_MOVED_MSG})
+                self.system.speak_error('speech')
+                try:
+                    os.unlink(audio_file)
+                except OSError:
+                    pass
+                return
+
             # stt_audio: plugins read the voice while Whisper reads the words.
             # Stamped with the chat the turn lands in (a room, when one is open).
             from core.stt.utterance import heard
@@ -370,7 +388,12 @@ class WakeWordDetector:
 
             process_time = time.time()
             try:
-                text = self.system.whisper_client.transcribe_file(audio_file)
+                text = transcribe_for(self.system, audio_file, _hearing_gate)
+            except HearingRefused as e:
+                logger.warning("[WAKE] the privacy check before transcribing refused — recording dropped")
+                publish(Events.STT_ERROR, {"message": f"Wakeword heard — {e}"})
+                self.system.speak_error('speech')
+                return
             except STTFailed:
                 self.system.speak_error('stt_failed')
                 return
@@ -393,7 +416,6 @@ class WakeWordDetector:
             # locked mid-sentence, the person was moved, a switch): these
             # words were for the chat that left. Dropped before any plugin,
             # any chat and any model hears them.
-            from core.voice_privacy import voice_moved, VOICE_MOVED_MSG
             if voice_moved(self.system, started_in):
                 logger.warning("[WAKE] the chat changed while the person was speaking — utterance dropped")
                 publish(Events.STT_ERROR, {"message": VOICE_MOVED_MSG})

@@ -164,6 +164,9 @@ def test_batch_service_api_keys_route_to_credentials_not_settings(settings_clien
 
     # All four routed to credentials, NOT settings
     calls = {call.args[0]: call.args[1] for call in cred.set_service_api_key.call_args_list}
+    # ...and the Decisions key is tied to the server the tab points at (core/decisions/wire.py
+    # key_saved): none typed yet here, so the first address it is used at.
+    assert calls.pop('decision_for') == ''
     assert calls == {
         'stt_fireworks': 'fw-secret',
         'tts_elevenlabs': 'eleven-secret',

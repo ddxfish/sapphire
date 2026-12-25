@@ -131,11 +131,18 @@ def near_host(base_url) -> bool:
     host = (urlparse(base_url or '').hostname or '').lower()
     if not host:
         return False
+    from core import net
+    for dot in net._UNICODE_DOTS:           # '8。8。8。8' resolves as 8.8.8.8
+        host = host.replace(dot, '.')
     try:
         ip = ipaddress.ip_address(host)
-        return ip.is_private or ip.is_loopback or ip in ipaddress.ip_network('100.64.0.0/10')   # + Tailscale
     except ValueError:
-        return host == 'localhost' or '.' not in host or host.endswith(_LAN_NAMES)
+        # An address written as ONE number ('134744072', '0x08080808' are 8.8.8.8 to the
+        # socket) has no dot, and "no dot" below means a machine on the LAN: it was near.
+        ip = net._dotless_ip(host) if '.' not in host else None
+        if ip is None:
+            return host == 'localhost' or '.' not in host or host.endswith(_LAN_NAMES)
+    return ip.is_private or ip.is_loopback or ip in ipaddress.ip_network('100.64.0.0/10')   # + Tailscale
 _NOT_CHAT = re.compile(r'embed|rerank|whisper|tts|moderation', re.I)
 
 

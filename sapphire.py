@@ -263,9 +263,11 @@ class VoiceChatSystem:
 
         # Initialize TTS via provider system
         self.tts_server_manager = None
-        self._voices_held = set()             # voice engines kept running beside her own (hold_voice)
+        self._voices_held = {}                # voice engines kept running beside her own (hold_voice): key -> who holds it
+        self._voice_holds = threading.RLock()     # one hold, release or stop of a held engine at a time, start to finish
         self._kokoro_gen = 0                  # bumped by every Kokoro start/stop: a fetch thread spawns only for its own generation
         self._kokoro_lock = threading.Lock()
+        self._kokoro_server = threading.RLock()     # one start or stop of the worker at a time (a hold beside a switch started two)
         tts_provider = getattr(config, 'TTS_PROVIDER', 'none')
         # Legacy compat: if TTS_PROVIDER missing but TTS_ENABLED is true, assume kokoro
         if tts_provider == 'none' and getattr(config, 'TTS_ENABLED', False):
@@ -1216,21 +1218,25 @@ class VoiceChatSystem:
     def _start_kokoro_server(self, base_dir):
         """Start Kokoro TTS subprocess if not already running."""
         self.kokoro_why = None      # why it was left off this time (a failed model download), for the switch that waits
-        if self.tts_server_manager:
-            if self.tts_server_manager.is_running():
-                return
-            # A manager whose child is between death and respawn: stop it (that
-            # joins its monitor) before building another, or two monitors fight
-            # over the port for good (row 11, 2026-10-16).
-            self.tts_server_manager.stop()
-            self.tts_server_manager = None
         tts_script = base_dir / "core" / "tts" / "tts_server.py"
-        if not tts_script.exists():
-            logger.warning(f"Kokoro server script not found: {tts_script}")
-            return
-        tts_port = getattr(config, 'TTS_SERVER_PORT', 5012)
-        if kill_process_on_port(tts_port, owner=str(tts_script)):
-            logger.info(f"Cleaned up orphaned TTS process on port {tts_port}")
+        # Under the worker's own lock, as _spawn is: a hold (hold_voice, from a
+        # plugin's thread) beside a switch to Kokoro both found no manager here
+        # and each started a worker, the second killing the first off the port.
+        with self._kokoro_server:
+            if self.tts_server_manager:
+                if self.tts_server_manager.is_running():
+                    return
+                # A manager whose child is between death and respawn: stop it (that
+                # joins its monitor) before building another, or two monitors fight
+                # over the port for good (row 11, 2026-10-16).
+                self.tts_server_manager.stop()
+                self.tts_server_manager = None
+            if not tts_script.exists():
+                logger.warning(f"Kokoro server script not found: {tts_script}")
+                return
+            tts_port = getattr(config, 'TTS_SERVER_PORT', 5012)
+            if kill_process_on_port(tts_port, owner=str(tts_script)):
+                logger.info(f"Cleaned up orphaned TTS process on port {tts_port}")
         logger.info("Starting Kokoro TTS server...")
 
         # Multi-GPU users can pin Kokoro to a specific GPU via the
@@ -1270,16 +1276,19 @@ class VoiceChatSystem:
             return env
 
         def _spawn():
-            self.tts_server_manager = ProcessManager(
-                script_path=tts_script, log_name="kokoro", base_dir=base_dir,
-                env_callback=_env_callback,
-            )
-            self.tts_server_manager.start()
-            self.tts_server_manager.monitor_and_restart(check_interval=2)   # her voice: back within seconds of a restart
-            # Don't block startup — Kokoro server loads model in subprocess.
-            # KokoroTTSProvider.generate() handles connection errors gracefully
-            # if the server isn't ready yet. Brief sleep to let the process bind the port.
-            time.sleep(1)
+            with self._kokoro_server:
+                if self.tts_server_manager and self.tts_server_manager.is_running():
+                    return                  # another start got here first: one worker, one monitor
+                self.tts_server_manager = ProcessManager(
+                    script_path=tts_script, log_name="kokoro", base_dir=base_dir,
+                    env_callback=_env_callback,
+                )
+                self.tts_server_manager.start()
+                self.tts_server_manager.monitor_and_restart(check_interval=2)   # her voice: back within seconds of a restart
+                # Don't block startup — Kokoro server loads model in subprocess.
+                # KokoroTTSProvider.generate() handles connection errors gracefully
+                # if the server isn't ready yet. Brief sleep to let the process bind the port.
+                time.sleep(1)
 
         # The model (330 MB), its config and the default voice are fetched HERE,
         # in the parent, under a progress row in the notification center: the
@@ -1327,31 +1336,62 @@ class VoiceChatSystem:
         logger.info(f"Kokoro files to fetch before the worker starts: {', '.join(need)}")
         acting.house(target=_fetch_then_spawn, name='kokoro-fetch', daemon=True).start()
 
-    def hold_voice(self, key, on=True):
+    def hold_voice(self, key, on=True, holder=''):
         """A voice engine other than her own is wanted for a while (the video
         maker speaks a film with it): its model server runs until it is let
         go (on=False), whichever voice is in use. Kept in memory only, so a
         restart forgets every hold. Blocks while a server stops: call it off
-        the event loop."""
-        (self._voices_held.add if on else self._voices_held.discard)(key)
-        if key == 'kokoro':
-            if on:
-                self._start_kokoro_server(Path(__file__).parent.resolve())
-            elif type(getattr(self.tts, '_provider', None)).__name__ != 'KokoroTTSProvider':
-                self._stop_kokoro_server()
+        the event loop.
+
+        `holder`: who wants it, a plugin's own name. The engine runs while
+        ANYONE holds it: one holder letting go no longer takes it from
+        another (it was one flag for all). And what a named holder held is
+        let go when its plugin is switched off or removed (release_voices);
+        a hold with no name can only be let go by whoever took it."""
+        holder = str(holder or '')
         from core.plugin_loader import plugin_loader
-        plugin_loader.hold_voice(key, on)
+        # The whole of it under one lock, the start or stop too: a release that had
+        # decided "nobody holds it" stopped the worker a hold had just found running,
+        # and two holders' words to the plugin loader could land in the wrong order.
+        with self._voice_holds:
+            who = self._voices_held.setdefault(key, set())
+            (who.add if on else who.discard)(holder)
+            if not who:
+                self._voices_held.pop(key, None)
+            held = key in self._voices_held
+            if key == 'kokoro':
+                if held:
+                    self._start_kokoro_server(Path(__file__).parent.resolve())
+                elif type(getattr(self.tts, '_provider', None)).__name__ != 'KokoroTTSProvider':
+                    self._stop_kokoro_server()
+            plugin_loader.hold_voice(key, held)
+
+    def release_voices(self, holder):
+        """Every voice engine `holder` held is let go: its plugin was switched
+        off or removed, and nothing else would ever let them go."""
+        holder = str(holder or '')
+        if not holder:
+            return
+        with self._voice_holds:
+            keys = [k for k, who in self._voices_held.items() if holder in who]
+        for key in keys:
+            logger.info(f"Voice engine '{key}' let go: its holder '{holder}' is gone")
+            self.hold_voice(key, False, holder)
 
     def _stop_kokoro_server(self):
-        """Stop Kokoro subprocess if running, and void a model fetch still in flight."""
-        if 'kokoro' in getattr(self, '_voices_held', ()):
-            return
-        with self._kokoro_lock:
-            self._kokoro_gen += 1
-        if self.tts_server_manager:
-            self.tts_server_manager.stop()
-            self.tts_server_manager = None
-            logger.info("Kokoro TTS server stopped")
+        """Stop Kokoro subprocess if running, and void a model fetch still in flight.
+        Not while it is held (hold_voice): asked and acted on under the holds'
+        own lock, so a hold cannot arrive between the two."""
+        with self._voice_holds:
+            if 'kokoro' in self._voices_held:
+                return
+            with self._kokoro_lock:
+                self._kokoro_gen += 1
+            with self._kokoro_server:
+                if self.tts_server_manager:
+                    self.tts_server_manager.stop()
+                    self.tts_server_manager = None
+                    logger.info("Kokoro TTS server stopped")
 
     def _drain_live_turns(self, timeout=5.0):
         """Server-owned turns keep writing after every tab is gone; on shutdown

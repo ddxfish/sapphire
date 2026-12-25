@@ -48,7 +48,7 @@ def cfg(monkeypatch):
     monkeypatch.setattr(wire.ManualDecider, 'target', lambda self: {
         'base': config.DECISION_API_URL or (wire.GEMINI_HOST if self.DIALECT == 'gemini' else ''),
         'model': config.DECISION_MODEL, 'key': config.DECISION_API_KEY})
-    monkeypatch.setattr(dec, '_private', lambda: False)
+    monkeypatch.setattr(dec, '_private', lambda said=None: bool(said))      # a turn of an ordinary chat, unless the caller says
     said = []
     monkeypatch.setattr(guard, '_say', lambda *a, **k: said.append(a))
     guard._reset_for_tests()
@@ -222,7 +222,7 @@ def test_decide_never_raises(cfg, net, monkeypatch):
 
 def test_a_private_turn_never_reaches_a_cloud_decider(cfg, net, monkeypatch):
     calls, queue = net
-    monkeypatch.setattr(dec, '_private', lambda: True)
+    monkeypatch.setattr(dec, '_private', lambda said=None: True)
     monkeypatch.setattr(config, 'DECISION_API_URL', 'https://openrouter.ai/api/v1')
     assert dec.decide('her private words', Q) is None
     assert calls == []
@@ -238,7 +238,7 @@ def test_a_private_turn_is_never_logged(cfg, net, monkeypatch, tmp_path):
     calls, queue = net
     queue.append(Resp(200, SO_ANSWER))
     dec.ask('open words', Q, caller='ville')
-    monkeypatch.setattr(dec, '_private', lambda: True)
+    monkeypatch.setattr(dec, '_private', lambda said=None: True)
     queue.append(Resp(200, SO_ANSWER))
     dec.ask('private words', Q, caller='ville')
     rows = [json.loads(x) for f in (tmp_path / 'decisions').glob('*.jsonl') for x in f.read_text().splitlines()]
@@ -318,7 +318,7 @@ def test_llm_providers_with_the_tick_become_engines(cfg, net, monkeypatch):
         'lmstudio': {'template': 'openai', 'base_url': 'http://127.0.0.1:1234/v1',
                      'capabilities': {'decisions': {'enabled': False, 'model': 'kev-4b'}}}})
     n = len(calls)
-    with pytest.raises(DecisionError, match='tick is off'):
+    with pytest.raises(DecisionError, match='lost the Decisions tick'):
         dec.ask('x', Q)
     assert len(calls) == n
 

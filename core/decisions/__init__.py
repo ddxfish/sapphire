@@ -7,11 +7,21 @@
 # wired to it yet (Krem, 2026-12-19); Sapphireville is its first caller.
 #
 # The door:
-#   decide(state, questions, images=None, timeout=None, caller='', provider=None)
-#       -> {id: Answer} or None.  NEVER raises: no provider, a dead server, a
-#       private turn meeting a cloud decider, the hard cap - all None, and the
+#   decide(state, questions, images=None, timeout=None, caller='', provider=None, private=None)
+#       -> {id: Answer} or None.  NEVER raises: no provider, a dead server,
+#       private words meeting a cloud decider, the hard cap - all None, and the
 #       caller keeps its own fallback. ask() is the same call raising
 #       DecisionError, for code that wants the reason (the Test button).
+#
+# WHOSE WORDS (private=): the state can hold a chat's words, and a private
+# chat's never go to a far decider nor into the decision log. Inside one of her
+# tool calls or a task's run the turn itself says whether it is private, so
+# leave private=None. ANYWHERE ELSE - a plugin's own loop or thread, a hook, a
+# route - nothing says it, and None is taken as PRIVATE: pass private=False
+# when the words are nobody's private chat (a game's own state), private=True
+# when they are, and the chat's own flag when you have it. (It used to be read
+# off the calling thread alone, where a plugin's thread always said "not
+# private": a private chat's words went to the cloud decider and the log.)
 #   choice() / noul() / score()  one question, its Answer or None.
 #   sample(answer, rng)          a pick drawn from the probabilities (the
 #                                models are deterministic: variety is ours).
@@ -34,7 +44,7 @@ import time
 import config
 from core.provider_registry import BaseProviderRegistry
 from core.decisions.base import (BaseDecider, DecisionError, clean_questions, clean_images,
-                                 state_text)
+                                 state_text, well_formed)
 from core.decisions import guard, wire
 
 logger = logging.getLogger(__name__)
@@ -57,8 +67,8 @@ class DecisionRegistry(BaseProviderRegistry):
                                               and issubclass(provider_class, BaseDecider)):
             logger.error(f"[decision] plugin '{plugin_name}' provider '{key}' refused: "
                          f"it must subclass core.decisions.BaseDecider and not start with '{LLM_PREFIX}'")
-            return
-        super().register_plugin(key, provider_class, display_name, plugin_name, **metadata)
+            return False
+        return super().register_plugin(key, provider_class, display_name, plugin_name, **metadata)
 
     # ── the LLM providers that carry the Decisions tick ──
 
@@ -125,14 +135,20 @@ def _active_key():
 
 def get_decider(key=None):
     """The decider for `key` (default: the active one). A plugin reloaded into a
-    new class is rebuilt on the next call; an unknown key is the Null one."""
+    new class is rebuilt on the next call. A key nothing answers to (its plugin
+    is off or gone, its LLM provider lost the Decisions tick) is the Null one:
+    the instance made while it was there is not kept answering."""
     global _cached
     key = key or _active_key()
     entry = decision_registry.get_entry(key)
     cls = (entry or {}).get('class')
     with _lock:
         k, inst = _cached
-        if k == key and inst is not None and (cls is None or type(inst) is cls):
+        if cls is None:
+            if k == key:
+                _cached = (None, None)
+            return wire.NullDecider()
+        if k == key and inst is not None and type(inst) is cls:
             return inst
         inst = decision_registry.create(key) or wire.NullDecider()
         if key == _active_key():
@@ -140,9 +156,17 @@ def get_decider(key=None):
         return inst
 
 
-def _private() -> bool:
+def _private(said=None) -> bool:
+    """Are the state's words a private chat's? What the caller said; with
+    nothing said, the turn this runs in says it (a tool call, a task's run:
+    they carry a tool context). Outside any turn nobody has said, and that is
+    private. See the top of this file."""
+    if said is not None:
+        return bool(said)
     try:
-        from core.chat.function_manager import scope_private
+        from core.chat.function_manager import scope_private, tool_context
+        if tool_context.get() is None:
+            return True
         return bool(scope_private.get())
     except Exception:
         return True                 # can't tell: treat as private (fail closed)
@@ -163,7 +187,7 @@ def _note(ok, ms=None, err=''):
 
 # ── the door ────────────────────────────────────────────────────────────────
 
-def ask(state, questions, images=None, timeout=None, caller='', provider=None):
+def ask(state, questions, images=None, timeout=None, caller='', provider=None, private=None):
     """decide(), but raising DecisionError (or ValueError for a malformed
     question) with the reason. Returns {id: Answer}."""
     qs = clean_questions(questions)
@@ -171,16 +195,24 @@ def ask(state, questions, images=None, timeout=None, caller='', provider=None):
     text = state_text(state)
     d = get_decider(provider)
     if isinstance(d, wire.NullDecider):
+        if (provider or _active_key()) not in ('none', ''):
+            raise DecisionError("the chosen decision provider is not there (its plugin is off, or its LLM provider "
+                                "lost the Decisions tick): Settings > Decisions")
         raise DecisionError("no decision provider is chosen (Settings > Decisions)")
     if imgs and d.supports_images is False:
         raise DecisionError(f"{d.describe()} can't see images")
-    far = d.is_far
-    private = _private()
+    # A plugin's decider is far unless its manifest says it runs here (`is_local`), as a
+    # plugin's voice is: one that calls a cloud API from decide() and names no url() looked
+    # like it ran in this process.
+    entry = decision_registry.get_entry(provider or _active_key()) or {}
+    far = d.is_far or bool(entry.get('plugin_name') and not entry.get('is_local', False))
+    private = _private(private)
     if private and far:
         with _lock:
             _stats['refused'] += 1
-        logger.info("[decision] private turn: cloud decider skipped")
-        raise DecisionError("a private chat's words never go to a cloud decider")
+        logger.info("[decision] private words (or a caller that did not say): cloud decider skipped")
+        raise DecisionError("a private chat's words never go to a cloud decider (a caller outside a turn says "
+                            "private=False when the words are nobody's private chat)")
     try:
         guard.admit(far)
     except DecisionError:
@@ -190,9 +222,13 @@ def ask(state, questions, images=None, timeout=None, caller='', provider=None):
     t = timeout if timeout else float(getattr(config, 'DECISION_TIMEOUT', DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT)
     t0 = time.monotonic()
     try:
-        answers = d.decide(text, qs, imgs, t)
+        given = d.decide(text, qs, imgs, t)
+        # Only Answers in the one shape leave this door, whatever a decider handed back.
+        answers = {qid: a for qid, a in (given.items() if isinstance(given, dict) else ())
+                   if qid in qs and well_formed(qs[qid], a)}
         if not answers:
-            raise DecisionError("the server answered none of the questions")
+            raise DecisionError("the server answered none of the questions" if not given
+                                else "the decider's answers were not in the shape an answer has")
     except DecisionError as e:
         _note(False, err=str(e))
         raise
@@ -207,11 +243,11 @@ def ask(state, questions, images=None, timeout=None, caller='', provider=None):
     return answers
 
 
-def decide(state, questions, images=None, timeout=None, caller='', provider=None):
+def decide(state, questions, images=None, timeout=None, caller='', provider=None, private=None):
     """{id: Answer}, or None when there is no answer to be had (see the top of
     this file). Never raises."""
     try:
-        return ask(state, questions, images, timeout, caller, provider)
+        return ask(state, questions, images, timeout, caller, provider, private)
     except (DecisionError, ValueError) as e:
         logger.debug(f"[decision] {caller or 'caller'}: no answer ({e})")
         return None
@@ -222,7 +258,7 @@ def decide(state, questions, images=None, timeout=None, caller='', provider=None
 
 def _one(q, state, kw):
     r = decide(state, {'q': q}, **kw)
-    return (r or {}).get('q')
+    return r.get('q') if isinstance(r, dict) else None
 
 
 def choice(state, instructions, options, **kw):
@@ -243,21 +279,24 @@ def score(state, instructions, levels, **kw):
 def sample(answer, rng=None):
     """A pick drawn from an Answer's probabilities (the argmax is Answer['pick']).
     noul: True/False drawn at p_true. None for no answer."""
-    if not answer:
+    if not isinstance(answer, dict):
         return None
-    r = (rng or random).random()
-    if answer['type'] == 'noul':
-        return r < answer['p_true']
-    probs = answer['probs']
-    total = sum(probs.values())
-    if total <= 0:
+    try:
+        r = (rng or random).random()
+        if answer['type'] == 'noul':
+            return r < answer['p_true']
+        probs = answer['probs']
+        total = sum(probs.values())
+        if total <= 0:
+            return answer['pick']
+        acc = 0.0
+        for k, p in probs.items():
+            acc += p / total
+            if r < acc:
+                return k
         return answer['pick']
-    acc = 0.0
-    for k, p in probs.items():
-        acc += p / total
-        if r < acc:
-            return k
-    return answer['pick']
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None                 # not an Answer of this door (a caller's own dict): nothing to draw from
 
 
 def status():

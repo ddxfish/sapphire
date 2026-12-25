@@ -1689,8 +1689,11 @@ class PluginLoader:
                     # Pass through extra metadata
                     extra = {k: v for k, v in prov_config.items()
                              if k not in ('entry', 'class_name', 'key', 'display_name')}
-                    registry.register_plugin(prov_key, provider_class, display_name, name, **extra)
-                    registered.append((system_name, prov_key))
+                    # A registry that said no (a core provider's key, a decider that is not one)
+                    # registered nothing: recorded as this plugin's, switching the plugin off
+                    # reset the person's choice of the CORE provider of that name.
+                    if registry.register_plugin(prov_key, provider_class, display_name, name, **extra) is not False:
+                        registered.append((system_name, prov_key))
                 except Exception as e:
                     logger.error(f"[PLUGINS] Failed to load provider {class_name} for {name}: {e}", exc_info=True)
             if registered:
@@ -2020,6 +2023,17 @@ class PluginLoader:
         # non-destructive). (wave-3 A1)
         self._load_errors[:] = [e for e in self._load_errors
                                 if e.get("plugin") != name]
+        # A voice engine it held under its own name (system.hold_voice) is let
+        # go with it: nothing else would, and the engine ran until a restart.
+        # Not on a reload: a plugin may keep its holds across one.
+        if forget:
+            try:
+                from core.api_fastapi import get_system
+                release = getattr(get_system(), 'release_voices', None)
+                if callable(release):
+                    release(name)
+            except Exception as e:
+                logger.debug(f"[PLUGINS] {name}: voice holds not released: {e}")
         # Device drivers let go FIRST, while the plugin is still whole: a
         # driver that started something (a synth) ends it here.
         if self._plugins.get(name, {}).get("registered_device_drivers"):

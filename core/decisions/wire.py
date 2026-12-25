@@ -16,6 +16,7 @@
 #                    decision with a chat model), so the tick reuses the HOST, not the model.
 import logging
 import re
+import time
 from urllib.parse import urlparse
 
 import config
@@ -26,8 +27,16 @@ logger = logging.getLogger(__name__)
 DIALECTS = ('systemone', 'gemini', 'openai')
 GEMINI_HOST = 'https://generativelanguage.googleapis.com'
 
-# (url, model) a server said can't see: refused before the next call, until restart
-_BLIND = set()
+# (url, model) -> when a server said it can't see: refused before the call for BLIND_S,
+# then asked again (a model swapped on the same address can see).
+_BLIND = {}
+BLIND_S = 600.0
+# What a server says when the MODEL takes no pictures. An error that only mentions an
+# image (too large, a bad format, a rate limit on image input) is not that: reading
+# any "image" as blindness switched a seeing model off until a restart.
+_CANT_SEE = re.compile(r"(does ?n[o']t|do ?n[o']t|not|no|without|cannot|can[' ]?t)\b[^.:]{0,40}\b(support|accept)\w*"
+                       r"[^.:]{0,30}\b(image|vision|picture|multimodal)(?!/)|\b(image|vision)s?(?!/)\b[^.:/]{0,30}\b(not|un)\s?supported"
+                       r"|text[- ]only", re.I)
 
 
 class WireError(DecisionError):
@@ -37,6 +46,16 @@ class WireError(DecisionError):
 
 
 # ── endpoints ───────────────────────────────────────────────────────────────
+
+def host_of(url) -> str:
+    """host[:port] of an address, for words a person or a log reads: never the
+    name and password a URL can carry in front of it."""
+    try:
+        p = urlparse(url if '://' in str(url or '') else f'http://{url}')
+        return (p.hostname or '') + (f":{p.port}" if p.port else '')
+    except ValueError:
+        return ''
+
 
 def _parts(base):
     base = (base or '').strip()
@@ -82,15 +101,32 @@ def _said(r) -> str:
     return (r.text or '')[:300]
 
 
+def _unreached(e) -> str:
+    """Why a server was not reached, in a few words: the exception's own text
+    is a library's object dump (seen live on the Test button)."""
+    words, kind = str(e).lower(), type(e).__name__
+    if 'refused' in words:
+        return "nothing is listening there"
+    if 'name or service not known' in words or 'getaddrinfo' in words or 'nodename' in words or 'name resolution' in words:
+        return "that name was not found"
+    if 'certificate' in words or 'ssl' in kind.lower():
+        return "its certificate was not accepted"
+    if 'unreachable' in words or 'no route' in words:
+        return "the network has no way there"
+    if 'proxy' in kind.lower() or 'socks' in words:
+        return "the proxy did not let it through"
+    return kind
+
+
 def post(url, body, headers, timeout):
     from core import net
-    host = urlparse(url).netloc
+    host = host_of(url)
     try:
         r = net.post(url, json=body, headers=headers, timeout=timeout)
     except Exception as e:
         if 'timed out' in str(e).lower() or type(e).__name__.endswith('Timeout'):
             raise WireError(f"no answer from {host} in {timeout:g}s")
-        raise WireError(f"could not reach {host}: {e}")
+        raise WireError(f"could not reach {host}: {_unreached(e)}")
     if r.status_code != 200:
         said = re.sub(r'\x1b\[[0-9;]*m', '', _said(r))        # LM Studio colours its errors
         raise WireError(f"{host} said {r.status_code}: {said}", r.status_code, said)
@@ -134,9 +170,11 @@ def _so_answers(j, qs):
         if not isinstance(a, dict) or a.get('type') == 'refusal':
             continue
         if q['type'] == 'noul':
-            out[qid] = finish(q, p_true=a.get('noul', a.get('probability')), confidence=a.get('confidence'))
+            answer = finish(q, p_true=a.get('noul', a.get('probability')))
         else:
-            out[qid] = finish(q, probs=_probs(a.get('probabilities')), confidence=a.get('confidence'))
+            answer = finish(q, probs=_probs(a.get('probabilities')))
+        if answer is not None:              # no probabilities: no answer to this one
+            out[qid] = answer
     return out
 
 
@@ -163,15 +201,31 @@ def _oa_answers(j, qs):
         if not a or a.get('type') == 'refusal':
             continue
         if q['type'] == 'noul':
-            out[qid] = finish(q, p_true=a.get('probability'), confidence=a.get('confidence'))
+            answer = finish(q, p_true=a.get('probability'))
         else:
-            out[qid] = finish(q, probs=_probs(a.get('probabilities')), confidence=a.get('confidence'))
+            answer = finish(q, probs=_probs(a.get('probabilities')))
+        if answer is not None:
+            out[qid] = answer
     return out
 
 
 def _blind(url, model, e):
-    _BLIND.add((url, model))
+    _BLIND[(url, model)] = time.monotonic()
     raise DecisionError(f"this model can't see images ({e.said or e})")
+
+
+def _is_blind(url, model) -> bool:
+    at = _BLIND.get((url, model))
+    if at is None:
+        return False
+    if time.monotonic() - at > BLIND_S:
+        _BLIND.pop((url, model), None)
+        return False
+    return True
+
+
+def _says_blind(e) -> bool:
+    return e.status == 501 or bool(_CANT_SEE.search(e.said or ''))
 
 
 def call(dialect, target, state, qs, images, timeout):
@@ -183,7 +237,7 @@ def call(dialect, target, state, qs, images, timeout):
         raise DecisionError("no server address is set")
     if not model:
         raise DecisionError("no decision model is named")
-    if images and (url, model) in _BLIND:
+    if images and _is_blind(url, model):
         raise DecisionError(f"{model} can't see images")
     key = target.get('key') or ''
     headers = {}
@@ -202,7 +256,7 @@ def call(dialect, target, state, qs, images, timeout):
         try:
             return _oa_answers(post(url, body, headers, timeout), qs)
         except WireError as e:
-            if images and (e.status == 501 or 'image' in e.said.lower()):
+            if images and _says_blind(e):
                 _blind(url, model, e)
             raise
 
@@ -213,7 +267,7 @@ def call(dialect, target, state, qs, images, timeout):
         try:
             return _so_answers(post(url, body, headers, timeout), qs)
         except WireError as e:
-            if images and (e.status == 501 or 'image' in e.said.lower()):
+            if images and _says_blind(e):
                 _blind(url, model, e)
             raise
 
@@ -227,7 +281,7 @@ def call(dialect, target, state, qs, images, timeout):
     except WireError as e:
         if not images:
             raise
-        if e.status == 501 or 'not support image' in e.said.lower():
+        if _says_blind(e):
             _blind(url, model, e)
         if e.status == 400 and 'image' in e.said.lower():
             body['images'] = [b for _, b in images]           # the raw base64 form
@@ -240,33 +294,83 @@ def call(dialect, target, state, qs, images, timeout):
 
 # ── deciders ────────────────────────────────────────────────────────────────
 
+# ── the Decisions tab's own key: it goes where it was saved for ─────────────
+# The three manual dialects share ONE address field and ONE saved key. Switch
+# Gemini to a SystemOne server on the LAN and the Google key rode to the LAN
+# address as a Bearer; type a new address and the old server's key went there.
+# So the key is kept with the server it was saved for (KEY_FOR, beside it in the
+# credential store) and is sent to that server only. Anywhere else the request
+# goes out with no key, and the status says so.
+KEY, KEY_FOR = 'decision', 'decision_for'
+
+
+def manual_base(dialect=None) -> str:
+    """The address the Decisions tab's own engine is pointed at (Gemini with
+    none typed: Google's)."""
+    if dialect is None:
+        dialect = {'gemini': 'gemini', 'openai': 'openai'}.get(getattr(config, 'DECISION_PROVIDER', ''), 'systemone')
+    return getattr(config, 'DECISION_API_URL', '') or (GEMINI_HOST if dialect == 'gemini' else '')
+
+
+def _server(base) -> str:
+    """What a key is tied to: the scheme and the host. https://h and http://h
+    are not one server for a key (the second sends it in the clear)."""
+    host = host_of(base)
+    scheme = urlparse(base if '://' in str(base or '') else f'http://{base}').scheme.lower() if host else ''
+    return f"{scheme}://{host}" if host else ''
+
+
+def key_saved():
+    """The saved key was just written: it belongs to the server the tab points
+    at NOW (the settings routes call this once a save has landed)."""
+    try:
+        from core.credentials_manager import credentials
+        credentials.set_service_api_key(KEY_FOR, _server(manual_base()))    # no address yet: the first one it is used at
+    except Exception as e:
+        logger.warning(f"[decision] the saved key could not be tied to its server: {type(e).__name__}")
+
+
+def manual_key(base) -> tuple:
+    """(the key to send to `base`, the server a held-back key belongs to or '').
+    A key saved before this rule has no server yet: it is taken as saved for
+    the address in use the first time it is asked for, as it was sent there."""
+    try:
+        from core.credentials_manager import credentials
+        key = credentials.get_service_api_key(KEY) or getattr(config, 'DECISION_API_KEY', '') or ''
+        if not key:
+            return '', ''
+        here, saved_for = _server(base), credentials.get_service_api_key(KEY_FOR)
+        if not saved_for and here:
+            credentials.set_service_api_key(KEY_FOR, here)
+            saved_for = here
+        return (key, '') if saved_for == here else ('', saved_for)
+    except Exception as e:
+        logger.warning(f"[decision] the saved key could not be read: {type(e).__name__}")
+        return '', ''
+
+
 class ManualDecider(BaseDecider):
     """The Decisions tab's own server (DECISION_API_URL, DECISION_MODEL, key in
     credentials). Read at every call: a settings change is the next call."""
     DIALECT = 'systemone'
 
     def target(self):
-        key = ''
-        try:
-            from core.credentials_manager import credentials
-            key = credentials.get_service_api_key('decision')
-        except Exception:
-            pass
-        return {'base': getattr(config, 'DECISION_API_URL', '') or (GEMINI_HOST if self.DIALECT == 'gemini' else ''),
-                'model': getattr(config, 'DECISION_MODEL', '') or '',
-                'key': key or getattr(config, 'DECISION_API_KEY', '') or ''}
+        base = manual_base(self.DIALECT)
+        key, held_for = manual_key(base)
+        return {'base': base, 'model': getattr(config, 'DECISION_MODEL', '') or '', 'key': key, 'key_held_for': held_for}
 
     def url(self):
-        return endpoint(self.DIALECT, self.target()['base'])
+        return endpoint(self.DIALECT, manual_base(self.DIALECT))
 
     @property
     def available(self):
-        t = self.target()
-        return bool(self.url() and t['model'])
+        return bool(self.url() and getattr(config, 'DECISION_MODEL', ''))
 
     def describe(self):
         t = self.target()
-        return f"{t['model'] or '(no model)'} at {urlparse(self.url()).netloc or '(no server)'}"
+        held = (f" (the saved key is not sent: it was saved for {t['key_held_for']}; enter this server's key, if it needs one)"
+                if t.get('key_held_for') else '')
+        return f"{t['model'] or '(no model)'} at {host_of(self.url()) or '(no server)'}{held}"
 
     def decide(self, state, questions, images, timeout):
         return call(self.DIALECT, self.target(), state, questions, images, timeout)
@@ -359,9 +463,17 @@ class LLMHostDecider(BaseDecider):
 
     @property
     def is_far(self):
+        """By the provider's own Private tick (THE is_local rule, as its chat
+        turns are judged), never by its address alone: a card on 127.0.0.1
+        that is not ticked private is a relay or a tunnel to somewhere else.
+        Cannot tell = far."""
         if not self.url():
             return True
-        return super().is_far
+        try:
+            from core.chat.llm_providers.resolve import is_local
+            return not is_local(self.provider_key, self._conf())
+        except Exception:
+            return True
 
     @property
     def available(self):

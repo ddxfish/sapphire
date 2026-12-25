@@ -32,9 +32,11 @@ In LM Studio, download the **GGUF** build. MLX builds of decision models get lis
 
 ## Privacy and cost
 
-- **A private chat's words never go to a cloud engine.** A local or LAN engine answers as usual. A cloud one gives no answer, and the plugin uses its own fallback.
+- **A private chat's words never go to a cloud engine.** A local or LAN engine answers as usual. A cloud one gives no answer, and the plugin uses its own fallback. An engine on an LLM provider counts as local only when that provider is ticked **Private** on its card, wherever its address points.
+- **The saved key goes to the server it was saved for, and nowhere else.** Switch the tab from Gemini to a server on your network, or type a new address, and the request goes out with no key. The status line says so. Enter the new server's key if it needs one; the old one is still there when you switch back.
 - **Caps (cloud engines only).** Past **Soft cap** decisions in a minute (default 120), a warning lands in the notification center, at most once every ten minutes. At **Hard cap** (default 600), cloud decisions are refused until the minute passes, so a plugin stuck in a loop can't run up a bill. 0 turns a cap off. Local engines are never counted.
-- **The decision log is off by default.** Turned on (Advanced), every decision is written as one line to `user/decisions/YYYY-MM.jsonl`: the situation, the questions, the answers, and which plugin asked. It's for training a decision model on your own data later. A private chat's decisions are never written.
+- **The decision log is off by default.** Turned on (Advanced), every decision is written as one line to `user/decisions/YYYY-MM.jsonl`: the situation, the questions, the answers, and which plugin asked. It's for training a decision model on your own data later. A private chat's decisions are never written. A month's file stops at 100 MB with a row in the notification center. The files are in your backups; add `decisions` to the exclusions in Settings > Backup to leave them out.
+- **The caps and the log switch are set from a signed-in browser only**, never with an API key.
 
 ## How to ask well
 
@@ -57,8 +59,8 @@ a = decisions.choice(
     "Which option best fits what Mira wants right now?",
     {'flirt': 'flirt with someone she likes who is here', 'drink': 'buy a drink to unwind',
      'leave': 'go out to the square (nothing for her here)'},
-    caller='my-plugin')
-if a is None:                 # no engine, a dead server, a private chat on a cloud engine, the cap
+    caller='my-plugin', private=False)    # a game's own state: nobody's private chat
+if a is None:                 # no engine, a dead server, private words on a cloud engine, the cap, no probabilities
     act = my_fallback()
 elif a['confidence'] < 0.4:
     act = my_fallback()       # the model isn't sure
@@ -66,7 +68,9 @@ else:
     act = decisions.sample(a) # or a['pick'] for the top answer
 ```
 
-- `decisions.decide(state, questions, images=None, timeout=None, caller='', provider=None)` asks several questions about one state in **one** call (the server answers them in parallel) and returns `{id: answer}` or **None**. It never raises.
+- `decisions.decide(state, questions, images=None, timeout=None, caller='', provider=None, private=None)` asks several questions about one state in **one** call (the server answers them in parallel) and returns `{id: answer}` or **None**. It never raises.
+- **Say whose words the state holds (`private=`).** Private words never go to a cloud engine and are never logged. Inside one of her tool calls the turn already says whether its chat is private, so leave it out there. Anywhere else (your own thread or loop, a hook, a route) nothing says it, and leaving it out counts as **private**: a cloud engine gives you None. Pass `private=False` when the state is nobody's private chat, `private=True` when it is, and the chat's own flag when you have it.
+- A question the engine gave **no probabilities** for is left out of the answers; when none is answered you get None. An answer is never a guess.
 - `choice()`, `noul()` (yes/no) and `score()` ask one question and return its answer or None.
 - `decisions.ask(...)` is the same as `decide()` but raises `DecisionError` with the reason, for code that wants to show it.
 - `state` is text, or a dict/list that goes as JSON (words work better; see above). `images` are PNG/JPEG/GIF/WebP bytes or `data:image/...;base64` URLs.
@@ -88,7 +92,7 @@ Answers:
 | choice | `pick` (key), `probs` {key: p}, `top_p`, `confidence` |
 | score | `pick` (level index), `label`, `expected` (probability-weighted level), `probs` {index: p}, `top_p`, `confidence` |
 
-The numbers come from the probabilities, never from the server's own summary (engines disagree on what "score" and "confidence" mean). `confidence` is the server's own figure when it gives one, otherwise the top probability.
+The numbers come from the probabilities, never from the server's own summary (engines disagree on what "score" and "confidence" mean). `confidence` is the top probability, the same as `top_p`.
 
 To ship an engine of your own, see [Provider Plugins](plugin-author/providers.md#decision--basedecider).
 
@@ -99,3 +103,6 @@ To ship an engine of your own, see [Provider Plugins](plugin-author/providers.md
 - **"this model can't see images"**: the model is text-only (kev-4b). Use d1-omni or a Gemini decision model for pictures.
 - **Answers are near-even (about 0.2-0.3 each)**: the question is ambiguous to the model. Rewrite the situation in words and say when each option fits (see How to ask well).
 - **A plugin gets no answers in private chats**: expected with a cloud engine. Use a local one.
+- **A plugin gets no answers from a cloud engine at all**: it asks from its own thread and does not say `private=False` (see For plugin authors).
+- **"the chosen decision provider is not there"**: its plugin is switched off, or its LLM provider lost the Decisions tick. Pick an engine again.
+- **"the saved key is not sent: it was saved for ..."** on the status line: the tab points at another server than the one the key was saved for. Enter this server's key.

@@ -117,6 +117,7 @@
   "core/decisions/__init__.py::_cached": "HOUSE the install's one active decider handle, rebuilt when DECISION_PROVIDER changes (core decisions, 2026-12-19)",
   "core/decisions/__init__.py::_stats": "HOUSE counts since start for the Decisions tab's status line: calls, errors, refused, times",
   "core/decisions/guard.py::_calls": "HOUSE the times of the install's cloud decisions in the last minute: the cost caps count the install's bill",
+  "core/decisions/guard.py::_full_said": "HOUSE the month's log file whose \"log is full\" row went out (once per file: the log is the install's)",
   "core/decisions/guard.py::_hard_said": "HOUSE when the hard-cap notice last went out (one row a minute at most)",
   "core/decisions/guard.py::_soft_said": "HOUSE when the soft-cap warning last went out (one row per ten minutes at most)",
   "core/decisions/wire.py::_BLIND": "HOUSE (server url, model) pairs that said they can't see images, until restart",
