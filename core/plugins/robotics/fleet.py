@@ -63,7 +63,7 @@ class Robot:
     @staticmethod
     def blank():
         return {"up": False, "car": False, "locked": False, "killed": False, "why": "", "driver": "", "pad": None, "placed": False, "pose": None,
-                "fit": 0.0, "batt": 0, "nav2": False, "nav": None, "path": [], "pins": [], "north": None, "map_v": 0, "body": "", "mapping": False, "look": None, "learn": None, "move": ""}
+                "fit": 0.0, "batt": 0, "nav2": False, "nav": None, "path": [], "pins": [], "north": None, "map_v": 0, "body": "", "mapping": False, "look": None, "learn": None, "move": "", "goto": "none"}
 
     @property
     def dir(self):
@@ -210,13 +210,13 @@ class Robot:
                 s["look"] = None
             if not self.greeted:                 # the bridge is there (it attaches to the hub after this line does): now it can be asked
                 self.greeted = self.send({"type": "watch", "all": True})
-            was = (s["placed"], s["nav2"])
+            was = (s["placed"], s["nav2"], s["goto"])
             s["placed"], s["fit"], s["batt"] = bool(m.get("placed")), m.get("fit", 0.0), m.get("batt") or s["batt"]
-            s["nav2"] = bool(m.get("nav2"))
+            s["nav2"], s["goto"] = bool(m.get("nav2")), str(m.get("goto") or "none")
             s["pose"] = [m["x"], m["y"], m["th"]] if m.get("placed") else None
             self._say({"t": "pose", "placed": s["placed"], "pose": s["pose"], "fit": s["fit"], "batt": s["batt"], "nav2": s["nav2"],
                        "pts": m.get("pts")})
-            if was != (s["placed"], s["nav2"]):  # found or lost, or go-to came up: the bar's words change with it
+            if was != (s["placed"], s["nav2"], s["goto"]):  # found or lost, or go-to came up: the bar's words change with it
                 with self.cv:
                     self.cv.notify_all()
                 self._tell()
@@ -384,7 +384,10 @@ def words(r):
     if nav.get("state") == "going":
         left = f", {nav['left']:.1f} m to go" if isinstance(nav.get("left"), (int, float)) else ""
         return f"on its way to {nav.get('name') or 'a spot on the map'}{left}"
-    return "ready" if s["nav2"] else "ready to drive by hand (no go-to: the navigator has no map to plan on yet)"
+    if s["nav2"]:
+        return "ready"
+    return ("ready to drive by hand; its go-to is starting (a few seconds)" if s["goto"] == "starting"
+            else "ready to drive by hand (no go-to: the navigator has no map to plan on yet)")
 
 
 def facing(r, word):

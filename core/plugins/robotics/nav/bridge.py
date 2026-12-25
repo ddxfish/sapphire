@@ -79,6 +79,13 @@ the body's circle plus what the move wants must be clear of the map's walls, of 
 lidar sees now. A gesture ends facing the way it began. Any stop ends a move, and so does a person's hand on a stick.
 It says {"type":"move","state":"doing|done|failed|stopped|refused","name","why","n":N} (n: the asker's own number, sent back).
 
+NAV2'S START. Nav2's nodes are launched idle (nav.launch.py) and this program brings them up, when the body has
+been found on the map and not before: Nav2 waits one minute for the body's position at its start and then gives
+up for good. Every two seconds it asks Nav2's manager whether all of it is up ("nav2" in the pose line is that
+answer, and a go-to is refused until it is yes). Found and not up: it says "start"; after a start that failed, or
+when Nav2 has fallen, "reset" and then "start". Three starts that fail are said to the person once, and it then
+tries once a minute: driving by hand never waits on any of this.
+
 Two reasons this program stops the body itself (a KILL on the hub, which a person releases):
   NOT MOVING  ROS has asked it to travel for 3 s and it has gone under 5 cm (time in which the body's own
           nose reflex held it back does not count).
@@ -107,9 +114,10 @@ import moves as mv
 try:
     from nav2_msgs.action import NavigateToPose
     from nav2_msgs.msg import SpeedLimit
-    from nav2_msgs.srv import LoadMap
+    from nav2_msgs.srv import LoadMap, ManageLifecycleNodes
+    from std_srvs.srv import Trigger
 except ImportError:                              # no Nav2 in this env: everything but "go there" still works
-    NavigateToPose = LoadMap = SpeedLimit = None
+    NavigateToPose = LoadMap = SpeedLimit = ManageLifecycleNodes = Trigger = None
 
 STEPS = 500                                      # points in a LaserScan turn
 NEAR, FAR = 0.15, 12.0                           # metres: nearer is the body itself
@@ -186,8 +194,11 @@ class Bridge(Node):
         threading.Thread(target=self.listen, daemon=True).start()
         self.create_subscription(Twist, "cmd_vel", self.drive, 10)
         self.goal, self.going, self.serial, self.told, self.planned = None, None, 0, 0.0, 0.0
+        self.nav_up, self.nav_busy, self.nav_tries, self.nav_at = False, False, 0, 0.0     # Nav2: all of it is up; a start or reset is under way; starts asked for since it was last up; when the last was
         if NavigateToPose:
             self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
+            self.nav_active = self.create_client(Trigger, "lifecycle_manager_navigation/is_active")
+            self.nav_manage = self.create_client(ManageLifecycleNodes, "lifecycle_manager_navigation/manage_nodes")
             self.map_door = self.create_client(LoadMap, "map_server/load_map")
             self.limit = self.create_publisher(SpeedLimit, "speed_limit", 1)
             self.create_subscription(Path, "plan", self.plan, 5)
@@ -367,7 +378,7 @@ class Bridge(Node):
         self.scan_pub.publish(s)
         fit = mapper.fit[-1] if mapper.fit else 1.0
         said = {"type": "pose", "placed": True, "x": round(x), "y": round(y), "th": round(th, 4), "fit": round(float(fit), 2),
-                "batt": m.get("batt", 0), "nav2": bool(NavigateToPose and self.nav.server_is_ready())}
+                "batt": m.get("batt", 0), "nav2": self.nav_up, "goto": "up" if self.nav_up else "starting" if NavigateToPose and self.nav_manage.service_is_ready() else "none"}
         if time.time() < self.watched and len(px):
             wx, wy = mp.world((x, y, th), px, py)
             step = max(1, len(px) // 250)
@@ -578,7 +589,7 @@ class Bridge(Node):
             return self.learning(False, why="it was stopped: " + (hub.get("why") or "no reason given") + ". Free it, look at the map, and start again if it is right.")
         if hub.get("driver") not in ("", "ros", None) or self.pose is None or not self.mapper.placed or self.look:
             return                               # a person has the sticks, or it is finding itself: it waits
-        if not (NavigateToPose and self.nav.server_is_ready()):
+        if not self.nav_up:
             k["note"] = "waiting for the navigator (learning by itself needs a map to start from)"
             return self.tell_pins()
         if k["goal"]:
@@ -610,7 +621,39 @@ class Bridge(Node):
         self.map_door.call_async(LoadMap.Request(map_url=os.path.join(here, "nav-house.yaml")))
         self.get_logger().info("Nav2 was handed the map as it is now")
 
+    def nav_tend(self):
+        """See NAV2'S START at the top of the file. Every two seconds."""
+        if not NavigateToPose or not self.nav_manage.service_is_ready() or not self.nav_active.service_is_ready():
+            return
+        self.nav_active.call_async(Trigger.Request()).add_done_callback(self.nav_heard)
+        if self.nav_up or self.nav_busy or self.pose is None or time.time() - self.nav_at < (5 if self.nav_tries < 3 else 60):
+            return
+        self.nav_busy, self.nav_at, again = True, time.time(), self.nav_tries > 0
+        self.nav_tries += 1
+        self.get_logger().info("Nav2: " + ("reset, then start" if again else "start") + f" (try {self.nav_tries})")
+        if self.nav_tries == 4:
+            self.say({"type": "note", "text": "Its go-to has not come up after three tries: driving by hand works; the navigator's log says why."})
+        start = lambda *_: self.nav_manage.call_async(ManageLifecycleNodes.Request(command=ManageLifecycleNodes.Request.STARTUP)).add_done_callback(self.nav_started)
+        if again:
+            self.nav_manage.call_async(ManageLifecycleNodes.Request(command=ManageLifecycleNodes.Request.RESET)).add_done_callback(start)
+        else:
+            start()
+
+    def nav_started(self, future):
+        ok = bool(future.result() and future.result().success)
+        self.get_logger().info("Nav2: " + ("all of it is up" if ok else "the start failed; it is tried again"))
+        self.nav_busy = False
+
+    def nav_heard(self, future):
+        up = bool(future.result() and future.result().success)
+        if up != self.nav_up:
+            self.get_logger().info("Nav2 is up: go-to works" if up else "Nav2 is no longer up")
+        self.nav_up = up
+        if up:
+            self.nav_tries = 0
+
     def housekeeping(self):
+        self.nav_tend()
         if self.learn:
             self.slow()                          # said again and again: Nav2 keeps the last word, and a start of its own would forget it
             if self.learn["auto"]:
@@ -683,8 +726,8 @@ class Bridge(Node):
             return self.tell("failed", "the body has not been found on the map yet")
         if not self.full:
             return self.tell("failed", "this body does not state its speeds, so the navigator may not drive it")
-        if not self.nav.server_is_ready():
-            return self.tell("failed", "the navigator is not up yet (or there is no map to plan on)")
+        if not self.nav_up:
+            return self.tell("failed", "its go-to is not up yet (it starts when the body has been found on its map; with no map there is none)")
         if self.hub.get("killed"):
             return self.tell("failed", "the body is stopped: " + (self.hub.get("why") or "a person must free it"))
         g = NavigateToPose.Goal()

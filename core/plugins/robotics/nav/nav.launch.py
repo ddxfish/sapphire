@@ -7,6 +7,9 @@ velocity smoother and the collision monitor, and brings them up together. No loc
 --map says where the body is. Left out of the stock launch on purpose: route server, docking,
 waypoint follower.
 The controller's velocity goes controller -> smoother -> collision monitor -> /cmd_vel, as stock.
+The nodes are launched and NOT brought up: bridge.py says "start" once the body is found on its map. Brought up
+at once, Nav2 waits a minute for the body's position and then gives up for good, and a body that had to be
+freed and turn round to find itself is not found within a minute (2026-12-25: every go-to was then refused).
 Written here, after the shape of Nav2's own navigation_launch.py: it names the same nodes, and holds none of its text.
 """
 import os
@@ -32,5 +35,5 @@ def generate_launch_description():
                   parameters=[params] + ([{"yaml_filename": LaunchConfiguration("map")}] if name == "map_server" else []))
              for pkg, exe, name, remap in NODES]
     manager = Node(package="nav2_lifecycle_manager", executable="lifecycle_manager", name="lifecycle_manager_navigation",
-                   output="screen", parameters=[{"autostart": True, "node_names": [n[2] for n in NODES]}])
+                   output="screen", parameters=[{"autostart": False, "node_names": [n[2] for n in NODES]}])    # bridge.py starts them: see below
     return LaunchDescription([DeclareLaunchArgument("map"), DeclareLaunchArgument("params", default_value=os.path.join(here, "nav2.yaml"))] + nodes + [manager])
