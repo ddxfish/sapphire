@@ -3547,6 +3547,19 @@ def _library_mixed(query, scope, private_key):
         return ''
 
 
+def _library_indexing(scope, private_key):
+    """Two newlines and the library's "still being indexed" line, or ''. For an
+    all-layer search the library had no matches for: the document that would
+    have answered may be the one not finished yet."""
+    try:
+        from plugins.mindpalace.tools import library
+        note = library.indexing_note(scope, private_key)
+        return f"\n\n{note}" if note else ''
+    except Exception as e:
+        logger.warning(f"[MINDPALACE] library indexing note skipped: {e}")
+        return ''
+
+
 def _spider_block(query, scope, private_key, hit_ids, depth):
     """Bridge to the spider. `sys.modules[__name__]` hands the spider THE
     module instance actually executing (package or standalone-loaded alike) —
@@ -3728,6 +3741,8 @@ def _search_memory(query: str, scope: str, limit: int = 10, label: str = None,
                 lib_block = _library_mixed(query, scope, private_key)
                 if lib_block:
                     out += "\n\n🏛 From the library:\n" + lib_block
+                else:
+                    out += _library_indexing(scope, private_key)
             day_block, day_seeds = _day_block()
             if day_block:
                 out += "\n\n" + day_block
@@ -3815,16 +3830,18 @@ def _search_memory(query: str, scope: str, limit: int = 10, label: str = None,
                 return (f"No direct matches for '{query}'{layer_note}{label_note}.\n\n"
                         + card_lead + block + day_tail + hidden_note), True
 
+        indexing = ''
         if layer is None and not span:
             lib_block = _library_mixed(query, scope, private_key)
             if lib_block:
                 return (f"No memories found for '{query}'{label_note}, but the "
                         f"library has matches:\n\n" + card_lead + lib_block + day_tail + hidden_note), True
+            indexing = _library_indexing(scope, private_key)
         if day_block:
             return (f"No memories found for '{query}'{layer_note}{label_note}, but your days "
-                    f"have matches:\n\n" + card_lead + day_block + hidden_note), True
+                    f"have matches:\n\n" + card_lead + day_block + hidden_note + indexing), True
         return (f"No memories found for '{query}'{layer_note}{label_note}."
-                + ("\n\n" + card_txt if card_txt else '') + hidden_note), True
+                + ("\n\n" + card_txt if card_txt else '') + hidden_note + indexing), True
 
     except Exception as e:
         logger.error(f"[MINDPALACE] Error searching memory: {e}")

@@ -34,7 +34,7 @@
     "tests/test_librarian_drain.py": "sha256:24bfebd8ab3175abc7a2a4995e5e48c528c47e37029e4426ba28fef95b226ff9",
     "tests/test_librarian_hardening.py": "sha256:165c8084ee320bff322a7c675f850942626daafe1c71677e98fe5d6b4ad31079",
     "tests/test_librarian_sheet.py": "sha256:fe180cbacd3b761c1e765a8600f1fed03f193ccd8c7fb886e6e55dbffce35358",
-    "tests/test_library.py": "sha256:3b3ab4c33422b400d8fc4a6942a89ebf0cddba1dc9a32432f1aa35ea24e0c8fc",
+    "tests/test_library.py": "sha256:5bfd91f42c1c5bedda2446952a8f4ec274d2fe722e8aefa6f775ced510070a29",
     "tests/test_library_export.py": "sha256:cf972e1355fa5e748f9a3d9133dc4d29aaeff18994571d85283e85c6d88a62a5",
     "tests/test_library_path_fallback.py": "sha256:59ba6c815030cbc4dcab8b15acf3f105e19fca18b237ab53d22ffe451524cc06",
     "tests/test_memory_dates.py": "sha256:dbf705c9aeb658ce603889d25af9173d238406c06564e47d645c48863aa5c56f",
@@ -81,10 +81,10 @@
     "tools/ledger.py": "sha256:376010e98ec8512fa2dd134fa32d806ea7484a47410ec3cb0fe80513ae6c725b",
     "tools/librarian.py": "sha256:694ef5597718d3a84dcff3481147c83627425c9157c58f9bfe0dfa99bfa7e5ad",
     "tools/librarian_tools.py": "sha256:9878dc471f241c63916ba3a3e8b4c03d0524292076f71b1a914fa6de05744565",
-    "tools/library.py": "sha256:f02a41e526691585ac1b004a4fa8e5ee2610d9d1e33f6ce18e03f9097a56ceda",
+    "tools/library.py": "sha256:65f6d072df809701721f7605ca3189bac345aa9bc06ccc344998391bad1f3c72",
     "tools/library_tools.py": "sha256:8eeb153bfaefde028889ff522a74e574e93e6b1b58a346cf9b49318df161509b",
     "tools/metadata.py": "sha256:aca3d89acc0625e43a4a0621982cd6c977c1b73ef7751891a988105e5f69aa8a",
-    "tools/palace_tools.py": "sha256:6b0632e865fc6b54da1ee80f92f16a5cc1b3fd62e05181e6f0ee75ce6815179c",
+    "tools/palace_tools.py": "sha256:966bd2bc51d49117ac987c2175693ba89e3c0691b3ce3cd2b1227af0e7192477",
     "tools/prompt_audit.py": "sha256:1f7a1bf73ef8e128e48141e35c5aea9e6bd83125036d009d2c96eb9c1d514f62",
     "tools/self_tools.py": "sha256:64a0e539cca255688355ce82805a6e31433f1b7d93bff4ce3a24348d2fc36f83",
     "tools/spider.py": "sha256:28a770e9611fa8874a6fd24f0f0d751330b74db0a0d58ebe2cc4a1ad6922ed2b",
@@ -93,5 +93,5 @@
     "tools/trash.py": "sha256:7262375e933d4a0cd49cfe59ed84ca08d01966e9b79d8e0a4bc94850afb0ff0c",
     "tools/vision_embed.py": "sha256:92606694c777e20a36ed2e6000d32f099f0fe3a3320cd7b94a504f9f4dcae2fc"
   },
-  "signature": "wtQLQWThU5tpM0n6iQh9ppNB/icJ1E2pAC/bTVliMOWmTAX5LbpogPZm7Kr/9+/uUFK/59cbasIsM3RUHRHEDw=="
+  "signature": "gDCzlxAxFYgclRswOCEBHbzdhJYoqbQbL2MoF6VcX0oIr9VD/34uleRZhQvHUoYcFGUrCJg3SiHVPTa4/rkJBQ=="
 }

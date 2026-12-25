@@ -24,7 +24,7 @@ Every document has a kind, filtered by the **All / 📝 Notes / 📄 Files / �
 | **+ 🖼️ Images** | Add pictures, searchable by what's in them and by caption |
 | **+ 📂 Folder** | **Watch a folder**: index it in place, with the folder as the source of truth. ↻ rescans; a file that leaves the folder shows a **missing** chip |
 
-Long documents are split into sections and embedded for meaning-based search. Importance is set automatically per kind.
+Long documents are split into sections and embedded for meaning-based search. Importance is set automatically per kind. A big file takes a while; until it is done, any search she makes names it as still being indexed, because the search may have missed parts of it.
 
 ## Reading
 
@@ -50,7 +50,7 @@ LIBRARY = Mind Palace knowledge layer (Mind → Knowledge). Category → Topic �
 
 TOOLS:
 - library() — the catalog: every category, topic and document.
-- search_memory(query, layer='knowledge') — search inside documents (mixed searches include knowledge_search_chunks per document, default 2).
+- search_memory(query, layer='knowledge') — search inside documents (mixed searches include knowledge_search_chunks per document, default 2). Each matching section comes whole under its own §N/total; neighbours that both match are both shown. A document still being indexed is named on the last line.
 - read_document(document_id, page?, around?, start?, end?, private_key?) — [doc N]; page=N reads in order (5 sections a page); around=N = section N with neighbors (follow a search hit); start/end = a range.
 - delete_document(document_id, private_key?, permanent?) — delete a [doc N] with its file: to the TRASH by default (the user can restore it for 30 days in Mind > Memories > Trash); permanent=true = gone at once. Documents only: a memory's or goal's number is refused and you are told which verb takes it. Refused for a document from a watched folder (the file is the user's).
 - memory_save_image(source, topic, caption?, private_key?) — keep an image (img:<id>, doc:<N>, absolute path, URL) under a topic, searchable by pixels + caption.

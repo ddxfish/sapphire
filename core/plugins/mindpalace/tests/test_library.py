@@ -1506,3 +1506,110 @@ def test_the_first_open_is_one_callers_work(library, monkeypatch):
     for t in threads:
         t.join(timeout=20)
     assert errors == [] and len(calls) == 1, (errors, calls)
+
+
+# --- issue 64: a neighbouring section that matched is shown, the edge of the next section is its ---
+# --- own text, and a search says which documents are still being indexed --------------------------
+
+def test_two_neighbouring_sections_that_match_are_both_shown(library):
+    """An answer spread over §5 and §6, both matching: she was handed one of them, the other dropped
+    as "already inside its stitch" (300 characters of a section of about 900 here)."""
+    paras = [f"Filler paragraph {i} " + "lorem " * 150 for i in range(8)]
+    paras[4] = "Walrus decision: the preferred item is A, reference https://example.com/a. " + "lorem " * 140
+    paras[5] = "ipsum " * 120 + " Walrus decision: preserve the alternate item B for later review. " + "ipsum " * 60
+    _seed_book(library, "Decision", paras)      # 60: the sentence is not in the ending §7 carries in front
+    out, found = library.search_library('default', "walrus decision")
+    assert found
+    assert 'the preferred item is A' in out and 'https://example.com/a' in out
+    assert 'preserve the alternate item B' in out
+    assert [ln.strip() for ln in out.split('\n') if ln.strip().startswith('§')] == ['§5/8:', '§6/8:']
+
+
+def test_sections_printed_side_by_side_do_not_repeat_each_other(library):
+    did = _import_book(library)
+    with library.get_connection() as conn:
+        cur = conn.cursor()
+        rows = dict(cur.execute('SELECT seq, content FROM doc_chunks WHERE doc_id = ?', (did,)).fetchall())
+        assert len(rows) >= 4 and rows[2].startswith('…'), 'the chunker should pack overlaps on a book'
+        both = (library._stitch(cur, did, 1, rows[1], {1, 2}) + '\n'
+                + library._stitch(cur, did, 2, rows[2], {1, 2}))
+    assert both.count(rows[1][-60:]) == 1               # §2's ending: not again as §3's packed front, nor as an edge
+    assert both.count(library._unpacked(rows[2])[:60]) == 1     # §3's beginning: not as §2's edge as well
+    assert library._unpacked(rows[3])[:60] in both      # the run still ends with the head of what follows
+
+
+def test_the_edge_of_the_next_section_is_its_own_text(library):
+    """The next section starts with a packed copy of this one's ending: an edge cut from its front
+    repeated the passage above it and carried little or nothing new."""
+    did = _import_book(library)
+    with library.get_connection() as conn:
+        cur = conn.cursor()
+        rows = dict(cur.execute('SELECT seq, content FROM doc_chunks WHERE doc_id = ?', (did,)).fetchall())
+        assert rows[2].startswith('…')
+        stitched = library._stitch(cur, did, 1, rows[1])
+    assert stitched.endswith(library._unpacked(rows[2])[:library.STITCH_EDGE] + '…')
+    assert stitched.count(rows[1][-60:]) == 1
+
+
+def test_the_all_layer_teaser_is_the_best_match_not_the_earliest(library, monkeypatch):
+    paras = [f"Filler paragraph {i} " + "lorem " * 150 for i in range(8)]
+    paras[1] = "A walrus once. " + "lorem " * 150
+    paras[5] = "Walrus walrus walrus: the walrus count is the walrus answer. " + "lorem " * 150
+    _seed_book(library, "Counting", paras)
+    monkeypatch.setattr(lib, '_vector_hits', lambda *a, **k: [])        # ranked by the words alone
+    out, found = library.search_library('default', "walrus", mixed=True)
+    assert found and 'walrus count' in out and '§6/8' in out
+
+
+def test_a_search_names_a_document_still_being_indexed(library):
+    did, err = library.import_file('default', "Manual.txt", ("The heron protocol. " + "lorem " * 400).encode(),
+                                   title="Manual")
+    assert did and _doc(library, did)['status'] == 'queued'
+    out, found = library.search_library('default', "heron protocol")
+    assert not found and 'no matches' in out
+    assert f'Still being indexed, so this search may have missed parts of: "Manual" [doc {did}].' in out
+    assert library.search_library('default', "heron protocol", mixed=True) == ("", False)
+
+    assert library.work_once() and _doc(library, did)['status'] == 'importing'     # cut up, not embedded
+    for mixed in (False, True):
+        out, found = library.search_library('default', "heron protocol", mixed=mixed)
+        assert found and 'Manual' in out and 'Still being indexed' in out
+
+    _drain(library)
+    assert _doc(library, did)['status'] == 'ready'
+    out, found = library.search_library('default', "heron protocol")
+    assert found and 'Still being indexed' not in out
+    assert library.indexing_note('default') == ''
+
+
+def test_the_indexing_line_keeps_a_keyed_document_and_another_scope_to_themselves(library):
+    did, _ = library.import_file('default', "Secret.txt", b"quiet heron words " * 50, title="Secret plan")
+    with library.get_connection() as conn:
+        conn.execute("UPDATE documents SET private_key = 'gate' WHERE id = ?", (did,))
+        conn.commit()
+    assert library.indexing_note('default') == ''
+    assert library.search_library('default', "heron")[0] == "The library has no matches for 'heron'."
+    assert 'Secret plan' in library.indexing_note('default', 'gate')
+    assert library.indexing_note('workshop', 'gate') == ''
+    other, _ = library.import_file('default', "Open.txt", b"words " * 50, title="Open")
+    assert library.indexing_note('default', doc=did) == ''               # asked about the keyed one alone
+    assert 'Open' in library.indexing_note('default', doc=other)
+    for i in range(4):
+        library.import_file('default', f"More {i}.txt", b"words " * 50, title=f"More {i}")
+    note = library.indexing_note('default')
+    assert note.count('[doc ') == 3 and note.endswith('and 2 more.)')
+
+
+def test_an_all_layer_search_with_nothing_from_the_library_says_what_is_not_indexed_yet(palace_lib, library):
+    did, _ = library.import_file('default', "Manual.txt", ("The heron protocol. " + "lorem " * 400).encode(),
+                                 title="Manual")
+    out, ok = palace_lib._search_memory("heron protocol", 'default')
+    assert ok and 'No memories found' in out and f'"Manual" [doc {did}]' in out
+    assert 'library has matches' not in out
+    msg, ok = palace_lib._save_memory("The heron protocol was agreed on a Tuesday", 'default')
+    assert ok, msg
+    out, ok = palace_lib._search_memory("heron protocol", 'default')
+    assert ok and 'Found 1 memories' in out and out.rstrip().endswith(f'"Manual" [doc {did}].)')
+    _drain(library)
+    out, ok = palace_lib._search_memory("heron protocol", 'default')
+    assert ok and 'Still being indexed' not in out and '🏛 From the library:' in out

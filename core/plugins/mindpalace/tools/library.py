@@ -3527,36 +3527,76 @@ def _breadcrumb(cur, doc):
     return ' › '.join(parts + [doc['title']])
 
 
-def _stitch(cur, doc_id, seq, content):
+def _unpacked(content):
+    """A section without the ending of the one before it, which the chunker
+    packs in front ('…tail\\n\\n')."""
+    if content.startswith('…'):
+        cut = content.find('\n\n')
+        if 0 < cut <= STITCH_EDGE + 8:
+            return content[cut + 2:]
+    return content
+
+
+def _stitch(cur, doc_id, seq, content, shown=()):
     """§N returns with the tail of §N-1 and the head of §N+1 — who's losing
     their head arrives in the same block as the sentencing. Chunks that
     carry a packed overlap ('…tail\\n\\n' from the chunker) already HOLD
     prev's ending — prepending prev's tail again printed the same text
-    twice (Kermit sip, fix D)."""
-    nxt = cur.execute('SELECT content FROM doc_chunks WHERE doc_id = ? '
-                      'AND seq = ?', (doc_id, seq + 1)).fetchone()
+    twice (Kermit sip, fix D).
+
+    `shown`: the sections of this document printed whole in the same result.
+    A neighbour that is one of them is not given as an edge as well, and a
+    section printed right after the one before it drops the packed copy of
+    that one's ending.
+
+    The head of §N+1 is its OWN text: its packed overlap is the ending of §N
+    again, and gave an edge that was mostly (reference documents: wholly) a
+    repeat of the passage above it."""
     parts = []
-    if not content.startswith('…'):
+    if seq - 1 in shown:
+        content = _unpacked(content)
+    elif not content.startswith('…'):
         prev = cur.execute('SELECT content FROM doc_chunks WHERE doc_id = ? '
                            'AND seq = ?', (doc_id, seq - 1)).fetchone()
         if prev:
             parts.append('…' + prev[0][-STITCH_EDGE:])
     parts.append(content)
-    if nxt:
-        parts.append(nxt[0][:STITCH_EDGE] + '…')
+    if seq + 1 not in shown:
+        nxt = cur.execute('SELECT content FROM doc_chunks WHERE doc_id = ? '
+                          'AND seq = ?', (doc_id, seq + 1)).fetchone()
+        if nxt:
+            parts.append(_unpacked(nxt[0])[:STITCH_EDGE] + '…')
     return '\n'.join(parts)
 
 
 def _snippet(content, n=SNIPPET_LEN):
     """Teaser cut for mixed rides: packed overlap stripped, whitespace
     collapsed, capped with an ellipsis."""
-    c = content
-    if c.startswith('…'):
-        cut = c.find('\n\n')
-        if 0 < cut <= STITCH_EDGE + 8:
-            c = c[cut + 2:]
-    c = ' '.join(c.split())
+    c = ' '.join(_unpacked(content).split())
     return c if len(c) <= n else c[:n - 1].rstrip() + '…'
+
+
+def indexing_note(scope, private_key=None, doc=None, cur=None):
+    """One line naming this scope's documents that are still being cut up or
+    embedded, or ''. A search made meanwhile can miss parts of them, and a
+    result that says nothing reads as "it is not in there" (issue 64: an
+    answer given before a document had finished was taken for the document's).
+    A keyed document is named only with its key, a private-model one only to
+    a private model. `doc`: asked about that document alone."""
+    if cur is None:
+        with get_connection() as conn:
+            return indexing_note(scope, private_key, doc, conn.cursor())
+    pk = (private_key or '').strip()
+    rows = cur.execute("SELECT id, title, private_key, wr_private FROM documents "
+                       "WHERE scope = ? AND status IN ('queued', 'importing') "
+                       "ORDER BY id", (scope,)).fetchall()
+    names = [f'"{title}" [doc {did}]' for did, title, key, wr in rows
+             if (doc is None or did == int(doc)) and not (key and key != pk) and not _withheld(wr)]
+    if not names:
+        return ''
+    more = len(names) - 3
+    return ("(Still being indexed, so this search may have missed parts of: " + ', '.join(names[:3])
+            + (f" and {more} more" if more > 0 else '') + ".)")
 
 
 def _whole_note(cur, doc_id):
@@ -3581,8 +3621,6 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
     fused = _fuse(_vector_hits(scope, query, over, zmin),
                   _fts_hits(scope, query, over))
     vis = _photo_hits(scope, query, over, zmin)
-    if not fused and not vis:
-        return ("" if mixed else f"The library has no matches for '{query}'."), False
     caps = MIXED_CAPS if mixed else DOC_CAPS
     pk = (private_key or '').strip()
     with get_connection() as conn:
@@ -3624,9 +3662,9 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
             cap = caps.get(_imp_word(d['importance']), 3)
             if len(d['hits']) >= cap:
                 continue
-            # A hit within ±1 of a kept hit is already inside its stitch.
-            if any(abs(seq - s) <= 1 for s, _, _ in d['hits']):
-                continue
+            # A section beside a kept one is kept too. It used to be dropped as "already inside
+            # its stitch", and a stitch carries 300 characters of a section of 1,200 to 1,800:
+            # an answer spread over two sections came back as one of them (issue 64).
             d['hits'].append((seq, chapter, content))
         for rank, (did, _cos) in enumerate(vis):
             if doc is not None and did != int(doc):
@@ -3641,8 +3679,11 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
         keep = [docs[i] for i in order if docs[i] and docs[i]['hits']]
         keep.sort(key=lambda d: -d['score'])
         keep = keep[:limit]
+        indexing = indexing_note(scope, pk, doc, cur)
         if not keep and not photos:
-            return ("" if mixed else f"The library has no matches for '{query}'."), False
+            if mixed:
+                return "", False            # the all-layer search asks for the note itself
+            return f"The library has no matches for '{query}'." + (f"\n{indexing}" if indexing else ''), False
         blocks = []
         for d in keep:
             total = cur.execute('SELECT COUNT(*) FROM doc_chunks WHERE '
@@ -3665,7 +3706,7 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
                 else:
                     b.append(note)
             elif mixed:
-                seq, chapter, content = sorted(d['hits'])[0]
+                seq, chapter, content = d['hits'][0]        # the best match (they arrive best first), not the earliest
                 ch = f", ch. {chapter}" if chapter else ""
                 b.append(f"\n📄 {crumb}{by} ({d['kind']}, {imp}) "
                          f"[doc {d['id']}] §{seq + 1}/{total}{ch}:")
@@ -3674,10 +3715,11 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
                          f"for the full passage]")
             else:
                 b.append(f"\n📄 {crumb}{by} ({d['kind']}, {imp}) [doc {d['id']}]")
+                shown = {seq for seq, _, _ in d['hits']}
                 for seq, chapter, content in sorted(d['hits']):
                     ch = f", ch. {chapter}" if chapter else ""
                     b.append(f"  §{seq + 1}/{total}{ch}:")
-                    b.append('  ' + _stitch(cur, d['id'], seq, content)
+                    b.append('  ' + _stitch(cur, d['id'], seq, content, shown)
                              .replace('\n', '\n  '))
                 b.append(f"  [read_document({d['id']}, around=N) digs; "
                          f"page=1 reads from the start]")
@@ -3727,6 +3769,8 @@ def search_library(scope, query, limit=8, doc=None, private_key=None,
                 more = len(photos) - len(shown)
                 tail = f"; {more} more behind this search" if more else ""
                 lines.append(f'  [memory_view_image(document_id=N) shows a photo{tail}]')
+        if indexing:
+            lines.append(('' if mixed else '\n') + indexing)
     return '\n'.join(lines), True
 
 
