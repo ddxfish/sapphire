@@ -1825,6 +1825,21 @@ def _private_turn() -> bool:
         return True
 
 
+def camera_stream(device_id, fps=5):
+    """A device's camera as a moving picture, for a person's page: a generator of JPEG frames from the
+    first of its connections whose driver can give one (`camera_stream(device, config, secrets, fps)`).
+    Raises DeviceError when it has none or is turned off. A person's view: her own use of a camera is
+    `run(device, 'camera', 'look')` and its switch, not this."""
+    row = get(device_id)
+    if not row.get('enabled', True):
+        raise DeviceError(f"'{row['id']}' is turned off.")
+    for part in row.get('parts', []):
+        mod, _spec = _driver(part['driver'], part.get('plugin', ''))
+        if callable(getattr(mod, 'camera_stream', None)):
+            return mod.camera_stream(_brief(row), dict(part.get('config') or {}), _part_secrets(row['id'], part['driver']), fps)
+    raise DeviceError(f"'{row['id']}' has no camera that gives a moving picture.")
+
+
 def run(device_id=None, capability=None, action=None, value=None, owner=False, again=False):
     """device_action. Every level of missing or wrong argument answers with
     the list one level up, so a wrong guess costs one call, never a dead end.

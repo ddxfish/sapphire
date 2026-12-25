@@ -2040,7 +2040,6 @@ class PluginLoader:
             self._function_manager.unregister_plugin_tools(name)
         self._unregister_routes(name)
         self._unregister_sockets(name)
-        self._remove_pkg_alias(name, self._plugins.get(name, {}))
 
         # Unregister dashboard widgets contributed by this plugin.
         # Refuse to touch the 'core' namespace — that's where built-ins live;
@@ -2215,6 +2214,13 @@ class PluginLoader:
             if pkg:
                 import sys
                 sys.modules.pop(pkg, None)
+
+        # The plugin's own modules leave sys.modules only now, AFTER its daemon was stopped. They used
+        # to go first, and a stop() that imports its module where it needs it ("from plugins.<name>...
+        # import engine" inside stop, as daemons are written) then got a FRESH copy from disk and shut
+        # that one down: the real one, with its threads and child processes, ran on beside the reloaded
+        # plugin (Robotics started every navigator twice after a reload, 2026-12-24).
+        self._remove_pkg_alias(name, self._plugins.get(name, {}))
 
         # Stop subprocess services (no core locks held by these)
         self._stop_services(name)

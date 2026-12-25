@@ -445,3 +445,32 @@ def test_refresh_from_disk_rereads_a_disabled_plugins_manifest(isolated_loader):
         (True, 'verified', 'community', 'someone')
     verify_spy.assert_called_once_with(Path(plugin_path))
     assert info['enabled'] is False and info['loaded'] is False       # the record's state is the toggle's to change
+
+
+# ─── a daemon is stopped while its own modules can still be found ────────────
+
+def test_unload_stops_the_daemon_before_its_modules_leave(isolated_loader):
+    """A daemon's stop() imports its own module where it needs it. unload_plugin
+    used to drop plugins.<name>.* from sys.modules first: stop() then imported a
+    fresh copy from disk and shut THAT down, and the real one ran on beside the
+    reloaded plugin (a robot's navigator was started twice, 2026-12-24)."""
+    import sys
+    import types
+    name = "order_probe"
+    plugin_dir = isolated_loader.add_plugin(name)
+    loader = isolated_loader.loader
+    _register_fake_plugin(loader, name, plugin_dir)
+    alias = f"plugins.{name}"
+    engine = types.ModuleType(alias + ".engine")
+    sys.modules[alias], sys.modules[alias + ".engine"] = types.ModuleType(alias), engine
+    seen = {}
+    loader._plugins[name]["_pkg_alias"] = alias
+    loader._plugins[name]["daemon_module"] = SimpleNamespace(
+        stop=lambda: seen.setdefault("engine", sys.modules.get(alias + ".engine")))
+    try:
+        loader.unload_plugin(name)
+        assert seen.get("engine") is engine, "stop() no longer found the plugin's own module"
+        assert alias not in sys.modules and alias + ".engine" not in sys.modules
+    finally:
+        sys.modules.pop(alias, None)
+        sys.modules.pop(alias + ".engine", None)

@@ -112,6 +112,17 @@ reads its matching tasks to decide whether and how to answer:
   excludes the task; no match returns `None` and the daemon should decline
   the session.
 
+The rule editor (Triggers > Realtime) shows your source's first `dynamic`
+select as the rule's main choice (an account, a number, an avatar) and draws
+the rest of your `task_fields` under it: boolean, number, text, a select with
+static `options`, or a select with `dynamic`. A dynamic select there starts
+with an empty row named by the field's `placeholder` ("Her own chat"), so
+"none picked" can be a choice with a meaning of its own. Unless your source
+is a phone line (it declares `ephemeral`), the rule carries a session and no
+chat: a prompt, a toolset (none by default), a provider and model, read by
+your daemon from the task it gets back (`task["prompt"]`, `task["toolset"]`,
+`task["provider"]`, `task["model"]`).
+
 ---
 
 ## Daemon Module
@@ -365,7 +376,7 @@ DAEMON SYSTEM:
 - `active_daemon_accounts(source_name)` returns set of accounts with active tasks
 - Filter fields: AND-matched against event payload
 - Task fields: per-task config — select (static `options` or `dynamic` API URL), boolean (`default`), number (`min`/`max`), string default (`placeholder`, `widget: "password"` masks); all take key/label/required/help
-- `realtime: true` on an event source = gate-only: `emit_daemon_event` fires NO tasks; the daemon reads gates via `active_daemon_accounts(source)` + `get_enabled_daemon_task(source, account, payload)` (most-specific filter wins, no match => decline the session)
+- `realtime: true` on an event source = gate-only: `emit_daemon_event` fires NO tasks; the daemon reads gates via `active_daemon_accounts(source)` + `get_enabled_daemon_task(source, account, payload)` (most-specific filter wins, no match => decline the session); the Realtime rule editor draws the source's other task_fields too (boolean, number, text, static select, dynamic select whose empty first row is named by `placeholder`); a non-phone source's rule holds a session (prompt, toolset default none, provider, model) and `chat_target: ''`
 - Lifecycle: start on load, stop on unload, survives hot-reload
 - Images: add `"images": [{"data": <base64>, "media_type": "image/png"}]` to the payload — sent to vision-capable providers (gated on the provider's vision support), stored once in the chat DB via a marker (no per-turn replay bloat); max 8 images, 10 MB each, png/jpeg/gif/webp
 - `plugin_loader.fire_task(task_id, payload, plugin=name)` fires one task of your own (no filter, never a realtime rule); `tasks_for_source(source)`, `tasks_matching(source, event)` list them.

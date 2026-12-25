@@ -89,6 +89,17 @@ def test_start_build_refused_without_conda(monkeypatch):
     assert plugin_envs.start_build("ghost-plugin", {"python": "3.11"}) is False
 
 
+def test_create_command_uses_only_the_named_channels():
+    """An env's packages come from the plugin's own channels, or conda-forge when it names none, and
+    never from the machine's own conda list: Anaconda's defaults channel refused the dev machine
+    (HTTP 403, 2026-12-24) and every env build that leaned on it failed."""
+    cmd = plugin_envs.create_command("/fake/conda", "sapphire-plugin-x", {"python": "3.12", "conda": ["ffmpeg"]})
+    assert cmd[:6] == ["/fake/conda", "create", "-y", "-n", "sapphire-plugin-x", "python=3.12"]
+    assert cmd[6:] == ["ffmpeg", "-c", "conda-forge", "--override-channels"]
+    cmd = plugin_envs.create_command("/fake/conda", "sapphire-plugin-y", {"channels": ["robostack-jazzy", "conda-forge"]})
+    assert cmd[5:] == ["python=3.11", "-c", "robostack-jazzy", "-c", "conda-forge", "--override-channels"]
+
+
 # ── Integration (real conda env; opt-in; reused across runs) ──
 
 ENV_TESTS = os.environ.get("SAPPHIRE_ENV_TESTS") == "1"

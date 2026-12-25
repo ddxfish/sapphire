@@ -30,6 +30,7 @@ PROJECT_ROOT = Path(__file__).parent.parent
 LOG_DIR = paths.user("logs")
 
 ENV_PREFIX = "sapphire-plugin-"
+DEFAULT_CHANNEL = "conda-forge"     # where an env's packages come from when its plugin names no channel
 RECEIPT_NAME = "sapphire-env.json"
 
 # Generous: torch-class downloads are GBs. Per-step, not total.
@@ -270,6 +271,20 @@ def _tell(plugin_name, text=None, done=False, failed=False, error=''):
         notify.tick(nid, text=text)
 
 
+def create_command(conda: str, name: str, env_spec: dict) -> list:
+    """The `conda create` for a plugin's env. Its packages come from the channels the plugin names, or
+    from conda-forge when it names none, and from nowhere else (--override-channels). Left to itself
+    conda adds the machine's own list ("defaults" = repo.anaconda.com): a build then fails where that
+    one refuses (HTTP 403 on the dev machine, 2026-12-24), it has terms of its own for some users, and
+    a solve may mix its packages into an env whose author never asked for them (RoboStack's ROS breaks
+    that way). The same on every machine is the point. Krem's ruling 2026-12-24."""
+    cmd = [conda, "create", "-y", "-n", name, f"python={env_spec.get('python', '3.11')}"]
+    cmd += [str(pkg) for pkg in env_spec.get("conda") or []]
+    for ch in env_spec.get("channels") or [DEFAULT_CHANNEL]:
+        cmd += ["-c", str(ch)]
+    return cmd + ["--override-channels"]
+
+
 def start_build(plugin_name: str, env_spec: dict, on_done=None) -> bool:
     """Kick off a background env build. Returns False if one is already running.
 
@@ -334,13 +349,7 @@ def _build_worker(plugin_name: str, env_spec: dict, conda: str, on_done):
                           [conda, "env", "remove", "-y", "-n", name],
                           CONDA_TIMEOUT, log_fh)
 
-            python_ver = str(env_spec.get("python", "3.11"))
-            create_cmd = [conda, "create", "-y", "-n", name, f"python={python_ver}"]
-            for pkg in env_spec.get("conda", []):
-                create_cmd.append(str(pkg))
-            for ch in env_spec.get("channels", []):
-                create_cmd.extend(["-c", str(ch)])
-            _run_step("conda create", create_cmd, CONDA_TIMEOUT, log_fh)
+            _run_step("conda create", create_command(conda, name, env_spec), CONDA_TIMEOUT, log_fh)
 
             pip_deps = [str(d) for d in env_spec.get("pip", [])]
             if pip_deps:

@@ -62,6 +62,13 @@ function _renderExtraFields(container, source, tc) {
         const req = f.required ? ' <span style="color:var(--error)">*</span>' : '';
         if (f.type === 'boolean') {
             html += `<div class="sched-checkbox"><label><input type="checkbox" data-rt-field="${_esc(f.key)}" ${val ? 'checked' : ''}> ${_esc(f.label || f.key)}${help}</label></div>`;
+        } else if (f.type === 'select' && f.dynamic) {
+            // Its choices come from the plugin's own route, as in the Daemons
+            // editor. The first row is the empty choice, named by `placeholder`.
+            html += `<div class="sched-field"><label>${_esc(f.label || f.key)}${req}${help}</label>
+                <select data-rt-field="${_esc(f.key)}" data-dynamic="${_esc(f.dynamic)}" data-current-value="${_esc(String(val))}"
+                    data-empty="${_esc(f.placeholder || 'Select…')}" data-required="${f.required ? '1' : ''}" data-label="${_esc(f.label || f.key)}">
+                    <option value="${_esc(String(val))}">Loading…</option></select></div>`;
         } else if (f.type === 'select' && f.options) {
             const opts = f.options.map(o => {
                 const ov = typeof o === 'string' ? o : o.value;
@@ -80,6 +87,31 @@ function _renderExtraFields(container, source, tc) {
         }
     }
     container.innerHTML = html;
+    container.querySelectorAll('select[data-dynamic]').forEach(async sel => {
+        const cur = sel.dataset.currentValue || '';
+        const row = (value, label) => {
+            const opt = document.createElement('option');
+            opt.value = value; opt.textContent = label;
+            return opt;
+        };
+        try {
+            const res = await fetch(sel.dataset.dynamic);
+            if (!res.ok) throw new Error();
+            const data = await res.json();
+            const options = data.accounts || data.options || data || [];
+            sel.replaceChildren(row('', sel.dataset.empty));
+            for (const o of options) {
+                const ov = String(typeof o === 'string' ? o : (o.value ?? o.id ?? o.name));
+                sel.appendChild(row(ov, typeof o === 'string' ? o : (o.label || o.name || ov)));
+            }
+            // A saved value that is no longer offered stays chosen and is said to
+            // be missing: saving the rule must not quietly change it to another.
+            if (cur && ![...sel.options].some(o => o.value === cur)) sel.appendChild(row(cur, `${cur} (missing)`));
+            sel.value = cur;
+        } catch {
+            sel.replaceChildren(row(cur, cur ? `${cur} (choices could not be loaded)` : 'Choices could not be loaded'));
+        }
+    });
 }
 
 function _readExtraFields(container) {

@@ -504,6 +504,46 @@ async def devices_run(device_id: str, request: Request, _=Depends(require_login)
     return await _do(run_action, device_id, await _body(request), not token_caller(request))
 
 
+# --- a device's camera as a moving picture, for a person's page --------------
+# The board streams small JPEG frames (SATELLITE-PROTOCOL.md, "The camera as a moving picture"); this passes
+# them on as multipart/x-mixed-replace, which an <img> shows by itself. A signed-in browser only: it is a
+# person looking, and the board sounds its tone when it starts. Closing the picture hangs up on the board.
+
+@router.get("/api/devices/{device_id}/camera/stream")
+async def devices_camera_stream(device_id: str, request: Request, fps: float = 5, _=Depends(require_browser)):
+    _open(request)
+
+    def first():
+        frames = _engine().camera_stream(device_id, fps)
+        return frames, next(frames, None)        # the first frame here: a refusal becomes an answer, not a broken picture
+
+    try:
+        frames, frame = await asyncio.to_thread(first)
+    except Exception as e:                       # the engine's reason or the driver's own ("Problem"): said as it is
+        if isinstance(e, _engine().DeviceError) or type(e).__name__ == 'Problem':
+            raise HTTPException(status_code=404, detail=str(e))
+        raise
+
+    def hang_up():
+        import time
+        for _ in range(100):
+            try:
+                return frames.close()            # ends the request to the board: its camera goes off
+            except ValueError:
+                time.sleep(0.1)                  # a read is under way in another thread: it ends with the next frame
+
+    async def parts():
+        nonlocal frame
+        try:
+            while frame is not None:
+                yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame) + frame + b"\r\n"
+                frame = await asyncio.to_thread(next, frames, None)
+        finally:                                 # the watcher left (or the board did): never leave the board streaming to nobody
+            acting.spawn(target=hang_up, daemon=True, name=f'camera-hang-up-{device_id}').start()
+
+    return StreamingResponse(parts(), media_type="multipart/x-mixed-replace; boundary=frame", headers={"Cache-Control": "no-store"})
+
+
 # --- a stream on a board's glass (core/devices/glass.py) ----------------------
 # A browser casts frames here: a game's stage, anything drawn on a canvas. GET
 # says what the board's glass takes; POST hands it one JPEG frame (the body),

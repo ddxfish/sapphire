@@ -213,6 +213,7 @@ WAITING = ("Waiting for the satellite to call in: its address is learned from th
 QUICK = 8                     # seconds for a plain request
 ABOUT_FRESH = 60              # seconds what a satellite said about itself is taken as true
 SPEAK_WAIT = 150              # older boards answer when the sentence has played; 0.7.7+ when it is taken in
+CAMERA_FRAME_MAX = 512 * 1024   # one frame of a camera stream: a board sends them small (see the protocol), a megabyte is not one
 LOOK_WAIT = 25                # a picture: 2 s of warning light and sound, then the shot
 ROOM_SPARE = 16 * 2**20       # the board wants this much left over (its own check before a PUT)
 STORE_WAIT = 120              # one blocked send or the answer after a 70 MB backup onto a card
@@ -512,6 +513,46 @@ def _call(method, path, config, secrets, timeout=QUICK, headers=None, keep=False
         e.status = r.status_code                 # the words may be the board's own: the code says what kind of no it was
         raise e
     return r
+
+
+def jpeg_parts(chunks):
+    """The JPEG frames in a multipart/x-mixed-replace stream given as pieces of bytes. Each part states its
+    Content-Length (the protocol asks it): a frame is cut by that, never by searching the picture's own bytes."""
+    buf = b''
+    for chunk in chunks:
+        buf += chunk
+        while True:
+            head = buf.find(b'\r\n\r\n')
+            if head < 0:
+                if len(buf) > 65536:
+                    raise Problem("The camera's stream is not in the form the protocol asks.")
+                break
+            m = re.search(rb'content-length:\s*(\d+)', buf[:head], re.I)
+            if not m:
+                raise Problem("The camera's stream states no Content-Length for its frames.")
+            n = int(m.group(1))
+            if n > CAMERA_FRAME_MAX:
+                raise Problem("The camera sent a frame larger than a stream may carry.")
+            if len(buf) < head + 4 + n:
+                break
+            yield buf[head + 4:head + 4 + n]
+            buf = buf[head + 4 + n:]
+
+
+def camera_stream(device, config, secrets, fps=5):
+    """The board's camera as a moving picture: yields JPEG frames until the caller stops reading (closing the
+    generator hangs up on the board). Only a board whose /health says camera.stream has the door; another
+    answers 404, which is said as it is. Raises Problem."""
+    if not config.get('camera', True):
+        raise Problem("This satellite has no camera.")
+    fps = max(1.0, min(10.0, float(fps or 5)))
+    r = _call('GET', '/camera/stream', config, secrets, timeout=(QUICK, 20), params={'fps': f'{fps:g}'}, stream=True)
+    try:
+        yield from jpeg_parts(r.iter_content(16384))
+    except requests.exceptions.RequestException:
+        return                                     # the board went away: the picture ends
+    finally:
+        r.close()
 
 
 def _json(r):

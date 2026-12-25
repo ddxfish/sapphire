@@ -153,6 +153,7 @@ BROWSER_ONLY = {
     # ── 4T-0 (2026-12-06): found by the token-permissions recon ──
     ('POST', '/api/devices'),                                   # a second "this computer" with its own backup folder = a plain
     ('POST', '/api/devices/{device_id}/connections'),           # backup anywhere; a satellite row with a chosen key = a way in
+    ('GET', '/api/devices/{device_id}/camera/stream'),           # a moving picture of the inside of the house: a person at the page watches, never a key
     ('POST', '/api/vault/unlock'),                              # the passphrase, guessed with no limit
     ('POST', '/api/memory-engine/import'),                      # switches a plugin on (the toggle route is closed)
     # 4T-1: the permissions themselves, and the other half of build-env
