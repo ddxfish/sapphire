@@ -95,7 +95,7 @@ Composer /help /status
 slash_command: toolset only
 /prompt /repair
 schedule_task
-watch watchers
+watcher_start watcher_list watcher_stop
 set_scene set_motion
 set_voice
 list_tools

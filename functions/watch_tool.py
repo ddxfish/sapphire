@@ -1,9 +1,11 @@
 """Watch tools - she hands a tool call to a loop and is told when its answer changes.
 
-`watch` starts a watcher on the chat this turn runs in: one of the tools she
-has now, with the arguments she gives, looked at every so many seconds with no
-model in sight. When the answer changes she gets ONE turn in this chat saying
-what changed. `watchers` lists hers and ends one.
+`watcher_start` starts a watcher on the chat this turn runs in: one of the
+tools she has now, with the arguments she gives, looked at every so many
+seconds with no model in sight. When the answer changes she gets ONE turn in
+this chat saying what changed. `watcher_list` lists hers, `watcher_stop` ends
+one. (One prefix, so the three sit together in a tool list: Krem 2026-12-25.
+They were `watch` and `watchers` for two days on the dev branch only.)
 
 The loop, what "changed" means and what is kept are core/continuity/watchers.py.
 This file is the door from a turn: it reads the caller's chat and tools, looks
@@ -18,7 +20,7 @@ logger = logging.getLogger(__name__)
 ENABLED = True
 EMOJI = "\U0001F441"
 TOOL_CATEGORY = 'agents'
-AVAILABLE_FUNCTIONS = ['watch', 'watchers']
+AVAILABLE_FUNCTIONS = ['watcher_start', 'watcher_list', 'watcher_stop']
 
 TOOLS = [
     {
@@ -27,7 +29,7 @@ TOOLS = [
         "writes": True,
         "is_local": True,
         "function": {
-            "name": "watch",
+            "name": "watcher_start",
             "description": (
                 "Leave one of your tools that READS running on a loop in the background and be told in this chat when "
                 "its answer changes: a command's output, a device's status, a page. Use it instead of calling the tool "
@@ -55,16 +57,26 @@ TOOLS = [
     },
     {
         "type": "function",
+        "class": "read",
+        "is_local": True,
+        "function": {
+            "name": "watcher_list",
+            "description": "Your running watchers, with their ids.",
+            "parameters": {"type": "object", "properties": {}}
+        }
+    },
+    {
+        "type": "function",
         "class": "shape",
         "writes": True,
         "is_local": True,
         "function": {
-            "name": "watchers",
-            "description": "Your running watchers. stop='<id>' ends one.",
+            "name": "watcher_stop",
+            "description": "End one of your watchers before its time.",
             "parameters": {
                 "type": "object",
-                "properties": {"stop": {"type": "string", "description": "A watcher's id"}},
-                "required": []
+                "properties": {"id": {"type": "string", "description": "From watcher_list or the watcher's own report"}},
+                "required": ["id"]
             }
         }
     },
@@ -127,7 +139,7 @@ def _start(a, system):
         return f"'{tool}' is not one of your tools in this chat, so it cannot be watched here.", False
     if len(_mine(system, watchers, shown=False)) >= watchers.HERS_MAX:
         return (f"You have {watchers.HERS_MAX} watchers running, the most at once. "
-                "End one first: watchers() lists them."), False
+                "End one first: watcher_list() shows them, watcher_stop(id) ends one."), False
 
     least, most, unasked = watchers.HERS_MINUTES
     ends = watchers._now() + timedelta(minutes=watchers._int(a.get('minutes'), least, most, unasked))
@@ -173,21 +185,25 @@ def _start(a, system):
             f"Right now it answers:\n{watchers._cut(text, watchers.SHOWN_BEFORE)}"), True
 
 
-def _list_or_stop(a, system):
+def _list(system):
     from core.continuity import watchers
-    scheduler = system.continuity_scheduler
     mine = _mine(system, watchers)
-    stop = str(a.get('stop') or '').strip().lower()
-    if stop:
-        hits = [t for t in mine if t['id'].lower().startswith(stop)]
-        if len(hits) != 1:
-            return (f"No watcher of yours has the id '{stop}'." if not hits
-                    else f"'{stop}' fits {len(hits)} watchers: give more of the id."), False
-        scheduler.delete_task(hits[0]['id'])
-        return f"Ended: {_line(hits[0], watchers)}", True
     if not mine:
         return "You have no watchers running.", True
     return "Your watchers:\n" + "\n".join(_line(t, watchers) for t in mine), True
+
+
+def _stop(a, system):
+    from core.continuity import watchers
+    stop = str(a.get('id') or '').strip().lower()
+    if not stop:
+        return "Which one? Give its id: watcher_list() shows them.", False
+    hits = [t for t in _mine(system, watchers) if t['id'].lower().startswith(stop)]
+    if len(hits) != 1:
+        return (f"No watcher of yours has the id '{stop}'." if not hits
+                else f"'{stop}' fits {len(hits)} watchers: give more of the id."), False
+    system.continuity_scheduler.delete_task(hits[0]['id'])
+    return f"Ended: {_line({**hits[0], 'watch_live': None}, watchers)}", True       # not "[watching]" on one just ended
 
 
 def execute(function_name, arguments, config_obj=None):
@@ -197,10 +213,12 @@ def execute(function_name, arguments, config_obj=None):
         system = get_system()
         if not system or not getattr(system, 'continuity_scheduler', None):
             return "Watchers are not up yet. Is Sapphire fully started?", False
-        if function_name == 'watch':
+        if function_name == 'watcher_start':
             return _start(a, system)
-        if function_name == 'watchers':
-            return _list_or_stop(a, system)
+        if function_name == 'watcher_list':
+            return _list(system)
+        if function_name == 'watcher_stop':
+            return _stop(a, system)
         return f"Unknown function: {function_name}", False
     except Exception as e:
         logger.error(f"{function_name} failed: {type(e).__name__}: {e}", exc_info=True)

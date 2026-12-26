@@ -169,7 +169,7 @@ Pixels only reach the model if the provider is known to accept them — tick **V
 |------|--------|--------------|
 | `agent_list`, `agent_peek`, `agent_spawn`, `agent_action` | agents.py | Background agents — see [AGENTS.md](AGENTS.md) |
 | `schedule_task` | schedule_tool.py | Schedule a task for later — see [CONTINUITY.md](CONTINUITY.md) |
-| `watch`, `watchers` | watch_tool.py | Leave one of her tools on a loop and get a turn when its answer changes; list and end them — see [WATCHERS.md](WATCHERS.md) |
+| `watcher_start`, `watcher_list`, `watcher_stop` | watch_tool.py | Leave one of her tools on a loop and get a turn when its answer changes; list and end them — see [WATCHERS.md](WATCHERS.md) |
 | `ask_user` | ask_user.py | A question card in the chat: options one per line, a type-your-own box, up to 4 questions as tabs, × to dismiss. Your picks go out as your next message — the `[Question card <id> (ask_user) — …; not typed by the user]` header line (the id names this card), then `Question? → Answer` per question. The card then folds to its title; open it to see your answers. It stays open while agents report or other doors speak — only your own answer, or you typing something else, closes it |
 | `open_stage` | stage.py | Open a plugin app beside this chat so you see it while she talks (no app = list what can open) |
 | `chatroom_join` | chatroom.py | Answer a chat-room invitation from another Sapphire: join (choosing persona, model, toolset, name) or decline — see [CHAT-ROOM.md](CHAT-ROOM.md) |
@@ -311,7 +311,7 @@ TOOL MODULES:
 - clock plugin: get_time, set_timer, set_stopwatch, set_alarm
 - agents.py (core): agent_list, agent_peek, agent_spawn, agent_action — kinds come from plugins (`llm` from the agents plugin, `claude_code` from the claude-code plugin)
 - schedule_tool.py: schedule_task
-- watch_tool.py: watch, watchers (WATCHERS.md)
+- watch_tool.py: watcher_start, watcher_list, watcher_stop (WATCHERS.md)
 - email_tool.py: get_inbox, read_email, search_emails, move_emails, archive_emails, delete_emails, mark_emails, forward_email, get_recipients, send_email
 - bitcoin_tool.py: bitcoin_wallet, bitcoin_receive, bitcoin_send, bitcoin_transactions
 - ssh_tool.py: ssh_get_servers, ssh_run_command

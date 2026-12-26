@@ -74,7 +74,7 @@ MAX_WATCHERS = 20           # on an install (the scheduler's cap for the type)
 TICK = 1.0
 BOOT_GRACE = 45.0           # seconds after a start before the first look: tools that connect late (MCP servers) are there by then
 
-HERS = 'ai_watch'           # task["source"] of one she started with her `watch` tool
+HERS = 'ai_watch'           # task["source"] of one she started with her `watcher_start` tool
 HERS_MAX = 5                # running at once, per person
 HERS_MINUTES = (1, 60, 15)          # how long hers lives: least, most, unasked
 HERS_REPORTS = (1, 10, 1)           # how many changes hers reports before it ends
@@ -675,7 +675,7 @@ class Watchers:
         more = f", {left} more report{'s' if left != 1 else ''} at most" if config.get('reports') else ''
         if task.get('source') == HERS:
             where = f"until {_clock(ends)}" if ends else 'until it is stopped'
-            return f"It goes on watching {where}{more}. End it early: watchers(stop=\"{task['id'][:8]}\")."
+            return f"It goes on watching {where}{more}. End it early: watcher_stop(id=\"{task['id'][:8]}\")."
         return f"It goes on watching{more}: Triggers > Watchers."
 
     def _expire(self, task, live):

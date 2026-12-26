@@ -1,6 +1,6 @@
 // views/watchers.js - Triggers › Watchers. One tool of a chat, run on a loop
 // with no AI; the chat is told the moment the answer changes. Sapphire starts
-// her own with her `watch` tool (they end by themselves); the ones made here stand.
+// her own with her `watcher_start` tool (they end by themselves); the ones made here stand.
 import { renderSectionHeader, bindSectionHeader } from '../shared/section-header.js';
 import { helpPills } from '../features/video-link.js';
 import * as TR from '../shared/trigger-common.js';

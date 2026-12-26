@@ -449,7 +449,7 @@ def test_hers_ends_after_its_last_report_and_is_removed(rig):
     task = _hers(rig, reports=2)
     _look(rig, task, 'a', 'b')
     assert 'It goes on watching until' in rig.told[0]['text'] and '1 more report at most' in rig.told[0]['text']
-    assert f'watchers(stop="{task["id"][:8]}")' in rig.told[0]['text']
+    assert f'watcher_stop(id="{task["id"][:8]}")' in rig.told[0]['text']
     rig.w._live[task['id']].fired_at = 0.0
     rig.fm.answers = ['c']
     rig.w.look_now(task['id'])
@@ -561,7 +561,7 @@ def door(rig, monkeypatch):
 
 def test_she_starts_one_and_is_told_what_it_sees_now(door):
     door.fm.answers = ['3 ffmpeg running']
-    said, ok = door.tool.execute('watch', {'tool': 'probe', 'params': '{"q": 1}', 'every': 20, 'minutes': 5,
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'params': '{"q": 1}', 'every': 20, 'minutes': 5,
                                            'note': 'say it once', 'aloud': True})
     assert ok, said
     task = next(iter(door.s._tasks.values()))
@@ -582,7 +582,7 @@ def test_she_starts_one_and_is_told_what_it_sees_now(door):
 
 
 def test_her_limits_are_hers(door):
-    door.tool.execute('watch', {'tool': 'probe', 'every': 1, 'minutes': 9999, 'reports': 9999})
+    door.tool.execute('watcher_start', {'tool': 'probe', 'every': 1, 'minutes': 9999, 'reports': 9999})
     task = next(iter(door.s._tasks.values()))
     assert task['trigger_config']['every'] == watchers.EVERY_MIN
     assert task['trigger_config']['reports'] == watchers.HERS_REPORTS[1]
@@ -600,30 +600,31 @@ def test_what_cannot_be_watched_is_said_at_once_and_nothing_is_made(door, setup,
     door.private['now'] = setup == 'private'
     if setup == 'fails':
         door.fm.answers = [('no such file', False)]
-    said, ok = door.tool.execute('watch', args)
+    said, ok = door.tool.execute('watcher_start', args)
     assert not ok and says in said
     assert not door.s._tasks
 
 
 def test_a_condition_already_met_is_answered_not_watched(door):
     door.fm.answers = ['build DONE']
-    said, ok = door.tool.execute('watch', {'tool': 'probe', 'when': 'contains', 'text': 'done'})
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'when': 'contains', 'text': 'done'})
     assert ok and 'already contains "done"' in said and not door.s._tasks
 
 
 def test_she_has_a_cap_and_can_list_and_end_her_own(door, monkeypatch):
     monkeypatch.setattr(watchers, 'HERS_MAX', 2)
-    door.tool.execute('watch', {'tool': 'probe', 'params': '{"q": "first"}'})
-    door.tool.execute('watch', {'tool': 'probe', 'params': '{"q": "second"}'})
-    said, ok = door.tool.execute('watch', {'tool': 'probe'})
+    door.tool.execute('watcher_start', {'tool': 'probe', 'params': '{"q": "first"}'})
+    door.tool.execute('watcher_start', {'tool': 'probe', 'params': '{"q": "second"}'})
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe'})
     assert not ok and 'the most at once' in said
     _make(door)                                                 # the person's own: not hers to list or end
-    listed, _ = door.tool.execute('watchers', {})
+    listed, _ = door.tool.execute('watcher_list', {})
     assert listed.count('\n') == 2 and '"first"' in listed and '"second"' in listed
     first = next(t for t in door.s._tasks.values() if t['trigger_config']['params'] == {'q': 'first'})
-    said, ok = door.tool.execute('watchers', {'stop': first['id'][:8]})
+    said, ok = door.tool.execute('watcher_stop', {'id': first['id'][:8]})
     assert ok and said.startswith('Ended:') and door.s.get_task(first['id']) is None
-    said, ok = door.tool.execute('watchers', {'stop': 'zzzzzzzz'})
+    assert '[' not in said                                      # its live words ("[watching]") are not said of one just ended
+    said, ok = door.tool.execute('watcher_stop', {'id': 'zzzzzzzz'})
     assert not ok and 'No watcher of yours' in said
     assert len(door.s._tasks) == 2
 
@@ -631,7 +632,7 @@ def test_she_has_a_cap_and_can_list_and_end_her_own(door, monkeypatch):
 def test_the_tools_own_text_holds_nothing_live(door):
     """Tool text is the front of every chat's prompt cache: no names, no counts, no clock in it."""
     text = json.dumps(door.tool.TOOLS)
-    door.tool.execute('watch', {'tool': 'probe'})
+    door.tool.execute('watcher_start', {'tool': 'probe'})
     assert json.dumps(door.tool.TOOLS) == text
     assert not hasattr(door.tool, 'get_tools')
 
@@ -776,7 +777,7 @@ def test_one_that_reports_all_hour_is_switched_off_and_says_so(rig, monkeypatch)
 
 def test_her_tools_first_look_is_not_followed_by_a_second_at_once(door):
     door.fm.answers = ['x']
-    door.tool.execute('watch', {'tool': 'probe', 'every': 40})
+    door.tool.execute('watcher_start', {'tool': 'probe', 'every': 40})
     task = next(iter(door.s._tasks.values()))
     assert door.w._live[task['id']].next_at > time.monotonic() + 30
     door.w.tick()
@@ -868,13 +869,13 @@ def test_a_huge_answer_is_compared_by_its_start_its_end_and_its_size(rig):
 
 def test_her_list_never_names_a_chat_that_is_private_now(door):
     door.sm.chats['diary'] = {'toolset': 'all'}
-    door.tool.execute('watch', {'tool': 'probe', 'params': '{"q": "desk one"}'})
+    door.tool.execute('watcher_start', {'tool': 'probe', 'params': '{"q": "desk one"}'})
     hidden = door.s.create_task({"name": "probe()", "type": "watch", "chat_target": "diary", "source": watchers.HERS,
                                  "trigger_config": {"tool": "probe", "params": {"q": "diary one"}}}, trusted=True)
     door.sm.chats['diary']['private_chat'] = True
-    listed, ok = door.tool.execute('watchers', {})
+    listed, ok = door.tool.execute('watcher_list', {})
     assert ok and 'desk one' in listed and 'diary' not in listed
-    said, ok = door.tool.execute('watchers', {'stop': hidden['id'][:8]})
+    said, ok = door.tool.execute('watcher_stop', {'id': hidden['id'][:8]})
     assert not ok and 'No watcher of yours' in said and door.s.get_task(hidden['id']) is not None
 
 

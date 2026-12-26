@@ -4,7 +4,7 @@ A watcher runs one of Sapphire's tools on a loop, with no AI involved, and tells
 
 There are two ways one comes to exist:
 
-- **Sapphire starts one herself** with her `watch` tool, in the middle of a conversation. Hers end by themselves, after an hour at most.
+- **Sapphire starts one herself** with her `watcher_start` tool, in the middle of a conversation. Hers end by themselves, after an hour at most.
 - **You make one** under **Triggers > Watchers**. Yours stand until you switch them off.
 
 Both show on the same page.
@@ -50,11 +50,11 @@ The time of day at the front of every device answer is ignored when answers are 
 
 ## Asking Sapphire
 
-Just ask: *"watch the encode and tell me when it's done"*. She calls `watch`, which looks once at once (so a wrong argument is an answer now, not a watcher failing in the dark) and tells her what the tool says right now. From then on she is free; she gets a turn in that chat when it changes.
+Just ask: *"watch the encode and tell me when it's done"*. She calls `watcher_start`, which looks once at once (so a wrong argument is an answer now, not a watcher failing in the dark) and tells her what the tool says right now. From then on she is free; she gets a turn in that chat when it changes.
 
-Hers watch for 15 minutes unless she asks for longer (60 at most), report once unless she asks for more (10 at most), and she can have 5 running. `watchers` shows her what is running and ends one early.
+Hers watch for 15 minutes unless she asks for longer (60 at most), report once unless she asks for more (10 at most), and she can have 5 running. `watcher_list` shows her what is running and `watcher_stop` ends one early.
 
-The `watch` and `watchers` tools are in the **agents** group on the Toolsets page. A chat on the `all` toolset has them; add them to any other toolset you want her to have them in.
+The `watcher_start`, `watcher_list` and `watcher_stop` tools are in the **agents** group on the Toolsets page. A chat on the `all` toolset has them; add them to any other toolset you want her to have them in.
 
 ## What a watcher will not do
 
@@ -82,19 +82,19 @@ The `watch` and `watchers` tools are in the **agents** group on the Toolsets pag
 
 **It never reports**: press ▶ and read the line under the card. For *it changes*, the first look only sets what later looks are compared with.
 
-**Sapphire says she has no `watch` tool**: her chat's toolset does not list it (see above), or the turn was started by an API key without the "Shape her" permission.
+**Sapphire says she has no `watcher_start` tool**: her chat's toolset does not list it (see above), or the turn was started by an API key without the "Shape her" permission.
 
 ---
 
 ## Reference for AI
 
 WATCHERS (core/continuity/watchers.py; a task of type `watch`; her door: functions/watch_tool.py):
-- watch(tool, params, when, text, every, minutes, reports, note, aloud): runs `tool` with `params` (a JSON object, as a string) on a loop with no model. You get ONE turn in the chat you called it from when the answer changes, headed `[Watcher — changed; not typed by the user]`, with "Now it answers:" and, for `changes`, "Before:".
+- watcher_start(tool, params, when, text, every, minutes, reports, note, aloud): runs `tool` with `params` (a JSON object, as a string) on a loop with no model. You get ONE turn in the chat you called it from when the answer changes, headed `[Watcher — changed; not typed by the user]`, with "Now it answers:" and, for `changes`, "Before:".
 - when: `changes` (default; any difference, so pick a call whose answer holds still) | `contains` (`text` appears) | `gone` (`text` leaves). Text match ignores case.
 - every: seconds, 10 to 3600, default 30. minutes: 1 to 60, default 15. reports: 1 to 10, default 1. note: given back with each report. aloud: speak your answer to a report.
 - It looks ONCE as you call it and answers "Right now it answers: ...". An argument error or a failing tool is told then, and nothing is made. A contains/gone condition already met is answered, not watched.
-- After calling watch there is nothing to do: do not poll. End of life is said: the last report says "This watcher has ended"; one that ran out of time with no change says so in a turn.
-- watchers(): your running watchers with ids. watchers(stop="<id>"): end one.
+- After calling watcher_start there is nothing to do: do not poll. End of life is said: the last report says "This watcher has ended"; one that ran out of time with no change says so in a turn.
+- watcher_list(): your running watchers with ids. watcher_stop(id="<id>"): end one (the first 8 characters are enough).
 - Refused: a private chat ("Nothing is being watched: this chat is private..."), a tool not in this chat's tools, a tool that WRITES (send_email, device_action, save_memory...: "it does something each time it runs") except run_command and ssh_run_command, tools of the meta_danger and agents groups, a sixth watcher, a chat room.
 - Watching a shell command: write one that only reads. It runs at every look.
 - A failed look is not a change; after 3 in a row you get one turn "its check is failing".
