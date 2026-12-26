@@ -51,6 +51,7 @@ import copy
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime
@@ -59,7 +60,8 @@ from core import acting
 
 logger = logging.getLogger(__name__)
 
-WHEN = ('changes', 'contains', 'gone')
+WHEN = ('changes', 'contains', 'gone', 'above', 'below')
+NUMBERED = ('above', 'below')     # these compare a number read from the answer; `text` is the value to cross
 EVERY_MIN, EVERY_MAX, EVERY_DEFAULT = 10, 86400, 30     # seconds between two looks
 PARAMS_MAX = 4000           # characters of a watcher's arguments, as JSON
 TEXT_MAX = 200              # characters of what contains / gone look for
@@ -143,6 +145,44 @@ def unwatchable(fm, tool) -> str:
     return ''
 
 
+def takes(fm, tool) -> tuple:
+    """(the arguments a tool declares, the ones it needs), each a list of
+    names. Two empty lists for a tool that declares none or is not known."""
+    for t in getattr(fm, 'all_possible_tools', None) or ():
+        f = t.get('function') if isinstance(t, dict) else None
+        if isinstance(f, dict) and f.get('name') == tool:
+            schema = f.get('parameters') if isinstance(f.get('parameters'), dict) else {}
+            props = schema.get('properties') if isinstance(schema.get('properties'), dict) else {}
+            needs = [k for k in (schema.get('required') or ()) if isinstance(k, str)]
+            return ([] if schema.get('additionalProperties') else list(props)), needs
+    return [], []
+
+
+def args_refusal(fm, tool, params) -> str:
+    """Why a tool cannot be watched with these arguments, or ''.
+
+    A tool called without an argument it needs often answers anyway, and says
+    it worked: device_status with no device lists every device. A watcher on
+    that answer looks for ever at something that will never show what was
+    waited for, and nothing is ever said (the first two watchers Sapphire made
+    for herself, 2026-12-25: both stood with no arguments). So what the tool
+    itself declares is asked here, before the first look: an argument it needs
+    is there, and none is given that it does not have."""
+    has, needs = takes(fm, tool)
+    missing = [k for k in needs if params.get(k) in (None, '')]
+    unknown = [k for k in params if has and k not in has]
+    if not missing and not unknown:
+        return ''
+    why = []
+    if missing:
+        why.append(f"'{tool}' needs {', '.join(missing)}")
+    if unknown:
+        why.append(f"'{tool}' has no argument named {', '.join(unknown)}")
+    example = json.dumps({k: '...' for k in (needs or has[:1])})
+    return ('; '.join(why) + f". Its arguments go in params, as an object: params={example}. "
+            + (f"It takes: {', '.join(k + (' (needed)' if k in needs else '') for k in has)}." if has else ''))
+
+
 def chat_state(system, chat) -> tuple:
     """(state, settings) of a watcher's chat, as it IS: 'ok' with its settings,
     else 'private' (private, sealed in the vault, or not readable right now),
@@ -201,12 +241,21 @@ def check(system, data) -> dict:
         raise ValueError(NOT_JSON)
     if len(json.dumps(params, ensure_ascii=False, default=str)) > PARAMS_MAX:
         raise ValueError(f"The tool's arguments are too long for a watcher ({PARAMS_MAX} characters at most).")
+    why = args_refusal(system.llm_chat.function_manager, tool, params)
+    if why:
+        raise ValueError(why)
     when = str(raw.get('when') or 'changes').strip().lower()
     if when not in WHEN:
         raise ValueError(f"A watcher reports when the answer {' / '.join(WHEN)}, not '{when}'.")
     text = str(raw.get('text') or '').strip()[:TEXT_MAX]       # a space after "DONE" would never be found
-    if when != 'changes' and not text:
+    if when in NUMBERED:
+        value = _number(text)
+        if value is None:
+            raise ValueError(f"'{when}' needs a number in text: the value to cross, for example text=\"20\".")
+        text = f"{value:g}"
+    elif when != 'changes' and not text:
         raise ValueError(f"'{when}' needs the text to look for.")
+    only = str(raw.get('only') or '').strip()[:TEXT_MAX]
     chat = str(data.get('chat_target') or '').strip()
     if not chat or chat == '__locked__':
         raise ValueError("A watcher needs a chat to report to.")
@@ -217,6 +266,8 @@ def check(system, data) -> dict:
              'every': _int(raw.get('every'), EVERY_MIN, EVERY_MAX, EVERY_DEFAULT),
              'speak': raw.get('speak') is True,
              'reports': _int(raw.get('reports'), 0, 1000, 0)}
+    if only:
+        clean['only'] = only
     if raw.get('until'):
         ends = until({'trigger_config': {'until': raw['until']}})
         if ends is None:
@@ -233,7 +284,7 @@ def watched(task) -> tuple:
     config = config if isinstance(config, dict) else {}
     return (str((task or {}).get('chat_target') or ''), config.get('tool'),
             json.dumps(config.get('params'), sort_keys=True, default=str),
-            config.get('when') or 'changes', config.get('text') or '')
+            config.get('when') or 'changes', config.get('text') or '', config.get('only') or '')
 
 
 # --- one look -------------------------------------------------------------------
@@ -359,9 +410,62 @@ def _age(task, live) -> float:
         return time.monotonic() - live.began
 
 
-def _is_met(config, text) -> bool:
-    there = str(config.get('text') or '').lower() in str(text).lower()
-    return there if config.get('when') == 'contains' else not there
+_NUMBER = re.compile(r'-?\d+(?:\.\d+)?')
+
+
+def _number(text):
+    """The first number in a piece of text, or None."""
+    found = _NUMBER.search(str(text))
+    return float(found.group()) if found else None
+
+
+def part(config, text) -> str:
+    """The part of an answer a watcher looks at: all of it, or with `only`
+    the lines that have that word in them. A device's readout has ten
+    readings and one of them is the one waited for: compared whole, the
+    watcher reports the volume when it was asked about the battery. The time
+    of day in front of a device answer is not part of it."""
+    try:
+        from functions.devices import unstamped
+        text = unstamped(str(text))
+    except Exception:
+        text = str(text)
+    only = str(config.get('only') or '').lower()
+    if not only:
+        return text
+    return '\n'.join(line.strip() for line in text.splitlines() if only in line.lower())
+
+
+def reading(config, text):
+    """The number `above` / `below` compare: the first one after the `only`
+    word on its line ("battery: 82%" -> 82), or with no `only` the first in
+    the answer. None: there is no number there."""
+    looked, only = part(config, text), str(config.get('only') or '').lower()
+    if only:
+        at = looked.lower().find(only)
+        looked = looked[at + len(only):] if at >= 0 else ''
+    return _number(looked)
+
+
+def _is_met(config, text):
+    """Is what a contains / gone / above / below watcher waits for true of
+    this answer? None: above / below, and no number could be read."""
+    when = config.get('when')
+    if when in NUMBERED:
+        now, value = reading(config, text), _number(config.get('text'))
+        if now is None or value is None:
+            return None
+        return now > value if when == 'above' else now < value
+    there = str(config.get('text') or '').lower() in part(config, text).lower()
+    return there if when == 'contains' else not there
+
+
+def waits_for(config, now=None) -> str:
+    """What a watcher reports, in words: "now contains ...", "is below 20 (it reads 17)"."""
+    when, text = config.get('when') or 'changes', config.get('text')
+    if when in NUMBERED:
+        return f"is {when} {text}" + (f" (it reads {now:g})" if now is not None else '')
+    return {'contains': f"now contains \"{text}\"", 'gone': f"no longer contains \"{text}\""}.get(when, 'changed')
 
 
 def _cut(text, room) -> str:
@@ -376,7 +480,8 @@ def _cut(text, room) -> str:
 def _call(config) -> str:
     """tool(arguments), short: what a report says was watched."""
     args = json.dumps(config.get('params') or {}, ensure_ascii=False, default=str)
-    return f"{config.get('tool')}({args if len(args) <= 160 else args[:157] + '...'})"
+    only = f" [only \"{config['only']}\"]" if config.get('only') else ''
+    return f"{config.get('tool')}({args if len(args) <= 160 else args[:157] + '...'}){only}"
 
 
 def _how_long(seconds) -> str:
@@ -616,6 +721,10 @@ class Watchers:
         if kind == 'gone':
             live.words = text
             return self._end(task, text)
+        when = config.get('when') or 'changes'
+        if kind == 'ok' and when in NUMBERED and reading(config, text) is None:
+            where = f"the \"{config['only']}\" line of the answer" if config.get('only') else 'the answer'
+            kind, text = 'fail', f"there is no number to read in {where}:\n{_cut(part(config, text) or text, SHOWN_BEFORE)}"
         if kind == 'fail':
             live.fails += 1
             live.words = f"failing ({live.fails} in a row): {text}"
@@ -625,23 +734,23 @@ class Watchers:
                     f"{_cut(text, SHOWN_BEFORE)}\n{self._goes_on(task, state)}"))
             return
         live.fails, live.told_fail = 0, False
-        seen = mark(text)
-        when = config.get('when') or 'changes'
+        looked = part(config, text)                     # what it looks at: the answer, or its `only` lines
+        seen = mark(looked)
         if when == 'changes':
             if not state.get('seen'):
                 self._keep(task, seen=seen)             # the first look: what later ones are compared with
             if not state.get('seen') or state['seen'] == seen:
-                live.before, live.words = _cut(text, SHOWN_BEFORE), 'watching'
+                live.before, live.words = _cut(looked, SHOWN_BEFORE), 'watching'
                 return
             what, kept = 'changed', {'seen': seen}
         else:
-            met, was = _is_met(config, text), state.get('met')
+            met, was = bool(_is_met(config, text)), state.get('met')
             if not met or was is True:
                 if was is None or bool(was) != met:
                     self._keep(task, met=met)           # armed (or armed again): the next time it is met is news
-                live.before, live.words = _cut(text, SHOWN_BEFORE), 'watching'
+                live.before, live.words = _cut(looked, SHOWN_BEFORE), 'watching'
                 return
-            what = f"now contains \"{config.get('text')}\"" if when == 'contains' else f"no longer contains \"{config.get('text')}\""
+            what = waits_for(config, reading(config, text) if when in NUMBERED else None)
             kept = {'met': True}
         now = time.monotonic()
         if live.fired_at and now - live.fired_at < FIRE_GAP:
@@ -651,20 +760,27 @@ class Watchers:
         last = bool(config.get('reports')) and fired >= _int(config.get('reports'), 0, 1000, 0)
         recent = [t for t in live.recent if now - t < FLOOD_WINDOW] + [now]
         flood = not last and len(recent) >= FLOOD_REPORTS
-        lines = [f"{_call(config)} {what}, {_how_long(_age(task, live))} into the watch.",
-                 "Now it answers:", _cut(text, SHOWN)]
-        if when == 'changes' and live.before is not None:
-            lines += ["Before:", live.before]
+        lines = [f"{_call(config)} {what}, {_how_long(_age(task, live))} into the watch."]
+        if config.get('only'):
+            lines += ["The part it watches says now:", _cut(looked, SHOWN_BEFORE) or '(no line has it any more)']
+            if live.before is not None:
+                lines += ["Before:", live.before or '(no line had it)']
+            lines += ["The whole answer:", _cut(text, SHOWN_BEFORE)]
+        else:
+            lines += ["Now it answers:", _cut(text, SHOWN)]
+            if when == 'changes' and live.before is not None:
+                lines += ["Before:", live.before]
         if last:
             lines.append("This watcher has ended: that was its last report.")
         elif flood:
             lines.append(f"This watcher has been switched off: it has reported {len(recent)} times within an hour, so "
-                         "its answer moves by itself. Watching for a piece of text (contains / gone) holds still.")
+                         "its answer moves by itself. One line of it (only), a piece of text (contains / gone) or a value to "
+                         "cross (above / below) holds still.")
         else:
             lines.append(self._goes_on(task, {**state, 'fired': fired}))
         if not self._tell(task, what, '\n'.join(lines)):
             return                                      # not taken (her inbox is full): the next look tries again
-        live.before, live.fired_at, live.recent, live.words = _cut(text, SHOWN_BEFORE), now, recent, f"reported: {what}"
+        live.before, live.fired_at, live.recent, live.words = _cut(looked, SHOWN_BEFORE), now, recent, f"reported: {what}"
         self._keep(task, fired=fired, ran=True, **kept)
         if last or flood:
             self._end(task, 'its last report went out' if last else 'it reported too often')

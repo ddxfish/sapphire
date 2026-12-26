@@ -32,9 +32,14 @@ TOOLS = [
             "name": "watcher_start",
             "description": (
                 "Leave one of your tools that READS running on a loop in the background and be told in this chat when "
-                "its answer changes: a command's output, a device's status, a page. Use it instead of calling the tool "
-                "again and again. when='changes' (default) reports any difference, so pick a call whose answer holds "
-                "still until the thing happens; 'contains' / 'gone' report when `text` appears in / leaves the answer. "
+                "its answer changes: a command's output, a device's status, a search. Use it instead of calling the "
+                "tool again and again. Only that tool's answer is looked at, so watch a call whose answer would show "
+                "what you wait for (an inbox list shows subjects, never a mail's body: search for it). "
+                "when: 'changes' (default) any difference; 'contains' / 'gone' `text` appears / leaves; 'above' / "
+                "'below' the number in the answer crosses `text`. `only` narrows all of them to the answer's lines "
+                "that have a word in them, the way to watch ONE reading of a device. "
+                "Examples: device_status {device: rover}, only 'battery', below 20. search_emails {sender: ann}, "
+                "changes. run_command {command: 'tail -n 3 build.log'}, contains 'DONE'. "
                 "It ends after `reports` reports or `minutes`, whichever comes first. The tool runs at every look: a "
                 "shell command must only read."
             ),
@@ -42,9 +47,10 @@ TOOLS = [
                 "type": "object",
                 "properties": {
                     "tool": {"type": "string", "description": "A tool you have now"},
-                    "params": {"type": "string", "description": "Its arguments as a JSON object, e.g. {\"command\": \"tail -n 3 build.log\"}"},
-                    "when": {"type": "string", "enum": ["changes", "contains", "gone"]},
-                    "text": {"type": "string", "description": "For contains / gone"},
+                    "params": {"type": "object", "description": "That tool's own arguments, e.g. {\"device\": \"desk-lamp\"}. Omit only for a tool that needs none"},
+                    "when": {"type": "string", "enum": ["changes", "contains", "gone", "above", "below"]},
+                    "text": {"type": "string", "description": "contains / gone: the text. above / below: the number"},
+                    "only": {"type": "string", "description": "Look only at the answer's lines that have this in them, e.g. battery"},
                     "every": {"type": "integer", "description": "Seconds between looks, 10 to 3600 (default 30)"},
                     "minutes": {"type": "integer", "description": "How long to watch, 1 to 60 (default 15)"},
                     "reports": {"type": "integer", "description": "Changes to report before it ends, 1 to 10 (default 1)"},
@@ -115,7 +121,8 @@ def _line(task, watchers) -> str:
     ends = watchers.until(task)
     live = task.get('watch_live') or {}
     return (f"{task['id'][:8]}  {watchers._call(config)}  {config.get('when')}"
-            + (f" \"{config.get('text')}\"" if config.get('text') else '')
+            + (f" {config.get('text')}" if config.get('when') in watchers.NUMBERED
+               else f" \"{config.get('text')}\"" if config.get('text') else '')
             + f", every {config.get('every')} s, in '{task.get('chat_target')}'"
             + (f", until {watchers._clock(ends)}" if ends else '')
             + (f"  [{live['words']}]" if live.get('words') else ''))
@@ -148,7 +155,7 @@ def _start(a, system):
         "type": "watch", "chat_target": chat, "source": watchers.HERS, "emoji": EMOJI,
         "initial_message": str(a.get('note') or '').strip()[:500],
         "trigger_config": {
-            "tool": tool, "params": a.get('params'), "when": a.get('when'), "text": a.get('text'),
+            "tool": tool, "params": a.get('params'), "when": a.get('when'), "text": a.get('text'), "only": a.get('only'),
             "every": watchers._int(a.get('every'), watchers.EVERY_MIN, watchers.HERS_EVERY_MAX, watchers.EVERY_DEFAULT),
             "reports": watchers._int(a.get('reports'), least, most, unasked),
             "speak": a.get('aloud') is True, "until": ends.isoformat(),
@@ -164,12 +171,23 @@ def _start(a, system):
     kind, text = watchers.look(system, task)
     if kind != 'ok':
         return f"Nothing is being watched: the first look did not work.\n{text}", False
-    state = {'seen': watchers.mark(text)}
+    # What it will look at, said back to her: the whole answer, or the lines `only` leaves, and for
+    # above / below the number read from them. A watcher pointed at nothing is refused here, in words.
+    looked, shown = watchers.part(config, text), watchers._cut(text, watchers.SHOWN_BEFORE)
+    if config.get('only') and not looked.strip():
+        return (f"Nothing is being watched: no line of the answer has \"{config['only']}\" in it.\n{shown}"), False
+    state, reads = {'seen': watchers.mark(looked)}, None
+    if config['when'] in watchers.NUMBERED:
+        reads = watchers.reading(config, text)
+        if reads is None:
+            return (f"Nothing is being watched: there is no number to compare in what it would look at. "
+                    f"Name the reading with only, e.g. only=\"battery\".\n{shown}"), False
     if config['when'] != 'changes':
         if watchers._is_met(config, text):
-            is_now = "already contains" if config['when'] == 'contains' else "does not contain"
-            return (f"Nothing is being watched: the answer {is_now} \"{config['text']}\" right now.\n"
-                    f"{watchers._cut(text, watchers.SHOWN_BEFORE)}"), True
+            is_now = (f"already reads {reads:g}, {config['when']} {config['text']}," if reads is not None
+                      else f"already contains \"{config['text']}\"" if config['when'] == 'contains'
+                      else f"does not contain \"{config['text']}\"")
+            return f"Nothing is being watched: the answer {is_now} right now.\n{shown}", True
         state['met'] = False
 
     task["name"] = watchers._call(config)[:60]
@@ -177,12 +195,23 @@ def _start(a, system):
         made = scheduler.create_task(task, trusted=True)        # trusted: "she started this one" (its source) is hers to say
     except ValueError as e:
         return f"Nothing is being watched: {e}", False
-    scheduler.watchers.adopt(made['id'], text, state, config['every'])
+    scheduler.watchers.adopt(made['id'], looked, state, config['every'])
     waits = {'changes': 'that changes', 'contains': f"it contains \"{config['text']}\"",
-             'gone': f"\"{config['text']}\" is gone from it"}[config['when']]
+             'gone': f"\"{config['text']}\" is gone from it",
+             'above': f"it reads above {config['text']}", 'below': f"it reads below {config['text']}"}[config['when']]
+    # contains / gone: the text is looked for in an answer like the one below and nowhere else. Said, because
+    # a list that never shows it (an inbox's subjects, for a word in a mail's body) is watched for nothing.
+    where = ''
+    if config['when'] in ('contains', 'gone'):
+        where = (f" Only an answer like the one below is searched for \"{config['text']}\": if it could not show "
+                 f"there, end this one (watcher_stop) and watch a call that would.")
+    if reads is not None:
+        where = f" It reads {reads:g} now."
+    now = (f"The part it looks at:\n{watchers._cut(looked, watchers.SHOWN_BEFORE)}\nThe whole answer:\n{shown}"
+           if config.get('only') else f"Right now it answers:\n{shown}")
     return (f"Watching {watchers._call(config)} every {config['every']} s until {watchers._clock(ends)} "
-            f"(id {made['id'][:8]}). You will be told in this chat when {waits}; nothing more to do until then.\n"
-            f"Right now it answers:\n{watchers._cut(text, watchers.SHOWN_BEFORE)}"), True
+            f"(id {made['id'][:8]}). You will be told in this chat when {waits}; nothing more to do until then.{where}\n"
+            f"{now}"), True
 
 
 def _list(system):

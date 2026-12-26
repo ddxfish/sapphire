@@ -24,8 +24,9 @@ Both show on the same page.
 | Field | What it means |
 |-------|---------------|
 | **Tool to run** | A tool the chat has that **reads**: a status, a list, a page, a search. Shell commands (`run_command`, `ssh_run_command`) can be watched too. Tools that act each time they run (send, switch, save, pay) cannot, nor can the ones that change her or start other work. |
-| **Its arguments** | A JSON object, exactly what Sapphire would pass. `{"command": "tail -n 5 build.log"}` for `run_command`, `{"device": "bedroom-lamp"}` for `device_status`. |
-| **Tell the chat when** | *it changes*: any difference from the last look. *it contains*: your text appears in the answer. *it no longer contains*: your text leaves the answer. |
+| **Its arguments** | A JSON object, exactly what Sapphire would pass. `{"command": "tail -n 5 build.log"}` for `run_command`, `{"device": "bedroom-lamp"}` for `device_status`. The line under the box says what the picked tool takes. A watcher is refused when an argument the tool needs is missing or one is given that it does not have: many tools answer anyway without it (`device_status` with no device lists every device), and a watcher on that answer would wait for nothing. |
+| **Only the lines with** | Optional. A word; only the lines of the answer that have it are looked at. `battery` on a device's readout watches the battery line and ignores the volume, the storage and the rest. |
+| **Tell the chat when** | *it changes*: any difference from the last look. *it contains*: your text appears in the answer. *it no longer contains*: your text leaves the answer. *it reads above* / *it reads below*: the number in the answer crosses yours (with **Only the lines with**, the number right after that word: `battery: 82%` reads 82). |
 | **Look every** | Seconds between looks. 10 at the least. |
 | **Chat it reports to** | An ordinary chat. Not a private chat, not a chat room. |
 | **Note for Sapphire** | Given to her with every report: what you want done with it. |
@@ -44,9 +45,13 @@ A plugin's own tool that writes can say it may be watched: `"watchable": True` b
 | A render or encode to finish | `run_command` | `{"command": "pgrep -x ffmpeg || echo finished"}` | it contains `finished` |
 | A word in a log | `run_command` | `{"command": "tail -n 5 build.log"}` | it contains `FAILED` |
 | A lamp, a lock, a sensor | `device_status` | `{"device": "bedroom-lamp"}` | it changes |
+| A battery getting low | `device_status` | `{"device": "rover"}` | only the lines with `battery`, it reads below `20` |
+| Mail from someone, or about something | `search_emails` | `{"sender": "ann"}` or `{"content": "invoice"}` | it changes |
 | A page to change | `get_website` | `{"url": "https://example.com/status"}` | it changes |
 
 The time of day at the front of every device answer is ignored when answers are compared.
+
+A watcher sees the tool's answer and nothing behind it. An inbox list shows subjects, so a word in a mail's body never appears there: watch a search for it instead.
 
 ## Asking Sapphire
 
@@ -89,8 +94,11 @@ The `watcher_start`, `watcher_list` and `watcher_stop` tools are in the **agents
 ## Reference for AI
 
 WATCHERS (core/continuity/watchers.py; a task of type `watch`; her door: functions/watch_tool.py):
-- watcher_start(tool, params, when, text, every, minutes, reports, note, aloud): runs `tool` with `params` (a JSON object, as a string) on a loop with no model. You get ONE turn in the chat you called it from when the answer changes, headed `[Watcher — changed; not typed by the user]`, with "Now it answers:" and, for `changes`, "Before:".
-- when: `changes` (default; any difference, so pick a call whose answer holds still) | `contains` (`text` appears) | `gone` (`text` leaves). Text match ignores case.
+- watcher_start(tool, params, when, text, only, every, minutes, reports, note, aloud): runs `tool` with `params` (a JSON object, as a string) on a loop with no model. You get ONE turn in the chat you called it from when the answer changes, headed `[Watcher — changed; not typed by the user]`, with "Now it answers:" and, for `changes`, "Before:".
+- params: the watched tool's OWN arguments, an object: params={"device": "rover"}. Refused when one it needs is missing or one is given that it does not have ("'device_status' needs device ... It takes: device (needed).").
+- when: `changes` (default; any difference, so pick a call whose answer holds still) | `contains` (`text` appears) | `gone` (`text` leaves) | `above` / `below` (the number in the answer crosses `text`). Text match ignores case.
+- only: a word. Only the answer's lines that have it are looked at, for every `when`. With above / below the number read is the first one after that word ("battery: 82% (7.9 V)" reads 82); with no `only`, the first number in the answer. The answer to watcher_start says "The part it looks at:" and "It reads 82 now.": check them.
+- It sees the tool's answer and nothing behind it. get_inbox lists subjects, never a body: for a word in a mail, watch search_emails(content=...) with `changes`.
 - every: seconds, 10 to 3600, default 30. minutes: 1 to 60, default 15. reports: 1 to 10, default 1. note: given back with each report. aloud: speak your answer to a report.
 - It looks ONCE as you call it and answers "Right now it answers: ...". An argument error or a failing tool is told then, and nothing is made. A contains/gone condition already met is answered, not watched.
 - After calling watcher_start there is nothing to do: do not poll. End of life is said: the last report says "This watcher has ended"; one that ran out of time with no change says so in a turn.
@@ -99,5 +107,5 @@ WATCHERS (core/continuity/watchers.py; a task of type `watch`; her door: functio
 - Watching a shell command: write one that only reads. It runs at every look.
 - A failed look is not a change; after 3 in a row you get one turn "its check is failing".
 - At most one report a minute per watcher; 12 reports within an hour switch it off (its last report says so).
-- The person's own are made at Triggers > Watchers (fields: tool, arguments, when, every, chat, note, speak) and stand until switched off. Task fields: type `watch`, chat_target, initial_message (the note), trigger_config {tool, params, when, text, every, speak, reports, until}.
+- The person's own are made at Triggers > Watchers (fields: tool, arguments, when, every, chat, note, speak) and stand until switched off. Task fields: type `watch`, chat_target, initial_message (the note), trigger_config {tool, params, when, text, only, every, speak, reports, until}.
 - Kept on disk: a hash of the last answer (watch_state), never the answer.

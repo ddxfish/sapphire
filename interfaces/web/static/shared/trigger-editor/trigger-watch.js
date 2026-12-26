@@ -15,7 +15,10 @@ const WHEN = [
     ['changes', 'it changes', 'Any difference from the last look. Pick a call whose answer holds still until the thing happens.'],
     ['contains', 'it contains', 'The text appears in the answer.'],
     ['gone', 'it no longer contains', 'The text leaves the answer.'],
+    ['above', 'it reads above', 'The number in the answer goes above yours. With "Only the lines with", the number after that word.'],
+    ['below', 'it reads below', 'The number in the answer drops below yours. With "Only the lines with", the number after that word.'],
 ];
+const NUMBERED = ['above', 'below'];
 
 async function fetchTools() {
     try {
@@ -25,7 +28,7 @@ async function fetchTools() {
             if (NOT_WATCHABLE.has(group)) continue;
             for (const f of slot.functions || []) {
                 if (f.writes && !f.watchable) continue;
-                out.push({ name: f.name, description: f.description || '' });
+                out.push({ name: f.name, description: f.description || '', takes: f.takes || [], needs: f.needs || [] });
             }
         }
         return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -80,6 +83,11 @@ export async function openWatchEditor(task, callbacks = {}) {
                 <div class="sched-field">
                     <label>Its arguments <span class="text-muted">— a JSON object, as Sapphire would pass them</span></label>
                     <textarea id="wa-params" rows="3" spellcheck="false" placeholder='{"command": "pgrep -c ffmpeg"}'>${_esc(params)}</textarea>
+                    <div class="text-muted" id="wa-params-about" style="font-size:var(--font-sm);margin-top:4px"></div>
+                </div>
+                <div class="sched-field">
+                    <label>Only the lines with <span class="text-muted">— optional: one reading of a long answer, for example battery</span></label>
+                    <input type="text" id="wa-only" value="${_esc(tc.only || '')}" placeholder="all of the answer" autocomplete="off">
                 </div>
                 <div class="sched-field sched-runs">
                     <label>Tell the chat when</label>
@@ -120,14 +128,27 @@ export async function openWatchEditor(task, callbacks = {}) {
     const about = () => {
         const hit = tools.find(f => f.name === toolEl.value.trim());
         modal.querySelector('#wa-tool-about').textContent = hit ? hit.description.slice(0, 240) : '';
+        // What this tool takes, so its arguments are not left empty: a tool run without one it needs
+        // often answers anyway, and a watcher on that answer waits for nothing (the server refuses it too).
+        const takes = hit ? hit.takes : [], needs = hit ? hit.needs : [];
+        modal.querySelector('#wa-params-about').textContent = !hit ? ''
+            : takes.length ? 'This tool takes: ' + takes.map(k => needs.includes(k) ? `${k} (needed)` : k).join(', ')
+            : 'This tool takes no arguments.';
+        const example = needs.length ? needs : takes.slice(0, 1);
+        modal.querySelector('#wa-params').placeholder = !hit ? '{"command": "pgrep -c ffmpeg"}'
+            : example.length ? JSON.stringify(Object.fromEntries(example.map(k => [k, '...']))) : 'none needed';
     };
     toolEl.addEventListener('input', about);
     about();
 
     const whenNow = () => modal.querySelector('input[name="wa-when"]:checked')?.value || 'changes';
-    modal.querySelectorAll('input[name="wa-when"]').forEach(r => r.addEventListener('change', () => {
-        modal.querySelector('#wa-text').style.display = whenNow() === 'changes' ? 'none' : '';
-    }));
+    const textFor = () => {
+        const el = modal.querySelector('#wa-text');
+        el.style.display = whenNow() === 'changes' ? 'none' : '';
+        el.placeholder = NUMBERED.includes(whenNow()) ? 'a number, for example 20' : 'the text to look for';
+    };
+    modal.querySelectorAll('input[name="wa-when"]').forEach(r => r.addEventListener('change', textFor));
+    textFor();
 
     if (isEdit && callbacks.onDelete) {
         modal.querySelector('#wa-delete')?.addEventListener('click', async () => {
@@ -152,6 +173,7 @@ export async function openWatchEditor(task, callbacks = {}) {
         }
         const w = whenNow();
         const text = modal.querySelector('#wa-text').value;
+        if (NUMBERED.includes(w) && !/\d/.test(text)) { alert('Type the number to cross, for example 20'); return; }
         if (w !== 'changes' && !text.trim()) { alert('Type the text to look for'); return; }
         const data = {
             name,
@@ -161,6 +183,7 @@ export async function openWatchEditor(task, callbacks = {}) {
             trigger_config: {
                 ...tc,          // what the page does not show (an end time, a cap on reports) stays as it is
                 tool, params: parsed, when: w, text: w === 'changes' ? '' : text.trim(),
+                only: modal.querySelector('#wa-only').value.trim(),
                 every: Number(modal.querySelector('#wa-every').value) || 60,
                 speak: modal.querySelector('#wa-speak').checked,
             },

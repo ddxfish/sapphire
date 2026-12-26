@@ -416,8 +416,10 @@ export function renderWatcherList(watchers) {
         const live = w.watch_live || {};
         let args = JSON.stringify(tc.params || {});
         if (args.length > 80) args = args.slice(0, 77) + '...';
-        const waits = tc.when === 'contains' ? `until it contains "${tc.text || ''}"`
-            : tc.when === 'gone' ? `until "${tc.text || ''}" is gone` : 'until it changes';
+        const waits = (tc.when === 'contains' ? `until it contains "${tc.text || ''}"`
+            : tc.when === 'gone' ? `until "${tc.text || ''}" is gone`
+            : tc.when === 'above' || tc.when === 'below' ? `until it reads ${tc.when} ${tc.text || ''}`
+            : 'until it changes') + (tc.only ? `, in its "${tc.only}" lines` : '');
         const hers = w.source === 'ai_watch';
         const ends = tc.until ? formatTime(tc.until) : '';
         const meta = [

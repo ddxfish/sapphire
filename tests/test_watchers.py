@@ -886,3 +886,187 @@ def test_hers_whose_chat_is_private_at_its_end_goes_without_a_word(rig):
     rig.s._tasks[task['id']]['trigger_config']['until'] = (watchers._now() - timedelta(seconds=1)).isoformat()
     rig.w.look_now(task['id'])
     assert rig.told == [] and rig.s.get_task(task['id']) is None
+
+
+# --- the watched tool's own arguments (2026-12-25: her first two watchers stood with none) ---------------
+
+_STATUS = {'type': 'function', 'function': {'name': 'device_status', 'parameters': {
+    'type': 'object', 'properties': {'device': {'type': 'string'}}, 'required': ['device']}}}
+_INBOX = {'type': 'function', 'function': {'name': 'probe', 'parameters': {
+    'type': 'object', 'properties': {'folder': {'type': 'string'}, 'count': {'type': 'integer'}}, 'required': []}}}
+
+
+@pytest.mark.parametrize('params, says', [
+    (None, "'device_status' needs device"),
+    ({}, "'device_status' needs device"),
+    ('', "'device_status' needs device"),
+    ({'device': ''}, "'device_status' needs device"),
+    ({'name': 'rover'}, "has no argument named name"),
+])
+def test_a_tool_is_not_watched_without_an_argument_it_needs(door, params, says):
+    """device_status with no device answers with the whole device list and says it worked: a watcher
+    on that waits for ever for a battery level that list never shows."""
+    door.fm.all_possible_tools = [_STATUS]
+    door.fm.answers = ['Devices (14): ...']
+    args = {'tool': 'device_status'} if params is None else {'tool': 'device_status', 'params': params}
+    said, ok = door.tool.execute('watcher_start', args)
+    assert not ok and says in said and 'params={"device": "..."}' in said and 'device (needed)' in said
+    assert not door.s._tasks and not door.fm.calls              # refused before the first look
+
+
+def test_the_arguments_may_be_an_object_or_its_text_and_optional_ones_may_be_left_out(door):
+    door.fm.all_possible_tools = [_STATUS, _INBOX]
+    for params in ({'device': 'rover'}, '{"device": "rover"}'):
+        said, ok = door.tool.execute('watcher_start', {'tool': 'device_status', 'params': params})
+        assert ok, said
+        assert door.fm.calls[-1]['args'] == {'device': 'rover'}
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe'})            # nothing needed: none is fine
+    assert ok and 'probe({})' in said
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'params': {'count': 5}})
+    assert ok, said
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'params': {'body': 'x'}})
+    assert not ok and 'has no argument named body' in said and 'It takes: folder, count.' in said
+
+
+def test_a_tool_that_declares_nothing_is_not_asked(door):
+    """An MCP server's tool or an old plugin's may say nothing of what it takes: it is watched as given."""
+    door.fm.all_possible_tools = [{'type': 'function', 'function': {'name': 'probe'}},
+                                  {'type': 'function', 'function': {'name': 'device_status', 'parameters': {
+                                      'type': 'object', 'additionalProperties': True, 'properties': {'a': {}}}}}]
+    assert door.tool.execute('watcher_start', {'tool': 'probe', 'params': {'anything': 1}})[1]
+    assert door.tool.execute('watcher_start', {'tool': 'device_status', 'params': {'anything': 1}})[1]
+
+
+def test_the_page_is_refused_the_same_way_and_an_old_one_can_still_be_switched_off(rig):
+    blank = _make(rig, tool='device_status')                    # made before the tool's arguments were asked
+    rig.fm.all_possible_tools = [_STATUS]
+    with pytest.raises(ValueError, match="needs device"):
+        rig.s.create_task({"name": "w", "type": "watch", "chat_target": "desk",
+                           "trigger_config": {"tool": "device_status", "params": {}}})
+    with pytest.raises(ValueError, match="needs device"):
+        rig.s.update_task(blank['id'], {"trigger_config": {**blank['trigger_config'], "every": 60}})
+    assert rig.s.update_task(blank['id'], {"enabled": False})['enabled'] is False
+    fixed = rig.s.update_task(blank['id'], {"trigger_config": {**blank['trigger_config'], "params": {"device": "rover"}}})
+    assert fixed['trigger_config']['params'] == {'device': 'rover'}
+
+
+def test_a_text_watch_says_where_the_text_is_looked_for(door):
+    door.fm.answers = ['3 Ann  Lunch on Friday']
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'when': 'contains', 'text': 'wasabitest'})
+    assert ok and 'Only an answer like the one below is searched for "wasabitest"' in said
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'params': {'q': 2}})
+    assert ok and 'is searched for' not in said
+
+
+# --- one reading of an answer (only), and a value to cross (above / below) --------------------------------
+
+_READOUT = ("[{at} PM] rover - This rover - online (checked just now)\n  battery: {b}% (7.9 V)\n  volume: {v}%\n"
+            "  storage: 12.1 GB free\nCan do: drive, speaker")
+
+
+def _readout(b=82, v=36, at='7:24'):
+    return _READOUT.format(b=b, v=v, at=at)
+
+
+def test_only_one_reading_of_a_readout_is_watched(rig):
+    """Asked about the battery, a watcher on the whole readout reports the volume."""
+    task = _make(rig, only='Battery')
+    assert task['trigger_config']['only'] == 'Battery'
+    _look(rig, task, _readout(), _readout(v=50), _readout(v=50, at='7:31'))     # the volume and the clock moved
+    assert rig.told == []
+    _look(rig, task, _readout(b=81, v=50))
+    said = rig.told[0]['text']
+    assert 'probe({"q": 1}) [only "Battery"] changed' in said
+    assert 'The part it watches says now:\nbattery: 81% (7.9 V)\nBefore:\nbattery: 82% (7.9 V)\nThe whole answer:' in said
+    assert 'volume: 50%' in said                                # the whole answer is there too, below
+    rig.w._live[task['id']].fired_at = 0.0
+    _look(rig, task, 'rover - offline')                         # the line itself went: that is a change
+    assert len(rig.told) == 2 and '(no line has it any more)' in rig.told[1]['text']
+
+
+def test_only_narrows_contains_and_gone_too(rig):
+    task = _make(rig, only='garage', when='contains', text='open')
+    _look(rig, task, 'front-door: open\ngarage-door: closed')   # "open" is in the answer, not on its line
+    assert rig.told == []
+    _look(rig, task, 'front-door: closed\ngarage-door: OPEN')
+    assert len(rig.told) == 1 and 'now contains "open"' in rig.told[0]['text']
+
+
+def test_below_reports_when_the_reading_crosses_and_again_only_after_it_came_back(rig):
+    task = _make(rig, only='battery', when='below', text='20%')
+    assert task['trigger_config']['text'] == '20'               # kept as the number
+    _look(rig, task, _readout(b=82), _readout(b=21), _readout(b=20))
+    assert rig.told == []                                       # 20 is not below 20
+    _look(rig, task, _readout(b=19))
+    assert len(rig.told) == 1 and 'is below 20 (it reads 19)' in rig.told[0]['text']
+    assert rig.told[0]['header'] == '[Watcher — is below 20 (it reads 19); not typed by the user]' \
+        or 'below 20' in rig.told[0]['header']
+    _look(rig, task, _readout(b=18), _readout(b=5))
+    assert len(rig.told) == 1                                   # still below: said once
+    rig.w._live[task['id']].fired_at = 0.0
+    _look(rig, task, _readout(b=60), _readout(b=12))            # charged, and ran down again
+    assert len(rig.told) == 2
+
+
+def test_above_reads_the_number_after_the_word_and_a_decimal(rig):
+    task = _make(rig, only='load', when='above', text='2.5')
+    _look(rig, task, 'cpu 4 cores, load: 1.75 (5 min)', 'cpu 4 cores, load: 2.5 (5 min)')
+    assert rig.told == []                                       # the 4 before the word is not the reading
+    _look(rig, task, 'cpu 4 cores, load: 3.1 (5 min)')
+    assert len(rig.told) == 1 and 'is above 2.5 (it reads 3.1)' in rig.told[0]['text']
+    plain = _make(rig, when='below', text='3', params={'q': 2})                 # no `only`: the first number there is
+    _look(rig, plain, '7 jobs waiting', '2 jobs waiting')
+    assert len(rig.told) == 2
+
+
+def test_no_number_to_read_is_a_failing_check_and_is_said(rig):
+    task = _make(rig, only='battery', when='below', text='20')
+    _look(rig, task, _readout(b=50))
+    for _ in range(watchers.FAILS_TOLD):
+        rig.fm.answers = ['rover - This rover - online\n  battery: unknown']
+        rig.w.look_now(task['id'])
+    assert len(rig.told) == 1 and 'its check is failing' in rig.told[0]['header']
+    assert 'there is no number to read in the "battery" line' in rig.told[0]['text']
+
+
+@pytest.mark.parametrize('config, says', [
+    ({'when': 'below'}, "needs a number in text"),
+    ({'when': 'above', 'text': 'low'}, "needs a number in text"),
+    ({'when': 'sometimes'}, "changes / contains / gone / above / below"),
+])
+def test_a_value_to_cross_must_be_a_number(rig, config, says):
+    with pytest.raises(ValueError, match=says):
+        _make(rig, **config)
+
+
+def test_changing_what_is_looked_at_starts_it_afresh(rig):
+    task = _make(rig)
+    _look(rig, task, _readout())
+    assert rig.s.get_task(task['id']).get('watch_state')
+    rig.s.update_task(task['id'], {"trigger_config": {**task['trigger_config'], "only": "battery"}})
+    assert not rig.s.get_task(task['id']).get('watch_state')    # another watcher now: nothing seen yet
+
+
+def test_she_is_told_what_part_it_looks_at_and_what_it_reads(door):
+    door.fm.answers = [_readout()]
+    said, ok = door.tool.execute('watcher_start', {'tool': 'probe', 'only': 'battery', 'when': 'below', 'text': '20'})
+    assert ok, said
+    assert 'when it reads below 20' in said and 'It reads 82 now.' in said
+    assert 'The part it looks at:\nbattery: 82% (7.9 V)\nThe whole answer:\n' in said
+    task = next(iter(door.s._tasks.values()))
+    assert task['watch_state'] == {'seen': watchers.mark('battery: 82% (7.9 V)'), 'met': False}
+    listed, _ = door.tool.execute('watcher_list', {})
+    assert '[only "battery"]  below 20,' in listed
+
+
+@pytest.mark.parametrize('answer, args, says, ok', [
+    (_readout(), {'only': 'fuel'}, 'no line of the answer has "fuel" in it', False),
+    ('rover - online\n  battery: unknown', {'only': 'battery', 'when': 'below', 'text': '20'},
+     'there is no number to compare', False),
+    (_readout(b=15), {'only': 'battery', 'when': 'below', 'text': '20'}, 'already reads 15, below 20,', True),
+])
+def test_a_watch_pointed_at_nothing_is_refused_in_words(door, answer, args, says, ok):
+    door.fm.answers = [answer]
+    said, was_ok = door.tool.execute('watcher_start', {'tool': 'probe', **args})
+    assert says in said and was_ok is ok and said.startswith('Nothing is being watched')
+    assert not door.s._tasks
